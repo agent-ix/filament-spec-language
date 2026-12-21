@@ -110,12 +110,16 @@ fn collection_source(carry: bool, divergent: bool, strict: bool) -> World {
 fn general_collection_carry_distinguishes_bounded_source_from_divergence() {
     for divergent in [true, false] {
         let world = collection_source(true, divergent, false);
+        let root = crate::route::TestRoot::new();
+        let mut exec = root.exec();
         let system = world.system();
-        let timed = TimedSystem::new(&system, "M").expect("the carry source admits");
+        let timed = TimedSystem::new(&system, "M", &exec).expect("the carry source admits");
         assert!(timed.carries_clocks());
-        let origin = initial(&timed);
-        let before = wait(&timed, &origin, &ratio(1, 2));
-        let steps = timed.steps(&before).expect("defined filter steps");
+        let origin = initial(&timed, &mut exec);
+        let before = wait(&timed, &origin, &ratio(1, 2), &mut exec);
+        let steps = timed
+            .steps(&before, &mut exec)
+            .expect("defined filter steps");
         assert!(
             steps.iter().any(|(step, _)| {
                 step.operation().contains("Call/setup\"")
@@ -123,8 +127,8 @@ fn general_collection_carry_distinguishes_bounded_source_from_divergence() {
             }),
             "setup actually moves a clock between collection slots"
         );
-        let after = take(&timed, &before, "setup");
-        let survivors: Vec<_> = live_clocks(&timed, &after)
+        let after = take(&timed, &before, "setup", &mut exec);
+        let survivors: Vec<_> = live_clocks(&timed, &after, &exec)
             .into_iter()
             .filter(|(name, _, _)| name == "ts.[slot].x")
             .collect();
@@ -132,7 +136,7 @@ fn general_collection_carry_distinguishes_bounded_source_from_divergence() {
             survivors,
             vec![("ts.[slot].x".to_owned(), vec![0], ratio(1, 2))]
         );
-        assert_concrete_continuation(&timed, &after, divergent);
+        assert_concrete_continuation(&timed, &after, divergent, &mut exec);
         assert_source_value(&world, divergent);
     }
 }
@@ -145,18 +149,21 @@ fn general_collection_carry_distinguishes_bounded_source_from_divergence() {
 fn general_new_live_clock_distinguishes_bounded_source_from_divergence() {
     for divergent in [true, false] {
         let world = collection_source(false, divergent, false);
+        let root = crate::route::TestRoot::new();
+        let mut exec = root.exec();
         let system = world.system();
-        let timed = TimedSystem::new(&system, "M").expect("the changing-live source admits");
-        let origin = initial(&timed);
-        assert_eq!(timed.live_clocks(origin.discrete()), 1);
-        let after = take(&timed, &wait(&timed, &origin, &ratio(1, 4)), "setup");
-        assert_eq!(timed.live_clocks(after.discrete()), 2);
-        assert!(live_clocks(&timed, &after).contains(&(
+        let timed = TimedSystem::new(&system, "M", &exec).expect("the changing-live source admits");
+        let origin = initial(&timed, &mut exec);
+        assert_eq!(timed.live_clocks(origin.discrete(), &exec).unwrap(), 1);
+        let before = wait(&timed, &origin, &ratio(1, 4), &mut exec);
+        let after = take(&timed, &before, "setup", &mut exec);
+        assert_eq!(timed.live_clocks(after.discrete(), &exec).unwrap(), 2);
+        assert!(live_clocks(&timed, &after, &exec).contains(&(
             "ts.[slot].x".to_owned(),
             vec![0],
             ratio(0, 1)
         )));
-        assert_concrete_continuation(&timed, &after, divergent);
+        assert_concrete_continuation(&timed, &after, divergent, &mut exec);
         assert_source_value(&world, divergent);
     }
 }
@@ -212,10 +219,12 @@ fn context_source_with(divergent: bool, strict: bool, extra: &str) -> World {
 fn general_timed_context_distinguishes_bounded_source_from_divergence() {
     for divergent in [true, false] {
         let world = context_source(divergent, false);
+        let root = crate::route::TestRoot::new();
+        let mut exec = root.exec();
         let system = world.system();
-        let timed = TimedSystem::new(&system, "M").expect("the timed-context source admits");
+        let timed = TimedSystem::new(&system, "M", &exec).expect("the timed-context source admits");
         let initial = timed
-            .initial()
+            .initial(&mut exec)
             .expect("the fixture initial domain constructs");
         assert_eq!(
             initial.len(),
@@ -233,16 +242,22 @@ fn general_timed_context_distinguishes_bounded_source_from_divergence() {
                 .expect("the complete timed action kernel is decided");
             assert_eq!(actions.len(), 1);
             assert!(!actions[0].draws[0].successors.is_empty());
-            let after = take(&timed, &wait(&timed, &origin, &ratio(1, 2)), "setup");
-            assert_eq!(timed.live_clocks(after.discrete()), 2);
-            assert_concrete_continuation(&timed, &after, divergent);
+            let before = wait(&timed, &origin, &ratio(1, 2), &mut exec);
+            let after = take(&timed, &before, "setup", &mut exec);
+            assert_eq!(timed.live_clocks(after.discrete(), &exec).unwrap(), 2);
+            assert_concrete_continuation(&timed, &after, divergent, &mut exec);
         }
         assert_source_value(&world, divergent);
     }
 }
 
-fn assert_concrete_continuation(timed: &TimedSystem<'_, '_>, start: &TimedState, divergent: bool) {
-    let bound_clock = if live_clocks(timed, start)
+fn assert_concrete_continuation(
+    timed: &TimedSystem<'_, '_>,
+    start: &TimedState,
+    divergent: bool,
+    exec: &mut EvalContext<'_>,
+) {
+    let bound_clock = if live_clocks(timed, start, exec)
         .iter()
         .any(|(name, _, _)| name == "x")
     {
@@ -252,21 +267,22 @@ fn assert_concrete_continuation(timed: &TimedSystem<'_, '_>, start: &TimedState,
     };
     if divergent {
         let mut state = start.clone();
-        if live_clocks(timed, &state)
+        if live_clocks(timed, &state, exec)
             .iter()
             .any(|(name, _, age)| name == bound_clock && *age == ratio(1, 2))
         {
-            state = take(timed, &state, "pulse");
+            state = take(timed, &state, "pulse", exec);
         }
         for _ in 0..3 {
-            let x = live_clocks(timed, &state)
+            let x = live_clocks(timed, &state, exec)
                 .into_iter()
                 .find(|(name, _, _)| name == bound_clock)
                 .expect("the bounding clock stays live");
             let duration = ratio(1, 2).sub(&x.2);
             assert!(duration > ratio(0, 1));
-            state = take(timed, &wait(timed, &state, &duration), "pulse");
-            let x = live_clocks(timed, &state)
+            let next = wait(timed, &state, &duration, exec);
+            state = take(timed, &next, "pulse", exec);
+            let x = live_clocks(timed, &state, exec)
                 .into_iter()
                 .find(|(name, _, _)| name == bound_clock)
                 .expect("the bounding clock stays live");
@@ -275,12 +291,12 @@ fn assert_concrete_continuation(timed: &TimedSystem<'_, '_>, start: &TimedState,
     } else {
         assert!(
             timed
-                .delay(start, &ratio(1, 1))
+                .delay(start, &ratio(1, 1), exec)
                 .expect("the global bound is defined")
                 .is_none(),
             "the unreset source clock bounds every future delay and operation history"
         );
-        let x_before = live_clocks(timed, start)
+        let x_before = live_clocks(timed, start, exec)
             .into_iter()
             .find(|(name, _, _)| name == bound_clock)
             .expect("x");
@@ -290,11 +306,12 @@ fn assert_concrete_continuation(timed: &TimedSystem<'_, '_>, start: &TimedState,
             ratio(1, 4)
         };
         let after = if duration.is_zero() {
-            take(timed, start, "pulse")
+            take(timed, start, "pulse", exec)
         } else {
-            take(timed, &wait(timed, start, &duration), "pulse")
+            let waited = wait(timed, start, &duration, exec);
+            take(timed, &waited, "pulse", exec)
         };
-        let x_after = live_clocks(timed, &after)
+        let x_after = live_clocks(timed, &after, exec)
             .into_iter()
             .find(|(name, _, _)| name == bound_clock)
             .expect("x");

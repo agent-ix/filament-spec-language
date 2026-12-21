@@ -3198,10 +3198,10 @@ fn timed_mean_configuration(
     "FR-940-AC-39"
 )]
 #[implements("FR-204-AC-45", "FR-204-AC-60")]
-fn region_not_built(
+fn region_not_built<'i>(
     request: &ProductRequest<'_>,
     cancel: &Cancel,
-    exec: &ItemExec<'_>,
+    exec: &'i ItemExec<'i>,
     _accounting: &mut accounting::Capture,
 ) -> Result<Option<bool>, Box<EngineReport>> {
     // Long-run fractions own their source-specific routing. In particular,
@@ -4175,7 +4175,7 @@ fn prepare(
     } = built;
     let solve_product = lower_product.as_ref().unwrap_or(&product);
     if let Some(error) = undefined {
-        return stop(document_failure_at_claim(error, subject, claim, exec));
+        return stop(document_failure_at_claim(error, subject, claim, cx.exec));
     }
     if let Some(formula) = bounded_formula {
         let profile = temporal_profile_of(claim)?;
@@ -4386,7 +4386,7 @@ fn solve_bounded(
             });
             (values, policy)
         }
-        Ok(FhResult::Bounds { .. }) => return stop(rational_bits_limit(&limits, subject, exec)),
+        Ok(FhResult::Bounds { .. }) => return stop(rational_bits_limit(&limits, subject, cx.exec)),
         Ok(FhResult::PrecisionBudget { lower, upper }) => {
             return stop(finite_horizon_budget(
                 bound,
@@ -4394,10 +4394,10 @@ fn solve_bounded(
                 &lower,
                 &upper,
                 subject,
-                exec,
+                cx.exec,
             ));
         }
-        Err(error) => return stop(bounded_solve_failure(error, &limits, subject)),
+        Err(error) => return stop(bounded_solve_failure(error, &limits, subject, cx.exec)),
     };
     Ok(Solution {
         values,
@@ -4814,6 +4814,7 @@ fn verdict(
     let bound = shape.bound;
     let expected_reward = shape.expected_reward;
     let fair_eventual = shape.fair_eventual;
+    let limits = cx.limits;
     let values = &solution.values;
     let interval = &solution.interval;
     let starts = &prep.starts;
@@ -6133,6 +6134,10 @@ fn document_failure(
             exec,
         ),
         ProbabilityDocumentError::Stopped(record) => stopped(&record),
+        ProbabilityDocumentError::Kernel(stop) => match exec.ctx().route().stop_record(*stop) {
+            Ok(record) => stopped(&record),
+            Err(_) => broken(),
+        },
         ProbabilityDocumentError::IntegerText { bit_bound, .. } => settled(
             ExactProbBuildIssue::Limit {
                 limit: ModelCheckLimit::ExactProbMaxRationalBits,
@@ -8186,7 +8191,7 @@ fn replay_timed_paths(
             match initial_walk(system, claim, &initial_key, &initial_model, exec) {
                 Ok(Some(walk)) => Some(walk),
                 Ok(None) => return not_yet(NOT_YET),
-                Err(failure) => return region_walk_failure(failure, subject, claim),
+                Err(failure) => return region_walk_failure(failure, subject, claim, exec),
             }
         } else {
             None
@@ -8228,7 +8233,7 @@ fn replay_timed_paths(
                 ) {
                     Ok(Some(elapsed)) => step.elapsed = elapsed,
                     Ok(None) => return not_yet(NOT_YET),
-                    Err(failure) => return region_walk_failure(failure, subject, claim),
+                    Err(failure) => return region_walk_failure(failure, subject, claim, exec),
                 }
             }
             let mut stepped = None;
@@ -8346,7 +8351,7 @@ fn replay_timed_paths(
                             ) {
                                 Ok(found) => found,
                                 Err(failure) => {
-                                    return timed_step_failure(failure, cancel, subject);
+                                    return timed_step_failure(failure, cancel, subject, exec);
                                 }
                             };
                             stepped = Some(clocks);
@@ -8364,7 +8369,7 @@ fn replay_timed_paths(
                 match walk.advance(system, claim, &step.elapsed, stepped, &post_key, exec) {
                     Ok(Some(())) => {}
                     Ok(None) => return not_yet(NOT_YET),
-                    Err(failure) => return region_walk_failure(failure, subject, claim),
+                    Err(failure) => return region_walk_failure(failure, subject, claim, exec),
                 }
             }
             let next_key = post_key.clone();
@@ -8389,7 +8394,7 @@ fn replay_timed_paths(
             let mut duplicate = false;
             for previous in &paths {
                 if let Err(failure) = charge(0) {
-                    return timed_step_failure(failure, cancel, subject);
+                    return timed_step_failure(failure, cancel, subject, exec);
                 }
                 if previous.steps.len() != steps.len() {
                     continue;
@@ -8397,7 +8402,7 @@ fn replay_timed_paths(
                 let mut same = true;
                 for (left, right) in previous.steps.iter().zip(&steps) {
                     if let Err(failure) = charge(0) {
-                        return timed_step_failure(failure, cancel, subject);
+                        return timed_step_failure(failure, cancel, subject, exec);
                     }
                     if left.post_key != right.post_key {
                         same = false;
@@ -8477,16 +8482,22 @@ fn region_walk_failure(
     failure: region_walk::WalkFailure,
     subject: SubjectLimits<'_>,
     claim: fsl_replay::ClaimRef<'_>,
+    exec: &ItemExec<'_>,
 ) -> EngineReport {
     match failure {
         region_walk::WalkFailure::Expansion(stop) => {
             EngineReport::Refused(super::items::native_construction(stop))
         }
         region_walk::WalkFailure::Product(refusal) => build_refusal(refusal, subject, exec),
-        region_walk::WalkFailure::Arithmetic(Fail::Stopped(record)) => {
-            document_failure_at_claim(ProbabilityDocumentError::Stopped(record), subject, claim)
+        region_walk::WalkFailure::Arithmetic(Fail::Stopped(record)) => document_failure_at_claim(
+            ProbabilityDocumentError::Stopped(record),
+            subject,
+            claim,
+            exec,
+        ),
+        region_walk::WalkFailure::Arithmetic(Fail::Kernel(stop)) => {
+            document_failure(candidate::stop_error(&exec.ctx(), stop), subject, exec)
         }
-        region_walk::WalkFailure::Arithmetic(Fail::Kernel(_)) => broken(),
     }
 }
 
@@ -8757,6 +8768,7 @@ fn timed_step_failure(
     failure: TimedStepFailure,
     cancel: &Cancel,
     subject: SubjectLimits<'_>,
+    exec: &ItemExec<'_>,
 ) -> EngineReport {
     use fsl_eval::simulation::model::TimedStop;
     if let Some(cause) = cancel.tripped() {
@@ -8771,12 +8783,15 @@ fn timed_step_failure(
                 value: max_clocks,
             },
             subject,
+            exec,
         ),
         TimedStepFailure::Stopped(TimedStop::Expansion(stop)) => {
             settled(ExactProbBuildIssue::Expansion(stop), subject, exec)
         }
-        TimedStepFailure::Stopped(_) => settled(ExactProbBuildIssue::UndecidedSuccessor, subject),
-        TimedStepFailure::Key(error) => document_failure(error, subject),
+        TimedStepFailure::Stopped(_) => {
+            settled(ExactProbBuildIssue::UndecidedSuccessor, subject, exec)
+        }
+        TimedStepFailure::Key(error) => document_failure(error, subject, exec),
         TimedStepFailure::Issue(issue) => settled(*issue, subject, exec),
         TimedStepFailure::Fault => broken(),
     }

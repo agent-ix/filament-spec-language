@@ -720,12 +720,8 @@ fn prepare(
         // Missing lock facts must not make an actual activation vacuous.
         let covered = {
             drop(exec);
-            let graph = Graph::new(&post)?;
-            let covered = graph.almost_sure_reach_with_work(&target, &mut || {
-                route
-                    .poll()
-                    .map_err(|record| UnboundedError::Stopped(record.into()))
-            })?;
+            let graph = Graph::new(&post, route)?;
+            let covered = graph.almost_sure_reach(&target, route)?;
             exec = route.ctx_mut();
             covered
         };
@@ -766,13 +762,9 @@ fn prepare(
             }
             // New facts came from the complete original source; this
             // active view copies their indices and never reauthors origin.
-            let graph = Graph::new(&post)?;
+            let graph = Graph::new(&post, route)?;
             drop(exec);
-            let covered = graph.almost_sure_reach_with_work(&target, &mut || {
-                route
-                    .poll()
-                    .map_err(|record| UnboundedError::Stopped(record.into()))
-            })?;
+            let covered = graph.almost_sure_reach(&target, route)?;
             exec = route.ctx_mut();
             if covered.iter().any(|covered| !*covered) {
                 return Err(Failure::Unavailable);
@@ -1122,12 +1114,34 @@ pub(super) fn run(
     let ProbForm::LongRunFraction { bound, .. } = &claim.form() else {
         return broken();
     };
-    let failing = parts.iter().enumerate().find_map(|(part, data)| {
-        data.roots
-            .iter()
-            .find(|(_, value)| !holds(bound, value))
-            .map(|(state, _)| (part, *state))
-    });
+    let threshold = match bound {
+        Bound::AtLeast(threshold) | Bound::AtMost(threshold) => threshold,
+    };
+    let mut failing = None;
+    'parts: for (part, data) in parts.iter().enumerate() {
+        for (state, value) in &data.roots {
+            let comparison = match super::super::arithmetic::compare(route, value, threshold) {
+                Ok(comparison) => comparison,
+                Err(crate::exact_probabilistic::Fail::Stopped(record)) => {
+                    return unbounded_failure(
+                        UnboundedError::Stopped(record.into()),
+                        &request.limits,
+                        subject,
+                        route,
+                    )
+                }
+                Err(crate::exact_probabilistic::Fail::Kernel(_)) => return broken(),
+            };
+            let holds = match bound {
+                Bound::AtLeast(_) => comparison != std::cmp::Ordering::Less,
+                Bound::AtMost(_) => comparison != std::cmp::Ordering::Greater,
+            };
+            if !holds {
+                failing = Some((part, *state));
+                break 'parts;
+            }
+        }
+    }
     let checker = match check_subject(&simulation, route) {
         Some(Ok(checker)) => checker,
         Some(Err(error)) => return EngineReport::Refused(admission(&error)),

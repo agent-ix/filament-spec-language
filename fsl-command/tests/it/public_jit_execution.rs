@@ -581,7 +581,7 @@ fn executable_memory_denial_survives_more_work_and_grant_runs_the_kernel() {
 
 #[trace("FR-295-AC-4", "FR-100-AC-27")]
 #[test]
-fn public_jit_evaluation_bytes_match_completed_rounded_and_unpaid_calls() {
+fn public_jit_evaluation_bytes_match_completed_rounded_and_bounded_calls() {
     let directory = tempfile::tempdir().unwrap();
     // The typed counterpart checks causes, locations, losses and charge order.
     let declarations = include_str!("../../../fsl-jit/tests/it/evaluation.native");
@@ -596,7 +596,7 @@ fn public_jit_evaluation_bytes_match_completed_rounded_and_unpaid_calls() {
     ] {
         let mut call = json!({"function":function,"arguments":arguments});
         if kind == "incomplete" {
-            call["accounting"] = json!({"work_units":0});
+            call["evaluation"] = json!({"live_occurrences":0});
         }
         let path = write(
             directory.path(),

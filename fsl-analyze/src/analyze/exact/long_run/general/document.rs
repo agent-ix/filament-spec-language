@@ -201,15 +201,14 @@ pub(super) fn document(
                 bias.push(value_row(product, *state, value, candidate, exec)?);
             }
             sort(&mut bias, |row| &row.state, exec.cancel())?;
-            let anchor =
-                crate::analyze::exact::arithmetic::owned_copy(
-                    exec,
-                    &bias
-                        .first()
-                        .ok_or(ProbabilityDocumentError::Malformed)?
-                        .value,
-                )
-                .map_err(arithmetic_error)?;
+            let anchor = crate::analyze::exact::arithmetic::owned_copy(
+                exec,
+                &bias
+                    .first()
+                    .ok_or(ProbabilityDocumentError::Malformed)?
+                    .value,
+            )
+            .map_err(arithmetic_error)?;
             for row in &mut bias {
                 candidate
                     .reserve(rational_bytes(&row.value).saturating_add(rational_bytes(&anchor)))?;

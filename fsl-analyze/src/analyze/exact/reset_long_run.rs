@@ -190,7 +190,9 @@ pub(super) fn run<'i>(
                     }
                     None => return broken(),
                 },
-                Err(error) => return build_refusal(ProductRefusal::Expansion(error), subject, exec),
+                Err(error) => {
+                    return build_refusal(ProductRefusal::Expansion(error), subject, exec)
+                }
             }
         }
         // The key closure and the expansion share the route context.
@@ -215,7 +217,7 @@ pub(super) fn run<'i>(
         );
         let expanded = match expanded {
             Ok(expanded) => expanded,
-            Err(error) => return build_error(error, subject),
+            Err(error) => return build_error(error, subject, exec),
         };
         let predicate = expanded
             .product
@@ -231,7 +233,7 @@ pub(super) fn run<'i>(
             exec,
         ) {
             Ok(solution) => solution,
-            Err(error) => return unbounded_failure(error, &limits, subject),
+            Err(error) => return unbounded_failure(error, &limits, subject, exec),
         };
         parts.push(Part {
             expanded,
@@ -250,7 +252,7 @@ pub(super) fn run<'i>(
         exec,
     ) {
         Ok(document) => document,
-        Err(error) => return build_error(error, subject),
+        Err(error) => return build_error(error, subject, exec),
     };
     let mut failing = None;
     for (part, data) in parts.iter().enumerate() {
@@ -390,7 +392,7 @@ pub(super) fn run<'i>(
         accounting::document(accounting, document_limits),
         cancel,
     );
-    checked_report(checked, certificate, None, None, subject)
+    checked_report(checked, certificate, None, None, subject, exec)
 }
 
 struct Part {
@@ -496,7 +498,11 @@ pub(super) fn outside_stage<'i>(
             {
                 Ok(proof_bounds) => proof_bounds,
                 Err(stop) => {
-                    return document_failure(candidate::stop_error(&exec.ctx(), stop), subject, exec)
+                    return document_failure(
+                        candidate::stop_error(&exec.ctx(), stop),
+                        subject,
+                        exec,
+                    )
                 }
             },
         },
