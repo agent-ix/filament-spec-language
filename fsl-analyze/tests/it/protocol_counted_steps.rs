@@ -3317,10 +3317,7 @@ fn the_closure_checker_certifies_a_read_clause_at_its_own_positions() {
         &mut TestRoot::new().exec(),
     );
     assert!(
-        matches!(
-            checked.as_ref().ok(),
-            Some(TemporalCertificateCheck::Accepted)
-        ),
+        matches!(checked.as_ref(), Ok(TemporalCertificateCheck::Accepted)),
         "the checker reads the step identity at the edge's own position: {checked:?}"
     );
 }
@@ -3401,10 +3398,7 @@ fn the_closure_checker_certifies_the_charge3_clause_that_reads_the_other_effect(
         &mut TestRoot::new().exec(),
     );
     assert!(
-        matches!(
-            checked.as_ref().ok(),
-            Some(TemporalCertificateCheck::Accepted)
-        ),
+        matches!(checked.as_ref(), Ok(TemporalCertificateCheck::Accepted)),
         "the checker certifies the Charge3 read clause: {checked:?}"
     );
 }

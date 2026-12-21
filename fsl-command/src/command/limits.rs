@@ -384,6 +384,15 @@ impl CommandLimits {
     #[implements("FR-255-AC-24", "FR-255-AC-59", "FR-255-AC-62")]
     #[implements("FR-255-AC-49")]
     pub(super) fn operation_exposes(operation: LimitedOperation, setting: Setting) -> bool {
+        // These counters belong to the removed work-budget interface. Keep
+        // them out even when an underlying engine or emission catalog still
+        // lists them; callers cannot configure or discover them here.
+        if matches!(
+            setting,
+            Setting::S1WorkUnits | Setting::EmitUseLocationWorkUnits
+        ) {
+            return false;
+        }
         setting == Setting::EvaluationDeadlineMs
             || COMMON.contains(&setting)
             || match operation {
@@ -863,6 +872,12 @@ mod tests {
     fn the_replay_command_and_request_take_the_same_stage_settings() {
         let replay = CommandLimits::replay();
         for &setting in Setting::ALL {
+            if matches!(
+                setting,
+                Setting::S1WorkUnits | Setting::EmitUseLocationWorkUnits
+            ) {
+                continue;
+            }
             let on_request_stage = fsl_replay::StageLimits::default()
                 .with_named(setting.name(), 1)
                 .is_ok()
