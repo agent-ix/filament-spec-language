@@ -114,7 +114,11 @@ pub(crate) fn admit_checked_package_with_dependencies_from_map(
     limits: V2ReadLimits,
 ) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
     let evidence = checked_package_evidence_for_tests(documents, dependencies)?;
-    let (bounds, storage) = limits.execution_resources(&filament_exact::Cancel::new());
+    let bounds = filament_exact::Bounds::new(limits.value_limits(), filament_exact::Cancel::new());
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Workspace,
+        limits.read_storage_bytes,
+    );
     admit_checked_package_with_evidence_bounded(bytes, &evidence, limits, &bounds, &storage)
 }
 

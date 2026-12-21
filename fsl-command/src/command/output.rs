@@ -833,6 +833,12 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             }
             _ => (types::Stage::Request, types::Details::Empty {}),
         },
+        RunCause::PackageReadStopped {
+            record, pointer, ..
+        } => (
+            types::Stage::PackageRead,
+            types::Details::Object(super::package_read_stop_details(record, pointer.as_deref())),
+        ),
         RunCause::PackageReadLimit { limit, pointer, .. } => (
             types::Stage::PackageRead,
             types::Details::Object(super::package_read_limit_details(limit, pointer.as_deref())),
@@ -918,6 +924,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 }
                 _ => None,
             },
+            RunCause::PackageReadStopped { record, .. } => Some(record.cause.as_str()),
             RunCause::PackageReadLimit { limit, .. } => Some(limit.kind().catalog_cause()),
             RunCause::AnalyzeEmission(cause) => cause.cause(),
             RunCause::Spine(failure) | RunCause::SpineInputLocus { failure, .. } => {
