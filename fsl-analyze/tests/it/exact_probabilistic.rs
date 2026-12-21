@@ -299,7 +299,8 @@ fn a_timed_undefined_read_keeps_its_complete_pre_read_product_key() {
     let input = fsl_replay::DigitalProductKeyInput::read(timed_key)
         .expect("the pre-read key is a digital product key");
     let system = world.system();
-    let exec = TestRoot::new().exec();
+    let root = TestRoot::new();
+    let exec = root.exec();
     let timed = fsl_eval::simulation::model::TimedSystem::new(
         &system,
         &claim.subject().alias,
@@ -4026,7 +4027,7 @@ fn fair_each_refines_one_operation_into_per_receiver_identities() {
         .iter()
         .flat_map(|component| component.actions.iter())
         .filter(|(_, identity)| identity.operation.contains("wait"))
-        .map(|(_, identity)| identity.receiver.clone())
+        .map(|(_, identity)| &identity.receiver)
         .collect::<BTreeSet<_>>();
     assert_eq!(wait_identities.len(), 2, "{components:?}");
 }
@@ -4046,7 +4047,7 @@ fn fair_weak_each_refines_one_operation_into_per_receiver_identities() {
         .iter()
         .flat_map(|component| component.actions.iter())
         .filter(|(_, identity)| identity.operation.contains("tick"))
-        .map(|(_, identity)| identity.receiver.clone())
+        .map(|(_, identity)| &identity.receiver)
         .collect::<BTreeSet<_>>();
     assert_eq!(wait_identities.len(), 2, "{components:?}");
 }
@@ -4914,8 +4915,12 @@ fn exact_reachability_accepts_all_product_initial_roots() {
     let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).expect("the subject admits");
     let claim = world.claim("Upper");
     let over = claim.over().expect("the upper claim binds over objects");
+    let filament_exact::ValueType::Reference(object) = over.1 else {
+        panic!("object reference binding");
+    };
+    let fixture = FixtureContext::new();
     let instances = system
-        .claim_instances(&over.1, TestRoot::new().bounds(), TestRoot::new().exec().builder())
+        .claim_instances(over.1, fixture.bounds(), fixture.storage())
         .expect("both bindings are admitted");
     assert_eq!(instances.as_slice().len(), 2);
     let mut expected = Vec::new();
@@ -4925,15 +4930,7 @@ fn exact_reachability_accepts_all_product_initial_roots() {
             .expect("the initial state has a canonical key")
             .0;
         for instance in instances.as_slice() {
-            let reference = system
-                .written_reference(
-                    match &over.1 {
-                        filament_exact::ValueType::Reference(object) => object.clone(),
-                        _ => panic!("object reference binding"),
-                    },
-                    instance, TestRoot::new().bounds(), TestRoot::new().exec().builder())
-                .expect("each reference fits fixture limits")
-                .expect("each admitted instance has a reference");
+            let reference = prob_world::fixture_written_reference(&system, object, instance, &fixture);
             expected.push(
                 fsl_replay::model_state_product_key(Some(&reference), &model_key)
                     .expect("the checker root key admits"),
@@ -5022,8 +5019,9 @@ fn exact_expected_reward_checks_every_product_initial_root() {
     let filament_exact::ValueType::Reference(object) = &over.1 else {
         panic!("the binding names an object type");
     };
+    let fixture = FixtureContext::new();
     let instances = system
-        .claim_instances(&over.1, TestRoot::new().bounds(), TestRoot::new().exec().builder())
+        .claim_instances(over.1, fixture.bounds(), fixture.storage())
         .expect("both bindings admit");
     assert_eq!(instances.as_slice().len(), 2);
     let mut expected = Vec::new();
@@ -5033,10 +5031,7 @@ fn exact_expected_reward_checks_every_product_initial_root() {
             .expect("initial key")
             .0;
         for instance in instances.as_slice() {
-            let reference = system
-                .written_reference(object.clone(), instance, TestRoot::new().bounds(), TestRoot::new().exec().builder())
-                .expect("the reference fits fixture limits")
-                .expect("binding reference");
+            let reference = prob_world::fixture_written_reference(&system, object, instance, &fixture);
             expected.push(
                 fsl_replay::model_state_product_key(Some(&reference), &model_key)
                     .expect("root key admits"),
@@ -5112,19 +5107,9 @@ fn exact_expected_reward_lower_bound_covers_mixed_finite_and_infinite_roots() {
         .expect("the mixed-root document remains independently readable");
         let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).expect("the subject admits");
         let claim = world.claim("Lower");
-        let over = claim.over().expect("the claim binds over an object");
-        let instance = system
-            .claim_instances(&over.1, TestRoot::new().bounds(), TestRoot::new().exec().builder())
-            .expect("the binding is admitted");
-        let reference = system
-            .written_reference(
-                match &over.1 {
-                    filament_exact::ValueType::Reference(object) => object.clone(),
-                    _ => panic!("the binding names an object type"),
-                },
-                &instance.as_slice()[0], TestRoot::new().bounds(), TestRoot::new().exec().builder())
-            .expect("the reference fits fixture limits")
-            .expect("the admitted instance has a reference");
+        let reference = prob_world::fixture_claim_binding(&system, claim)
+            .expect("the original over-binding admits")
+            .reference;
         let fsl_replay::TerminalValue::Proved {
             basis: fsl_replay::ProofBasis::ExactValue { value, entries, .. },
             ..

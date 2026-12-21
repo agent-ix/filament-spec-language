@@ -26,8 +26,17 @@ fn emitted(package: &fsl_package::CheckedPackage) -> (Vec<u8>, Value) {
     .unwrap_or_else(|refusal| panic!("S4 emits the hyper clause: {refusal:?}"));
     let bytes = emission.package().bytes().to_vec();
     let mut wire = serde_json::from_slice(&bytes).expect("wire JSON");
-    fsl_package::wire_id::resolve_operand_slots(&mut wire)
-        .expect("every operand slot names a row entry");
+    let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new();
+    let native = fsl_package::V2ReadLimits::fixture()
+        .native_join_budget()
+        .with_execution(fixture.bounds(), fixture.storage());
+    fsl_package::wire_id::resolve_operand_slots(
+        &mut wire,
+        &native,
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+        fixture.bounds().cancel(),
+    )
+    .expect("every operand slot names a row entry");
     (bytes, wire)
 }
 

@@ -1241,7 +1241,7 @@ fn package_hybrid_keeps_authored_use_occurrences_of_equal_named_claims_separate(
 fn braking_hybrid_occurrences_follow_construct_slot_order() {
     use crate::analyze_cli_support::{package_selection_named, HANDOFF};
     use filament_contract_model::{
-        read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
+        read_checked_package_bounded, CheckedPackageDispatchResult, CheckedPackageEvidence,
         CheckedPackageReadLimits, CheckedPackageV2, NativeJoinLocus,
         NativeJoinLocusSource,
     };
@@ -1379,14 +1379,10 @@ fn braking_hybrid_occurrences_follow_construct_slot_order() {
     );
 
     let fixture = FixtureContext::new();
-    let native = fsl_package_base::V2ReadLimits::fixture()
-        .native_join_budget()
-        .with_execution(fixture.bounds(), fixture.storage());
-    let wire = fsl_package_base::wire_id::WireGraph::read_package_bytes_accounted(
+    let wire = fsl_package_base::wire_id::WireGraph::read_package_bytes_bounded(
         &bytes,
-        &native,
-        filament_semantic_value::identity_limits::IdentityLimits::default(),
-        fixture.bounds().cancel(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the fixture package has wire identities");
     let key = wire.wire_value(&uses[0].node).unwrap();
@@ -1428,10 +1424,12 @@ fn braking_hybrid_occurrences_follow_construct_slot_order() {
         {
             evidence.support_feature(feature.as_str().unwrap());
         }
-        match read_checked_package(
+        match read_checked_package_bounded(
             &serde_json::to_vec(document).unwrap(),
             CheckedPackageReadLimits::bounded(),
             &evidence,
+            fixture_bounds(),
+            fixture_storage(),
         ) {
             CheckedPackageDispatchResult::AdmittedV2(package) => package,
             other => panic!("the base reader admits the altered occurrence inventory: {other:?}"),
@@ -1692,8 +1690,15 @@ fn package_hybrid_reproduces_undefined_evaluation_at_an_ambiguous_transition() {
         })
         .0
         .clone();
-    let graph = fsl_package_base::wire_id::WireGraph::of_package_value(&wire).unwrap();
-    let transition = graph.key_of_value(&transition).unwrap();
+    let graph = fsl_package_base::wire_id::WireGraph::of_package_value(
+        &wire,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("the package graph admits");
+    let transition = graph
+        .key_of_value(&transition, fixture_bounds(), fixture_storage())
+        .expect("the transition identity admits");
     let rows: Vec<_> = wire["source_map"]
         .as_array_mut()
         .unwrap()
@@ -1701,7 +1706,7 @@ fn package_hybrid_reproduces_undefined_evaluation_at_an_ambiguous_transition() {
         .filter(|row| {
             row["role"] == "expression"
                 && graph
-                    .key_of_value(&row["node_id"])
+                    .key_of_value(&row["node_id"], fixture_bounds(), fixture_storage())
                     .is_ok_and(|key| key == transition)
         })
         .collect();
@@ -3201,14 +3206,10 @@ fn registered_exact_plan_answer(
     )
     .expect("the checked plan emits");
     let fixture = FixtureContext::new();
-    let native = fsl_package_base::V2ReadLimits::fixture()
-        .native_join_budget()
-        .with_execution(fixture.bounds(), fixture.storage());
-    let wire = fsl_package::wire_id::WireGraph::read_package_bytes_accounted(
+    let wire = fsl_package::wire_id::WireGraph::read_package_bytes_bounded(
         emission.package().bytes(),
-        &native,
-        filament_semantic_value::identity_limits::IdentityLimits::default(),
-        fixture.bounds().cancel(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the checked package has wire identities");
     let graph = package.checker_record();

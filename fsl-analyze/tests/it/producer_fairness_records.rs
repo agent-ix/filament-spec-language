@@ -512,8 +512,7 @@ fn long_run_document_members_match_hand_written_and_checker_readings() {
         long_run_document(&system, claim, &item, vec![], vec![], limits, &cancel, &exec).unwrap();
     // Hand-written: the reached `level = 99` state is the post-state of the
     // initial state's one action.
-    let binding = fsl_analyze::analyze::claim_binding(&system, claim, &exec)
-        .unwrap()
+    let binding = crate::prob_world::fixture_claim_binding(&system, claim)
         .expect("an `over` binding");
     let initial = system
         .try_initial(&mut TestRoot::new().exec())

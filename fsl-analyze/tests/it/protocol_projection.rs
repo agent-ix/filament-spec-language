@@ -252,10 +252,12 @@ fn checked_dispatch(
     evidence
         .insert_domain_package_document(domain, document)
         .expect("fresh domain evidence");
-    filament_contract_model::read_checked_package(
+    filament_contract_model::read_checked_package_bounded(
         emission.package().bytes(),
         CheckedPackageReadLimits::bounded(),
         &evidence,
+        fixture_bounds(),
+        fixture_storage(),
     )
 }
 

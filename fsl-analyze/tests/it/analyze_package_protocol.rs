@@ -1660,15 +1660,23 @@ fn package_await_ineligible_matches_refuse_in_both_routes() {
                 .expect("the handoff's domain documents");
         let mut wire: Value = serde_json::from_slice(&bytes).expect("the emitted package");
         let original = wire.clone();
-        fsl_package::wire_id::resolve_operand_slots(&mut wire)
-            .expect("resolve node-held IDs through their actual operand rows");
+        let native = fsl_package::V2ReadLimits::fixture()
+            .native_join_budget()
+            .with_execution(fixture_bounds(), fixture_storage());
+        fsl_package::wire_id::resolve_operand_slots(
+            &mut wire,
+            &native,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            fixture_bounds().cancel(),
+        )
+        .expect("resolve node-held IDs through their actual operand rows");
         let mut roundtrip = wire.clone();
         fsl_package::wire_id::write_operand_rows(&mut roundtrip);
         assert_eq!(
             roundtrip, original,
             "the official conversion preserves every unedited wire fact"
         );
-        let graph = fsl_package::wire_id::WireGraph::of_package_value(&wire)
+        let graph = fsl_package::wire_id::WireGraph::of_package_value(&wire, fixture_bounds(), fixture_storage())
             .expect("the emitted identities");
         let nodes = wire["semantic_graph"]["nodes"]
             .as_array_mut()
@@ -1738,7 +1746,7 @@ fn package_await_ineligible_matches_refuse_in_both_routes() {
         nodes[inspected]["dependencies"]
             .as_array_mut()
             .expect("dependencies")
-            .sort_by_key(|target| graph.key_of_value(target).expect("an emitted identity"));
+            .sort_by_key(|target| graph.key_of_value(target, fixture_bounds(), fixture_storage()).expect("an emitted identity"));
         fsl_package::wire_id::write_operand_rows(&mut wire);
         let event = if kind == "send" {
             channel_send("Inspected", "seen", "seen.n = handed.n")
@@ -1767,10 +1775,12 @@ fn package_await_ineligible_matches_refuse_in_both_routes() {
         std::fs::write(ws.path("handoff/checked-package.json"), &edited)
             .expect("replace the package input");
         std::fs::remove_file(ws.path("program.fsl")).expect("source is absent");
-        let refusal = match filament_contract_model::read_checked_package(
+        let refusal = match filament_contract_model::read_checked_package_bounded(
             &edited,
             fsl_command::checked_handoff::READ_LIMITS,
             &evidence,
+            fixture_bounds(),
+            fixture_storage(),
         ) {
             filament_contract_model::CheckedPackageDispatchResult::Refused(refusal) => refusal,
             other => panic!("the strict protocol reader must decide: {other:?}"),

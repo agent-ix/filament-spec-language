@@ -10,6 +10,7 @@ use fsl_eval::simulation::TransitionSystem;
 use fsl_replay::{
     DisagreementCause, HyperOutcome, HyperStep, ModelCheckLimits, ModelTraceObservation,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 
 use super::{
     checked_witness, non_interference, refuted, take, witness_refusal, witness_trace, MatchWitness,
@@ -44,7 +45,11 @@ fn r41_a_match_witness_forged_for_unequal_inputs_is_refused_hyper_unmatched() {
         checked_witness(
             &world,
             "v",
-            &witness(vec![a.clone(), witness_trace(&world, "b", [0, 0])])
+            &witness(vec![
+                a.copy_within(fixture_bounds(), fixture_storage())
+                    .expect("the fixture trace copies within storage"),
+                witness_trace(&world, "b", [0, 0]),
+            ])
         ),
         MatchWitnessCheck::Accepted
     ));
@@ -88,7 +93,8 @@ fn r55_a_lockstep_tuple_forged_for_a_secure_vault_is_not_reproduced_verdicts() {
         "analysis proves the secure vault"
     );
     let mut forged = refuted(&super::leaky());
-    let mut exec = crate::route::TestRoot::new().exec();
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let system = ModelSystem::new(
         secure.subject().simulation,
         &mut exec,
@@ -96,15 +102,19 @@ fn r55_a_lockstep_tuple_forged_for_a_secure_vault_is_not_reproduced_verdicts() {
     .expect("the subject admits");
     let start = system
         .try_initial(&mut exec)
-        .expect("the fixture native initial domain constructs")[0]
-        .clone();
+        .expect("the fixture native initial domain constructs")
+        .into_iter()
+        .next()
+        .expect("the authored initial state");
     let (first, middle) = take(&secure, &start, 0);
     let (second, _) = take(&secure, &middle, 0);
     for trace in &mut forged.traces {
         trace.initial = 0;
         trace.steps = vec![
-            HyperStep::Model(first.clone()),
-            HyperStep::Model(second.clone()),
+            HyperStep::Model(first.copy_within(fixture_bounds(), fixture_storage())
+                .expect("the first step copies within storage")),
+            HyperStep::Model(second.copy_within(fixture_bounds(), fixture_storage())
+                .expect("the second step copies within storage")),
         ];
     }
     let settled = secure.replay(&forged).expect("the replay settles");
