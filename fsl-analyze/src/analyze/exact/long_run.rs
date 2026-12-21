@@ -5,8 +5,8 @@ use super::candidate::{rational_bytes, sort, CandidateBudget};
 use super::long_run_document::{long_run_document, weighted_long_run_document};
 use super::*;
 use crate::exact_probabilistic::{
-    build_retaining_monitor_in_scope, build_retaining_monitor_with_budget_in_scope,
-    decide_long_run_workload, BudgetedProductError, FairRandomizedWitness, ProductKind,
+    build_retaining_monitor_in_scope, decide_long_run_workload, BudgetedProductError,
+    FairRandomizedWitness, ProductKind,
 };
 use fsl_engine_probabilistic::exact_probabilistic::{LongRunResult, ZeroWeightResult};
 use fsl_replay::{
@@ -152,11 +152,10 @@ pub(super) fn run<'item: 'exec, 'exec>(
     let product = {
         let identity = candidate.identity;
         let proof_bounds = std::mem::take(&mut request.subject.proof_bounds);
-        match build_retaining_monitor_with_budget_in_scope(
+        match crate::exact_probabilistic::build_retaining_monitor_with_admission(
             accounting::product(accounting, request),
             identity,
-            exec,
-            cancel,
+            candidate.admission(),
             candidate::NativeProbabilityOperations,
         ) {
             Ok((ProbBuild::Built(product), _)) => product,

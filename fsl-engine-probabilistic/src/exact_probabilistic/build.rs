@@ -111,6 +111,69 @@ pub fn build_retaining_monitor_in_scope<N: ProbabilityOperations>(
     }
 }
 
+/// Build a timed product through the caller's already admitted native owner.
+/// The same admission remains available to the caller after this synchronous
+/// build completes, including its spent visits and retained refusal state.
+#[implements("FR-203-AC-29")]
+pub fn build_retaining_monitor_with_admission<'borrow, 'ctx, N: ProbabilityOperations>(
+    request: ProductRequest<'_>,
+    _identity: IdentityLimits,
+    admission: &'borrow mut N::Admission<'borrow, 'ctx>,
+    operations: N,
+) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), BudgetedProductError>
+where
+    'ctx: 'borrow,
+{
+    let ProductRequest {
+        subject,
+        claim,
+        limits,
+    } = request;
+    let cancel = admission.cancel();
+    let system = {
+        let item = admission.item_mut();
+        admit_in_scope(subject.simulation, item, cancel)
+    }?;
+    let timed = TimedSystem::for_subject(&system, claim.subject(), &admission.item().ctx());
+    let timed = match timed {
+        Ok(timed) => timed,
+        Err(TimedSubjectRefusal::NoTimedModel { .. }) => {
+            return Err(crate::exact_probabilistic::product_fault(
+                "funded-admission-route-requires-timed-subject",
+            )
+            .into());
+        }
+        Err(TimedSubjectRefusal::Construction(stop)) => {
+            return Err(ProductRefusal::Expansion(stop).into());
+        }
+        Err(TimedSubjectRefusal::Cancelled(source)) => {
+            return Err(ProductRefusal::Stopped(
+                crate::exact_probabilistic::ProductStop::Cancelled(source),
+            )
+            .into());
+        }
+        Err(TimedSubjectRefusal::NotSimulated(refusal)) => {
+            return Err(ProductRefusal::NotSimulated(refusal).into());
+        }
+        Err(TimedSubjectRefusal::Unbounded { .. }) => {
+            return Err(crate::exact_probabilistic::product_fault(
+                "timed-clock-owners-have-universes",
+            )
+            .into());
+        }
+    };
+    let build = super::digital::build_with_admission(
+        &system,
+        timed,
+        claim,
+        &limits,
+        admission,
+        None,
+        operations,
+    )?;
+    Ok((build, None))
+}
+
 /// [`build_retaining_monitor_in_scope`] over a route the caller has already
 /// read (`region`), so that the time-lock search runs once per claim.
 #[implements("FR-203-AC-29")]
@@ -792,17 +855,19 @@ pub(super) fn lower_completion(
     // An unbounded continuation needs its stutter to be a fair end component
     // when no source action is enabled. Bounded sinks already have decided
     // control and keep the acyclic representation used by backward induction.
-    if unbounded && let Some((one, zero, rewards)) = sink_values {
-        completed.edges.push(ProbEdge {
-            from: ProbStateId(sink),
-            choice: ProductAction::TerminalStutter,
-            action: None,
-            draw: None,
-            to: ProbStateId(sink),
-            probability: one,
-            elapsed: zero,
-            rewards,
-        });
+    if unbounded {
+        if let Some((one, zero, rewards)) = sink_values {
+            completed.edges.push(ProbEdge {
+                from: ProbStateId(sink),
+                choice: ProductAction::TerminalStutter,
+                action: None,
+                draw: None,
+                to: ProbStateId(sink),
+                probability: one,
+                elapsed: zero,
+                rewards,
+            });
+        }
     }
     Ok(completed)
 }

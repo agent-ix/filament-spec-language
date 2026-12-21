@@ -141,6 +141,57 @@ pub(super) fn build<'s, 'a, 'borrow, 'ctx, N: ProbabilityOperations>(
     }
     Ok(built)
 }
+
+/// Build through an admission already owned by the caller. The temporary
+/// setup borrow ends before the same admission becomes the Builder's owner.
+pub(super) fn build_with_admission<'s, 'a, 'borrow, 'ctx, N: ProbabilityOperations>(
+    system: &'s ModelSystem<'a>,
+    timed: TimedSystem<'s, 'a>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
+    limits: &ExactProbLimits,
+    admission: &'borrow mut N::Admission<'borrow, 'ctx>,
+    decided: Option<bool>,
+    operations: N,
+) -> Result<ProbBuild, ProductRefusal>
+where
+    'ctx: 'borrow,
+{
+    let mut builder = configured_with_starts(
+        system,
+        timed,
+        claim,
+        super::ExactProbabilityControls {
+            limits,
+            item: admission.item_mut(),
+        },
+        decided,
+        StartSeed::default(),
+        operations,
+    )?;
+    let old_owner = std::mem::replace(&mut builder.owner, ItemOwner::Vacant);
+    if !matches!(old_owner, ItemOwner::Plain(_)) {
+        return Err(fault("temporary-item-owner-is-plain"));
+    }
+    drop(old_owner);
+    builder.owner = ItemOwner::Funded(Rc::new(RefCell::new(AdmissionOwner::Borrowed(
+        admission,
+    ))));
+    if builder.activation_frontier {
+        return builder.run_activation_frontier();
+    }
+    if builder.symbolic_elapsed {
+        return match builder.run_symbolic().map(|(built, _)| built) {
+            Err(shape @ ProductRefusal::TimedFormShape { .. }) => {
+                match lattice_undefined(system, claim, limits, admission.item_mut(), decided, operations)? {
+                    Some(undefined) => Ok(undefined),
+                    None => Err(shape),
+                }
+            }
+            other => other,
+        };
+    }
+    builder.run()
+}
 /// The undefined read the lattice walk of an elapsed claim reaches, if any.
 /// The probe shares the item's visit count and the symbolic walk's
 /// working-bytes cap, and a stop it hits (cancellation or a limit) is the
@@ -767,7 +818,7 @@ enum SourceOp {
 
 impl ShapeSource<'_, '_, '_> {
     fn window(&self, bounds: &Bounds) -> Result<residual::Window, SourceFault> {
-        let end = |value: &Q| units(self.item(), value, self.scale)?.ok_or(SourceFault::Unscaled);
+        let end = |value: &Q| units(&self.item(), value, self.scale)?.ok_or(SourceFault::Unscaled);
         Ok(residual::Window {
             lower: end(&bounds.lower)?,
             lower_closed: bounds.lower_closed,
@@ -3022,23 +3073,241 @@ fn read_letter(kind: DeadlineKind, phase: DeadlinePhase, truths: &[bool]) -> Dea
     }
 }
 
-enum ItemOwner<'borrow, 'ctx, N: ProbabilityOperations> {
+pub(super) enum AdmissionOwner<'borrow, 'ctx, N: ProbabilityOperations>
+where
+    'ctx: 'borrow,
+{
+    Owned(N::Admission<'borrow, 'ctx>),
+    Borrowed(&'borrow mut N::Admission<'borrow, 'ctx>),
+}
+
+impl<'borrow, 'ctx, N: ProbabilityOperations> std::ops::Deref
+    for AdmissionOwner<'borrow, 'ctx, N>
+where
+    'ctx: 'borrow,
+{
+    type Target = N::Admission<'borrow, 'ctx>;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Owned(admission) => admission,
+            Self::Borrowed(admission) => admission,
+        }
+    }
+}
+
+impl<'borrow, 'ctx, N: ProbabilityOperations> std::ops::DerefMut
+    for AdmissionOwner<'borrow, 'ctx, N>
+where
+    'ctx: 'borrow,
+{
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        match self {
+            Self::Owned(admission) => admission,
+            Self::Borrowed(admission) => admission,
+        }
+    }
+}
+
+impl<'borrow, 'ctx, N: ProbabilityOperations> ProbabilityFunding<'ctx>
+    for AdmissionOwner<'borrow, 'ctx, N>
+where
+    'ctx: 'borrow,
+{
+    fn item(&self) -> &ItemExec<'ctx> {
+        self.deref().item()
+    }
+
+    fn item_mut(&mut self) -> &mut ItemExec<'ctx> {
+        self.deref_mut().item_mut()
+    }
+
+    fn cancel(&self) -> &'ctx filament_exact::Cancel {
+        self.deref().cancel()
+    }
+
+    fn visit(&mut self) -> Result<(), crate::exact_probabilistic::route::FundingDenied> {
+        self.deref_mut().visit()
+    }
+
+    fn poll(&mut self) -> Result<(), crate::exact_probabilistic::route::FundingDenied> {
+        self.deref_mut().poll()
+    }
+
+    fn check_storage(
+        &mut self,
+        bytes: u64,
+    ) -> Result<(), crate::exact_probabilistic::route::FundingDenied> {
+        self.deref_mut().check_storage(bytes)
+    }
+
+    fn reserve_storage(
+        &mut self,
+        bytes: u64,
+    ) -> Result<(), crate::exact_probabilistic::route::FundingDenied> {
+        self.deref_mut().reserve_storage(bytes)
+    }
+
+    fn reserve(
+        &mut self,
+        bytes: usize,
+    ) -> Result<(), crate::exact_probabilistic::route::FundingDenied> {
+        self.deref_mut().reserve(bytes)
+    }
+
+    fn integer(
+        &mut self,
+        value: &Integer,
+    ) -> Result<(), crate::exact_probabilistic::route::FundingDenied> {
+        self.deref_mut().integer(value)
+    }
+
+    fn read_identity(
+        &mut self,
+        bytes: &[u8],
+        identity: IdentityLimits,
+    ) -> Result<filament_canonical::Document, ModelKeyError> {
+        self.deref_mut().read_identity(bytes, identity)
+    }
+
+    fn ordinary_region_key(
+        &mut self,
+        key: &fsl_replay_base::probability_certificate::region_key::types::RegionKey,
+        model: &[u8],
+        clocks: &[Vec<u8>],
+        binding: Option<&ObjectReference>,
+        unit: &filament_exact::NodeKey,
+        identity: IdentityLimits,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<ProbabilityProductKey, ModelKeyError> {
+        self.deref_mut()
+            .ordinary_region_key(key, model, clocks, binding, unit, identity, cancel)
+    }
+
+    fn pending_product_key(
+        &mut self,
+        key: &ProbabilityProductKey,
+        pending: &[u8],
+        identity: IdentityLimits,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<ProbabilityProductKey, ModelKeyError> {
+        self.deref_mut()
+            .pending_product_key(key, pending, identity, cancel)
+    }
+
+    fn activated_product_key(
+        &mut self,
+        key: &ProbabilityProductKey,
+        instance: &ObjectReference,
+        phase: fsl_replay_base::probability_certificate::vocabulary::ActivationPhase,
+        identity: IdentityLimits,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<ProbabilityProductKey, ModelKeyError> {
+        self.deref_mut()
+            .activated_product_key(key, instance, phase, identity, cancel)
+    }
+
+    fn denied(
+        &mut self,
+    ) -> fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError {
+        self.deref_mut().denied()
+    }
+
+    fn refusal(
+        &mut self,
+        error: ModelKeyError,
+    ) -> fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError {
+        self.deref_mut().refusal(error)
+    }
+
+    fn expansion_refusal(
+        &mut self,
+        error: ModelKeyExpansionError,
+    ) -> fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError {
+        self.deref_mut().expansion_refusal(error)
+    }
+}
+
+impl<'borrow, 'ctx, N: ProbabilityOperations> FundedProbability<'ctx>
+    for AdmissionOwner<'borrow, 'ctx, N>
+where
+    'ctx: 'borrow,
+{
+    fn encode_identity(
+        &mut self,
+        value: &impl Encode,
+        identity: IdentityLimits,
+    ) -> Result<Vec<u8>, ModelKeyError> {
+        self.deref_mut().encode_identity(value, identity)
+    }
+
+    fn digital_key_with_delay(
+        &mut self,
+        input: fsl_replay_base::probability_certificate::vocabulary::DigitalProductKeyInput,
+        unit: &filament_exact::NodeKey,
+        true_sum: &Q,
+        total_sum: &Q,
+        identity: IdentityLimits,
+    ) -> Result<ProbabilityProductKey, ModelKeyError> {
+        self.deref_mut()
+            .digital_key_with_delay(input, unit, true_sum, total_sum, identity)
+    }
+
+    fn general_region_key(
+        &mut self,
+        key: &fsl_replay_base::probability_certificate::region_key::types::RegionKey,
+        control: &fsl_replay_base::probability_certificate::document::vocabulary::GeneralLongRunControl,
+        pending: Option<&[u8]>,
+        model: &[u8],
+        clocks: &[Vec<u8>],
+        binding: Option<&ObjectReference>,
+        unit: &filament_exact::NodeKey,
+        identity: IdentityLimits,
+    ) -> Result<ProbabilityProductKey, ModelKeyError> {
+        self.deref_mut()
+            .general_region_key(key, control, pending, model, clocks, binding, unit, identity)
+    }
+
+    fn clone_general_control(
+        &mut self,
+        control: &fsl_replay_base::probability_certificate::document::vocabulary::GeneralLongRunControl,
+        identity: IdentityLimits,
+    ) -> Result<
+        fsl_replay_base::probability_certificate::document::vocabulary::GeneralLongRunControl,
+        ModelKeyError,
+    > {
+        self.deref_mut().clone_general_control(control, identity)
+    }
+}
+
+enum ItemOwner<'borrow, 'ctx, N: ProbabilityOperations>
+where
+    'ctx: 'borrow,
+{
     Plain(&'borrow mut ItemExec<'ctx>),
-    Funded(Rc<RefCell<N::Admission<'borrow, 'ctx>>>),
+    Funded(Rc<RefCell<AdmissionOwner<'borrow, 'ctx, N>>>),
     Vacant,
 }
 
-struct ItemRef<'a, 'borrow, 'ctx, N: ProbabilityOperations> {
+struct ItemRef<'a, 'borrow, 'ctx, N: ProbabilityOperations>
+where
+    'ctx: 'borrow,
+{
     owner: ItemRefKind<'a, 'borrow, 'ctx, N>,
 }
 
-enum ItemRefKind<'a, 'borrow, 'ctx, N: ProbabilityOperations> {
+enum ItemRefKind<'a, 'borrow, 'ctx, N: ProbabilityOperations>
+where
+    'ctx: 'borrow,
+{
     Plain(&'a ItemExec<'ctx>),
-    Funded(std::cell::Ref<'a, N::Admission<'borrow, 'ctx>>),
+    Funded(std::cell::Ref<'a, AdmissionOwner<'borrow, 'ctx, N>>),
 }
 
 impl<'a, 'borrow, 'ctx, N: ProbabilityOperations> std::ops::Deref
     for ItemRef<'a, 'borrow, 'ctx, N>
+where
+    'ctx: 'borrow,
 {
     type Target = ItemExec<'ctx>;
 
@@ -3050,17 +3319,25 @@ impl<'a, 'borrow, 'ctx, N: ProbabilityOperations> std::ops::Deref
     }
 }
 
-struct ItemRefMut<'a, 'borrow, 'ctx, N: ProbabilityOperations> {
+struct ItemRefMut<'a, 'borrow, 'ctx, N: ProbabilityOperations>
+where
+    'ctx: 'borrow,
+{
     owner: ItemRefMutKind<'a, 'borrow, 'ctx, N>,
 }
 
-enum ItemRefMutKind<'a, 'borrow, 'ctx, N: ProbabilityOperations> {
+enum ItemRefMutKind<'a, 'borrow, 'ctx, N: ProbabilityOperations>
+where
+    'ctx: 'borrow,
+{
     Plain(&'a mut ItemExec<'ctx>),
-    Funded(std::cell::RefMut<'a, N::Admission<'borrow, 'ctx>>),
+    Funded(std::cell::RefMut<'a, AdmissionOwner<'borrow, 'ctx, N>>),
 }
 
 impl<'a, 'borrow, 'ctx, N: ProbabilityOperations> std::ops::Deref
     for ItemRefMut<'a, 'borrow, 'ctx, N>
+where
+    'ctx: 'borrow,
 {
     type Target = ItemExec<'ctx>;
 
@@ -3074,6 +3351,8 @@ impl<'a, 'borrow, 'ctx, N: ProbabilityOperations> std::ops::Deref
 
 impl<'a, 'borrow, 'ctx, N: ProbabilityOperations> std::ops::DerefMut
     for ItemRefMut<'a, 'borrow, 'ctx, N>
+where
+    'ctx: 'borrow,
 {
     fn deref_mut(&mut self) -> &mut Self::Target {
         match &mut self.owner {
@@ -3197,6 +3476,9 @@ impl<'r, 'a, 'c, 'borrow, 'ctx, N: ProbabilityOperations>
         let owner = match &self.owner {
             ItemOwner::Plain(item) => ItemRefKind::Plain(item),
             ItemOwner::Funded(admission) => ItemRefKind::Funded(admission.borrow()),
+            ItemOwner::FundedBorrowed(admission) => {
+                ItemRefKind::FundedBorrowed(admission.borrow())
+            }
             ItemOwner::Vacant => unreachable!("item owner is present while the builder is used"),
         };
         ItemRef { owner }
@@ -3206,12 +3488,17 @@ impl<'r, 'a, 'c, 'borrow, 'ctx, N: ProbabilityOperations>
         let owner = match &mut self.owner {
             ItemOwner::Plain(item) => ItemRefMutKind::Plain(item),
             ItemOwner::Funded(admission) => ItemRefMutKind::Funded(admission.borrow_mut()),
+            ItemOwner::FundedBorrowed(admission) => {
+                ItemRefMutKind::FundedBorrowed(admission.borrow_mut())
+            }
             ItemOwner::Vacant => unreachable!("item owner is present while the builder is used"),
         };
         ItemRefMut { owner }
     }
 
-    fn caller_admission(&self) -> Option<&Rc<RefCell<N::Admission<'borrow, 'ctx>>>> {
+    fn caller_admission(
+        &self,
+    ) -> Option<&Rc<RefCell<AdmissionOwner<'borrow, 'ctx, N>>>> {
         match &self.owner {
             ItemOwner::Plain(_) => None,
             ItemOwner::Funded(admission) => Some(admission),
@@ -3223,7 +3510,7 @@ impl<'r, 'a, 'c, 'borrow, 'ctx, N: ProbabilityOperations>
         let owner = std::mem::replace(&mut self.owner, ItemOwner::Vacant);
         self.owner = match owner {
             ItemOwner::Plain(item) => ItemOwner::Funded(Rc::new(RefCell::new(
-                self.operations.admission(item),
+                AdmissionOwner::Owned(self.operations.admission(item)),
             ))),
             ItemOwner::Funded(admission) => ItemOwner::Funded(admission),
             ItemOwner::Vacant => return Err(fault("item-owner-is-present")),
@@ -3776,7 +4063,7 @@ impl<'r, 'a, 'c, 'borrow, 'ctx, N: ProbabilityOperations>
     fn key_halt(&self, error: ModelKeyError) -> Halt {
         match self.caller_admission() {
             Some(admission) => admission_error(admission.borrow_mut().refusal(error)),
-            None => plain_key_refusal(self.item(), error).into(),
+            None => plain_key_refusal(&self.item(), error).into(),
         }
     }
 
@@ -4303,7 +4590,7 @@ impl<'r, 'a, 'c, 'borrow, 'ctx, N: ProbabilityOperations>
                     .map_err(|_| admission_denied(&mut *admission))?;
             }
             let units =
-                units(self.item(), value, self.scale)?.ok_or_else(|| fault("clock-on-grid"))?;
+                units(&self.item(), value, self.scale)?.ok_or_else(|| fault("clock-on-grid"))?;
             clocks.push(units.min(*cap));
         }
         Ok(clocks)
@@ -4317,7 +4604,7 @@ impl<'r, 'a, 'c, 'borrow, 'ctx, N: ProbabilityOperations>
     }
 
     fn bound_units(&self, bound: &Rational) -> Step<u64> {
-        Ok(units(self.item(), bound, self.scale)?.ok_or_else(|| fault("constant-scales"))?)
+        Ok(units(&self.item(), bound, self.scale)?.ok_or_else(|| fault("constant-scales"))?)
     }
 
     /// Whether a predicate the claim reads compares a clock, so that a later
@@ -4578,7 +4865,7 @@ impl<'r, 'a, 'c, 'borrow, 'ctx, N: ProbabilityOperations>
                 let result =
                     result.map_err(|error| admission_error(admission.refusal(error)))?;
                 drop(admission);
-                result.map_err(|stop| self.source_timed_refusal(stop, &self.item()))?
+                result.map_err(|stop| self.source_timed_refusal(stop, &&self.item()))?
             }
             None => self
                 .timed
@@ -4624,7 +4911,7 @@ impl<'r, 'a, 'c, 'borrow, 'ctx, N: ProbabilityOperations>
                 let result =
                     result.map_err(|error| admission_error(admission.refusal(error)))?;
                 drop(admission);
-                result.map_err(|stop| self.source_timed_refusal(stop, &self.item()))
+                result.map_err(|stop| self.source_timed_refusal(stop, &&self.item()))
             }
             None => self
                 .timed
@@ -4847,7 +5134,7 @@ impl<'r, 'a, 'c, 'borrow, 'ctx, N: ProbabilityOperations>
                     self.not_markov_post_keys(&draw.posts)?
                 },
             }),
-            self.item(),
+            &self.item(),
         )
         .into())
     }
@@ -5181,13 +5468,13 @@ impl<'r, 'a, 'c, 'borrow, 'ctx, N: ProbabilityOperations>
                 }
                 let horizon = window
                     .horizon
-                    .units(self.item(), self.scale)?
+                    .units(&self.item(), self.scale)?
                     .ok_or_else(|| fault("window-horizon-scales"))?;
                 let state_window = window.measure.start(
                     horizon,
                     window.horizon.positions(),
                     window.reading(truths),
-                    self.item(),
+                    &self.item(),
                 )?;
                 state.deadline = Some(0);
                 let monitor =
@@ -5293,13 +5580,13 @@ impl<'r, 'a, 'c, 'borrow, 'ctx, N: ProbabilityOperations>
             let truths = &letters[activation];
             let horizon = window
                 .horizon
-                .units(self.item(), self.scale)?
+                .units(&self.item(), self.scale)?
                 .ok_or_else(|| fault("window-horizon-scales"))?;
             let mut state = window.measure.start(
                 horizon,
                 window.horizon.positions(),
                 window.reading(truths),
-                self.item(),
+                &self.item(),
             )?;
             let weights = weights.unwrap_or(&[]);
             if letters.len() != weights.len() {
@@ -5312,7 +5599,7 @@ impl<'r, 'a, 'c, 'borrow, 'ctx, N: ProbabilityOperations>
             {
                 window
                     .measure
-                    .step(&mut state, weight, window.reading(truths), self.item())?;
+                    .step(&mut state, weight, window.reading(truths), &self.item())?;
             }
             reached.deadline = Some(state.clock);
             let monitor = window_monitor(&state.control, window.remaining(state.clock));
@@ -5322,7 +5609,7 @@ impl<'r, 'a, 'c, 'borrow, 'ctx, N: ProbabilityOperations>
         let mut state = WindowState {
             horizon: window
                 .horizon
-                .units(self.item(), self.scale)?
+                .units(&self.item(), self.scale)?
                 .ok_or_else(|| fault("window-horizon-scales"))?,
             clock: source.deadline.unwrap_or(0),
             positions: window.horizon.positions(),
@@ -5330,7 +5617,7 @@ impl<'r, 'a, 'c, 'borrow, 'ctx, N: ProbabilityOperations>
         };
         let after = reached.deadline.unwrap_or(0);
         let units = after.saturating_sub(state.clock);
-        window.measure.delay(&mut state, units, self.item())?;
+        window.measure.delay(&mut state, units, &self.item())?;
         // A pure delay reads no position; a step reads its post-state.
         let steps = if letters.is_empty() || reached.tail != Tail::Running {
             &[][..]
@@ -5344,18 +5631,18 @@ impl<'r, 'a, 'c, 'borrow, 'ctx, N: ProbabilityOperations>
             for (truths, weight) in steps.iter().zip(weights) {
                 window
                     .measure
-                    .step(&mut state, weight, window.reading(truths), self.item())?;
+                    .step(&mut state, weight, window.reading(truths), &self.item())?;
             }
         } else {
             let no_reward = self.item().zero()?;
             for truths in steps {
                 window
                     .measure
-                    .step(&mut state, &no_reward, window.reading(truths), self.item())?;
+                    .step(&mut state, &no_reward, window.reading(truths), &self.item())?;
             }
         }
         if reached.tail == Tail::IdleDelayed && source.tail == Tail::Running {
-            window.measure.enter_tail(&mut state, self.item())?;
+            window.measure.enter_tail(&mut state, &self.item())?;
         }
         reached.deadline = Some(state.clock);
         let monitor = window_monitor(&state.control, window.remaining(state.clock));
@@ -7424,7 +7711,7 @@ impl<'r, 'a, 'c, 'borrow, 'ctx, N: ProbabilityOperations>
     #[implements("FR-204-AC-31")]
     fn window_weight(&self, rewards: &[(Identifier, Value)]) -> Step<Option<Q>> {
         match &self.form {
-            Form::Window(window) => window.step_reward(self.item(), rewards).map(Some),
+            Form::Window(window) => window.step_reward(&self.item(), rewards).map(Some),
             _ => Ok(None),
         }
     }
@@ -7679,7 +7966,7 @@ impl<'r, 'a, 'c, 'borrow, 'ctx, N: ProbabilityOperations>
                 Ok(builder.item().from_integer(&count)?)
             },
             |builder, operation| builder.source_arithmetic(operation),
-            self.item(),
+            &self.item(),
         )?;
         Ok(probabilities)
     }
@@ -9401,7 +9688,7 @@ impl<'r, 'a, 'c, 'borrow, 'ctx, N: ProbabilityOperations>
             product: &product,
             choices,
         };
-        maximal_end_components_from(&graph, (0..count).collect(), self.item()).map_err(|error| {
+        maximal_end_components_from(&graph, (0..count).collect(), &self.item()).map_err(|error| {
             match error {
                 UnboundedError::Stopped(super::item::Stopped(record)) => {
                     ProductRefusal::Stopped(ProductStop::Record(record))
@@ -9533,7 +9820,7 @@ impl<'r, 'a, 'c, 'borrow, 'ctx, N: ProbabilityOperations>
         }
         let horizon = window
             .horizon
-            .units(self.item(), self.scale)?
+            .units(&self.item(), self.scale)?
             .ok_or_else(|| fault("window-horizon-scales"))?;
         let locked: BTreeSet<usize> = self.time_locked.iter().copied().collect();
         let mut decided = Vec::new();
@@ -9549,7 +9836,7 @@ impl<'r, 'a, 'c, 'borrow, 'ctx, N: ProbabilityOperations>
             };
             let Some(payoff) = window
                 .measure
-                .payoff(&state, locked.contains(&index), self.item())?
+                .payoff(&state, locked.contains(&index), &self.item())?
             else {
                 continue;
             };

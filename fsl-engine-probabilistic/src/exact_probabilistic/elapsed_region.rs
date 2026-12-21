@@ -751,7 +751,7 @@ impl<'r, 'a, 'c, 'borrow, 'ctx, N: ProbabilityOperations>
         let region = self.region_of(state)?.reset(self.caps.len(), 0);
         let target = self.state_in(&region, state)?;
         let taken = {
-            let item = &*self.item;
+            let item = self.item();
             TraceStep {
                 choice_source: None,
                 choice: Some(ProductAction::TerminalStutter),
@@ -764,17 +764,18 @@ impl<'r, 'a, 'c, 'borrow, 'ctx, N: ProbabilityOperations>
         };
         let target = self.arrive(at, target, 0, &[], Some(&taken), planned, |_| false)?;
         crate::exact_probabilistic::observe_edge_construction();
-        let zero_rewards = {
-            let item = &*self.item;
-            item.kernel(self.system.zero_rewards(&item.ctx()))?
+        let (probability, rewards) = {
+            let item = self.item();
+            let zero_rewards = item.kernel(self.system.zero_rewards(&item.ctx()))?;
+            (item.one()?, item.boxed(zero_rewards)?)
         };
         Ok(Planned {
             choice: ProductAction::TerminalStutter,
             action: None,
             draw: None,
             target,
-            probability: item.one()?,
-            rewards: item.boxed(zero_rewards)?,
+            probability,
+            rewards,
             elapsed_ticks: 0,
             step: Some(taken),
             zero_delay: true,

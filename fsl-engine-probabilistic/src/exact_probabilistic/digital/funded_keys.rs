@@ -221,7 +221,7 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, '_, N> {
         };
         let unit = json!([
             "declared",
-            node_json(self.item(), self.timed.source().unit_node())?
+            node_json(&self.item(), self.timed.source().unit_node())?
         ]);
         let clocks = self
             .timed
@@ -246,7 +246,7 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, '_, N> {
                     self.item().storage(),
                 )
                 .map_err(|stop| ProductRefusal::from(self.item().fail(stop)))?;
-                let declaring = node_json(self.item(), &declaring)?;
+                let declaring = node_json(&self.item(), &declaring)?;
                 let receiver =
                     fsl_eval::simulation::model::reference_canonical_text(place.object())
                         .map_err(|_| fault("certificate-clock-receiver-encodes"))?;
@@ -280,7 +280,7 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, '_, N> {
                     .positions()
                     .then(|| window.remaining(state.deadline.unwrap_or(0)));
                 let (monitor, accumulator) = window_members(
-                    self.item(),
+                    &self.item(),
                     control,
                     &window.measure,
                     self.window_reward.as_ref(),
@@ -392,7 +392,7 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, '_, N> {
                     .item
                     .div(total, &scale)?
                     .ok_or_else(|| fault("certificate-scale-is-positive"))?;
-                let mut admission = self.operations.admission(self.item());
+                let mut admission = self.operations.admission(&self.item());
                 let result = admission.digital_key_with_delay(
                     input,
                     self.timed.source().unit_node(),
@@ -462,7 +462,7 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, '_, N> {
             return apply(&mut *admission)
                 .map_err(|failure| admission_error(key_refusal(&mut *admission, failure)));
         }
-        let mut admission = self.operations.admission(self.item());
+        let mut admission = self.operations.admission(&self.item());
         let result = apply(&mut admission).map_err(|failure| {
             ProductRefusal::Document(Box::new(key_refusal(&mut admission, failure)))
         });

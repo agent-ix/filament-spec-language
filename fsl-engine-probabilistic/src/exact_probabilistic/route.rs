@@ -24,7 +24,8 @@ use filament_checked::model::temporal::BinaryTemporal;
 use filament_checked::model::temporal::CheckedInterval;
 use filament_exact::{Cancel, ValueType};
 use filament_semantic_value::identity_limits::IdentityLimits;
-use fsl_eval::simulation::model::ModelKeyError;
+use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
+use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError;
 use fsl_eval::simulation::model::{
     workload_mean_time, ClaimForm, DelayClass, ModelSystem, PredicateReading, ReadFrom,
     RouteConditions, TimedSystem,
@@ -189,6 +190,55 @@ pub trait ProbabilityFunding<'a> {
         &mut self,
         error: fsl_eval::simulation::model::ModelKeyExpansionError,
     ) -> fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError;
+}
+
+/// Object-safe caller operations needed by bounded model reconstruction.
+/// Rich identity encoders stay on [`ProbabilityFunding`]; this view exposes
+/// the same underlying owner for scoped context and refusal handling.
+pub trait ProbabilityFundingCore<'a> {
+    /// The original item context.
+    fn item(&self) -> &super::item::ItemExec<'a>;
+    /// The original item context for an evaluator entry.
+    fn item_mut(&mut self) -> &mut super::item::ItemExec<'a>;
+    /// The original cancellation handle.
+    fn cancel(&self) -> &'a Cancel;
+    /// Take one item-wide visit.
+    fn visit(&mut self) -> Result<(), FundingDenied>;
+    /// Poll the original cancellation/deadline owner.
+    fn poll(&mut self) -> Result<(), FundingDenied>;
+    /// Recover the first funding refusal.
+    fn denied(&mut self) -> ProbabilityDocumentError;
+    /// Preserve a key refusal under this owner.
+    fn refusal(&mut self, error: ModelKeyError) -> ProbabilityDocumentError;
+    /// Preserve an expansion refusal under this owner.
+    fn expansion_refusal(&mut self, error: ModelKeyExpansionError) -> ProbabilityDocumentError;
+}
+
+impl<'a, T: ProbabilityFunding<'a> + ?Sized> ProbabilityFundingCore<'a> for T {
+    fn item(&self) -> &super::item::ItemExec<'a> {
+        ProbabilityFunding::item(self)
+    }
+    fn item_mut(&mut self) -> &mut super::item::ItemExec<'a> {
+        ProbabilityFunding::item_mut(self)
+    }
+    fn cancel(&self) -> &'a Cancel {
+        ProbabilityFunding::cancel(self)
+    }
+    fn visit(&mut self) -> Result<(), FundingDenied> {
+        ProbabilityFunding::visit(self)
+    }
+    fn poll(&mut self) -> Result<(), FundingDenied> {
+        ProbabilityFunding::poll(self)
+    }
+    fn denied(&mut self) -> ProbabilityDocumentError {
+        ProbabilityFunding::denied(self)
+    }
+    fn refusal(&mut self, error: ModelKeyError) -> ProbabilityDocumentError {
+        ProbabilityFunding::refusal(self, error)
+    }
+    fn expansion_refusal(&mut self, error: ModelKeyExpansionError) -> ProbabilityDocumentError {
+        ProbabilityFunding::expansion_refusal(self, error)
+    }
 }
 
 /// Native codecs and copies on the same funded view as the producer's model work.

@@ -85,8 +85,7 @@ pub(super) fn run<'i>(
         &timed,
         claim.subject(),
         accounting::timed_model(accounting, &limits),
-        cancel,
-        exec,
+        candidate.admission(),
         candidate::NativeProbabilityOperations,
     ) {
         Ok(source) => source,

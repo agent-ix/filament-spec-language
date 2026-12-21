@@ -2,6 +2,7 @@
 //! Source continuation construction using the original caller's native operations.
 
 use super::*;
+use super::super::{AdmissionOwner, ItemOwner};
 use crate::exact_probabilistic::Q;
 
 impl SourceGraph {
@@ -123,7 +124,7 @@ impl SourceGraph {
                 value: limits.max_clocks,
             }));
         }
-        let admission = Rc::new(RefCell::new(admission));
+        let admission = Rc::new(RefCell::new(AdmissionOwner::Owned(admission)));
         let cancel = admission.borrow().cancel();
         let result = Self::source(
             system,
@@ -262,7 +263,7 @@ impl SourceGraph {
         lattice_elapsed: bool,
         working_bytes: Option<Rc<Cell<u64>>>,
         max_working_bytes: u64,
-        admission: Rc<RefCell<N::Admission<'borrow, 'ctx>>>,
+        admission: Rc<RefCell<AdmissionOwner<'borrow, 'ctx, N>>>,
         operations: N,
     ) -> super::super::Step<Builder<'r, 'a, 'c, 'borrow, 'ctx, N>> {
         let scale = base_scale
@@ -278,7 +279,7 @@ impl SourceGraph {
                         u64::try_from(std::mem::size_of::<Vec<u8>>()).unwrap_or(u64::MAX),
                     ),
             )
-            .map_err(|_| super::super::admission_denied(&mut funding))?;
+            .map_err(|_| super::super::admission_denied(&mut **funding))?;
         source_clock_identities.reserve_exact(caps.len());
         for at in 0..caps.len() {
             let identity = {
@@ -301,7 +302,7 @@ impl SourceGraph {
             for earlier in &source_clock_identities[..at] {
                 funding
                     .poll()
-                    .map_err(|_| super::super::admission_denied(&mut funding))?;
+                    .map_err(|_| super::super::admission_denied(&mut **funding))?;
                 if identity == earlier {
                     return Err(ProductRefusal::TimedFormShape {
                         span: claim.facts().span(),
@@ -320,7 +321,7 @@ impl SourceGraph {
                 )>())
                 .unwrap_or(u64::MAX),
             )
-            .map_err(|_| super::super::admission_denied(&mut funding))?;
+            .map_err(|_| super::super::admission_denied(&mut **funding))?;
         drop(funding);
         let cancel = admission.borrow().cancel();
         Ok(Builder {
@@ -373,7 +374,6 @@ impl SourceGraph {
             source_mode: true,
             source_graph: None,
             working_bytes,
-            caller_admission,
             source_clock_identities,
             max_working_bytes,
             largest_key_bytes: 0,
@@ -386,7 +386,7 @@ impl SourceGraph {
     ) -> super::super::Step<Self> {
         let lattice_elapsed = source.lattice_elapsed;
         source.explore()?;
-        if source.caller_admission.is_some() {
+        if source.caller_admission().is_some() {
             let key_bytes = source.nodes.iter().fold(0_u64, |sum, node| {
                 sum.saturating_add(u64::try_from(node.key.model.len()).unwrap_or(u64::MAX))
             });
@@ -411,15 +411,15 @@ impl SourceGraph {
         let mut keys = source.source_buffer::<SourceKey>(source.nodes.len())?;
         let mut fresh = source.source_buffer::<bool>(source.nodes.len())?;
         for node in &source.nodes {
-            keys.push(match &source.caller_admission {
+            keys.push(match source.caller_admission() {
                 Some(admission) => project_admitted(&node.key, &mut *admission.borrow_mut())?,
                 None => project(&node.key)?,
             });
             fresh.push(lattice_elapsed || node.state.deadline == Some(0));
         }
-        let mut ticks = SourceSet::new(source.caller_admission.is_some());
+        let mut ticks = SourceSet::new(source.caller_admission().is_some());
         for edge in &source.edges {
-            super::super::source_collection_work(source.caller_admission.as_ref(), Some(1))?;
+            super::super::source_collection_work(source.caller_admission(), Some(1))?;
             let tick = if lattice_elapsed {
                 !edge.elapsed.is_zero()
             } else {
@@ -431,7 +431,7 @@ impl SourceGraph {
                     && source.nodes[edge.to.index()].state.deadline == Some(0)
             };
             if tick {
-                let admission = source.caller_admission.as_ref();
+                let admission = source.caller_admission();
                 ticks.insert_by(
                     (edge.from.index(), edge.to.index()),
                     (),
@@ -457,9 +457,9 @@ impl SourceGraph {
         };
         // The admitted model-only source is qualified Free and has no row
         // kernels. Legacy mixed sources retain the original row evaluation.
-        let evaluation = if source.caller_admission.is_none() {
+        let evaluation = if source.caller_admission().is_none() {
             Some(
-                crate::exact_probabilistic::rows::Evaluation::of(&product, source.item)
+                crate::exact_probabilistic::rows::Evaluation::of(&product, source.item())
                     .map_err(|error| super::rows_refusal(error, "elapsed-source-row-kernels"))?,
             )
         } else {
@@ -480,7 +480,7 @@ impl SourceGraph {
         let evaluated = evaluation
             .as_ref()
             .map_or(&product, |view| view.product.as_ref());
-        let choices = if let Some(admission) = &source.caller_admission {
+        let choices = if let Some(admission) = source.caller_admission() {
             let mut reserve = |bytes: Option<usize>| -> super::super::Step<()> {
                 let mut admission = admission.borrow_mut();
                 let bytes = bytes
@@ -512,7 +512,7 @@ impl SourceGraph {
             let mut successors = Vec::new();
             for choice in actions {
                 super::super::reserve_source_capacity(
-                    source.caller_admission.as_ref(),
+                    source.caller_admission(),
                     &mut successors,
                     choice.edges.len(),
                 )?;
@@ -520,7 +520,7 @@ impl SourceGraph {
             }
             adjacency.push(successors);
         }
-        let admission = source.caller_admission.as_ref();
+        let admission = source.caller_admission();
         let mut accepting = traversal_buffer(admission, keys.len())?;
         traversal_work(admission, Some(keys.len()))?;
         accepting.resize(keys.len(), false);
@@ -568,7 +568,7 @@ impl SourceGraph {
                 super::super::source_bytes_compare(admission, left, right)
             })?;
         }
-        let source_grid = if source.caller_admission.is_some() {
+        let source_grid = if source.caller_admission().is_some() {
             for cap in &mut source.caps {
                 *cap = cap.div_ceil(source.subdivisions);
             }
@@ -580,7 +580,7 @@ impl SourceGraph {
             None
         };
         let clock_identities = std::mem::take(&mut source.source_clock_identities);
-        if source.caller_admission.is_some() {
+        if source.caller_admission().is_some() {
             source.poll()?;
         }
         Ok(Self {
