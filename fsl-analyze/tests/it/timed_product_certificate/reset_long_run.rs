@@ -1315,10 +1315,11 @@ fn a_newly_present_reset_clock_uses_authenticated_timed_action_context() {
     let system = world.system();
     let root = TestRoot::new();
     let mut exec = root.exec();
-    let timed = fsl_eval::simulation::model::TimedSystem::new(&system, "M", &exec).expect("timed");
+    let timed = fsl_eval::simulation::model::TimedSystem::new(&system, "M", &exec)
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     let initial = timed
         .initial(&exec)
-        .expect("the fixture native initial domain constructs");
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     assert!(!initial.is_empty());
     let mut saw_absent = false;
     for state in &initial {
@@ -1334,7 +1335,7 @@ fn a_newly_present_reset_clock_uses_authenticated_timed_action_context() {
             .expect("v place");
         saw_absent |= !timed
             .live(v, state.discrete(), &exec)
-            .expect("liveness is decided");
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         // Ordinary data actions keep their existing fail-closed treatment
         // of a post-presence read without authenticated timed context.
         let ordinary = system
@@ -1350,14 +1351,14 @@ fn a_newly_present_reset_clock_uses_authenticated_timed_action_context() {
         assert_eq!(ordinary.limit, None);
         let actions = timed
             .actions(state.discrete(), &mut exec)
-            .expect("timed expansion")
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .expect("decided");
         assert_eq!(actions.len(), 1);
         let posts = &actions[0].draws[0].successors;
         assert!(!posts.is_empty());
         assert!(posts
             .iter()
-            .all(|(_, post)| timed.live(v, post, &exec).expect("liveness is decided")));
+            .all(|(_, post)| timed.live(v, post, &exec).unwrap_or_else(|error| std::panic::panic_any(error))));
     }
     assert!(saw_absent, "the source really creates a newly live clock");
     let record = settle(&world, "Upper");

@@ -106,7 +106,7 @@ fn a_surplus_capture_fact_is_refused_after_the_contradiction_check_and_uncharged
         }
         other => panic!("the contradiction first, not {other:?}"),
     }
-    // Through the call: Err(Admission), nothing charged.
+    // Through the call: Err(Admission), without an evidence result.
     let mut through = asked(&env, p);
     through.deliveries = vec![surplus];
     through.trigger = Some(id("t2"));

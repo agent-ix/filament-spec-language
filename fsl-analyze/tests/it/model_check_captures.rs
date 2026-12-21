@@ -1012,13 +1012,14 @@ fn capture_vector_values_preserve_the_identity_byte_limit() {
             &crate::route::TestRoot::new().exec(),
         )
         .expect("tiny identity allowance is admitted");
+    let stop = tiny
+        .capture_vector_values(&values, false)
+        .expect_err("capture encoding exceeds three bytes");
     let fsl_eval::model_subject::AtomStop::Encoding(
         fsl_foundation::diagnostic::EncodingRefusal::Limit(limit),
-    ) = tiny
-        .capture_vector_values(&values, false)
-        .expect_err("capture encoding exceeds three bytes")
+    ) = &stop
     else {
-        panic!("capture encoding must preserve the typed identity-byte limit");
+        panic!("capture encoding must preserve the typed identity-byte limit: {stop:?}");
     };
     assert_eq!(limit.setting(), fsl_foundation::Setting::IdentityInputBytes);
     assert_eq!(limit.configured_bound(), 3);

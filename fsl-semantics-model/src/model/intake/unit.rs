@@ -458,7 +458,7 @@ impl SelectedModels {
                 return Err(refuse(UnitIntakeCause::Refused(refusals)))
             }
             NormalizeOutcome::Incomplete(incomplete) => {
-                return Err(refuse(UnitIntakeCause::Limit(incomplete)))
+                return Err(refuse(normalization_denial(incomplete, &meter)))
             }
             NormalizeOutcome::Stopped(stop) => return Err(refuse(UnitIntakeCause::Stopped(stop))),
         };
@@ -771,7 +771,9 @@ fn normalize_with_exact_rows(
     let view = match normalize_on(package, meter, bounds, storage) {
         NormalizeOutcome::Completed(view) => view,
         NormalizeOutcome::Refused(refusals) => return Err(UnitIntakeCause::Refused(refusals)),
-        NormalizeOutcome::Incomplete(incomplete) => return Err(UnitIntakeCause::Limit(incomplete)),
+        NormalizeOutcome::Incomplete(incomplete) => {
+            return Err(normalization_denial(incomplete, meter));
+        }
         NormalizeOutcome::Stopped(stop) => return Err(UnitIntakeCause::Stopped(stop)),
     };
     let systems = crate::model::systems::classify(package, meter)

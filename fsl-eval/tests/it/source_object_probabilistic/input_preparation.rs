@@ -25,7 +25,7 @@ fn large_unit() -> CheckedPackage {
     checked(&body)
 }
 
-fn fixture_bounds() -> Bounds {
+fn fixture_bounds() -> &'static Bounds {
     fsl_replay_base::test_support::fixture_bounds()
 }
 
@@ -76,7 +76,7 @@ fn constructs_within(bare: &BarePackage<'_>, bytes: u64) -> Result<(), Stop> {
     let owner = workspace(bytes);
     let bounds = fixture_bounds();
     let result = bare
-        .source_model_inputs_prepared(&bounds, &owner, None)
+        .source_model_inputs_prepared(bounds, &owner, None)
         .map(|model| assert_constructed(&model))
         .map_err(original_stop);
     assert_eq!(owner.live(), 0, "every byte returns to the caller's owner");
@@ -95,7 +95,7 @@ fn successful_large_source_unit_holds_its_bytes_on_the_callers_owner() {
             let bounds = fixture_bounds();
             let keys = {
                 let mut preparation = fsl_package::input_preparation::InputPreparation::new(
-                    &bounds,
+                    bounds,
                     &owner,
                     NativeJoinLocus {
                         source: NativeJoinLocusSource::Package,
@@ -111,7 +111,7 @@ fn successful_large_source_unit_holds_its_bytes_on_the_callers_owner() {
                 .expect("the original caller holds its retained canonical graph")
             };
             let model = bare
-                .source_model_inputs_prepared(&bounds, &owner, Some(&keys))
+                .source_model_inputs_prepared(bounds, &owner, Some(&keys))
                 .expect("source construction borrows the retained graph");
             assert_constructed(&model);
 

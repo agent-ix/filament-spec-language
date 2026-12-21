@@ -177,7 +177,7 @@ fn the_due_activation_reports_each_fact_as_its_own_member() {
 }
 
 /// Row 4g: a protocol clause with no row in the activation map, then a row
-/// naming another temporal clause, are refused with an empty charge log; a
+/// naming another temporal clause, are refused before yielding a result; a
 /// delivery one capture fact short is an `Unavailable` instance naming the
 /// capture, with no truth and no position evaluated.
 #[trace("TC-144", "FR-052-AC-10", "FR-052-AC-11")]
@@ -239,7 +239,7 @@ fn a_missing_map_row_or_capture_is_a_typed_outcome_with_no_truth() {
 /// Row 9: the correction relation of fixture T-E. A correction with changed
 /// evidence chains at lineage 1; naming `r1` again, another clause's `r1`,
 /// another trigger's identity, an unchanged evidence, or no ledger is
-/// refused with an empty charge log and the held results stay as they were.
+/// refused and the held results stay as they were.
 #[trace("TC-144", "FR-052-AC-12", "FR-053-AC-9")]
 #[test]
 fn only_a_direct_changed_correction_of_the_latest_result_is_accepted() {

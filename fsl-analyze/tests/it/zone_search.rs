@@ -101,7 +101,7 @@ pub(crate) fn time_lock_item_with(
 ) -> Outcome {
     let system: ModelSystem<'_> = world.system();
     let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
-        .expect("a timed subject");
+        .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
     check_timed_model(
         ZoneCheckRequest {
             subject: &timed,
@@ -175,15 +175,15 @@ fn no_late_reply_holds_at_four_and_is_refuted_at_three() {
     // delays.
     let system = three.system();
     let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
-        .expect("a timed subject");
+        .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
     let [initial] = <[_; 1]>::try_from(
         timed
             .initial(&crate::route::TestRoot::new().exec())
-            .expect("the fixture native initial domain constructs"),
+            .unwrap_or_else(|stop| std::panic::panic_any(stop)),
     )
     .expect("one initial state");
     let mut behaviour = TimedBehaviour::new(initial, &crate::route::TestRoot::new().exec())
-        .expect("the initial stamp fits");
+        .unwrap_or_else(|stop| std::panic::panic_any(stop));
     for step in &counterexample.prefix {
         behaviour
             .advance(
@@ -192,14 +192,14 @@ fn no_late_reply_holds_at_four_and_is_refuted_at_three() {
                 &step.transition,
                 &mut crate::route::TestRoot::new().exec(),
             )
-            .expect("the counterexample's step is admitted");
+            .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
         assert_eq!(
             timed
                 .state_key(
                     behaviour.last().state(),
                     &crate::route::TestRoot::new().exec()
                 )
-                .expect("a state_key"),
+                .unwrap_or_else(|stop| std::panic::panic_any(stop)),
             step.post_state
         );
     }
@@ -1126,7 +1126,7 @@ fn a_request_obligation_must_be_its_items() {
     let world = rpc(4);
     let system = world.system();
     let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
-        .expect("a timed subject");
+        .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
     let node = &world.package.checked().temporal_clauses()[0];
     let letters = system
         .clause_letters(node, &crate::route::TestRoot::new().exec())
@@ -1383,7 +1383,7 @@ fn a_window_short_of_data_is_insufficient_data_not_holds() {
 pub(crate) fn short_of_data_claim(world: &World) -> Outcome {
     let system = world.system();
     let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
-        .expect("a timed subject");
+        .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
     let node = &world.package.checked().temporal_clauses()[0];
     let letters = system
         .clause_letters(node, &crate::route::TestRoot::new().exec())
@@ -1972,7 +1972,7 @@ fn a_capture_read_is_refused_by_the_zone_route() {
     );
     let system = world.system();
     let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
-        .expect("a timed subject");
+        .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
     let node = &world.package.checked().temporal_clauses()[0];
     let letters = system
         .clause_letters(node, &crate::route::TestRoot::new().exec())
