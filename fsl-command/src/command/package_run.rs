@@ -58,7 +58,6 @@ struct LoweringWork {
     lowering: super::tl::TlLowering,
     /// The `cross_evaluate.initial` snapshot.
     snapshot: Option<Vec<u8>>,
-    accounting: filament_exact::ValueLimits,
     observation_limits: fsl_semantics::model::observation::ObservationLimits,
 }
 
@@ -89,7 +88,6 @@ struct ClauseWork {
     snapshots: fsl_semantics::model::observation::DocumentProvision,
     observation_limits: fsl_semantics::model::observation::ObservationLimits,
     selection: fsl_replay_spine::spine::ClauseRunSelection,
-    accounting: filament_exact::ValueLimits,
     progress_capacity: u64,
 }
 
@@ -112,7 +110,6 @@ struct StateWork {
     invocations:
         std::collections::BTreeMap<fsl_semantics::model::observation::DocumentRef, Vec<u8>>,
     observation_limits: fsl_semantics::model::observation::ObservationLimits,
-    accounting: filament_exact::ValueLimits,
 }
 
 enum StateSelection {
@@ -177,13 +174,13 @@ fn route_exec_stop(exec: &fsl_foundation::exec::Exec<'_>, stop: filament_exact::
     }
 }
 
-/// The bounds a package route runs under: the call's value limits over the
-/// caller's cancellation handle, which already carries the route deadline.
-fn route_bounds(
-    value: filament_exact::ValueLimits,
-    cancel: &filament_exact::Cancel,
-) -> filament_exact::Bounds {
-    fsl_replay_spine::route::route_bounds(value, cancel)
+/// The package route's default value bounds over the caller's cancellation
+/// handle, which already carries the route deadline.
+fn route_bounds(cancel: &filament_exact::Cancel) -> filament_exact::Bounds {
+    fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        cancel,
+    )
 }
 
 /// The package bytes and handoff rows admitted for a selected package. The
@@ -610,8 +607,7 @@ fn prepare_clause(
         }
     };
     let stage = overrides.spine_limits();
-    let accounting = overrides.accounting_over(super::call_accounting(&clause.accounting));
-    let bounds = route_bounds(accounting, cancel);
+    let bounds = route_bounds(cancel);
     let exec = fsl_replay_spine::route::route_exec(&bounds);
     // Each observation file is read once, as the source route reads it, and the
     // progress ledger file beside them.
@@ -692,7 +688,6 @@ fn prepare_clause(
                     .ok_or_else(|| invalid("snapshot", "the function claim names no snapshot"))?
                     .clone(),
                 observation_limits,
-                accounting,
                 supplied: request.limits.supplied.unwrap_or_default(),
                 population_admission: overrides.population_admission_limits(),
             },
@@ -741,7 +736,6 @@ fn prepare_clause(
             snapshots,
             invocations,
             observation_limits,
-            accounting,
         };
         return Ok(PreparedPackageRun {
             package: admitted.package,
@@ -775,7 +769,6 @@ fn prepare_clause(
         snapshots,
         observation_limits,
         selection,
-        accounting,
         progress_capacity: stage.progress.covered_positions,
     };
     Ok(PreparedPackageRun {
@@ -858,7 +851,7 @@ fn execute_clause(
         std::sync::Arc::clone(&native_join_budget),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
-    let bounds = route_bounds(work.accounting, cancel);
+    let bounds = route_bounds(cancel);
     let mut ctx =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let package = bare.package();
@@ -908,7 +901,7 @@ fn execute_clause(
                 model_limits,
                 snapshots: &work.snapshots,
                 observation_limits: work.observation_limits,
-                accounting: work.accounting,
+                accounting: fsl_replay_base::limits::default_value_limits(),
                 trace,
                 over,
                 ledger: ledger.as_ref(),
@@ -919,7 +912,13 @@ fn execute_clause(
         }
     };
     let mut owner = output_owner(emit_output_bytes);
-    output::clause_report(report, &work.selection, &mut owner, work.accounting, cancel)
+    output::clause_report(
+        report,
+        &work.selection,
+        &mut owner,
+        fsl_replay_base::limits::default_value_limits(),
+        cancel,
+    )
 }
 
 /// Run the state clause of a prepared `clause` request over the package's own
@@ -940,7 +939,7 @@ fn execute_state(
             result,
             &work.run_selection,
             &mut owner,
-            work.accounting,
+            fsl_replay_base::limits::default_value_limits(),
             cancel,
         );
     };
@@ -965,7 +964,7 @@ fn execute_state(
             snapshots: &work.snapshots,
             invocations: &work.invocations,
             observation_limits: work.observation_limits,
-            accounting: work.accounting,
+            accounting: fsl_replay_base::limits::default_value_limits(),
             selection,
             snapshot_path: work.snapshot_path.as_deref(),
             sources: inputs.sources,
@@ -973,7 +972,7 @@ fn execute_state(
         },
     )
     .map_err(|refusal| {
-        let bounds = route_bounds(work.accounting, cancel);
+        let bounds = route_bounds(cancel);
         let ctx =
             fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         selection_not_read(&ctx, refusal)
@@ -983,7 +982,7 @@ fn execute_state(
         *report,
         &work.run_selection,
         &mut owner,
-        work.accounting,
+        fsl_replay_base::limits::default_value_limits(),
         cancel,
     )
 }
@@ -1122,7 +1121,6 @@ fn prepare_lowering(
         work: Work::Lowering(Box::new(LoweringWork {
             lowering,
             snapshot: admitted.snapshot,
-            accounting: overrides.accounting_over(fsl_replay_base::limits::default_value_limits()),
             observation_limits: overrides.observation_limits().unwrap_or_default(),
         })),
         item_limits: super::overrides::item_limits(overrides),
@@ -1794,10 +1792,7 @@ fn execute_inner(
         models,
         sources,
     } = prepared;
-    let bounds = route_bounds(
-        fsl_replay_base::limits::default_value_limits(),
-        execution_cancel,
-    );
+    let bounds = route_bounds(execution_cancel);
     let route_ctx =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let identities = selected_identities(
@@ -1939,9 +1934,9 @@ fn execute_inner(
             let LoweringWork {
                 lowering,
                 snapshot,
-                accounting,
                 observation_limits,
             } = *work;
+            let accounting = fsl_replay_base::limits::default_value_limits();
             let lowered = super::tl::lower_over_package(
                 &bare,
                 &lowering,
@@ -1980,7 +1975,7 @@ fn execute_inner(
                         *reported.report,
                         &reported.selection,
                         &mut owner,
-                        accounting,
+                        fsl_replay_base::limits::default_value_limits(),
                         execution_cancel,
                     )?
                 }
@@ -2022,7 +2017,7 @@ fn execute_inner(
                     *report,
                     claim,
                     &mut owner,
-                    call.accounting,
+                    fsl_replay_base::limits::default_value_limits(),
                     execution_cancel,
                 )?;
                 result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
@@ -2351,13 +2346,6 @@ pub(super) fn prepare_value_invariants(
     let stage = overrides.spine_limits();
     let observation_files: std::collections::BTreeMap<String, String> =
         serde_json::from_value(input.observations.clone()).map_err(RunCause::Json)?;
-    let accounting: wire::Accounting = serde_json::from_value(
-        input
-            .accounting
-            .cloned()
-            .unwrap_or_else(|| serde_json::json!({})),
-    )
-    .map_err(RunCause::Json)?;
     let requested: Option<fsl_replay::spine::ObservationLimitsWire> = input
         .observation_limits
         .cloned()
@@ -2448,7 +2436,7 @@ pub(super) fn prepare_value_invariants(
             snapshot,
             invocation,
             observation_limits,
-            accounting: overrides.accounting_over(super::call_accounting(&accounting)),
+            accounting: fsl_replay_base::limits::default_value_limits(),
             cancel: cancel.clone(),
         },
         emit_output_bytes: super::overrides::stated_emit(overrides)
@@ -2487,7 +2475,7 @@ pub(super) fn execute_value_invariants(
         request,
         emit_output_bytes,
     } = prepared;
-    let bounds = route_bounds(request.accounting, &request.cancel);
+    let bounds = route_bounds(&request.cancel);
     let route_ctx =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let identities = selected_identities(
@@ -2657,7 +2645,6 @@ struct ClaimParts {
     arguments: Vec<(String, Box<serde_json::value::RawValue>)>,
     snapshot: fsl_replay::spine::SuppliedObservation,
     observation_limits: fsl_semantics::model::observation::ObservationLimits,
-    accounting: filament_exact::ValueLimits,
     supplied: filament_semantic_value::supplied_stop::SuppliedLimits,
     population_admission: fsl_semantics::model::population::PopulationAdmissionLimits,
 }
@@ -2676,7 +2663,6 @@ fn prepare_claim(
         arguments,
         snapshot,
         observation_limits,
-        accounting,
         supplied,
         population_admission,
     } = parts;
@@ -2688,7 +2674,12 @@ fn prepare_claim(
         snapshot: snapshot.clone(),
         supplied,
     };
-    let mut call = fsl_replay::spine::Call::new(name, Vec::new(), accounting, supplied);
+    let mut call = fsl_replay::spine::Call::new(
+        name,
+        Vec::new(),
+        fsl_replay_base::limits::default_value_limits(),
+        supplied,
+    );
     call.wire_arguments = wire_arguments;
     call.canonical_values = true;
     call.snapshot = Some(fsl_replay::spine::CallSnapshot {
