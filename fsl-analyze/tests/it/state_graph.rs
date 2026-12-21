@@ -86,13 +86,9 @@ pub(crate) const AB: &[&str] = &["a", "b"];
 
 pub(crate) fn run(
     request: StateGraphRequest<'_>,
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    _output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> StateGraphRun {
-    check_state_graph(
-        request,
-        output_owner,
-        &mut crate::route::TestRoot::new().exec(),
-    )
+    check_state_graph(request, &mut crate::route::TestRoot::new().exec())
     .expect("the subject is checked")
 }
 
@@ -2032,7 +2028,6 @@ fn the_deadlock_item_and_the_subject_refusals() {
     );
     let refusal = check_state_graph(
         world.request(&["c"], vec![world.item("Big")], no_samples()),
-        &mut graph_output_owner,
         &mut crate::route::TestRoot::new().exec(),
     )
     .expect_err("an unbounded root refuses");
@@ -2106,7 +2101,6 @@ fn duplicate_graph_roots_count_each_input_and_keep_the_first_witness() {
         });
         check_state_graph(
             request,
-            &mut output,
             &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the checked config graph admits duplicate declarations")
@@ -2185,7 +2179,6 @@ fn spilling_frontier_and_seen_set_preserves_state_graph_results() {
         request.fingerprint = fingerprint;
         check_state_graph(
             request,
-            output_owner,
             &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the state graph is explored")
@@ -2325,7 +2318,6 @@ fn state_graph_spill_scratch_is_lazy_and_cleaned_up() {
         request.spill_memory_ceiling_bytes = spill_memory_ceiling_bytes;
         check_state_graph(
             request,
-            &mut graph_output_owner,
             &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the state graph is explored")
@@ -2383,7 +2375,6 @@ fn spill_storage_operation_failures_are_typed_refusals() {
         request.spill_memory_ceiling_bytes = Some(1024);
         let refusal = check_state_graph(
             request,
-            &mut graph_output_owner,
             &mut crate::route::TestRoot::new().exec(),
         )
         .expect_err("an injected scratch failure refuses the check");
@@ -2622,7 +2613,6 @@ fn an_overflowing_trace_index_and_a_cancellation_stop_before_any_walk() {
             vec![world.item("ReachesTwo")],
             ModelCheckLimits::default(),
         ),
-        &mut graph_output_owner,
         &mut fsl_replay_spine::route::route_ctx(fixture.bounds(), crate::route::storage()),
     )
     .expect("checked");
@@ -4256,7 +4246,6 @@ fn a_state_graph_request_naming_no_constraint_is_refused() {
         request.reductions.constraint = Some(name.to_owned());
         let refused = check_state_graph(
             request,
-            &mut graph_output_owner,
             &mut crate::route::TestRoot::new().exec(),
         );
         assert!(

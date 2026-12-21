@@ -549,7 +549,6 @@ fn graph_settlement_binds_each_row_and_keeps_nondefault_native_limits() {
         .unwrap();
         let run = check_state_graph(
             world.request(AB, vec![world.item("ReachesTwo")], limits),
-            &mut owner,
             &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
         )
         .expect("the original nondefault native run completes");
@@ -678,7 +677,6 @@ fn graph_reconstruction_keeps_subject_limits_on_source_and_package_routes() {
     };
     let run = check_state_graph(
         request,
-        &mut owner,
         &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
     )
     .unwrap();
@@ -889,14 +887,9 @@ fn the_state_graph_request_constraint_reaches_instance_record_selection() {
 #[test]
 #[trace("FR-621-AC-25")]
 fn read_proof_cap_shared_selects_the_trusted_premise() {
-    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
     use fsl_foundation::BackendId;
     use fsl_replay::TerminalRecord;
 
-    let mut output = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 1_000_000,
-        output_bytes: 200_000,
-    });
     let certified = TerminalValue::Proved {
         basis: ProofBasis::Reduced {
             reductions: vec![AppliedReduction::CopySwap {
@@ -905,7 +898,9 @@ fn read_proof_cap_shared_selects_the_trusted_premise() {
         },
         certification: Certification::Certified,
     };
-    let (native, sibling) = certified.try_split_for_retention(&mut output).unwrap();
+    let (native, sibling) = certified
+        .try_split_for_retention(fixture_bounds(), fixture_storage())
+        .unwrap();
     let record = |index, value| {
         TerminalRecord::from_nonrefuting_value(
             RequestIndex::new(index),
@@ -978,7 +973,6 @@ fn state_graph_worker_counts_preserve_ordered_results() {
     };
     let sequential = check_state_graph(
         request(),
-        &mut graph_output_owner,
         &mut crate::route::TestRoot::new().exec(),
     )
     .expect("one worker runs");
@@ -987,7 +981,6 @@ fn state_graph_worker_counts_preserve_ordered_results() {
         parallel.workers = workers;
         let parallel = check_state_graph(
             parallel,
-            &mut graph_output_owner,
             &mut crate::route::TestRoot::new().exec(),
         )
         .expect("workers run");
@@ -1003,7 +996,6 @@ fn state_graph_worker_counts_preserve_ordered_results() {
     };
     let limited = check_state_graph(
         limited_request(1),
-        &mut graph_output_owner,
         &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the one-worker state budget stops normally");
@@ -1031,7 +1023,6 @@ fn state_graph_worker_counts_preserve_ordered_results() {
     for workers in [2, 4, 64] {
         let parallel = check_state_graph(
             limited_request(workers),
-            &mut graph_output_owner,
             &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the parallel state budget stops normally");
@@ -1042,7 +1033,6 @@ fn state_graph_worker_counts_preserve_ordered_results() {
     assert!(matches!(
         check_state_graph(
             zero,
-            &mut graph_output_owner,
             &mut crate::route::TestRoot::new().exec(),
         ),
         Err(fsl_analyze::model_check::ModelCheckRefusal::Workers)
@@ -1765,7 +1755,8 @@ fn a_reduced_holds_outcome_settles_uncertified_with_its_reductions() {
         fsl_foundation::RequestIndex::new(2),
         fsl_foundation::BackendId::new(fsl_analyze::model_check::manifest::BACKEND_ID),
         witnessed,
-        &mut graph_output_owner,
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the original owning certificate and witness replay retain their context");
     assert!(witnessed_terminal
@@ -1803,7 +1794,8 @@ fn a_reduced_holds_outcome_settles_uncertified_with_its_reductions() {
         fsl_foundation::RequestIndex::new(3),
         fsl_foundation::BackendId::new(fsl_analyze::model_check::manifest::BACKEND_ID),
         record,
-        &mut graph_output_owner,
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the same request retains the original native row");
     assert!(
@@ -1814,6 +1806,7 @@ fn a_reduced_holds_outcome_settles_uncertified_with_its_reductions() {
         &mut terminal,
         &record,
         &mut graph_output_owner,
+        &fsl_foundation::identity_text::WireLimits::new(fixture_bounds(), fixture_storage()),
     )
     .expect("the same request admits its native accounting projection");
     let wire = serde_json::to_value(item).expect("the state-graph terminal record writes");
@@ -2676,7 +2669,6 @@ fn a_one_byte_retention_allowance_stops_a_state_graph_before_its_first_successor
         request.retained = Some(&retained);
         check_state_graph(
             request,
-            output_owner,
             &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the subject is checked")
@@ -2998,7 +2990,8 @@ fn each_malformed_certificate_variant_settles_before_replay() {
                 .retain_terminal(
                     RequestIndex::new(0),
                     fsl_foundation::BackendId::new("en-1"),
-                    &mut graph_output_owner,
+                    fixture_bounds(),
+                    fixture_storage(),
                 )
                 .expect("the original owner retains the actual rejection")
                 .0
@@ -3039,7 +3032,8 @@ fn each_malformed_certificate_variant_settles_before_replay() {
             .retain_terminal(
                 RequestIndex::new(0),
                 fsl_foundation::BackendId::new("en-1"),
-                &mut graph_output_owner,
+                fixture_bounds(),
+                fixture_storage(),
             )
             .expect("the original owner retains the actual rejection")
             .0
