@@ -193,9 +193,6 @@ fn package_walk(
     owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<Walk, ValueInvariantEvaluationFailure> {
     let observations = package_selection(documents, bare);
-    // The unfunded trait entry refuses; the walk reads under the caller's own
-    // native context.
-    let mut ledger = NativeJoinBudget::unlimited();
     let evaluation = fsl_eval::value::evaluate_bare_value_invariant_selection(
         bare,
         &bare
@@ -203,7 +200,6 @@ fn package_walk(
             .expect("the package world reads"),
         &observations,
         ctx,
-        &mut ledger,
         owner,
     )
     .map_err(|failure| match failure {
@@ -305,12 +301,12 @@ fn the_table_read_runs_under_the_callers_owner_and_honours_cancellation() {
     with_bare(&documents, |bare| {
         let bounds = route::bounds();
         let table = bare
-            .type_invariants(&mut ledger_over(&bounds, route::STORAGE_BYTES))
+            .type_invariants(&bounds, &route::builder(route::STORAGE_BYTES))
             .expect("a roomy owner reads the table");
         assert!(!table.is_empty());
 
         let failure = bare
-            .type_invariants(&mut ledger_over(&bounds, 0))
+            .type_invariants(&bounds, &route::builder(0))
             .err()
             .expect("an empty owner stops the read");
         assert!(
@@ -327,7 +323,7 @@ fn the_table_read_runs_under_the_callers_owner_and_honours_cancellation() {
 
         let cancelled = route::cancelled(CancelCause::Requested);
         let failure = bare
-            .type_invariants(&mut ledger_over(&cancelled, route::STORAGE_BYTES))
+            .type_invariants(&cancelled, &route::builder(route::STORAGE_BYTES))
             .err()
             .expect("a cancelled handle stops the read");
         assert!(
@@ -356,7 +352,7 @@ fn a_complete_empty_table_is_not_an_unavailable_one() {
     let mut owner = invariant_output_owner();
     with_bare(&documents, |bare| {
         let table = bare
-            .type_invariants(&mut NativeJoinBudget::unlimited())
+            .type_invariants(&route::bounds(), &route::builder(route::STORAGE_BYTES))
             .expect("an emitted empty table is complete");
         assert!(table.is_empty());
         let results = package_walk(
@@ -444,7 +440,9 @@ fn restore_state_object_types(
         model.state_object_declaration_count() > 0,
         "the real restoration seam is reached"
     );
-    world.read_state_object_types(&mut model, &BTreeMap::new(), budget)?;
+    world.read_state_object_types_bounded(
+        &mut model, &BTreeMap::new(), budget.bounds(), budget.storage(),
+    )?;
     let order = model.type_identity(&key("Order")).expect("Order identity");
     let attributes = world
         .types()

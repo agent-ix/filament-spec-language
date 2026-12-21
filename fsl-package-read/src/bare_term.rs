@@ -578,7 +578,7 @@ impl<'p> BarePackage<'p> {
             &mut work,
             false,
             |context, name, identity, constraint, work| {
-                let node = match keys.try_key(context, owner, work.locus) {
+                let node = match keys.try_key(context, owner.bounds(), owner.storage(), work.locus) {
                     Ok(node) => node,
                     Err(StructuralKeyMaterializationError::Wire(error)) => return Err(error.into()),
                     Err(StructuralKeyMaterializationError::Allocation(error)) => {
@@ -1285,7 +1285,7 @@ impl<'p> BarePackage<'p> {
         };
         projected
             .projection
-            .pair_use(self.package(), &root, budget)?;
+            .pair_use(self.package(), &root, &bounds, &storage)?;
         Ok(Some(projected))
     }
 
@@ -2979,7 +2979,8 @@ impl<'p> BarePackage<'p> {
                 visit: u64::try_from(position)
                     .map_err(|_| OccurrenceSourceRefusal::UnknownOccurrence)?,
             },
-            budget,
+            budget.bounds(),
+            budget.storage(),
         )?;
         visit(source);
         Ok(1)

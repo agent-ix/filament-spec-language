@@ -107,7 +107,7 @@ pub fn storage_value<A>(record: &TerminalStorage<A>) -> &TerminalValue {
 /// The admitted proof source `record` retains, when its proof stands on a
 /// shared source.
 #[doc(hidden)]
-pub fn proof_source<A>(record: &TerminalStorage<A>) -> Option<&std::sync::Arc<TerminalValue>> {
+pub fn proof_source<A>(record: &TerminalStorage<A>) -> Option<&super::SharedOutput<TerminalValue>> {
     record.storage_value().proof_source()
 }
 

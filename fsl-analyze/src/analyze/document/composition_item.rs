@@ -291,7 +291,7 @@ impl CompositionFacts {
             Err(())
         };
         let mut by_name = BTreeMap::new();
-        for member in view.members_with_budget(budget) {
+        for member in view.members(budget.bounds(), budget.storage()) {
             if let CompositionMemberValue::Component(component) =
                 member.map_err(PackageCompositionRefusal::from)?.value()
             {

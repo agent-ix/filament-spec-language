@@ -3,12 +3,16 @@
 
 use crate::wire_id::{StructuralKeyMaterializationError, StructuralKeys, WireIdError};
 use filament_contract_model::{
-    NativeJoinBudget, NativeJoinLocus, SelectedExactDeclarationRow, SelectedExactIdentity,
+    NativeJoinLocus, SelectedExactIdentity,
 };
 use filament_exact::{EffectiveId, NodeKey};
 use ix_trace_rs::implements;
 
-use crate::native_row::{self, NativeLedger, NativeRowError};
+use crate::native_row::NativeRowError;
+#[cfg(feature = "test-support")]
+use crate::native_row::{self, NativeLedger};
+#[cfg(feature = "test-support")]
+use filament_contract_model::SelectedExactDeclarationRow;
 use crate::{BarePackage, BareSelectionFailure, OwnedNodeRef};
 
 /// Equal model declaration facts may be retained by several component
@@ -147,10 +151,12 @@ impl<'p> BarePackage<'p> {
             let selected = BoundedCompositionModelContext {
                 document: &row.selected_document,
                 identity,
-                node: keys.key(&row.structural_node, bounds, storage).map_err(|error| match error {
-                    WireIdError::Stopped(stop) => stopped(stop),
-                    error => error.into(),
-                })?,
+                node: keys.try_key(&row.structural_node, bounds, storage, locus)
+                    .map_err(|error| match error {
+                        StructuralKeyMaterializationError::Wire(error) => error.into(),
+                        StructuralKeyMaterializationError::Stopped { stop, .. } => stopped(stop),
+                        StructuralKeyMaterializationError::Allocation(error) => error.into(),
+                    })?,
             };
             if let Some(previous) = &common {
                 if !bounded_equal_text(previous.document, selected.document, bounds)
@@ -168,66 +174,6 @@ impl<'p> BarePackage<'p> {
         common.ok_or(CompositionModelContextRefusal::MissingObject)
     }
 
-    /// Project authenticated owner-bound model targets to one common semantic
-    /// context. Every actual candidate is inspected. Equal facts collapse
-    /// regardless of candidate order; missing or differing facts refuse.
-    ///
-    /// This also binds a component's single subject to its actual selected
-    /// document, without deriving a model name from a node's package spelling.
-    ///
-    /// # Errors
-    /// Preserves identity-witness refusal and the caller's original native
-    /// first-unpaid kind, attempted amount, configured bound and locus.
-    pub fn model_context_with_budget<'a>(
-        &'a self,
-        candidates: &[OwnedNodeRef<'p>],
-        native: &mut NativeJoinBudget,
-    ) -> Result<CompositionModelContext<'a>, CompositionModelContextRefusal> {
-        let mut ledger = NativeLedger::of(&*native)
-            .map_err(crate::row_ledger::stopped("composition_model_context"))?;
-        let budget = &mut ledger;
-        let locus = native_row::start(budget, "composition_model_context")?;
-        native_row::work(budget, locus, 1)?;
-        native_row::items(budget, locus, candidates.len())?;
-        let mut rows = Vec::new();
-        rows.try_reserve_exact(candidates.len())?;
-        for candidate in candidates {
-            let mut owner = None;
-            for view in std::iter::once(self).chain(self.dependency_views()) {
-                native_row::work(budget, locus, 1)?;
-                if view.package().admission_binding() == candidate.owner().admission_binding() {
-                    if owner.is_some() {
-                        return Err(CompositionModelContextRefusal::DuplicateOwner);
-                    }
-                    owner = Some(view);
-                }
-            }
-            let owner = owner.ok_or(CompositionModelContextRefusal::MissingOwner)?;
-            let (_, identities) = owner
-                .witness()
-                .map_err(CompositionModelContextRefusal::Selection)?;
-            native_row::work(budget, locus, 1)?;
-            let structural = owner
-                .package()
-                .structural_key(candidate.node())
-                .ok_or(CompositionModelContextRefusal::MissingObject)?;
-            let mut found = None;
-            // declaration_rows is keyed uniquely by structural node identity in
-            // the admitted witness. Keep the duplicate guard for this boundary.
-            for row in identities.declaration_rows() {
-                native_row::work(budget, locus, 1)?;
-                if row.structural_node == *structural {
-                    if found.is_some() {
-                        return Err(CompositionModelContextRefusal::DuplicateDeclaration);
-                    }
-                    found = Some(row);
-                }
-            }
-            rows.push(found.ok_or(CompositionModelContextRefusal::MissingObject)?);
-        }
-        drop(ledger);
-        common_rows(&rows, native, locus)
-    }
 }
 
 fn bounded_equal_text(
@@ -268,6 +214,7 @@ fn bounded_equal_effective(
     }
 }
 
+#[cfg(feature = "test-support")]
 fn equal_text(
     left: &str,
     right: &str,
@@ -284,6 +231,7 @@ fn equal_text(
         }
     }
 }
+#[cfg(feature = "test-support")]
 fn equal_effective(
     left: &EffectiveId,
     right: &EffectiveId,
@@ -306,13 +254,16 @@ fn equal_effective(
         }
     }
 }
-fn common_rows_impl<'a>(
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn common_rows<'a>(
     rows: &[&'a SelectedExactDeclarationRow],
-    owner: &NativeJoinBudget,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
     locus: NativeJoinLocus,
 ) -> Result<CompositionModelContext<'a>, CompositionModelContextRefusal> {
     let mut ledger =
-        NativeLedger::of(owner).map_err(|stop| NativeRowError::stopped(stop, locus))?;
+        NativeLedger::new(bounds, storage).map_err(|stop| NativeRowError::stopped(stop, locus))?;
     let budget = &mut ledger;
     let mut keys = StructuralKeys::default();
     let mut common: Option<CompositionModelContext<'a>> = None;
@@ -321,7 +272,7 @@ fn common_rows_impl<'a>(
         let SelectedExactIdentity::Object(identity) = &row.exact_identity else {
             return Err(CompositionModelContextRefusal::MissingObject);
         };
-        let node = match keys.try_key(&row.structural_node, owner, locus) {
+        let node = match keys.try_key(&row.structural_node, bounds, storage, locus) {
             Ok(node) => node,
             Err(StructuralKeyMaterializationError::Wire(error)) => return Err(error.into()),
             Err(StructuralKeyMaterializationError::Stopped { stop, locus }) => {
@@ -348,23 +299,4 @@ fn common_rows_impl<'a>(
         }
     }
     common.ok_or(CompositionModelContextRefusal::MissingObject)
-}
-
-#[cfg(not(feature = "test-support"))]
-pub(crate) fn common_rows<'a>(
-    rows: &[&'a SelectedExactDeclarationRow],
-    owner: &mut NativeJoinBudget,
-    locus: NativeJoinLocus,
-) -> Result<CompositionModelContext<'a>, CompositionModelContextRefusal> {
-    common_rows_impl(rows, owner, locus)
-}
-
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub fn common_rows<'a>(
-    rows: &[&'a SelectedExactDeclarationRow],
-    owner: &mut NativeJoinBudget,
-    locus: NativeJoinLocus,
-) -> Result<CompositionModelContext<'a>, CompositionModelContextRefusal> {
-    common_rows_impl(rows, owner, locus)
 }

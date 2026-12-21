@@ -2525,7 +2525,7 @@ impl ReadIdentityRows {
         if !is_identities_format(&file.format) {
             return Err(IdentityFileRefusal::Format(file.format));
         }
-        let rows = Self::decode(file, package, budget)?;
+        let rows = Self::decode(file, package, budget.bounds(), budget.storage())?;
         rows.join(package, budget).map_err(|error| match error {
             IdentityRowsJoinError::Projection(error) => {
                 IdentityFileRefusal::Native(Box::new(error))
@@ -2550,16 +2550,15 @@ impl ReadIdentityRows {
         Ok(rows)
     }
 
-    /// The rows `file` spells, joined to the nodes of `package` under the
-    /// bounds and storage owner of `budget`.
+    /// Decode the rows `file` spells under the caller's bounds and storage.
     fn decode(
         file: File,
         package: &CheckedPackageV2,
-        budget: &NativeJoinBudget,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Self, IdentityFileRefusal> {
         use fsl_package_base::wire_id::WireIdError;
         let malformed = |member: IdentityMember| IdentityFileRefusal::Malformed { member };
-        let (bounds, storage) = (budget.bounds(), budget.storage());
         let graph = wire_graph(package, bounds, storage).map_err(|error| match error {
             WireIdError::Stopped(stop) => identity_stopped("identity-file-graph")(stop),
             _ => malformed(IdentityMember::File),

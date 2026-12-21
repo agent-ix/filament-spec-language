@@ -573,14 +573,13 @@ pub fn retained_family_wire(
     w: fsl_foundation::identity_text::WireLimits<'_>,
 ) -> Result<TemporalWire, CauseCodecError> {
     let owner = owner.ok_or(CauseCodecError::OutputAdmissionUnavailable)?;
-    for text in [&cause.code, &cause.cause] {
-        owner
-            .admit_work(1)
-            .map_err(CauseCodecError::OutputAdmission)?;
-        owner
-            .admit_output_materialization(text.len())
-            .map_err(CauseCodecError::OutputAdmission)?;
-    }
+    w.bounds.poll()?;
+    owner
+        .admit_projected_nodes(1)
+        .map_err(CauseCodecError::OutputAdmission)?;
+    let bytes = cause.code.len().checked_add(cause.cause.len())
+        .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
+    let _held = w.storage.reserve(filament_exact::length_amount(bytes))?;
     Ok(TemporalWire::FamilyIncomplete {
         code: cause.code.clone(),
         cause: cause.cause.clone(),

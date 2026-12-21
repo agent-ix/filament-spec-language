@@ -5397,7 +5397,7 @@ fn composition_facts(
         refusal,
     };
     let view = package
-        .composition_with_budget(node, budget)
+        .composition(node, budget.bounds(), budget.storage())
         .map_err(|refusal| refused(Box::new(refusal.into())))?;
     super::composition_item::CompositionFacts::of_admitted(package, &view, budget).map_err(refused)
 }

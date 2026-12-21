@@ -767,17 +767,17 @@ impl StructuralKeys {
         self.key_with(id, &mut BoundedKey { bounds, storage })
     }
 
-    /// Convert only this identity's requested shared descendants under the
-    /// caller's cumulative allowance. Cached operands retain their paid keys;
-    /// each actual new copy/reservation is prepaid, including Exact's opaque
-    /// constructor reservations. No package graph or fresh budget is built.
+    /// Convert this identity and its shared descendants under caller bounds
+    /// and storage. Cache hits observe cancellation and every new copy or
+    /// temporary reservation is admitted before it allocates.
     pub fn try_key(
         &mut self,
         id: &CheckedNodeId,
-        budget: &NativeJoinBudget,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
         locus: NativeJoinLocus,
     ) -> Result<NodeKey, StructuralKeyMaterializationError> {
-        let mut ledger = NativeLedger::of(budget)
+        let mut ledger = NativeLedger::new(bounds, storage)
             .map_err(|stop| StructuralKeyMaterializationError::Stopped { stop, locus })?;
         self.key_with(
             id,

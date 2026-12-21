@@ -2049,7 +2049,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         match kind {
             filament_checked::model::capability::Capability::Composition => {
                 let composition = package
-                    .composition_with_budget(&row.claim, budget)
+                    .composition(&row.claim, budget.bounds(), budget.storage())
                     .map_err(|failure| {
                         Self::composition_error(
                             row_index,
@@ -2058,11 +2058,9 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                             budget,
                         )
                     })?;
-                // The iterator lends the original mutable ledger. Preserve
-                // the first refusal after releasing that borrow.
-                let mut members = composition.members_with_budget(budget);
-                let failure = members.find_map(Result::err);
-                drop(members);
+                let failure = composition
+                    .members(budget.bounds(), budget.storage())
+                    .find_map(Result::err);
                 if let Some(failure) = failure {
                     return Err(Self::composition_error(
                         row_index,

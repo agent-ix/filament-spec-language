@@ -6,7 +6,9 @@ use std::mem::size_of;
 use std::sync::Arc;
 
 use filament_semantic_value::catalog::InternalFault;
-use fsl_foundation::{diagnostic::StageFailure, source::provenance::SourceRegion, Phase, Source, Span};
+use fsl_foundation::{
+    diagnostic::StageFailure, source::provenance::SourceRegion, Phase, Source, Span,
+};
 use fsl_replay::spine::{self, CheckedUnit, EmittedUnit, ParseRequest, UnitCheckOptions};
 use ix_trace_rs::implements;
 use serde::{
@@ -233,7 +235,6 @@ fn checked_position(
         cancel.clone(),
     );
     let checked = inputs.check_for_authoring::<fsl_package::UseEmissionBudget>(&observation);
-    poll_cancel(cancel)?;
     let offset = u64::try_from(request.byte_offset).expect("admitted source offset fits u64");
     let point = SourceRegion::new(source.reference().clone(), offset, offset)
         .expect("equal bounds form a point");

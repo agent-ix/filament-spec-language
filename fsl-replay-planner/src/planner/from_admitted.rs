@@ -101,7 +101,7 @@ struct RawSupply {
 fn push_raw_supply(
     work: &mut Work<'_>,
     result: &mut PackageComposition<'_, '_>,
-    context: &fsl_package::CompositionModelContext<'_>,
+    context: &fsl_package::BoundedCompositionModelContext<'_>,
     supply: &filament_contract_model::CheckedFairnessSupply,
     constraint: &FairnessConstraint,
 ) -> Result<(), PackageCompositionRefusal> {
@@ -311,7 +311,7 @@ impl Work<'_> {
         let structural = owner
             .structural_key(node)
             .ok_or(PackageCompositionRefusal::Member)?;
-        match keys.try_key(structural, self.budget, self.locus) {
+        match keys.try_key(structural, self.budget.bounds(), self.budget.storage(), self.locus) {
             Ok(key) => Ok(key),
             Err(StructuralKeyMaterializationError::Wire(e)) => Err(e.into()),
             Err(StructuralKeyMaterializationError::Allocation(e)) => Err(e.into()),
@@ -413,7 +413,7 @@ fn clause<'a, 'p>(
     work: &mut Work<'_>,
     keys: &mut StructuralKeys,
 ) -> Result<usize, PackageCompositionRefusal> {
-    let reference = view.clause_with_budget(target, work.budget)?;
+    let reference = view.clause(target, work.budget.bounds(), work.budget.storage())?;
     let owner = owner(root, &reference, work)?;
     let name = reference
         .clause_name()
@@ -484,7 +484,7 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
             }
         }
         let selected = selected.ok_or(PackageCompositionRefusal::Member)?;
-        let view = root.composition_with_budget(selected, work.budget)?;
+        let view = root.composition(selected, work.budget.bounds(), work.budget.storage())?;
         PackageComposition::<'a, 'a>::from_view(root, &view, work.budget)
     }
 
@@ -653,7 +653,7 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
         }
         let mut authored = Vec::new();
         authored.try_reserve_exact(count)?;
-        for member in view.members_with_budget(work.budget) {
+        for member in view.members(work.budget.bounds(), work.budget.storage()) {
             let (value, source) = member?.into_parts();
             authored.push(CompositionSourceMember {
                 value,
@@ -685,9 +685,9 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
         for member in &authored {
             work.visit()?;
             if let CompositionMemberValue::Component(component) = member.value {
-                let target = view.component_subject_with_budget(&component.name, work.budget)?;
+                let target = view.component_subject(&component.name, work.budget.bounds(), work.budget.storage())?;
                 let actual_owner = owner(root, &target, &mut work)?;
-                let context = root.model_context_with_budget(&[target], work.budget)?;
+                let context = root.model_context_bounded(&[target], work.budget.bounds(), work.budget.storage())?;
                 let subject = work.join(&[
                     component.package.as_ref(),
                     " using ",
@@ -1064,8 +1064,8 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
             work.visit()?;
             match member.value {
                 CompositionMemberValue::Supply(supply) => {
-                    let targets = view.supply_contexts_with_budget(supply, work.budget)?;
-                    let context = root.model_context_with_budget(&targets, work.budget)?;
+                    let targets = view.supply_contexts(supply, work.budget.bounds(), work.budget.storage())?;
+                    let context = root.model_context_bounded(&targets, work.budget.bounds(), work.budget.storage())?;
                     let constraint = supplied(&context, supply, &result.clauses, &mut work)?;
                     push_raw_supply(&mut work, &mut result, &context, supply, &constraint)?;
                     work.room(&mut result.supplies)?;
@@ -1074,8 +1074,8 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
                 CompositionMemberValue::Environment(environment) => {
                     let supplies = match &environment.supplies {
                         CheckedEnvironmentSupplies::Fairness(supply) => {
-                            let targets = view.supply_contexts_with_budget(supply, work.budget)?;
-                            let context = root.model_context_with_budget(&targets, work.budget)?;
+                            let targets = view.supply_contexts(supply, work.budget.bounds(), work.budget.storage())?;
+                            let context = root.model_context_bounded(&targets, work.budget.bounds(), work.budget.storage())?;
                             let constraint =
                                 supplied(&context, supply, &result.clauses, &mut work)?;
                             // FSpec FR-176 "Fairness": an environment
@@ -1092,7 +1092,7 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
                         }
                         CheckedEnvironmentSupplies::Assumption(_) => {
                             let target =
-                                view.environment_assumption_with_budget(environment, work.budget)?;
+                                view.environment_assumption(environment, work.budget.bounds(), work.budget.storage())?;
                             EnvSupplies::Assumption(work.key(
                                 target.owner(),
                                 target.node(),
@@ -1134,7 +1134,7 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
     }
 }
 fn supplied(
-    context: &fsl_package::CompositionModelContext<'_>,
+    context: &fsl_package::BoundedCompositionModelContext<'_>,
     supply: &filament_contract_model::CheckedFairnessSupply,
     clauses: &[PackageCompositionClause<'_, '_>],
     work: &mut Work<'_>,
@@ -1206,7 +1206,7 @@ mod tests {
             .expect("genuine supplied owner views");
         let named = bare.claim_name("Sys").expect("actual composition name");
         let view = bare
-            .composition_with_budget(&named.declaration, &mut budget)
+            .composition(&named.declaration, budget.bounds(), budget.storage())
             .expect("bounded admitted view");
         let projected = PackageComposition::from_view(&bare, &view, &mut budget)
             .expect("actual admitted premise projection");
@@ -1318,7 +1318,7 @@ mod tests {
         let bare = fixture.bare(&mut budget).expect("genuine owners");
         let named = bare.claim_name("Sys").expect("actual composition");
         let view = bare
-            .composition_with_budget(&named.declaration, &mut budget)
+            .composition(&named.declaration, budget.bounds(), budget.storage())
             .expect("actual view");
         let projected = PackageComposition::from_view(&bare, &view, &mut budget)
             .expect("actual supply projection");
@@ -1389,7 +1389,7 @@ mod tests {
             let bare = fixture.bare(&mut budget).expect("genuine owners");
             let named = bare.claim_name("Sys").expect("actual composition");
             let view = bare
-                .composition_with_budget(&named.declaration, &mut budget)
+                .composition(&named.declaration, budget.bounds(), budget.storage())
                 .expect("actual view");
             let projected = PackageComposition::from_view(&bare, &view, &mut budget)
                 .expect("complete authenticated facts");
@@ -1441,7 +1441,7 @@ mod tests {
         let bare = fixture.bare(&mut budget).expect("genuine owners");
         let named = bare.claim_name("Sys").expect("actual composition");
         let view = bare
-            .composition_with_budget(&named.declaration, &mut budget)
+            .composition(&named.declaration, budget.bounds(), budget.storage())
             .expect("actual view");
         let projected = PackageComposition::from_view(&bare, &view, &mut budget)
             .expect("bounded run form remains supported");
@@ -1487,7 +1487,7 @@ mod tests {
         let bare = fixture.bare(&mut budget).expect("genuine owner views");
         let named = bare.claim_name("Sys").expect("actual name");
         let view = bare
-            .composition_with_budget(&named.declaration, &mut budget)
+            .composition(&named.declaration, budget.bounds(), budget.storage())
             .expect("actual view");
         let projected = PackageComposition::from_view(&bare, &view, &mut budget)
             .expect("actual cycle projection");
@@ -1548,7 +1548,7 @@ mod tests {
         let bare = fixture.bare(&mut setup).expect("owning views");
         let named = bare.claim_name("Sys").expect("name");
         let view = bare
-            .composition_with_budget(&named.declaration, &mut setup)
+            .composition(&named.declaration, setup.bounds(), setup.storage())
             .expect("view");
         let mut measured = NativeJoinBudget::new(10_000_000, 10_000_000);
         let actual =

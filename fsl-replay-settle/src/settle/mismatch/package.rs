@@ -130,7 +130,7 @@ impl Work<'_> {
         let key = owner
             .structural_key(node)
             .ok_or(PackageMismatchRefusal::Selection)?;
-        keys.try_key(key, self.budget, self.locus)
+        keys.try_key(key, self.budget.bounds(), self.budget.storage(), self.locus)
             .map_err(|error| match error {
                 StructuralKeyMaterializationError::Wire(error) => error.into(),
                 StructuralKeyMaterializationError::Allocation(error) => error.into(),
@@ -157,7 +157,7 @@ fn clause<'a, 'p>(
     keys: &mut StructuralKeys,
     work: &mut Work<'_>,
 ) -> Result<usize, PackageMismatchRefusal> {
-    let reference = view.clause_with_budget(target, work.budget)?;
+    let reference = view.clause(target, work.budget.bounds(), work.budget.storage())?;
     let mut owner = None;
     for candidate in root.dependency_views() {
         work.visit()?;
@@ -622,9 +622,10 @@ fn read<'a, 'p>(
             selected = Some(&row.declaration);
         }
     }
-    let view = root.composition_with_budget(
+    let view = root.composition(
         selected.ok_or(PackageMismatchRefusal::Selection)?,
-        work.budget,
+        work.budget.bounds(),
+        work.budget.storage(),
     )?;
     if root.package().admission_binding() != view.package().admission_binding()
         || view.source().occurrence.node() != claim.node()
@@ -637,7 +638,7 @@ fn read<'a, 'p>(
     work.reserve(&mut authored, count)?;
     // Member attribution and its owned source region are paid by this native
     // reader; move them instead of copying or reconstructing attribution.
-    for member in view.members_with_budget(work.budget) {
+    for member in view.members(work.budget.bounds(), work.budget.storage()) {
         let member = member?;
         authored.push(member.into_parts());
     }
@@ -737,8 +738,8 @@ fn read<'a, 'p>(
             },
             _ => continue,
         };
-        let contexts = view.supply_contexts_with_budget(supply, work.budget)?;
-        let context = root.model_context_with_budget(&contexts, work.budget)?;
+        let contexts = view.supply_contexts(supply, work.budget.bounds(), work.budget.storage())?;
+        let context = root.model_context_bounded(&contexts, work.budget.bounds(), work.budget.storage())?;
         let text = work.text(&supply.operation)?;
         let operation = Identifier::construct(text, work.budget.bounds(), work.budget.storage())
             .map_err(|stop| match stop {
@@ -817,12 +818,12 @@ fn read<'a, 'p>(
                 .ok_or(PackageMismatchRefusal::Selection)?;
             let selected = clauses.swap_remove(at);
             let target =
-                view.component_subject_with_budget(&selected.reference.component, work.budget)?;
+                view.component_subject(&selected.reference.component, work.budget.bounds(), work.budget.storage())?;
             if target.owner().admission_binding() != selected.owner.package().admission_binding() {
                 return Err(PackageMismatchRefusal::Selection);
             }
             let model =
-                root.model_context_with_budget(std::slice::from_ref(&target), work.budget)?;
+                root.model_context_bounded(std::slice::from_ref(&target), work.budget.bounds(), work.budget.storage())?;
             let mut forms = selected
                 .owner
                 .temporal_clause_forms_with_budget(&[selected.name], work.budget)?;

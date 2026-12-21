@@ -2447,8 +2447,11 @@ fn run_compiled_value_invariants(
         fsl_package::SourceWitnessSupplier::new(compiled.program.emitted.shared_emission()),
     )
     .map_err(|refusal| ValueInvariantsBatchFailure::Read(Box::new(refusal)))?;
+    let bounds = fsl_replay_spine::route::route_bounds(request.accounting, &request.cancel);
     let mut budget = compiled.read.native_join_budget();
-    let supply = fsl_package::source_supply(&read, &mut budget)
+    let storage = budget.storage().clone();
+    budget = budget.with_execution(&bounds, &storage);
+    let supply = fsl_package::source_supply(&read, &bounds, &storage)
         .map_err(ValueInvariantsBatchFailure::Supply)?;
     let bare = supply
         .bare(&read, &mut budget)
@@ -2503,7 +2506,6 @@ pub fn run_bare_value_invariants(
                 model.refinement_world(),
                 observations,
                 ctx,
-                budget,
                 output_owner,
             )
             .map_err(|failure| match failure {

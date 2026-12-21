@@ -931,9 +931,8 @@ fn structural_key_materialization_converts_shared_descendants_once() {
         expected
     );
     let mut keys = StructuralKeys::default();
-    let budget = NativeJoinBudget::new(1_000_000, 1_000_000);
     assert_eq!(
-        keys.try_key(&root, &budget, locus).expect("paid key"),
+        keys.try_key(&root, b(), s(), locus).expect("paid key"),
         expected
     );
     assert_eq!(
@@ -942,15 +941,14 @@ fn structural_key_materialization_converts_shared_descendants_once() {
         "the shared descendant is converted once"
     );
     assert_eq!(
-        keys.try_key(&root, &budget, locus)
+        keys.try_key(&root, b(), s(), locus)
             .expect("paid cached key"),
         expected
     );
     assert_eq!(keys.by_operand.len(), 1);
     let empty = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
-    let unfunded = NativeJoinBudget::new(1_000_000, 1_000_000).with_execution(b(), &empty);
     assert!(matches!(
-        StructuralKeys::default().try_key(&root, &unfunded, locus),
+        StructuralKeys::default().try_key(&root, b(), &empty, locus),
         Err(StructuralKeyMaterializationError::Stopped {
             stop: filament_exact::Stop::Physical(_),
             ..
@@ -958,9 +956,8 @@ fn structural_key_materialization_converts_shared_descendants_once() {
     ));
     assert_eq!(empty.live(), 0);
     let (cancelled, storage) = test_limits::limits_cancelled(filament_exact::CancelCause::Deadline);
-    let stopped = NativeJoinBudget::new(1_000_000, 1_000_000).with_execution(&cancelled, &storage);
     assert!(matches!(
-        StructuralKeys::default().try_key(&root, &stopped, locus),
+        StructuralKeys::default().try_key(&root, &cancelled, &storage, locus),
         Err(StructuralKeyMaterializationError::Stopped {
             stop: filament_exact::Stop::Cancelled { .. },
             ..
@@ -974,7 +971,8 @@ fn structural_key_materialization_converts_shared_descendants_once() {
     assert!(matches!(
         StructuralKeys::default().try_key(
             &malformed,
-            &NativeJoinBudget::new(1_000_000, 1_000_000),
+            b(),
+            s(),
             locus
         ),
         Err(StructuralKeyMaterializationError::Wire(

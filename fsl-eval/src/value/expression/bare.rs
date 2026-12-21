@@ -317,10 +317,9 @@ pub fn evaluate_bare_source_operation_clause(
     arguments: Vec<Value>,
     objects: &ObjectEnvironment,
     ctx: &mut EvalContext<'_>,
-    native_budget: &mut filament_contract_model::NativeJoinBudget,
 ) -> Result<Evaluation, BareSourceOperationEvaluationFailure> {
     let projection = package
-        .project_source_operation_clause(anchor, clause, native_budget)
+        .project_source_operation_clause(anchor, clause, ctx.bounds(), ctx.builder())
         .map_err(|failure| match failure {
             fsl_package_read::BareSourceOperationFailure::Selection(failure) => {
                 BareSourceOperationEvaluationFailure::Call(refusal(package, failure))
@@ -382,9 +381,8 @@ pub enum BareValueInvariantFailure {
 }
 
 /// FR-652, FR-940: the no-clause value-invariant selection over the admitted
-/// package's own invariant table and nodes, under the caller's original
-/// native ledger `budget` (with its bounds' cancellation) for the funded table read and the
-/// execution context `ctx` for evaluation. The original request's `owner` funds
+/// package's own invariant table and nodes, under the caller's execution
+/// context `ctx` for both table admission and evaluation. The original request's `owner` funds
 /// ordering the typed value paths and spans every selection in the request.
 ///
 /// # Errors
@@ -402,16 +400,18 @@ pub fn evaluate_bare_value_invariant_selection(
     world: &fsl_package_read::BareWorld,
     observations: &fsl_semantics::model::observation::ValueInvariantObservations,
     ctx: &mut EvalContext<'_>,
-    budget: &mut filament_contract_model::NativeJoinBudget,
     owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ValueInvariantEvaluation, BareValueInvariantFailure> {
     use fsl_package_read::BareTypeInvariantFailure as Read;
     let invariants = package
-        .type_invariants(budget)
+        .type_invariants(ctx.bounds(), ctx.builder())
         .map_err(|failure| match failure {
             Read::Funding(failure) => BareValueInvariantFailure::Funding(failure),
             Read::Unavailable => BareValueInvariantFailure::TypeInvariantsUnavailable,
-            Read::Selection(failure) => BareValueInvariantFailure::Call(refusal(package, failure)),
+            Read::Selection(failure) => match failure.into_stop() {
+                Ok(stop) => BareValueInvariantFailure::Stopped(stop),
+                Err(failure) => BareValueInvariantFailure::Call(refusal(package, failure)),
+            },
         })?;
     super::value_invariants::evaluate_selection_over_package(
         package,

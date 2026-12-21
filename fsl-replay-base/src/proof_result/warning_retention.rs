@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! One retained native warning list and borrowed views of its original pairs.
 
-use std::sync::Arc;
-
+use filament_exact::{Bounds, Stop, StorageBudget};
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use ix_trace_rs::implements;
 
-use super::{RecordedWarning, TerminalValue};
+use super::{RecordedWarning, RetainedOutput, SharedOutput, TerminalValue};
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod tests;
@@ -27,7 +25,7 @@ enum Storage {
 
 /// A handle to the original warning vector; cloning copies only the handle.
 #[derive(Clone, Debug)]
-pub struct RetainedWarningSource(Arc<Vec<RecordWarning>>);
+pub struct RetainedWarningSource(SharedOutput<Vec<RecordWarning>>);
 
 /// A checked borrowed wire view of one original load-buffering pair.
 #[derive(Clone, Debug)]
@@ -43,7 +41,7 @@ type SplitWarningsResult = Result<
         TerminalValue,
         Option<RetainedWarningSource>,
     ),
-    (RecordWarnings, TerminalValue, OutputAdmissionFailure),
+    (RecordWarnings, TerminalValue, Stop),
 >;
 
 impl From<Vec<RecordWarning>> for RecordWarnings {
@@ -83,26 +81,30 @@ impl RecordWarnings {
     pub fn try_split_with_value(
         self,
         value: TerminalValue,
-        owner: &mut OutputAdmission,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> SplitWarningsResult {
-        let additional = match &self.0 {
+        let warning_storage = match &self.0 {
             Storage::Owned(warnings) if !warnings.is_empty() => {
-                super::retention::shared_storage_bytes::<Vec<RecordWarning>>()
+                match RetainedOutput::<Vec<RecordWarning>>::reserve(bounds, storage) {
+                    Ok(lease) => Some(lease),
+                    Err(stop) => return Err((self, value, stop)),
+                }
             }
-            Storage::Owned(_) | Storage::Shared(_) => 0,
+            Storage::Owned(_) | Storage::Shared(_) => None,
         };
-        let (native, terminal) = match value.split_with_fixed_storage(additional, owner) {
+        let (native, terminal) = match value.try_split_for_retention(bounds, storage) {
             Ok(values) => values,
-            Err(failure) => {
-                let (original, failure) = *failure;
-                return Err((self, original, failure));
-            }
+            Err((original, stop)) => return Err((self, original, stop)),
         };
         let source = match self.0 {
             Storage::Owned(warnings) if warnings.is_empty() => {
                 return Ok((Self(Storage::Owned(warnings)), native, terminal, None))
             }
-            Storage::Owned(warnings) => RetainedWarningSource(Arc::new(warnings)),
+            Storage::Owned(warnings) => RetainedWarningSource(RetainedOutput::from_reserved(
+                warnings,
+                warning_storage.expect("a nonempty owned warning list was reserved above"),
+            )),
             Storage::Shared(source) => source,
         };
         Ok((
@@ -226,41 +228,23 @@ impl TerminalWarnings {
 }
 
 /// Compare the original canonical fields, never serialized projections or
-/// Arc identities. Admit each variable-width comparison before reading bytes.
+/// Arc identities, polling before each variable-width comparison.
 #[implements("FR-226-AC-6", "FSpec-FR-331-AC-87")]
 pub(super) fn transitions_equal(
     left: &ModelTransition,
     right: &ModelTransition,
-    owner: &mut OutputAdmission,
-) -> Result<bool, OutputAdmissionFailure> {
-    #[implements("FSpec-FR-331-AC-87")]
-    fn text(
-        left: &str,
-        right: &str,
-        owner: &mut OutputAdmission,
-    ) -> Result<bool, OutputAdmissionFailure> {
-        owner.admit_work(
-            u64::try_from(left.len().max(right.len()))
-                .unwrap_or(u64::MAX)
-                .saturating_add(1),
-        )?;
-        Ok(left == right)
-    }
-    if !text(left.operation(), right.operation(), owner)? {
-        return Ok(false);
-    }
-    owner.admit_work(1)?;
-    match (left.receiver(), right.receiver()) {
-        (Some(left), Some(right)) if !text(left, right, owner)? => return Ok(false),
-        (Some(_), None) | (None, Some(_)) => return Ok(false),
-        _ => {}
-    }
-    owner.admit_work(1)?;
-    if left.arguments().len() != right.arguments().len() {
+    bounds: &Bounds,
+) -> Result<bool, Stop> {
+    bounds.poll()?;
+    if left.operation() != right.operation()
+        || left.receiver() != right.receiver()
+        || left.arguments().len() != right.arguments().len()
+    {
         return Ok(false);
     }
     for (left, right) in left.arguments().iter().zip(right.arguments()) {
-        if !text(left, right, owner)? {
+        bounds.poll()?;
+        if left != right {
             return Ok(false);
         }
     }

@@ -2809,15 +2809,15 @@ pub(super) fn over_admitted_package<R>(
         Ok(ordinals) => ordinals,
         Err(stop) => return AdmittedAttempt::Settled(Err(super::ctx_stop(route_ctx, stop))),
     };
-    let mut budget = routed.limits.read.native_join_budget();
-    let supply = match fsl_package::source_supply(&read, &mut budget) {
+    let supply = match fsl_package::source_supply(&read, route_ctx.bounds(), route_ctx.builder()) {
         Ok(supply) => supply,
         Err(refusal) => return AdmittedAttempt::Settled(Err(super::settle::supply_cause(refusal))),
     };
-    let equality = match supply.equality_bytes(&read, &budget) {
+    let equality = match supply.equality_bytes(&read, route_ctx.bounds(), route_ctx.builder()) {
         Ok(bytes) => bytes,
         Err(refusal) => return AdmittedAttempt::Settled(Err(super::settle::supply_cause(refusal))),
     };
+    let mut budget = routed.limits.read.native_join_budget();
     let bare = match supply.bare(&read, &mut budget) {
         Ok(bare) => bare,
         Err(refusal) => return AdmittedAttempt::Settled(Err(dependency_join_cause(refusal))),

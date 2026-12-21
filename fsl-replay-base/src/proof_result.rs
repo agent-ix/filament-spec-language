@@ -72,6 +72,8 @@ pub mod vocabulary;
 pub(crate) use read_proof_cap::RetainedProofView;
 pub use retention::shared_storage_bytes;
 pub use retention::RetainedUncertifiedProof;
+#[doc(hidden)]
+pub use retention::{RetainedOutput, SharedOutput};
 pub mod native_prefix_refusal;
 pub mod proof_certificate;
 pub mod protocol_causes;
@@ -1050,21 +1052,13 @@ impl UnavailabilityCause {
 /// One original certificate locus retained by sibling settlements and output.
 /// Cloning this carrier shares the admitted storage without copying the locus.
 #[derive(Clone, Debug)]
-pub struct SharedCertificateLocus(std::sync::Arc<CertificateLocus>);
+pub struct SharedCertificateLocus(SharedOutput<CertificateLocus>);
 
 impl SharedCertificateLocus {
     /// Retained-storage charge under the existing shared header/payload policy.
     /// This accounts for initialized storage, not allocator reservation size.
     pub(crate) fn retained_bytes() -> usize {
-        std::alloc::Layout::new::<(
-            std::sync::atomic::AtomicUsize,
-            std::sync::atomic::AtomicUsize,
-        )>()
-        .extend(std::alloc::Layout::new::<CertificateLocus>())
-        .expect("Arc header and certificate locus fit address space")
-        .0
-        .pad_to_align()
-        .size()
+        shared_storage_bytes::<RetainedOutput<CertificateLocus>>()
     }
 
     #[cfg(feature = "test-support")]
@@ -1082,18 +1076,10 @@ impl SharedCertificateLocus {
     )]
     pub fn try_new(
         locus: CertificateLocus,
-        owner: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> Result<
-        Self,
-        (
-            CertificateLocus,
-            fsl_foundation::budget::OutputAdmissionFailure,
-        ),
-    > {
-        if let Err(failure) = owner.admit_output_materialization(Self::retained_bytes()) {
-            return Err((locus, failure));
-        }
-        Ok(Self(std::sync::Arc::new(locus)))
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, (CertificateLocus, filament_exact::Stop)> {
+        RetainedOutput::admit(locus, bounds, storage).map(Self)
     }
 
     /// Borrow the original typed locus retained by every handle.
@@ -1663,7 +1649,7 @@ pub enum DeclineCode {
 pub enum TerminalValue {
     /// Storage-only sharing of one request-admitted original native value.
     /// This never introduces a distinct result or cause on the wire.
-    Shared(std::sync::Arc<TerminalValue>),
+    Shared(SharedOutput<TerminalValue>),
     /// Storage-only byte-read proof view over the same admitted original source.
     /// Logical result/basis stay unchanged; certification has its read ceiling.
     ProofView(RetainedProofView),
@@ -1697,7 +1683,7 @@ pub enum TerminalValue {
     /// A request-funded shared incomplete cause retained by repeated output
     /// rows. The wire value is identical to [`TerminalValue::Incomplete`];
     /// the shared form avoids duplicating a non-copyable semantic cause.
-    IncompleteShared(std::sync::Arc<IncompleteCause>),
+    IncompleteShared(SharedOutput<IncompleteCause>),
     /// A backend result of `inconclusive`, with its typed cause.
     Inconclusive(InconclusiveCause),
     /// A backend result of `failed`: the tool itself failed.
@@ -2308,6 +2294,7 @@ impl RecordingObservationStorage {
         admit_recording_read_work(original, cancel, locus)?;
         let retained = std::mem::size_of::<ProofBasis>()
             .checked_add(backend.map_or(0, str::len))
+            .and_then(|bytes| bytes.checked_add(TerminalValue::retention_bytes()))
             .ok_or(P::Fault("recording observation size"))?;
         let storage = reserve_recording_read(original, cancel, retained, locus)?;
         let backend = backend
@@ -2553,8 +2540,9 @@ impl<A> TerminalStorage<A> {
     #[implements("FR-529-AC-12", "FSpec-FR-492-AC-8")]
     pub fn require_certified(
         mut self: Box<Self>,
-        owner: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> Result<Box<Self>, (Box<Self>, fsl_foundation::budget::OutputAdmissionFailure)> {
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Box<Self>, (Box<Self>, filament_exact::Stop)> {
         if self.value.category() != Category::Success {
             return Ok(self);
         }
@@ -2567,7 +2555,7 @@ impl<A> TerminalStorage<A> {
         // Moving this field out of its Box and restoring it on both paths
         // preserves the original record allocation and all other fields.
         let value = self.value;
-        match retention::RetainedUncertifiedProof::retain_checked(value, owner) {
+        match retention::RetainedUncertifiedProof::retain_checked(value, bounds, storage) {
             Ok(proof) => {
                 self.value = TerminalValue::Inconclusive(
                     InconclusiveCause::RetainedProofNotCertified(proof),
@@ -2874,7 +2862,7 @@ impl<A> TerminalStorage<A> {
     pub fn incomplete_shared(
         request_index: RequestIndex,
         backend: BackendId,
-        cause: std::sync::Arc<IncompleteCause>,
+        cause: SharedOutput<IncompleteCause>,
     ) -> Self {
         Self::with_backend(
             request_index,
@@ -3500,7 +3488,7 @@ impl<A> TerminalStorage<A> {
             uncertified_basis,
             // The record has no lease slot yet: the reservation is held until the
             // copy is built and released with this frame.
-            _storage: _held,
+            _storage: mut held,
         } = prepared;
         if self.backend.as_ref().map(BackendId::as_str) != backend.as_ref().map(BackendId::as_str) {
             return Err(P::Fault(
@@ -3527,7 +3515,10 @@ impl<A> TerminalStorage<A> {
             })
         } else {
             let original = std::mem::replace(&mut self.value, TerminalValue::Failed);
-            let shared = std::sync::Arc::new(original);
+            let lease = held
+                .split(filament_exact::length_amount(TerminalValue::retention_bytes()))
+                .expect("the prepared observation reserves the terminal source");
+            let shared = RetainedOutput::from_reserved(original, lease);
             self.value = TerminalValue::Shared(std::sync::Arc::clone(&shared));
             TerminalValue::Shared(shared)
         };

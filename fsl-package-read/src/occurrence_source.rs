@@ -11,7 +11,7 @@ use std::cmp::Ordering;
 
 use filament_contract_model::{
     CheckedBodyLocationOrigin, CheckedBodyLocationReadError, CheckedKeyOrdinal, CheckedNodeId,
-    CheckedOccurrence, CheckedPackageV2, NativeJoinBudget, NativeJoinLocus,
+    CheckedOccurrence, CheckedPackageV2, NativeJoinLocus,
 };
 use filament_exact::NodeKey;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -313,9 +313,11 @@ pub(crate) fn source_from_use_row<B: VisitFunding>(
 pub fn use_source(
     package: &CheckedPackageV2,
     coordinate: UseSourceCoordinate<'_>,
-    owner: &mut NativeJoinBudget,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<OccurrenceSource, UseSourceRefusal> {
-    let mut ledger = NativeLedger::of(&*owner).map_err(crate::row_ledger::stopped("use_source"))?;
+    let mut ledger = NativeLedger::new(bounds, storage)
+        .map_err(crate::row_ledger::stopped("use_source"))?;
     let budget = &mut ledger;
     let selected = admitted_use_rows(package, coordinate.root, budget)?;
     let index = usize::try_from(coordinate.visit).map_err(|_| {
@@ -330,7 +332,7 @@ pub fn use_source(
         .ok_or(OccurrenceSourceRefusal::Use(
             filament_contract_model::CheckedUseLocationReadError::MissingRow,
         ))?;
-    source_from_use_row(package, row, &mut NativeKeys::new(owner), budget)
+    source_from_use_row(package, row, &mut NativeKeys::new(), budget)
 }
 
 /// Incrementally decode the admitted source-relative path. The caller supplies
@@ -372,10 +374,12 @@ impl UsePathState {
     pub fn advance(
         &mut self,
         delta: &filament_contract_model::CheckedUseLocation,
-        owner: &mut NativeJoinBudget,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<filament_semantic_value::location::ExpressionLocation, UseSourceRefusal> {
         let mut ledger =
-            NativeLedger::of(&*owner).map_err(crate::row_ledger::stopped("consuming_use_path"))?;
+            NativeLedger::new(bounds, storage)
+                .map_err(crate::row_ledger::stopped("consuming_use_path"))?;
         self.advance_with(delta, &mut ledger)
     }
 
@@ -616,11 +620,12 @@ pub fn body_source(
     package: &CheckedPackageV2,
     coordinate: BodySourceCoordinate<'_>,
     selected: Option<&SourceRegion>,
-    owner: &mut NativeJoinBudget,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<OccurrenceSource, UseSourceRefusal> {
     use filament_contract_model::CheckedBodyLocationCursorError as CursorError;
     let mut ledger =
-        NativeLedger::of(&*owner).map_err(crate::row_ledger::stopped("body_source"))?;
+        NativeLedger::new(bounds, storage).map_err(crate::row_ledger::stopped("body_source"))?;
     let refused = |error: CursorError<filament_exact::Stop>| match error {
         CursorError::Read(error) => UseSourceRefusal::from(OccurrenceSourceRefusal::from(error)),
         CursorError::Budget(stop) => crate::row_ledger::stopped("body_source")(stop).into(),

@@ -101,92 +101,9 @@ fn unread(package: &BarePackage<'_>, node: &CheckedSemanticNodeV2) -> Option<Unr
 
 impl BarePackage<'_> {
     /// Read the model/control partition of selected protocol refinements.
-    /// A derived Boolean transition is covered only by its original concrete
-    /// operation row and the same authored clauses the model evaluator reads.
-    /// Ordinary model intake remains strict about every transition node.
+    /// A derived transition must be covered by its original operation row and
+    /// authored clauses. All traversal and validation stops remain typed.
     #[implements("FR-630-AC-13")]
-    pub fn first_unread_protocol_refinement_form(
-        &self,
-        refinements: &[crate::RefinementView<'_>],
-        model: Option<(
-            &fsl_semantics::model::state::StateModel,
-            &crate::BareWorld,
-            &crate::wire_id::WireGraph,
-        )>,
-        budget: &crate::NativeJoinBudget,
-        item_scope: bool,
-    ) -> Result<Option<(UnreadModelForm, &CheckedNodeId)>, ImportedClauseFailure> {
-        let locus = transition_locus();
-        let mut preparation = InputPreparation::of(budget, locus);
-        let budget = &mut preparation;
-        crate::native_row::start(budget, locus.form)?;
-        budget.work(0)?;
-        let mut selected = Vec::new();
-        for refinement in refinements {
-            transition_work(budget)?;
-            if !std::ptr::eq(refinement.package(), self.package()) {
-                continue;
-            }
-            let Some(protocol) = refinement.protocol() else {
-                continue;
-            };
-            let (owner, protocol) = match protocol {
-                filament_contract_model::RefinementKey::Local(node) => (self, node),
-                filament_contract_model::RefinementKey::External(key) => {
-                    let Some(owner) = self
-                        .dependency_views()
-                        .iter()
-                        .find(|owner| owner.package().name() == key.package.as_ref())
-                    else {
-                        continue;
-                    };
-                    (owner, &key.node)
-                }
-            };
-            transition_items(budget, owner.package().resolved_graph().nodes.len())?;
-            if crate::AnalysisView::protocol_execution(owner, protocol).is_ok() {
-                transition_items(budget, 1)?;
-                selected.push(*refinement);
-            }
-        }
-
-        let mut clauses = Vec::new();
-        let mut transition_index = None;
-        for node in &self.package().resolved_graph().nodes {
-            transition_work(budget)?;
-            let Some(form) = unread(self, node) else {
-                continue;
-            };
-            if form == UnreadModelForm::State
-                && self.package().node_kind(&node.node_id)
-                    == Some(CheckedNodeKind::State(StateForm::Transition))
-                && transition_is_covered(
-                    self,
-                    node,
-                    &selected,
-                    model.map(|(model, _, _)| model),
-                    &mut clauses,
-                    &mut transition_index,
-                    budget,
-                )?
-            {
-                continue;
-            }
-            if form != UnreadModelForm::TimedModel && !(item_scope && form == UnreadModelForm::Hybrid) {
-                return Ok(Some((form, &node.node_id)));
-            }
-        }
-        if let Some((model, world, graph)) = model {
-            self.validate_transition_clauses(&clauses, graph, world, model, locus, budget)?;
-        }
-        Ok(self
-            .supply()
-            .and_then(|supply| supply.identities.source_objects().first())
-            .map(|row| (UnreadModelForm::SourceObject, &row.structural_node)))
-    }
-
-    /// Direct bounds and storage owner variant for a route without a native
-    /// join ledger. All traversal and validation stops remain typed.
     pub fn first_unread_protocol_refinement_form_bounded(
         &self,
         refinements: &[crate::RefinementView<'_>],

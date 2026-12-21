@@ -149,21 +149,17 @@ pub fn with_model_output_context<T>(
     storage: &filament_exact::StorageBudget,
     action: impl FnOnce(&mut ReferenceScope<'_, '_, '_, '_>) -> T,
 ) -> Result<Option<T>, ReferenceOutputError> {
-    let Some((budget, identity)) = system.input().reference_budget() else {
+    let Some((_, identity)) = system.input().reference_budget() else {
         return Ok(None);
     };
-    // Admission is one native phase. Do not hold its lock while a codec or
-    // a caller callback is running under the retained normalization owners.
     let catalog = {
-        let mut budget = budget
-            .lock()
-            .map_err(|_| ReferenceOutputError::BudgetUnavailable)?;
         let model = system.reference_model();
         if let Some(source) = system.input().reference_source_owner() {
             fsl_package_read::reference_catalog::ReferenceCatalog::from_checked_model(
                 source,
                 model,
-                &mut budget,
+                bounds,
+                storage,
             )?
         } else {
             let owner =
@@ -177,7 +173,8 @@ pub fn with_model_output_context<T>(
             fsl_package_read::reference_catalog::ReferenceCatalog::from_bare_model(
                 owner.package(),
                 model,
-                &mut budget,
+                bounds,
+                storage,
             )?
         }
     };

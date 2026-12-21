@@ -210,7 +210,7 @@ mod admitted_declaration_tests {
     ) -> PackageComposition<'a, 'a> {
         let named = bare.claim_name("Sys").expect("the actual composition name");
         let view = bare
-            .composition_with_budget(&named.declaration, budget)
+            .composition(&named.declaration, budget.bounds(), budget.storage())
             .expect("bounded authenticated composition");
         PackageComposition::from_view(bare, &view, budget).expect("actual paid projection")
     }

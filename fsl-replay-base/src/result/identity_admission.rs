@@ -4,69 +4,65 @@
 use crate::result::CauseCodecError;
 use filament_canonical::{Document, Node, NodeRef, ReservationRequest};
 use filament_contract_model::CheckedTraversalBudget;
-use filament_exact::{Bounds, EffectiveId, StorageBudget};
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
+use filament_exact::{Bounds, EffectiveId, Stop, StorageBudget, StorageLease};
+use fsl_foundation::budget::OutputAdmission;
 use ix_trace_rs::implements;
 
-/// The request's output owner beside the caller's bounds and storage owner:
-/// canonical reads charge the output owner, and kernel and checked-package
-/// reads run under the bounds and storage.
+/// Bounds and live storage for a canonical read or a checked identity join.
 #[doc(hidden)]
 pub struct IdentityAdmission<'a> {
-    pub(crate) owner: &'a mut OutputAdmission,
     bounds: &'a Bounds,
     storage: &'a StorageBudget,
-    denied: Option<OutputAdmissionFailure>,
+    held: StorageLease,
+    denied: Option<Stop>,
 }
 impl<'a> IdentityAdmission<'a> {
     #[doc(hidden)]
     pub fn new(
-        owner: &'a mut OutputAdmission,
         bounds: &'a Bounds,
         storage: &'a StorageBudget,
-    ) -> Self {
-        Self {
-            owner,
+    ) -> Result<Self, Stop> {
+        Ok(Self {
             bounds,
             storage,
+            held: storage.reserve(0)?,
             denied: None,
-        }
+        })
     }
-    fn remember(&mut self, result: Result<(), OutputAdmissionFailure>) -> Result<(), ()> {
-        result.map_err(|error| {
-            self.denied = Some(error);
+    fn remember(&mut self, result: Result<(), Stop>) -> Result<(), filament_canonical::ReservationDenied> {
+        result.map_err(|stop| {
+            self.denied.get_or_insert(stop);
+            filament_canonical::ReservationDenied
         })
     }
     #[doc(hidden)]
     pub fn stopped(&mut self) -> Result<(), CauseCodecError> {
         match self.denied.take() {
-            Some(error) => Err(CauseCodecError::OutputAdmission(error)),
+            Some(stop) => Err(CauseCodecError::Stopped(stop)),
             None => Ok(()),
         }
     }
 }
 impl filament_canonical::Reservation for IdentityAdmission<'_> {
     fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
-        let result = self.owner.admit_output_materialization(bytes);
+        let result = self.bounds.poll().and_then(|()| {
+            let requested = self.held.bytes().checked_add(filament_exact::length_amount(bytes)).ok_or(
+                Stop::Physical(filament_exact::PhysicalStop::Capacity {
+                    requested: filament_exact::Needed::Unrepresentable,
+                }),
+            )?;
+            self.held.resize(requested)
+        });
         self.remember(result)
-            .map_err(|()| filament_canonical::ReservationDenied)
     }
     fn request(
         &mut self,
         event: ReservationRequest,
     ) -> Result<(), filament_canonical::ReservationDenied> {
-        let result = match event {
-            ReservationRequest::Work { units, .. } => self
-                .owner
-                .admit_work(u64::try_from(units).unwrap_or(u64::MAX)),
-            ReservationRequest::Initialized { bytes, .. }
-            | ReservationRequest::Capacity { bytes } => {
-                self.owner.admit_output_materialization(bytes)
-            }
-            _ => return Err(filament_canonical::ReservationDenied),
-        };
-        self.remember(result)
-            .map_err(|()| filament_canonical::ReservationDenied)
+        if let ReservationRequest::Capacity { bytes } = event {
+            return self.reserve(bytes);
+        }
+        self.remember(self.bounds.poll())
     }
 }
 impl CheckedTraversalBudget for IdentityAdmission<'_> {
@@ -79,17 +75,28 @@ impl CheckedTraversalBudget for IdentityAdmission<'_> {
     }
 }
 
+/// Canonical identity storage and its read reservation.
+pub(crate) struct IdentityDocument {
+    document: Document,
+    _held: StorageLease,
+}
+
+impl IdentityDocument {
+    pub(crate) fn root(&self) -> NodeRef<'_> {
+        self.document.root()
+    }
+}
+
 #[implements("FSpec-FR-331-AC-87")]
 pub(crate) fn identity_document(
     text: &str,
-    owner: &mut OutputAdmission,
     canonical: bool,
     bounds: &Bounds,
     storage: &StorageBudget,
-) -> Result<Document, CauseCodecError> {
+) -> Result<IdentityDocument, CauseCodecError> {
     let bound =
         u64::try_from(text.len()).map_err(|_| CauseCodecError::PathAdmissionSizeOverflow)?;
-    let mut admission = IdentityAdmission::new(owner, bounds, storage);
+    let mut admission = IdentityAdmission::new(bounds, storage)?;
     let document =
         filament_canonical::read_with_reservation(text.as_bytes(), bound, &mut admission);
     admission.stopped()?;
@@ -109,10 +116,6 @@ pub(crate) fn identity_document(
                 Ok(())
             }
         }
-        admission
-            .owner
-            .admit_work(bound)
-            .map_err(CauseCodecError::OutputAdmission)?;
         let mut comparison = Compare {
             input: text.as_bytes(),
             offset: 0,
@@ -130,24 +133,7 @@ pub(crate) fn identity_document(
             return Err(CauseCodecError::Value("canonical_identity"));
         }
     }
-    Ok(document)
-}
-
-#[implements("FSpec-FR-331-AC-87")]
-pub(crate) fn text_equal(
-    left: &str,
-    right: &str,
-    owner: &mut OutputAdmission,
-) -> Result<bool, CauseCodecError> {
-    let work = left
-        .len()
-        .checked_add(right.len())
-        .and_then(|n| u64::try_from(n).ok())
-        .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
-    owner
-        .admit_work(work)
-        .map_err(CauseCodecError::OutputAdmission)?;
-    Ok(left == right)
+    Ok(IdentityDocument { document, _held: admission.held })
 }
 
 /// The existing owner-chain JSON grammar, decoded as borrowed components.
@@ -157,9 +143,10 @@ pub(crate) fn effective_matches_node(
     node: NodeRef<'_>,
     native: &EffectiveId,
     owner: &mut OutputAdmission,
+    bounds: &Bounds,
 ) -> Result<bool, CauseCodecError> {
     owner
-        .admit_work(1)
+        .admit_projected_nodes(1)
         .map_err(CauseCodecError::OutputAdmission)?;
     let Node::Array(parts) = node.node() else {
         return Err(CauseCodecError::Shape("type"));
@@ -169,10 +156,10 @@ pub(crate) fn effective_matches_node(
     }
     let mut equal = parts.len() == native.owner_chain().len();
     for (index, part) in parts.enumerate() {
+        bounds.poll()?;
         let (package, node) = effective_component(part, owner)?;
         if let Some(original) = native.owner_chain().get(index) {
-            equal &= text_equal(package, original.package(), owner)?;
-            equal &= text_equal(node, original.node(), owner)?;
+            equal &= package == original.package() && node == original.node();
         } else {
             equal = false;
         }
@@ -188,7 +175,7 @@ pub(crate) fn effective_nodes_equal(
     owner: &mut OutputAdmission,
 ) -> Result<bool, CauseCodecError> {
     owner
-        .admit_work(2)
+        .admit_projected_nodes(2)
         .map_err(CauseCodecError::OutputAdmission)?;
     let (Node::Array(left), Node::Array(right)) = (left.node(), right.node()) else {
         return Err(CauseCodecError::Shape("type"));
@@ -200,9 +187,6 @@ pub(crate) fn effective_nodes_equal(
     let mut left = left;
     let mut right = right;
     loop {
-        owner
-            .admit_work(1)
-            .map_err(CauseCodecError::OutputAdmission)?;
         match (left.next(), right.next()) {
             (None, None) => break,
             (left, right) => {
@@ -214,8 +198,7 @@ pub(crate) fn effective_nodes_equal(
                     .transpose()?;
                 match (left, right) {
                     (Some((lp, ln)), Some((rp, rn))) => {
-                        equal &= text_equal(lp, rp, owner)?;
-                        equal &= text_equal(ln, rn, owner)?;
+                        equal &= lp == rp && ln == rn;
                     }
                     _ => equal = false,
                 }
@@ -231,7 +214,7 @@ fn effective_component<'d>(
     owner: &mut OutputAdmission,
 ) -> Result<(&'d str, &'d str), CauseCodecError> {
     owner
-        .admit_work(1)
+        .admit_projected_nodes(1)
         .map_err(CauseCodecError::OutputAdmission)?;
     let Node::Object(members) = part.node() else {
         return Err(CauseCodecError::Shape("type"));

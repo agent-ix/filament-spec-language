@@ -559,7 +559,7 @@ impl ClauseDispositionWire for Disposition {
                             let owner = output_owner
                                 .as_deref_mut()
                                 .ok_or(fsl_replay_base::result::CauseCodecError::OutputAdmissionUnavailable)?;
-                            fsl_replay_base::result::projected_fields_json(fields, owner)
+                            fsl_replay_base::result::projected_fields_json(fields, owner, &wire_limits())
                         })
                         .transpose()
                         .map_err(NativeRunResultError::Witness)?;

@@ -4,7 +4,7 @@
 use filament_checked::model::operation::OperationTable;
 use filament_checked::model::task::CheckedTaskSets;
 use crate::native_row::NativeChargeKind;
-use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
+use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
 use filament_exact::{Bounds, StorageBudget};
 use fsl_semantics::model::state::StateModel;
 use fsl_semantics::source::{
@@ -119,10 +119,12 @@ impl BarePackage<'_> {
         model: &StateModel,
         operations: &OperationTable,
         selected: &[(&CheckedNodeId, u64)],
-        budget: &NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<TaskProductInputs<'a>, TaskInputRefusal> {
-        let mut context = InputPreparation::of(
-            budget,
+        let mut context = InputPreparation::new(
+            bounds,
+            storage,
             NativeJoinLocus {
                 source: NativeJoinLocusSource::Package,
                 form: "task-product-input",
@@ -139,29 +141,6 @@ impl BarePackage<'_> {
         )
         .map_err(graph_failure)?;
         self.task_product_inputs_with_context(model, operations, selected, &keys, &mut context)
-    }
-
-    /// Read selected task premises through the input owner's existing canonical keys.
-    ///
-    /// # Errors
-    /// Preserves original global admission stops and occurrence-local conversion faults.
-    #[implements("FR-940-AC-76", "FR-940-AC-67")]
-    pub fn task_product_inputs_with_keys<'a>(
-        &'a self,
-        model: &StateModel,
-        operations: &OperationTable,
-        selected: &[(&CheckedNodeId, u64)],
-        keys: &WireGraph,
-        budget: &NativeJoinBudget,
-    ) -> Result<TaskProductInputs<'a>, TaskInputRefusal> {
-        let mut context = InputPreparation::of(
-            budget,
-            NativeJoinLocus {
-                source: NativeJoinLocusSource::Package,
-                form: "task-product-input",
-            },
-        );
-        self.task_product_inputs_with_context(model, operations, selected, keys, &mut context)
     }
 
     /// Read selected task premises with the caller's direct bounds and
@@ -256,12 +235,14 @@ impl BarePackage<'_> {
         model: &StateModel,
         operations: &OperationTable,
         selected: &std::collections::BTreeSet<(CheckedNodeId, u64)>,
-        budget: &NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Vec<CheckedTaskSets>, TaskInputRefusal> {
         let mut selection = Vec::new();
         {
-            let mut context = InputPreparation::of(
-                budget,
+            let mut context = InputPreparation::new(
+                bounds,
+                storage,
                 NativeJoinLocus {
                     source: NativeJoinLocusSource::Package,
                     form: "task-product-selection",
@@ -274,7 +255,7 @@ impl BarePackage<'_> {
             }
         }
         let (inputs, failures, _) = self
-            .task_product_inputs_for_occurrences(model, operations, &selection, budget)?;
+            .task_product_inputs_for_occurrences(model, operations, &selection, bounds, storage)?;
         match failures.into_iter().next() {
             Some((_, failure)) => Err(failure),
             None => Ok(inputs),

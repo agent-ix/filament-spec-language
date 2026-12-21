@@ -95,9 +95,10 @@ impl ReaderProtocolProjection {
         &mut self,
         package: &CheckedPackageV2,
         root: &filament_contract_model::CheckedUseLocationRoot,
-        budget: &mut filament_contract_model::NativeJoinBudget,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<(), crate::bare_term::BareUseProjectionRefusal> {
-        let mut ledger = crate::native_row::NativeLedger::of(&*budget)
+        let mut ledger = crate::native_row::NativeLedger::new(bounds, storage)
             .map_err(crate::row_ledger::stopped("consuming_use_projection"))
             .map_err(crate::occurrence_source::UseSourceRefusal::from)?;
         Ok(self.pair_visits(
@@ -105,7 +106,7 @@ impl ReaderProtocolProjection {
             root,
             &mut ledger,
             Origin::Expression,
-            &mut crate::occurrence_source::NativeKeys::new(budget),
+            &mut crate::occurrence_source::NativeKeys::new(),
         )?)
     }
 

@@ -5,7 +5,7 @@ use filament_contract_model::{
     CheckedComponentClause, CheckedCompositionComponent, CheckedCompositionPremise,
     CheckedEnvironmentEntry, CheckedEnvironmentSupplies, CheckedFairnessSupply, CheckedNodeId,
     CheckedNodePathSegment, CheckedOccurrence, CheckedOccurrenceRole, CheckedOperandEntry,
-    CheckedPackageV2, CheckedTerm, ClaimNameRow, HeldIn, NativeJoinBudget, NativeJoinLocus,
+    CheckedPackageV2, CheckedTerm, ClaimNameRow, HeldIn, NativeJoinLocus,
     TemporalClauseName,
 };
 use filament_exact::{Bounds, StorageBudget};
@@ -71,54 +71,36 @@ impl From<occurrence_source::MeteredOccurrenceSourceRefusal> for CompositionView
     }
 }
 
-/// The caller's bounds and storage owner, and for a metered projection the
-/// caller's native owner and the projection's ledger.
+/// The projection's live storage reservations under the caller's bounds.
 struct ProjectionWork<'a> {
     bounds: &'a Bounds,
     storage: &'a StorageBudget,
-    owner: Option<&'a NativeJoinBudget>,
-    budget: Option<NativeLedger<'a>>,
-    locus: Option<NativeJoinLocus>,
+    ledger: NativeLedger<'a>,
+    locus: NativeJoinLocus,
 }
 
 impl<'a> ProjectionWork<'a> {
-    fn unmetered(bounds: &'a Bounds, storage: &'a StorageBudget) -> Self {
-        Self {
-            bounds,
-            storage,
-            owner: None,
-            budget: None,
-            locus: None,
-        }
-    }
-    fn metered(owner: &'a NativeJoinBudget) -> Result<Self, CompositionViewRefusal> {
-        let mut ledger =
-            NativeLedger::of(owner).map_err(crate::row_ledger::stopped("component_composition"))?;
+    fn new(bounds: &'a Bounds, storage: &'a StorageBudget) -> Result<Self, CompositionViewRefusal> {
+        let mut ledger = NativeLedger::new(bounds, storage)
+            .map_err(crate::row_ledger::stopped("component_composition"))?;
         let locus = native_row::start(&mut ledger, "component_composition")?;
         Ok(Self {
-            bounds: owner.bounds(),
-            storage: owner.storage(),
-            owner: Some(owner),
-            budget: Some(ledger),
-            locus: Some(locus),
+            bounds,
+            storage,
+            ledger,
+            locus,
         })
     }
     fn visit(&mut self) -> Result<(), CompositionViewRefusal> {
-        if let (Some(budget), Some(locus)) = (&mut self.budget, self.locus) {
-            native_row::work(budget, locus, 1)?;
-        }
+        native_row::work(&mut self.ledger, self.locus, 1)?;
         Ok(())
     }
     fn node(&mut self, node: &CheckedNodeId) -> Result<(), CompositionViewRefusal> {
-        if let (Some(budget), Some(locus)) = (&mut self.budget, self.locus) {
-            native_row::node(budget, locus, node)?;
-        }
+        native_row::node(&mut self.ledger, self.locus, node)?;
         Ok(())
     }
     fn text(&mut self, text: &str) -> Result<(), CompositionViewRefusal> {
-        if let (Some(budget), Some(locus)) = (&mut self.budget, self.locus) {
-            native_row::text(budget, locus, text)?;
-        }
+        native_row::text(&mut self.ledger, self.locus, text)?;
         Ok(())
     }
 }
@@ -276,16 +258,7 @@ impl<'p> CompositionView<'p> {
         bounds: &'a Bounds,
         storage: &'a StorageBudget,
     ) -> impl Iterator<Item = Result<CompositionMember<'p>, CompositionViewRefusal>> + 'a {
-        self.members_with_work(Ok(ProjectionWork::unmetered(bounds, storage)))
-    }
-
-    /// Read each visited member's attribution against the same cumulative
-    /// native budget as admission and projection. Denial precedes its work.
-    pub fn members_with_budget<'a>(
-        &'a self,
-        budget: &'a mut NativeJoinBudget,
-    ) -> impl Iterator<Item = Result<CompositionMember<'p>, CompositionViewRefusal>> + 'a {
-        self.members_with_work(ProjectionWork::metered(&*budget))
+        self.members_with_work(ProjectionWork::new(bounds, storage))
     }
 
     fn members_with_work<'a>(
@@ -321,24 +294,14 @@ impl<'p> CompositionView<'p> {
                     ordinal: u64::try_from(index)
                         .map_err(|_| CompositionViewRefusal::MemberOrdinal)?,
                 };
-                let source = match &mut work.budget {
-                    Some(budget) => occurrence_source::composition_occurrence_source(
+                let source = occurrence_source::composition_occurrence_source(
                         self.package,
                         self.node,
                         &occurrence,
                         self.source.occurrence.node(),
-                        budget,
+                        &mut work.ledger,
                     )
-                    .map_err(CompositionViewRefusal::from)?,
-                    None => occurrence_source::occurrence_source(
-                        self.package,
-                        self.node,
-                        &occurrence,
-                        None,
-                        work.bounds,
-                        work.storage,
-                    )?,
-                };
+                    .map_err(CompositionViewRefusal::from)?;
                 Ok(CompositionMember {
                     value,
                     occurrence,
@@ -356,18 +319,8 @@ impl<'p> CompositionView<'p> {
     ) -> Result<OwnedNodeRef<'p>, CompositionViewRefusal> {
         self.component_subject_with_work(
             component,
-            &mut ProjectionWork::unmetered(bounds, storage),
+            &mut ProjectionWork::new(bounds, storage)?,
         )
-    }
-
-    /// Resolve a subject while charging actual component/dependency visits
-    /// and the small held reference copy to the caller's native budget.
-    pub fn component_subject_with_budget(
-        &self,
-        component: &str,
-        budget: &mut NativeJoinBudget,
-    ) -> Result<OwnedNodeRef<'p>, CompositionViewRefusal> {
-        self.component_subject_with_work(component, &mut ProjectionWork::metered(&*budget)?)
     }
 
     fn component_subject_with_work(
@@ -387,17 +340,7 @@ impl<'p> CompositionView<'p> {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<OwnedNodeRef<'p>, CompositionViewRefusal> {
-        self.clause_with_work(clause, &mut ProjectionWork::unmetered(bounds, storage))
-    }
-
-    /// Resolve an admitted clause using the caller's cumulative work/storage
-    /// budget, preserving native limit denials as typed refusals.
-    pub fn clause_with_budget(
-        &self,
-        clause: &CheckedComponentClause,
-        budget: &mut NativeJoinBudget,
-    ) -> Result<OwnedNodeRef<'p>, CompositionViewRefusal> {
-        self.clause_with_work(clause, &mut ProjectionWork::metered(&*budget)?)
+        self.clause_with_work(clause, &mut ProjectionWork::new(bounds, storage)?)
     }
 
     fn clause_with_work(
@@ -462,18 +405,6 @@ impl<'p> CompositionView<'p> {
     }
 
     /// Resolve every authenticated component package holding this scheduling
-    /// context. A model declaration may legitimately be retained by several
-    /// libraries; callers compare their actual joined semantic identities.
-    pub fn supply_contexts_with_budget(
-        &self,
-        supply: &CheckedFairnessSupply,
-        budget: &mut NativeJoinBudget,
-    ) -> Result<Vec<OwnedNodeRef<'p>>, CompositionViewRefusal> {
-        let mut work = ProjectionWork::metered(&*budget)?;
-        self.supply_contexts_with_work(supply, &mut work)
-    }
-
-    /// Resolve every authenticated component package holding this scheduling
     /// context under the caller's bounded execution context.
     #[implements("FR-940-AC-65", "FR-1051-AC-43")]
     pub fn supply_contexts(
@@ -482,7 +413,7 @@ impl<'p> CompositionView<'p> {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Vec<OwnedNodeRef<'p>>, CompositionViewRefusal> {
-        let mut work = ProjectionWork::unmetered(bounds, storage);
+        let mut work = ProjectionWork::new(bounds, storage)?;
         self.supply_contexts_with_work(supply, &mut work)
     }
 
@@ -533,9 +464,9 @@ impl<'p> CompositionView<'p> {
                 work.node(&reference)?;
                 if owners.len() == owners.capacity() {
                     let additional = owners.len().max(1);
-                    if let (Some(budget), Some(locus)) = (&mut work.budget, work.locus) {
-                        native_row::items(budget, locus, owners.len().saturating_add(additional))?;
-                    }
+                    native_row::items(
+                        &mut work.ledger, work.locus, owners.len().saturating_add(additional),
+                    )?;
                     owners
                         .try_reserve_exact(additional)
                         .map_err(|_| CompositionViewRefusal::Allocation)?;
@@ -555,12 +486,13 @@ impl<'p> CompositionView<'p> {
 
     /// Resolve this declaration's actual environment assumption in its root
     /// predicate scope, without substituting a foreign or name-derived target.
-    pub fn environment_assumption_with_budget(
+    pub fn environment_assumption(
         &self,
         environment: &CheckedEnvironmentEntry,
-        budget: &mut NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<OwnedNodeRef<'p>, CompositionViewRefusal> {
-        let mut work = ProjectionWork::metered(&*budget)?;
+        let mut work = ProjectionWork::new(bounds, storage)?;
         let mut authentic = false;
         for candidate in self.environment {
             work.visit()?;
@@ -667,16 +599,8 @@ pub(crate) fn composition_view<'p>(
     composition_view_with_work(
         package,
         selected,
-        &mut ProjectionWork::unmetered(bounds, storage),
+        &mut ProjectionWork::new(bounds, storage)?,
     )
-}
-
-pub(crate) fn composition_view_with_budget<'p>(
-    package: &'p CheckedPackageV2,
-    selected: &CheckedNodeId,
-    budget: &mut NativeJoinBudget,
-) -> Result<CompositionView<'p>, CompositionViewRefusal> {
-    composition_view_with_work(package, selected, &mut ProjectionWork::metered(&*budget)?)
 }
 
 #[implements("FR-530-AC-1", "FR-530-AC-11")]
@@ -723,13 +647,14 @@ fn composition_view_with_work<'p>(
         }
     }
     let name = name.ok_or(CompositionViewRefusal::MissingName)?;
-    let source = if work.budget.is_some() {
+    let source = {
         let structural = package
             .structural_key(&node.node_id)
             .ok_or(CompositionViewRefusal::NotComposition)?;
-        let owner = work.owner.ok_or(CompositionViewRefusal::NotComposition)?;
-        let locus = work.locus.ok_or(CompositionViewRefusal::NotComposition)?;
-        let key = match crate::wire_id::StructuralKeys::default().try_key(structural, owner, locus)
+        let locus = work.locus;
+        let key = match crate::wire_id::StructuralKeys::default().try_key(
+            structural, work.bounds, work.storage, locus,
+        )
         {
             Ok(key) => key,
             Err(crate::wire_id::StructuralKeyMaterializationError::Wire(refusal)) => {
@@ -747,18 +672,7 @@ fn composition_view_with_work<'p>(
             &node.node_id,
             &occurrence,
             &key,
-            work.budget
-                .as_mut()
-                .ok_or(CompositionViewRefusal::NotComposition)?,
-        )?
-    } else {
-        occurrence_source::occurrence_source(
-            package,
-            &node.node_id,
-            &occurrence,
-            None,
-            work.bounds,
-            work.storage,
+            &mut work.ledger,
         )?
     };
     Ok(CompositionView {
