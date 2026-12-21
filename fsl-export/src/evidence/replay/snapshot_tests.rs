@@ -14,7 +14,7 @@ fn reference_snapshot_values_reuse_the_source_population_identity() {
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
     let bounds = fsl_replay_spine::route::test_bounds();
-    let ctx = test_ctx(&bounds);
+    let mut ctx = test_ctx(&bounds);
     let packages = fsl_model_intake::package_input(
         [include_bytes!(
             "../../../../fsl-command/tests/fixtures/cli-contract/counter.semantic-ir.json"
@@ -83,7 +83,7 @@ invariant Bounded using m on Queue::Counter at current { self.value <= 2 }
         serde_json::to_vec(&original).unwrap(),
     )]);
     let bounds = fsl_replay_spine::route::test_bounds();
-    let ctx = test_ctx(&bounds);
+    let mut ctx = test_ctx(&bounds);
     let system = ModelSystem::new(
         ModelSimulationRequest {
             input: ModelCheckInput::source(&package),
