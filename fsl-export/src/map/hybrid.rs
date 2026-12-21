@@ -1058,7 +1058,6 @@ fn formula(
         detail: detail.to_owned(),
         node: Some(position),
         obligation: None,
-        stop: None,
     };
     let CheckedTerm::Application {
         operation,
@@ -1218,7 +1217,6 @@ fn expression(
             detail: detail.to_owned(),
             node: Some(position),
             obligation: None,
-            stop: None,
         };
         if let Some(variable) = variables.get(&position) {
             out.push(Piece::text(variable.clone()));

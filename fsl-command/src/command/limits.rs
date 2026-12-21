@@ -18,7 +18,7 @@ use fsl_analyze::monitor::{
     DEFAULT_RETAINED_POSITIONS,
 };
 use fsl_foundation::diagnostic::{LimitExceeded, Locus};
-use fsl_foundation::{Setting, SettingLimits, VALUE_SETTINGS};
+use fsl_foundation::{value_limit_field, Setting, SettingLimits, VALUE_SETTINGS};
 use fsl_replay::spine::SpineLimits;
 use fsl_replay::CallerLimits;
 use fsl_replay_base::limits::ValueLimitsExt as _;
@@ -919,7 +919,7 @@ mod tests {
         assert_eq!(limits.engines.get(Setting::ExpansionMaxCandidates), Some(7));
         assert_eq!(limits.simulation, published.simulation);
         assert_eq!(limits.position_limit, published.position_limit);
-        assert_eq!(limits.subject.observation, published.subject.observation);
+        assert_eq!(limits.value, published.value);
     }
 
     #[trace("FR-255-AC-49")]
@@ -1096,6 +1096,26 @@ mod tests {
             .bounds()
             .iter()
             .any(|(setting, _)| *setting == Setting::MonitorMaxActivations));
+    }
+
+    /// TC-721 step 11, for the value settings exposed today: every operation takes each value bound, and a
+    /// setting changes only its own bound.
+    #[trace("TC-721")]
+    #[test]
+    fn every_operation_takes_each_value_bound() {
+        for fresh in [CommandLimits::analyze(), monitor(), CommandLimits::replay()] {
+            for setting in VALUE_SETTINGS {
+                let mut limits = fresh.clone();
+                limits.set(setting, 99).unwrap();
+                let mut value = fsl_replay_base::limits::default_value_limits();
+                let mut stage = BTreeMap::new();
+                limits.apply_to_replay(&mut stage, &mut value);
+                let mut expected = fsl_replay_base::limits::default_value_limits();
+                *value_limit_field(&mut expected, setting).expect("value setting") = 99;
+                assert_eq!(value, expected, "{setting}");
+                assert!(stage.is_empty());
+            }
+        }
     }
 
     /// TC-721 step 11, for the settings exposed today: monitor sets its two preparation bounds independently,

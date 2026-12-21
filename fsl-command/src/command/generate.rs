@@ -103,6 +103,22 @@ pub enum GenerateAdmittedInputs {
 }
 
 impl GenerateAdmittedInputs {
+    fn bounds(&self) -> &filament_exact::Bounds {
+        match self {
+            Self::Source(inputs) => &inputs.bounds,
+            Self::Package(inputs) => &inputs.bounds,
+        }
+    }
+
+    fn storage(&self) -> &filament_exact::StorageBudget {
+        match self {
+            Self::Source(inputs) => &inputs.storage,
+            Self::Package(inputs) => &inputs.storage,
+        }
+    }
+}
+
+impl GenerateAdmittedInputs {
     /// Borrow the admitted checked-package inputs mutably so the driver can
     /// continue consuming the original native-join ledger during prepare.
     pub fn package_mut(&mut self) -> Option<&mut GeneratePackageInputs> {
@@ -116,6 +132,8 @@ impl GenerateAdmittedInputs {
 /// Typed source-route inputs retained for the driver's lowering and provider
 /// preparation.
 pub struct GenerateSourceInputs {
+    pub(crate) bounds: filament_exact::Bounds,
+    pub(crate) storage: filament_exact::StorageBudget,
     pub(crate) program: crate::formal_source::FormalSource,
     pub(crate) parsed_program:
         Option<Result<fsl_replay::spine::ParsedUnitSource, fsl_replay::spine::FrontEndFailure>>,
@@ -179,6 +197,8 @@ impl GenerateBoundary {
 
 /// Typed result of the strict checked-package handoff reader.
 pub struct GeneratePackageInputs {
+    pub(crate) bounds: filament_exact::Bounds,
+    pub(crate) storage: filament_exact::StorageBudget,
     pub(crate) package: std::sync::Arc<filament_contract_model::CheckedPackageV2>,
     pub(crate) package_bytes: Vec<u8>,
     pub(crate) identity_rows: fsl_package::ReadIdentityRows,
@@ -3383,11 +3403,8 @@ pub fn generate<E: GenerateExecutor>(
         |deadline| {
             let request = GenerateRequest::admit(document)?;
             deadline.shorten(request.deadline_ms);
-            let bounds = fsl_replay_spine::route::route_bounds(
-                fsl_replay_base::limits::default_value_limits(),
-                cancel,
-            );
-            let route = fsl_replay_spine::route::route_exec(&bounds);
+            let bounds = inputs.bounds().clone();
+            let storage = inputs.storage().clone();
             generate_admitted(
                 request,
                 inputs,
@@ -3397,7 +3414,7 @@ pub fn generate<E: GenerateExecutor>(
                 cancel,
                 deadline,
                 &bounds,
-                route.storage().budget(),
+                &storage,
             )
         },
     )
@@ -3671,12 +3688,6 @@ fn generate_bytes_under_deadline<E: GenerateExecutor>(
     let request = GenerateRequest::read(bytes)?;
     deadline.shorten(request.deadline_ms);
     let limits = request.effective_limits(caller_limits)?;
-    let bounds = fsl_replay_spine::route::route_bounds(
-        fsl_replay_base::limits::default_value_limits(),
-        cancel,
-    );
-    let route = fsl_replay_spine::route::route_exec(&bounds);
-    bounds.poll()?;
     let admitted_inputs = super::analyze::admit_generate_inputs(
         directory,
         &request.admission_document(),
@@ -3684,7 +3695,6 @@ fn generate_bytes_under_deadline<E: GenerateExecutor>(
         caller_limits,
         cancel,
     );
-    bounds.poll()?;
     let inputs = match admitted_inputs {
         Ok(inputs) => inputs,
         Err(cause) => {
@@ -3718,6 +3728,9 @@ fn generate_bytes_under_deadline<E: GenerateExecutor>(
             directory.join(path)
         }
     });
+    let bounds = inputs.bounds().clone();
+    let storage = inputs.storage().clone();
+    bounds.poll()?;
     generate_admitted(
         request,
         inputs,
@@ -3727,7 +3740,7 @@ fn generate_bytes_under_deadline<E: GenerateExecutor>(
         cancel,
         deadline,
         &bounds,
-        route.storage().budget(),
+        &storage,
     )
 }
 
@@ -5297,14 +5310,24 @@ mod tests {
             };
             let kind = filament_checked::model::capability::Capability::TemporalSatisfaction;
             let row = package
-                .requirement_rows()
+                .requirement_rows(&package.bounds, &package.storage)
                 .row_index_for_claim("Unused", kind)
                 .unwrap();
-            let original = package.requirement_rows().claim_context("Unused").unwrap();
+            let original = package
+                .requirement_rows(&package.bounds, &package.storage)
+                .claim_context("Unused")
+                .unwrap();
             let subject = package.subject().clone();
             for index in [7, 3] {
                 let (requirements, evidence, parts) = package
-                    .route_context(row, index, &subject, 1048576)
+                    .route_context(
+                        row,
+                        index,
+                        &subject,
+                        1048576,
+                        &package.bounds,
+                        &package.storage,
+                    )
                     .unwrap();
                 assert_eq!(requirements.kind(), kind);
                 assert_eq!(evidence, None);
@@ -5918,18 +5941,21 @@ mod tests {
             self.storage = package.native_join_budget().consumed().storage;
             if self.project {
                 let row = package
-                    .requirement_rows()
+                    .requirement_rows(&package.bounds, &package.storage)
                     .row_index_for_claim(
                         "Unused",
                         filament_checked::model::capability::Capability::TemporalSatisfaction,
                     )
                     .unwrap();
-                let claim = package.requirement_rows().claim_context("Unused").unwrap();
+                let claim = package
+                    .requirement_rows(&package.bounds, &package.storage)
+                    .claim_context("Unused")
+                    .unwrap();
                 let subject = package.subject().clone();
                 if self.hybrid_limit.is_some() {
                     assert!(
                         package
-                            .requirement_rows()
+                            .requirement_rows(&package.bounds, &package.storage)
                             .requires_hybrid_read(row)
                             .unwrap(),
                         "the hybrid control must reach the actual hybrid owner"
@@ -5940,6 +5966,8 @@ mod tests {
                     0,
                     &subject,
                     self.hybrid_limit.unwrap_or(package.limits().read.work),
+                    &package.bounds,
+                    &package.storage,
                 ) else {
                     panic!("the real retained allowance must stop projection");
                 };

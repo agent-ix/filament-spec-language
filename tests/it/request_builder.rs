@@ -7,7 +7,7 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::capability::Capability;
-use filament_exact::{Integer, IntegerInterval, NodeKey, ValueType};
+use filament_exact::{IntegerInterval, NodeKey, ValueType};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_forms::build_unit;

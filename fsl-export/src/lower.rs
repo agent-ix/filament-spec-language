@@ -49,6 +49,23 @@ pub(super) enum LowerFailure {
     Refusal(Refusal),
 }
 
+pub(super) enum LowerError {
+    Stopped(filament_exact::Stop),
+    Refused(Refusal),
+}
+
+impl From<Refusal> for LowerError {
+    fn from(refusal: Refusal) -> Self {
+        Self::Refused(refusal)
+    }
+}
+
+impl From<filament_exact::Stop> for LowerError {
+    fn from(stop: filament_exact::Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
 impl From<filament_exact::Stop> for LowerFailure {
     fn from(stop: filament_exact::Stop) -> Self {
         Self::Stop(stop)
@@ -58,6 +75,30 @@ impl From<filament_exact::Stop> for LowerFailure {
 impl From<Refusal> for LowerFailure {
     fn from(refusal: Refusal) -> Self {
         Self::Refusal(refusal)
+    }
+}
+
+fn timed_model_failure(failure: fsl_package::TimedModelReadFailure) -> LowerFailure {
+    use fsl_package::input_preparation::InputPreparationFailure;
+    use fsl_package::wire_id::{NativeWireGraphError, WireGraphPreparationError, WireIdError};
+    use fsl_package::TimedModelReadFailure;
+
+    match failure {
+        TimedModelReadFailure::Stopped(stop)
+        | TimedModelReadFailure::Preparation(InputPreparationFailure::Stop(stop))
+        | TimedModelReadFailure::Preparation(InputPreparationFailure::Graph(
+            NativeWireGraphError::Funding(stop),
+        ))
+        | TimedModelReadFailure::Preparation(InputPreparationFailure::Graph(
+            NativeWireGraphError::Wire(WireIdError::Stopped(stop)),
+        ))
+        | TimedModelReadFailure::Preparation(InputPreparationFailure::Graph(
+            NativeWireGraphError::Preparation(WireGraphPreparationError::Stopped(stop)),
+        ))
+        | TimedModelReadFailure::Preparation(InputPreparationFailure::Codec(
+            WireGraphPreparationError::Stopped(stop),
+        )) => LowerFailure::Stop(stop),
+        failure => LowerFailure::Refusal(refusal("checked package", &failure.to_string())),
     }
 }
 
@@ -1615,10 +1656,7 @@ pub(super) fn lower(
         exec.builder(),
     ) {
         Ok(models) => models,
-        Err(fsl_package::TimedModelReadFailure::Stopped(stop)) => return Err(stop.into()),
-        Err(message) => {
-            return Err(refusal("checked package", &message.to_string()).into());
-        }
+        Err(failure) => return Err(timed_model_failure(failure)),
     };
     for (name, position) in wanted {
         if filament_contract_model::CheckedNodeTag::from_wire(&graph.node(*position).node_tag)
@@ -1626,17 +1664,20 @@ pub(super) fn lower(
         {
             let read = temporal::read(
                 graph,
-                exec.bounds(),
-                exec.builder(),
                 name,
                 *position,
                 &timed_models,
                 target,
+                exec.bounds(),
+                exec.builder(),
             )
-            .map_err(|mut refusal| {
-                refusal.obligation = Some(name.clone());
-                refusal.node.get_or_insert(*position);
-                refusal
+            .map_err(|error| match error {
+                super::LowerError::Stopped(stop) => LowerFailure::Stop(stop),
+                super::LowerError::Refused(mut refusal) => {
+                    refusal.obligation = Some(name.clone());
+                    refusal.node.get_or_insert(*position);
+                    LowerFailure::Refusal(refusal)
+                }
             })?;
             contexts
                 .entry(read.context.clone())
