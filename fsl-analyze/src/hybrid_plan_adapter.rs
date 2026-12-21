@@ -16,7 +16,7 @@ use serde_json::Value;
 use crate::plan_search::{PlanExplored, PlanLimit, PlanResult, PlanSearchLimits, PlanStatus};
 
 /// Why an emitted hybrid candidate did not pass checked-package admission.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, Eq, PartialEq, thiserror::Error)]
 pub enum HybridCandidateAdmissionFailure {
     /// Evidence derived from the source model could not be assembled.
     #[error("candidate package evidence could not be assembled")]
@@ -24,6 +24,9 @@ pub enum HybridCandidateAdmissionFailure {
     /// The emitted candidate was refused by checked-package admission.
     #[error("candidate package admission refused the emitted bytes")]
     Admission,
+    /// The route stopped while admitting the emitted candidate.
+    #[error("candidate package admission stopped: {0:?}")]
+    Stopped(Stop),
 }
 
 /// Why an emitted hybrid candidate could not be validated by an analyzer.
@@ -546,7 +549,15 @@ pub fn admit_candidate(
         read_limits,
         &mut budget,
     )
-    .map_err(|_| HybridCandidateAdmissionFailure::Admission)?;
+    .map_err(|refusal| match refusal.reader_failure {
+        Some(reader_failure) => match *reader_failure {
+            fsl_package::PackageAdmissionReaderFailure::Stopped(stop) => {
+                HybridCandidateAdmissionFailure::Stopped(stop)
+            }
+            _ => HybridCandidateAdmissionFailure::Admission,
+        },
+        None => HybridCandidateAdmissionFailure::Admission,
+    })?;
     Ok(())
 }
 
@@ -603,8 +614,16 @@ pub fn validate_final_mode_candidate(
         filament_exact::StorageClass::Builder,
         read_limits.read_storage_bytes,
     );
-    admit_candidate(package_bytes, model_documents, read_limits, &bounds)
-        .map_err(|_| HybridCandidateValidationFailure::Admission)?;
+    admit_candidate(package_bytes, model_documents, read_limits, &bounds).map_err(|failure| {
+        match failure {
+            HybridCandidateAdmissionFailure::Stopped(stop) => {
+                HybridCandidateValidationFailure::Stopped(stop)
+            }
+            HybridCandidateAdmissionFailure::Evidence | HybridCandidateAdmissionFailure::Admission => {
+                HybridCandidateValidationFailure::Admission
+            }
+        }
+    })?;
     let Some(model) = graph.hybrid_models().get(synthesis.model().get()) else {
         return Ok(FinalModeCandidateValidation::NotApplicable);
     };
@@ -663,16 +682,18 @@ pub fn validate_final_mode_candidate(
     else {
         return Ok(FinalModeCandidateValidation::NotApplicable);
     };
-    let native = read_limits.native_join_budget(&bounds);
-    let storage = native.storage().clone();
-    let native = native.with_execution(&bounds, &storage);
-    let Ok(wire) = fsl_package_base::wire_id::WireGraph::read_package_bytes_accounted(
+    let wire = match fsl_package_base::wire_id::WireGraph::read_package_bytes_bounded(
         package_bytes,
-        &native,
-        filament_semantic_value::identity_limits::IdentityLimits::default(),
-        cancel,
-    ) else {
-        return Ok(FinalModeCandidateValidation::NotApplicable);
+        &bounds,
+        &storage,
+    ) {
+        Ok(wire) => wire,
+        Err(fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop)) => {
+            return Err(HybridCandidateValidationFailure::Stopped(stop));
+        }
+        Err(fsl_package_base::wire_id::BoundedWireGraphError::Graph(_)) => {
+            return Ok(FinalModeCandidateValidation::NotApplicable);
+        }
     };
     let checked_schedule = fsl_replay::HybridPlanSchedule {
         dwells,
