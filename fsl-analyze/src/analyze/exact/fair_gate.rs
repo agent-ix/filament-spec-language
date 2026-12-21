@@ -32,7 +32,7 @@ pub(super) fn admit<'a>(
     subject: SubjectLimits<'_>,
 ) -> Result<(), Box<EngineReport>> {
     let claim = request.claim;
-    let premise = || {
+    let premise = |exec: &ItemExec<'_>| {
         Box::new(settled(
             ExactProbBuildIssue::RegionNotBuilt(fsl_eval::simulation::model::RegionCause::Fairness),
             subject,
@@ -40,14 +40,14 @@ pub(super) fn admit<'a>(
         ))
     };
     let ProbForm::MeanTime { until, .. } = &claim.form() else {
-        return Err(premise());
+        return Err(premise(exec));
     };
     if claim.activation().is_each()
         || !matches!(claim.scheduler(), ProbScheduler::Every)
         || fsl_semantics::check::claim_reads_clock(claim.claim())
         || fairness_records::admit_fair_profile(claim).is_err()
     {
-        return Err(premise());
+        return Err(premise(exec));
     }
     let limits = &request.limits;
     let source_result = {
@@ -67,18 +67,18 @@ pub(super) fn admit<'a>(
     };
     let source = match source_result {
         Ok(source) => source,
-        Err(BuildError::OutsideStage) => return Err(premise()),
+        Err(BuildError::OutsideStage) => return Err(premise(exec)),
         Err(error) => return Err(Box::new(build_error(error, subject, exec))),
     };
     if single_initial(&source.initial).is_none() || !source.full_resets {
-        return Err(premise());
+        return Err(premise(exec));
     }
     let bindings = bindings(system, claim, exec)
         .map_err(|error| Box::new(build_refusal(error, subject, exec)))?;
     // One shared allowance for this gate's retained vectors.
     let failure = std::cell::RefCell::new(None);
     let mut retained = source.retained_bytes;
-    let mut charge = |_: usize, bytes: usize| -> Result<(), ()> {
+    let mut charge = |exec: &mut ItemExec<'_>, _: usize, bytes: usize| -> Result<(), ()> {
         let stop = |refusal| {
             *failure.borrow_mut() = Some(refusal);
         };
@@ -97,20 +97,22 @@ pub(super) fn admit<'a>(
         retained = next;
         Ok(())
     };
-    let stopped = || {
-        failure.borrow_mut().take().map_or_else(premise, |refusal| {
-            Box::new(build_refusal(refusal, subject, exec))
-        })
+    let stopped = |exec: &ItemExec<'_>| {
+        match failure.borrow_mut().take() {
+            Some(refusal) => Box::new(build_refusal(refusal, subject, exec)),
+            None => premise(exec),
+        }
     };
     for (_, reference) in bindings {
         charge(
+            exec,
             1,
             source
                 .states
                 .len()
                 .saturating_mul(std::mem::size_of::<Root>()),
         )
-        .map_err(|()| stopped())?;
+        .map_err(|()| stopped(exec))?;
         let mut roots = Vec::with_capacity(source.states.len());
         for state in &source.states {
             let readings = {
@@ -134,22 +136,23 @@ pub(super) fn admit<'a>(
                         exec,
                     )))
                 }
-                Some(PredicateReading::Undefined { .. }) | None => return Err(premise()),
+                Some(PredicateReading::Undefined { .. }) | None => return Err(premise(exec)),
             };
             let mut actions = Vec::with_capacity(state.choices.len());
             for choice in &state.choices {
                 charge(
+                    exec,
                     1 + choice.draws.len(),
                     choice
                         .draws
                         .len()
                         .saturating_mul(std::mem::size_of::<(usize, Rational)>()),
                 )
-                .map_err(|()| stopped())?;
+                .map_err(|()| stopped(exec))?;
                 let mut law = Vec::with_capacity(choice.draws.len());
                 for draw in &choice.draws {
                     let [post] = draw.posts.as_slice() else {
-                        return Err(premise());
+                        return Err(premise(exec));
                     };
                     let probability =
                         super::arithmetic::copy(exec, &draw.probability).map_err(|fail| {
@@ -172,7 +175,7 @@ pub(super) fn admit<'a>(
         }
         match admits(&roots, exec) {
             Ok(true) => {}
-            Ok(false) => return Err(premise()),
+            Ok(false) => return Err(premise(exec)),
             Err(crate::exact_probabilistic::Fail::Stopped(record)) => {
                 return Err(Box::new(build_refusal(
                     ProductRefusal::Stopped(crate::exact_probabilistic::ProductStop::Record(
