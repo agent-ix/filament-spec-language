@@ -225,9 +225,7 @@ impl DeepInput {
         parser: &ParserContext,
     ) -> Result<EmittedUnit, FrontEndFailure> {
         use fsl_replay::spine::{check, package, parse_with_context, select};
-        let bounds = crate::route::bounds(crate::world::AMPLE);
-        let storage = crate::route::builder();
-        let cancel = bounds.cancel();
+        let cancel = Cancel::new();
         let source = SourceIdentity::new("agent-ix", "fsl-bench");
         let parsed = parse_with_context(
             &ParseRequest {
@@ -236,7 +234,7 @@ impl DeepInput {
                 bytes: self.source.as_bytes(),
             },
             limits.source,
-            cancel,
+            &cancel,
             parser,
         )?
         .into_value();
@@ -244,8 +242,7 @@ impl DeepInput {
             &parsed,
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             limits.model,
-            &bounds,
-            &storage,
+            &cancel,
         )?
         .into_value();
         let checked = check(
@@ -255,12 +252,11 @@ impl DeepInput {
                 &models,
                 &DependencyInput::default(),
                 limits,
-                &bounds,
-                &storage,
+                &cancel,
             ),
         )?
         .into_value();
-        Ok(package(&checked, PackageEmissionLimits::default(), cancel)?.into_value())
+        Ok(package(&checked, PackageEmissionLimits::default(), &cancel)?.into_value())
     }
 }
 

@@ -71,18 +71,13 @@ pub fn replay_with_all_parse_calls(
     u64,
 ) {
     let mut counts = fsl_replay::ParseCounts::default();
-    let bounds = crate::route::bounds(request.value_limits);
-    let mut ctx = crate::route::root(&bounds);
-    let storage = crate::route::builder();
     let result = fsl_replay::replay(fsl_replay::ReplayJob {
         parse_counts: Some(&mut counts),
         ..fsl_replay::ReplayJob::new(
             fsl_replay::decode_replay_request(request, limits),
             packages,
             limits,
-            &mut ctx,
             output_owner,
-            &storage,
         )
     });
     (result, counts.source, counts.packages)
@@ -128,26 +123,24 @@ fn fail(detail: impl std::fmt::Debug) -> AxisError {
 /// [`AxisError`] when the system does not admit, an expansion stops or a key
 /// has no encoding.
 pub fn fingerprint(world: &World, atom_evaluations: u64) -> Result<Counters, AxisError> {
-    let bounds = crate::route::bounds(crate::world::AMPLE);
-    let mut ctx = crate::route::root(&bounds);
-    let system = ModelSystem::new(world.simulation(), &mut ctx).map_err(fail)?;
+    let system = ModelSystem::new(world.simulation()).map_err(fail)?;
     let mut counters = Counters {
         atom_evaluations,
         ..Counters::default()
     };
     let mut seen = BTreeSet::new();
     let mut pending = VecDeque::new();
-    for state in system.try_initial(&mut ctx).map_err(fail)? {
-        visit(&system, state, &mut seen, &mut pending, &mut counters, &ctx)?;
+    for state in system.try_initial().map_err(fail)? {
+        visit(&system, state, &mut seen, &mut pending, &mut counters)?;
     }
     while let Some(state) = pending.pop_front() {
-        let expansion = system.successors(&state, &mut ctx).map_err(fail)?;
+        let expansion = system.successors(&state).map_err(fail)?;
         counters.expansions += 1;
         let returned = u64::try_from(expansion.successors.len()).unwrap_or(u64::MAX);
         counters.edges += returned;
         counters.generated_candidates += returned;
         for (_, next) in expansion.successors {
-            visit(&system, next, &mut seen, &mut pending, &mut counters, &ctx)?;
+            visit(&system, next, &mut seen, &mut pending, &mut counters)?;
         }
     }
     Ok(counters)
@@ -160,13 +153,11 @@ fn visit(
     seen: &mut BTreeSet<Vec<u8>>,
     pending: &mut VecDeque<ModelSimState>,
     counters: &mut Counters,
-    ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<(), AxisError> {
     let (bytes, _) = system
         .state_key(
             &state,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
-            ctx,
         )
         .map_err(fail)?;
     counters.canonical_encodes += 1;
