@@ -90,8 +90,8 @@ enum Group {
     Projection,
     /// I1's caller-budget ceiling on a `model` declaration.
     IntakeBudget,
-    /// A stage limit raised outside the content stages: `Limit` and an
-    /// `Import` that reached its own or its I2 read's ceiling.
+    /// A stage limit or stop outside the content stages: `Limit` and an
+    /// `Import` whose read limit, cancellation or kernel Stop interrupted it.
     Limit,
     /// The emitter would omit nodes.
     Omitted,
@@ -124,7 +124,13 @@ fn group(refusal: &CompileRefusal) -> Group {
             ImportRefusal::Limit(_) => Group::Limit,
             ImportRefusal::View { refusal, .. } => match refusal.as_ref() {
                 ImportViewRefusal::Read { refusal, .. }
-                    if matches!(refusal.as_ref(), StageFailure::Limit(_)) =>
+                    if matches!(
+                        refusal.as_ref(),
+                        StageFailure::Limit(_)
+                            | StageFailure::LimitWithPayload(_, _)
+                            | StageFailure::Cancelled(_)
+                            | StageFailure::Stopped(_)
+                    ) =>
                 {
                     Group::Limit
                 }
@@ -191,7 +197,10 @@ pub fn classify_refusal(refusal: &CompileRefusal) -> Classification {
         RefinementClass::ToolFailure
     } else if group == Group::Content && causes.iter().any(|cause| is_typed_refusal(cause.code)) {
         RefinementClass::Refused
-    } else if group == Group::IntakeBudget || causes.iter().any(|cause| is_limit_code(cause.code)) {
+    } else if group == Group::IntakeBudget
+        || group == Group::Limit
+        || causes.iter().any(|cause| is_limit_code(cause.code))
+    {
         RefinementClass::Incomplete
     } else if group == Group::Omitted
         || holds(Code::UnsupportedProjection)

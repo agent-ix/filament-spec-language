@@ -1307,11 +1307,6 @@ fn general_source_node_fork_keeps_original_spent_prefix_denial() {
     });
 }
 
-#[trace("FR-204-AC-45")]
-#[ignore = "QSL-4939: internal callback timing for late cancellation has no bounded-context test hook"]
-#[test]
-fn general_source_node_fork_late_cancel_at_removed_meter_callback() {}
-
 fn original_action_copy_source(
     cancel: &crate::Cancel,
     check: impl FnOnce(&TimedSystem<'_, '_>, SourceAction, &mut Budget<'_, '_>),
@@ -1468,11 +1463,6 @@ fn general_source_action_fork_keeps_first_denial_and_precancel() {
         ));
     });
 }
-
-#[trace("FR-204-AC-45")]
-#[ignore = "QSL-4939: internal callback timing for late cancellation has no bounded-context test hook"]
-#[test]
-fn general_source_action_late_cancel_at_removed_meter_callback() {}
 
 #[trace("FR-204-AC-45", "FR-921-AC-33")]
 #[test]

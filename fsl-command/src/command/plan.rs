@@ -669,6 +669,9 @@ pub(super) fn plan_refusal(
         StageFailure::Cancelled(original) => {
             return RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Cancelled(original)))
         }
+        StageFailure::Stopped(stop) => {
+            return RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::KernelStop(stop)))
+        }
         StageFailure::Refused(refusal) => refusal,
         _ => return RunCause::AnalyzeFault,
     };

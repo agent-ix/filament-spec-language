@@ -330,7 +330,7 @@ fn refuse(cause: TemporalCause) -> StageFailure<SemanticCheckRefusal> {
 
 /// The failure of a stop met while checking a clause.
 fn stopped(stop: Stop) -> StageFailure<SemanticCheckRefusal> {
-    refuse(TemporalCause::Stopped(stop))
+    StageFailure::Stopped(stop)
 }
 
 fn refusal(cause: TemporalCause) -> SemanticCheckRefusal {

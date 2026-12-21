@@ -245,6 +245,7 @@ fn read_back(
             StageFailure::Limit(limit) | StageFailure::LimitWithPayload(limit, _) => {
                 ClauseRootRefusal::Limit(limit)
             }
+            StageFailure::Stopped(stop) => ClauseRootRefusal::Stopped(stop),
             other => ClauseRootRefusal::Package(format!("{other:?}")),
         },
         other => ClauseRootRefusal::Package(format!("{other:?}")),

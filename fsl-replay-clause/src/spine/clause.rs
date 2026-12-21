@@ -1752,7 +1752,15 @@ fn run_compiling(
         Err(failure) => {
             let disposition = match front_end::refusal_or_fault(failure) {
                 Ok(refusal) => ClauseDisposition::Compile(refusal),
-                Err(fault) => ClauseDisposition::EvaluateFault(fault),
+                Err(front_end::FrontEndStop::Cancelled(cause)) => {
+                    ClauseDisposition::ArgumentRefusal(Box::new(RunRefusal::Cancelled(cause)))
+                }
+                Err(front_end::FrontEndStop::Kernel(stop)) => {
+                    ClauseDisposition::ArgumentRefusal(Box::new(RunRefusal::KernelStop(stop)))
+                }
+                Err(front_end::FrontEndStop::Fault(fault)) => {
+                    ClauseDisposition::EvaluateFault(fault)
+                }
             };
             return Ok(report(disposition));
         }
@@ -2719,7 +2727,15 @@ fn compile_program_parts(
         Err(failure) => {
             let disposition = match front_end::refusal_or_fault(failure) {
                 Ok(refusal) => ClauseDisposition::Compile(refusal),
-                Err(fault) => ClauseDisposition::EvaluateFault(fault),
+                Err(front_end::FrontEndStop::Cancelled(cause)) => {
+                    ClauseDisposition::ArgumentRefusal(Box::new(RunRefusal::Cancelled(cause)))
+                }
+                Err(front_end::FrontEndStop::Kernel(stop)) => {
+                    ClauseDisposition::ArgumentRefusal(Box::new(RunRefusal::KernelStop(stop)))
+                }
+                Err(front_end::FrontEndStop::Fault(fault)) => {
+                    ClauseDisposition::EvaluateFault(fault)
+                }
             };
             return Err(Box::new(report(disposition)));
         }

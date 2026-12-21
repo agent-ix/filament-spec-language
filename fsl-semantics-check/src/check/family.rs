@@ -2491,9 +2491,7 @@ impl crate::family::FamilyContract for ValueFunctionFamily {
         )
         .map_err(|failure| match failure {
             ClassifyFailure::Limit(exceeded) => located(exceeded),
-            ClassifyFailure::Stopped(stop) => StageFailure::Refused(
-                super::stage_exec::stop_refusal(declarations.location, &stop),
-            ),
+            ClassifyFailure::Stopped(stop) => StageFailure::Stopped(stop),
             ClassifyFailure::Fault(fault) => StageFailure::Refused(SemanticCheckRefusal {
                 location: declarations.location.clone(),
                 cause: Box::new(CheckCause::InternalFault(Box::new(
@@ -3893,6 +3891,7 @@ pub(crate) mod checking_tests {
                     StageFailure::Limit(exceeded) | StageFailure::LimitWithPayload(exceeded, ()),
                 ) => Seen::Limit(exceeded.kind()),
                 Err(StageFailure::Cancelled(cause)) => panic!("unexpected cancellation {cause:?}"),
+                Err(StageFailure::Stopped(stop)) => panic!("unexpected kernel stop {stop:?}"),
                 Err(StageFailure::Fault(fault)) => panic!("unexpected fault {fault:?}"),
             }
         }
