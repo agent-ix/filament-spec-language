@@ -1023,7 +1023,7 @@ fn model_key_failure(
 
 /// Charge `bytes` of retained witness storage against the document's bound.
 fn charge(
-    exec: &ItemExec<'_>,
+    exec: &mut ItemExec<'_>,
     storage: &mut u64,
     storage_bound: u64,
     bytes: usize,

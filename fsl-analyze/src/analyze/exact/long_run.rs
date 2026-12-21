@@ -367,7 +367,6 @@ pub(super) fn run<'item: 'exec, 'exec>(
         binding.as_ref().map(|b| &b.reference),
         &solution.values,
         &mut candidate,
-        exec,
     ) {
         Ok(certificate) => certificate,
         Err(error) => return document_failure(error, subject, exec),
@@ -704,7 +703,6 @@ fn every_scheduler(
             binding,
             &solution.values,
             candidate,
-            exec,
         ) {
             Ok(certificate) => certificate,
             Err(error) => return document_failure(error, subject, exec),
@@ -1148,7 +1146,6 @@ fn fair_randomized_refutation(
         binding,
         &solution.values,
         budget,
-        exec,
     ) {
         Ok(certificate) => certificate,
         Err(error) => return document_failure(error, subject, exec),

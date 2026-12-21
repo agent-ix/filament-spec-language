@@ -223,11 +223,11 @@ impl<'borrow, 'ctx> crate::exact_probabilistic::route::ProbabilityFunding<'ctx>
     for NativeProbabilityAdmission<'borrow, 'ctx>
 {
     fn item(&self) -> &ItemExec<'ctx> {
-        self.item
+        &*self.item
     }
 
     fn item_mut(&mut self) -> &mut ItemExec<'ctx> {
-        self.item
+        &mut *self.item
     }
 
     #[implements("FR-204-AC-45")]
@@ -462,10 +462,10 @@ impl<'item, 'exec> CandidateBudget<'item, 'exec> {
         &mut self.admission
     }
     pub(super) fn item(&self) -> &ItemExec<'exec> {
-        self.admission.item()
+        &*self.admission.item
     }
     pub(super) fn item_mut(&mut self) -> &mut ItemExec<'exec> {
-        self.admission.item_mut()
+        &mut *self.admission.item
     }
     pub(super) fn reserve(&mut self, bytes: usize) -> Result<(), ProbabilityDocumentError> {
         self.poll()?;
@@ -752,9 +752,8 @@ pub(super) fn ranks(
     policy: &[Option<usize>],
     committed: &[bool],
     candidate: &mut CandidateBudget<'_, '_>,
-    exec: &ItemExec<'_>,
 ) -> Result<Vec<Option<u64>>, ProbabilityDocumentError> {
-    ranks_where(product, policy, committed, |_| true, candidate, exec)
+    ranks_where(product, policy, committed, |_| true, candidate)
 }
 
 /// Positive-support ranks within a caller-established state domain. Excluded
@@ -766,7 +765,6 @@ pub(super) fn ranks_where(
     committed: &[bool],
     included: impl Fn(ProbStateId) -> bool,
     candidate: &mut CandidateBudget<'_, '_>,
-    exec: &ItemExec<'_>,
 ) -> Result<Vec<Option<u64>>, ProbabilityDocumentError> {
     let count = product.states.len();
     if committed.len() != count {
@@ -802,17 +800,17 @@ pub(super) fn ranks_where(
             queue.push_back(state.index());
             continue;
         }
-        let choice = policy_action(product, state, policy, exec)
+        let choice = policy_action(product, state, policy, candidate.item())
             .map_err(witness_error)?
             .ok_or(ProbabilityDocumentError::Malformed)?;
-        let steps = action_steps(product, state, &choice, exec)
+        let steps = action_steps(product, state, &choice, candidate.item())
             .map_err(witness_error)?
             .ok_or(ProbabilityDocumentError::Malformed)?;
-        let zero = super::arithmetic::from_integer(exec, &filament_exact::Integer::from(0_u64))
+        let zero = super::arithmetic::from_integer(candidate.item(), &filament_exact::Integer::from(0_u64))
             .map_err(arithmetic_error)?;
         for step in steps {
             candidate.poll()?;
-            if super::arithmetic::compare(exec, &step.probability, &zero)
+            if super::arithmetic::compare(candidate.item(), &step.probability, &zero)
                 .map_err(arithmetic_error)?
                 == std::cmp::Ordering::Greater
                 && included(step.to)
