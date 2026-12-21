@@ -3316,7 +3316,7 @@ fn a_value_limited_state_propagates_its_stop() {
             .advance(admitted(&world, name, &observed, 0), &mut context)
             .expect_err("the integer-bit stop propagates from the call");
         assert!(matches!(
-            refusal,
+            &refusal,
             fsl_replay_clause::spine::clause::ClauseRefusal::Stopped(record)
                 if record.setting == Some("value.integer_bits")
         ), "{name}: {refusal:?}");
