@@ -506,7 +506,7 @@ mod tests {
     use crate::proof_result::TerminalValue;
     use crate::result::terminal_data::IncompleteCause;
 
-    #[trace("FR-277-AC-4")]
+    #[trace("FR-069-AC-4", "FR-277-AC-4")]
     #[test]
     fn physical_call_site_stop_survives_terminal_conversion() {
         let stop = Stop::Physical(PhysicalStop::Capacity {
@@ -522,5 +522,11 @@ mod tests {
         assert_eq!(actual, stop);
         assert_eq!(refusal.code(), crate::Code::ResourceExhausted);
         assert_eq!(refusal.cause(), Some("reservation-size-overflow"));
+        assert_eq!(
+            crate::proof_result::IncompleteCauseExt::measured_bytes(
+                &IncompleteCause::KernelStopped(stop),
+            ),
+            0,
+        );
     }
 }
