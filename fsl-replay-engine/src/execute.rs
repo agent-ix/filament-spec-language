@@ -23,7 +23,7 @@ use filament_checked::model::capability::Capability;
 use filament_checked::model::temporal::CheckedInterval;
 use filament_eval::CallFailure;
 use filament_eval::FamilyOutcome;
-use filament_exact::{Cancel, NodeKey, Outcome, Value, ValueType};
+use filament_exact::{NodeKey, Outcome, Value, ValueType};
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation as Location;
@@ -663,20 +663,14 @@ pub struct ReplayJob<'a> {
     pub route: ReplayRoute<'a>,
     /// The caller's replay limits.
     pub limits: ReplayLimits,
-    /// The caller's original [`Cancel`] handle (ADR-029, FR-277), carrying
-    /// the caller's deadline. The route's bounds observe it at every wait.
-    ///
-    /// The handle reaches every supplied-value phase and the call: a
-    /// cancellation observed in conversion or admission is
-    /// [`ReplayRefusal::Supplied`] with the original cause and its phase
-    /// context, one observed during the call [`ReplayRefusal::Stopped`], and
-    /// neither is ever read as a limit.
-    pub cancel: &'a Cancel,
-    /// The byte bounds of the route's builder and pending storage owners.
-    pub storage: filament_eval::StorageLimits,
+    /// The request's bounded execution context. Its bounds carry the value
+    /// limits and cancellation handle for the complete route.
+    pub ctx: &'a mut EvalContext<'a>,
+    /// Storage used for retained canonical result bytes.
+    pub storage: &'a filament_exact::StorageBudget,
     /// The counts a hybrid trace replay and its certificate check run under.
     pub hybrid: HybridLimits,
-    /// The caller's output admission.
+    /// The caller's projected-node admission.
     pub output_owner: &'a mut fsl_foundation::budget::OutputAdmission,
     /// Caller-owned parser counters for the source route, with no
     /// process-global instrumentation.
@@ -719,13 +713,14 @@ pub const DEFAULT_HYBRID_COEFFICIENT_BITS: u64 = 1 << 20;
 
 impl<'a> ReplayJob<'a> {
     /// A source-route replay with no clock selections, under the caller's
-    /// `cancel` handle and the published storage and hybrid defaults.
+    /// bounded context and the published storage and hybrid defaults.
     pub fn new(
         request: Result<ReplayRequest, ReplayRequestRefusal>,
         packages: &'a fsl_semantics::model::intake::ModelPackageInput,
         limits: ReplayLimits,
-        cancel: &'a Cancel,
+        ctx: &'a mut EvalContext<'a>,
         output_owner: &'a mut fsl_foundation::budget::OutputAdmission,
+        storage: &'a filament_exact::StorageBudget,
     ) -> Self {
         Self {
             request,
@@ -734,8 +729,8 @@ impl<'a> ReplayJob<'a> {
                 temporal_selections: &[],
             },
             limits,
-            cancel,
-            storage: filament_eval::StorageLimits::default(),
+            ctx,
+            storage,
             hybrid: HybridLimits::default(),
             output_owner,
             #[cfg(feature = "bench-counters")]
@@ -763,16 +758,13 @@ pub fn replay(job: ReplayJob<'_>) -> Result<ReplayResult, ReplayRefusal> {
         packages,
         route,
         limits,
-        cancel,
-        storage,
+        mut ctx,
         hybrid,
         output_owner,
         #[cfg(feature = "bench-counters")]
         parse_counts,
     } = job;
     let request = request.map_err(ReplayRefusal::Request)?;
-    let bounds = fsl_replay_spine::route::route_bounds(request.value_limits(), cancel);
-    let mut ctx = fsl_replay_spine::route::route_ctx(&bounds, storage);
     let route_job = RouteJob {
         packages,
         limits,
@@ -790,7 +782,7 @@ pub fn replay(job: ReplayJob<'_>) -> Result<ReplayResult, ReplayRefusal> {
                     temporal_selections,
                     &mut CallerParseCounts(counts),
                     output_owner,
-                    &mut ctx,
+                    ctx,
                 );
             }
             replay_with_temporal_selections_and_counter(
@@ -799,11 +791,11 @@ pub fn replay(job: ReplayJob<'_>) -> Result<ReplayResult, ReplayRefusal> {
                 temporal_selections,
                 &mut NoopParseCallCounter,
                 output_owner,
-                &mut ctx,
+                ctx,
             )
         }
         ReplayRoute::CheckedPackage(supply) => {
-            replay_from_checked_package(request, &route_job, supply, output_owner, &mut ctx)
+            replay_from_checked_package(request, &route_job, supply, output_owner, ctx)
         }
     }
 }
@@ -861,7 +853,7 @@ fn replay_from_checked_package(
         request.source(),
         ReplaySource::Witness(_) | ReplaySource::Input(_)
     ) {
-        admit_function_source_observation(&request, caller.observation, ctx, output_owner)?;
+        admit_function_source_observation(&request, caller.observation, ctx)?;
     }
     request.check_external_package_bytes(
         supply
@@ -1273,7 +1265,7 @@ fn replay_with_temporal_selections_and_counter<C: ParseCallCounter>(
             ReplaySource::Witness(_) | ReplaySource::Input(_)
         )
     {
-        admit_function_source_observation(&request, caller.observation, ctx, output_owner)?;
+        admit_function_source_observation(&request, caller.observation, ctx)?;
     }
     let compiled =
         recompile_with_temporal_selections_and_counter::<fsl_package::UseEmissionBudget, _>(
@@ -1334,7 +1326,6 @@ pub(super) fn admit_function_source_observation(
     request: &ReplayRequest,
     limits: fsl_semantics::model::observation::ObservationLimits,
     ctx: &EvalContext<'_>,
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<(), ReplayRefusal> {
     if !matches!(
         request.source(),
@@ -1349,43 +1340,29 @@ pub(super) fn admit_function_source_observation(
     let observation = request
         .observation()
         .ok_or_else(observation_invalid_refusal)?;
-    output_owner
-        .admit_work(1)
-        .map_err(ReplayRefusal::OutputAdmission)?;
     let invocation_bytes = resolve_source_document(
         request,
         &selected_invocation.authority,
         &selected_invocation.identity,
         "filament.state.invocation/v1",
         ctx,
-        output_owner,
     )?;
-    output_owner
-        .admit_work(u64::try_from(invocation_bytes.len()).unwrap_or(u64::MAX))
-        .map_err(ReplayRefusal::OutputAdmission)?;
     let pre = fsl_semantics::model::observation::function_source_pre_reference(
-        &invocation_bytes,
+        &invocation_bytes.bytes,
         selected_invocation,
         limits,
     )
     .map_err(source_observation_admission_refusal)?;
-    output_owner
-        .admit_work(1)
-        .map_err(ReplayRefusal::OutputAdmission)?;
     let snapshot_bytes = resolve_source_document(
         request,
         &pre.authority,
         &pre.identity,
         "filament.state.snapshot/v1",
         ctx,
-        output_owner,
     )?;
     ctx.poll().map_err(ReplayRefusal::Stopped)?;
-    output_owner
-        .admit_work(u64::try_from(snapshot_bytes.len()).unwrap_or(u64::MAX))
-        .map_err(ReplayRefusal::OutputAdmission)?;
     fsl_semantics::model::observation::check_function_source_observation(
-        &snapshot_bytes,
+        &snapshot_bytes.bytes,
         &pre,
         selected_invocation,
         observation,
@@ -1428,15 +1405,11 @@ fn resolve_source_document(
     identity: &str,
     expected_format: &str,
     ctx: &EvalContext<'_>,
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<Vec<u8>, ReplayRefusal> {
+) -> Result<SourceDocumentBytes, ReplayRefusal> {
     let mut selected: Option<&[u8]> = None;
     for (provided_authority, provided_identity, bytes) in request.byte_provision().entries() {
         if provided_authority == authority && provided_identity == identity {
             ctx.poll().map_err(ReplayRefusal::Stopped)?;
-            output_owner
-                .admit_work(u64::try_from(bytes.len()).unwrap_or(u64::MAX))
-                .map_err(ReplayRefusal::OutputAdmission)?;
             if fsl_semantics::model::observation::document_format(bytes) == Some(expected_format) {
                 select_source_bytes(&mut selected, bytes)?;
             }
@@ -1444,9 +1417,6 @@ fn resolve_source_document(
     }
     for bytes in request.byte_provision().documents() {
         ctx.poll().map_err(ReplayRefusal::Stopped)?;
-        output_owner
-            .admit_work(u64::try_from(bytes.len()).unwrap_or(u64::MAX))
-            .map_err(ReplayRefusal::OutputAdmission)?;
         if fsl_semantics::model::observation::document_format(bytes) != Some(expected_format) {
             continue;
         }
@@ -1457,9 +1427,20 @@ fn resolve_source_document(
             select_source_bytes(&mut selected, bytes)?;
         }
     }
-    selected
-        .map(<[u8]>::to_vec)
-        .ok_or_else(source_observation_unavailable_refusal)
+    let selected = selected.ok_or_else(source_observation_unavailable_refusal)?;
+    let storage = ctx
+        .builder()
+        .reserve(selected.len())
+        .map_err(ReplayRefusal::Stopped)?;
+    Ok(SourceDocumentBytes {
+        bytes: selected.to_vec(),
+        _storage: storage,
+    })
+}
+
+struct SourceDocumentBytes {
+    bytes: Vec<u8>,
+    _storage: filament_exact::StorageLease,
 }
 
 #[implements("FR-071-AC-33")]
