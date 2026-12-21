@@ -288,6 +288,95 @@ pub trait FundedProbability<'a>: ProbabilityFunding<'a> {
     >;
 }
 
+impl<'borrow, 'ctx, T: FundedProbability<'ctx> + ?Sized> FundedProbability<'ctx>
+    for &'borrow mut T
+{
+    fn encode_identity(
+        &mut self,
+        value: &impl filament_canonical::Encode,
+        identity: IdentityLimits,
+    ) -> Result<Vec<u8>, ModelKeyError> {
+        (**self).encode_identity(value, identity)
+    }
+    fn digital_key_with_delay(
+        &mut self,
+        input: fsl_replay_base::probability_certificate::vocabulary::DigitalProductKeyInput,
+        unit: &filament_exact::NodeKey,
+        true_sum: &super::item::Q,
+        total_sum: &super::item::Q,
+        identity: IdentityLimits,
+    ) -> Result<fsl_replay_base::product_action::ProbabilityProductKey, ModelKeyError> {
+        (**self).digital_key_with_delay(input, unit, true_sum, total_sum, identity)
+    }
+    fn general_region_key(
+        &mut self,
+        key: &fsl_replay_base::probability_certificate::region_key::types::RegionKey,
+        control: &fsl_replay_base::probability_certificate::document::vocabulary::GeneralLongRunControl,
+        pending: Option<&[u8]>, model: &[u8], clocks: &[Vec<u8>],
+        binding: Option<&filament_exact::ObjectReference>, unit: &filament_exact::NodeKey,
+        identity: IdentityLimits,
+    ) -> Result<fsl_replay_base::product_action::ProbabilityProductKey, ModelKeyError> {
+        (**self).general_region_key(key, control, pending, model, clocks, binding, unit, identity)
+    }
+    fn clone_general_control(
+        &mut self,
+        control: &fsl_replay_base::probability_certificate::document::vocabulary::GeneralLongRunControl,
+        identity: IdentityLimits,
+    ) -> Result<fsl_replay_base::probability_certificate::document::vocabulary::GeneralLongRunControl, ModelKeyError> {
+        (**self).clone_general_control(control, identity)
+    }
+}
+
+impl<'borrow, 'ctx, T: ProbabilityFunding<'ctx> + ?Sized> ProbabilityFunding<'ctx>
+    for &'borrow mut T
+{
+    fn item(&self) -> &super::item::ItemExec<'ctx> { (**self).item() }
+    fn item_mut(&mut self) -> &mut super::item::ItemExec<'ctx> { (**self).item_mut() }
+    fn cancel(&self) -> &'ctx Cancel { (**self).cancel() }
+    fn visit(&mut self) -> Result<(), FundingDenied> { (**self).visit() }
+    fn poll(&mut self) -> Result<(), FundingDenied> { (**self).poll() }
+    fn check_storage(&mut self, bytes: u64) -> Result<(), FundingDenied> { (**self).check_storage(bytes) }
+    fn reserve_storage(&mut self, bytes: u64) -> Result<(), FundingDenied> { (**self).reserve_storage(bytes) }
+    fn reserve(&mut self, bytes: usize) -> Result<(), FundingDenied> { (**self).reserve(bytes) }
+    fn integer(&mut self, value: &filament_exact::Integer) -> Result<(), FundingDenied> { (**self).integer(value) }
+    fn read_identity(&mut self, bytes: &[u8], identity: IdentityLimits) -> Result<filament_canonical::Document, ModelKeyError> {
+        (**self).read_identity(bytes, identity)
+    }
+    fn ordinary_region_key(
+        &mut self,
+        key: &fsl_replay_base::probability_certificate::region_key::types::RegionKey,
+        model: &[u8], clocks: &[Vec<u8>], binding: Option<&filament_exact::ObjectReference>,
+        unit: &filament_exact::NodeKey, identity: IdentityLimits, cancel: &Cancel,
+    ) -> Result<fsl_replay_base::product_action::ProbabilityProductKey, ModelKeyError> {
+        (**self).ordinary_region_key(key, model, clocks, binding, unit, identity, cancel)
+    }
+    fn pending_product_key(
+        &mut self,
+        key: &fsl_replay_base::product_action::ProbabilityProductKey,
+        pending: &[u8], identity: IdentityLimits, cancel: &Cancel,
+    ) -> Result<fsl_replay_base::product_action::ProbabilityProductKey, ModelKeyError> {
+        (**self).pending_product_key(key, pending, identity, cancel)
+    }
+    fn activated_product_key(
+        &mut self,
+        key: &fsl_replay_base::product_action::ProbabilityProductKey,
+        instance: &filament_exact::ObjectReference,
+        phase: fsl_replay_base::probability_certificate::vocabulary::ActivationPhase,
+        identity: IdentityLimits, cancel: &Cancel,
+    ) -> Result<fsl_replay_base::product_action::ProbabilityProductKey, ModelKeyError> {
+        (**self).activated_product_key(key, instance, phase, identity, cancel)
+    }
+    fn denied(&mut self) -> fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError {
+        (**self).denied()
+    }
+    fn refusal(&mut self, error: ModelKeyError) -> fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError {
+        (**self).refusal(error)
+    }
+    fn expansion_refusal(&mut self, error: fsl_eval::simulation::model::ModelKeyExpansionError) -> fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError {
+        (**self).expansion_refusal(error)
+    }
+}
+
 /// Each condition a row of the table tests, as EN-5 reads it.
 #[implements("FR-877-AC-7", "FR-877-AC-10", "FR-877-AC-15")]
 pub fn conditions(

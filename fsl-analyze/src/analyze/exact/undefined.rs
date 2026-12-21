@@ -363,7 +363,7 @@ where
         _ => return Err(ProbabilityWitnessError::Refused),
     };
     let key = |state: &crate::exact_probabilistic::ProbKey,
-               exec: &ItemExec<'ctx>|
+               exec: &mut ItemExec<'ctx>|
      -> Result<ProbabilityProductKey, ProbabilityWitnessError> {
         match monitor.as_ref() {
             Some(monitor) => {

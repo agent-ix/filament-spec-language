@@ -319,9 +319,9 @@ where
                 ordinal,
                 root_count,
                 candidate.identity,
-                candidate.item(),
+                &candidate.item().ctx(),
             )
-            .map_err(|error| candidate::key_refusal(candidate.item(), error))?;
+            .map_err(|error| candidate::key_refusal(&candidate.item().ctx(), error))?;
             // The reset key is retained in the process graph.
             candidate.reserve(reset_key.as_bytes().len())?;
             process.states[state].certificate_state = Some(reset_key);
@@ -1143,7 +1143,7 @@ where
             }
         }
     }
-    let checker = match check_subject(&simulation, candidate.item()) {
+    let checker = match check_subject(&simulation, candidate.item_mut()) {
         Some(Ok(checker)) => checker,
         Some(Err(error)) => return EngineReport::Refused(admission(&error)),
         None => return broken(),

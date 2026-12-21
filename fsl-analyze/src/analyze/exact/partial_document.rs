@@ -56,14 +56,17 @@ test_support_public!(pub(super),
     "FR-203-AC-38",
     "FR-203-AC-39"
     )]
-fn partial_lower_proof_document<'exec>(
+fn partial_lower_proof_document<'borrow, 'ctx>(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     item: &ObligationIdentity,
     certificate: &ExactProbabilityCertificate,
     limits: ProbabilityDocumentLimits,
-    exec: &'exec ItemExec<'exec>,
-) -> Result<ProbabilityProofDocument, ProbabilityDocumentError> {
+    exec: &'borrow mut ItemExec<'ctx>,
+) -> Result<ProbabilityProofDocument, ProbabilityDocumentError>
+where
+    'ctx: 'borrow,
+{
     // Both attempts share one execution context and storage ledger.
     let mut cx = Cx::new(limits, exec);
     let exhausted = match proof_base(system, claim, item, certificate, &[], &mut cx) {

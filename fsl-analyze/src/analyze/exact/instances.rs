@@ -138,14 +138,6 @@ where
     };
     let claims = source_probabilistic.claims();
     if crate::exact_probabilistic::is_window_claim(claim) {
-        let window_failure = |error| {
-            if delay_window && matches!(&error, fsl_replay::ProbabilityDocumentError::Limit { .. })
-            {
-                build_refusal(ProductRefusal::Document(Box::new(error)), subject, exec)
-            } else {
-                failure(error, &limits, subject, exec)
-            }
-        };
         let generated = match on_each_window_document(
             &system,
             claim,
@@ -161,7 +153,13 @@ where
                 return build_refusal(refusal, subject, exec);
             }
             Err(WindowDocumentFailure::Document(error)) => {
-                return window_failure(error);
+                return if delay_window
+                    && matches!(&error, fsl_replay::ProbabilityDocumentError::Limit { .. })
+                {
+                    build_refusal(ProductRefusal::Document(Box::new(error)), subject, exec)
+                } else {
+                    failure(error, &limits, subject, exec)
+                };
             }
         };
         let checked = checker.check_document_as(
