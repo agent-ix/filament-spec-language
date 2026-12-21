@@ -22,7 +22,7 @@ impl ProbabilityOperations for NativeProbabilityOperations {
     type Admission<'a> = NativeProbabilityAdmission<'a>;
 
     #[implements("FR-204-AC-45")]
-    fn admission<'a>(&self, item: &'a ItemExec<'a>) -> Self::Admission<'a> {
+    fn admission<'a>(&self, item: &'a mut ItemExec<'a>) -> Self::Admission<'a> {
         NativeProbabilityAdmission {
             item,
             leases: Vec::new(),
@@ -32,7 +32,7 @@ impl ProbabilityOperations for NativeProbabilityOperations {
 }
 
 pub(crate) struct NativeProbabilityAdmission<'a> {
-    item: &'a ItemExec<'a>,
+    item: &'a mut ItemExec<'a>,
     leases: Vec<StorageLease>,
     stopped: Option<ProbabilityDocumentError>,
 }
@@ -144,6 +144,10 @@ fn key_refusal(item: &ItemExec<'_>, error: ModelKeyError) -> ProbabilityDocument
 
 impl<'a> ProbabilityFunding<'a> for NativeProbabilityAdmission<'a> {
     fn item(&self) -> &'a ItemExec<'a> {
+        self.item
+    }
+
+    fn item_mut(&mut self) -> &mut ItemExec<'a> {
         self.item
     }
 
