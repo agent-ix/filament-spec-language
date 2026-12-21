@@ -684,7 +684,8 @@ pub(super) fn run_bytes(
                         *report,
                         &selection,
                         &mut owner,
-                        clause_accounting.unwrap_or_default(),
+                        clause_accounting
+                            .unwrap_or_else(fsl_replay_base::limits::default_value_limits),
                         settle.cancel,
                     ))),
                     None => return Err(RunCause::ItemsFault),
@@ -956,6 +957,7 @@ fn prepare_value_invariants(
         compilation: fsl_replay::spine::ProgramCompilationRequest {
             source: source.source().identity().clone(),
             path: source.source().path().to_owned(),
+            value_limits: overrides.accounting_over(super::call_accounting(&accounting)),
             bytes: source.source().text().as_bytes().to_vec(),
             package_name: super::package_name(source.source().identity()),
             packages: inputs.packages,
@@ -989,6 +991,7 @@ fn compilation_from_clause(
     Ok(fsl_replay::spine::ProgramCompilationRequest {
         source: identity.clone(),
         path: path.clone(),
+        value_limits: request.accounting,
         bytes: bytes.clone(),
         package_name: request.package_name.clone(),
         packages: request.packages.clone(),
@@ -1005,6 +1008,7 @@ fn compilation_from_function(
     fsl_replay::spine::ProgramCompilationRequest {
         source: input.source.identity().clone(),
         path: input.source.path().to_owned(),
+        value_limits: input.call.accounting,
         bytes: input.source.text().as_bytes().to_vec(),
         package_name: input.package_name.clone(),
         packages: input.packages.clone(),
@@ -1065,7 +1069,9 @@ fn value_invariant_items(
             let exit = match outcome.evaluation.outcome {
                 fsl_eval::value::ValueInvariantOutcome::True => 0,
                 fsl_eval::value::ValueInvariantOutcome::False => 10,
-                fsl_eval::value::ValueInvariantOutcome::Incomplete(_) => 22,
+                fsl_eval::value::ValueInvariantOutcome::Stopped { stop, .. } => {
+                    return Err(super::ctx_stop(route_ctx, stop));
+                }
             };
             Ok((values, exit))
         }

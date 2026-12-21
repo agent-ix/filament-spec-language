@@ -790,7 +790,7 @@ fn read_inputs(
     let has_target = target.is_some();
     let routed = read_routed(intake, &mut request, caller, has_target)?;
     let target = target
-        .map(|(target, max_activations)| {
+        .map(|(target, max_activations)| -> Result<fsl_replay::MonitorTarget> {
             Ok(fsl_replay::MonitorTarget {
                 counter: target.counter,
                 unit: target.unit,
