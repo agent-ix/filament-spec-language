@@ -205,7 +205,7 @@ fn identities(
                 fsl_package_base::NativeJoinFailure::from((**native).clone()),
             ),
             fsl_package::IdentityFileRefusal::Rows(rows) => {
-                Some(fsl_package_base::NativeJoinFailure::from(*rows))
+                Some(fsl_package_base::NativeJoinFailure::from(rows.clone()))
             }
             _ => None,
         };

@@ -70,6 +70,9 @@ pub enum Error {
     /// The library selection is invalid.
     #[error("{0}")]
     Dependencies(DependencyInputRefusal),
+    /// A bounded parse, selection or check stopped without producing output.
+    #[error("package producer stopped: {0:?}")]
+    Stopped(filament_exact::Stop),
     /// A domain package or library file is over the source-size ceiling.
     #[error("{path} is over the {limit}-byte file ceiling; it is not truncated")]
     TooLarge {
@@ -137,6 +140,7 @@ impl Error {
             | Self::UnknownClause { .. }
             | Self::AmbiguousClause { .. }
             | Self::DuplicateClause { .. } => None,
+            Self::Stopped(_) => None,
         };
         code.map_or(Category::Refusal.exit_code(), |code| {
             code.category().exit_code()
@@ -446,7 +450,7 @@ fn formal_identity(path: &Path) -> Result<filament_contract_model::SourceIdentit
 /// The refusal a failed stage becomes.
 fn refusal(failure: spine::FrontEndFailure) -> Error {
     if let fsl_foundation::diagnostic::StageFailure::Cancelled(cause) = failure {
-        return Error::Producer(Box::new(ReplayRefusal::Cancelled(cause)));
+        return Error::Stopped(filament_exact::Stop::Cancelled { cause });
     }
     Error::Producer(Box::new(match spine::refusal_or_fault(failure) {
         Ok(refusal) => ReplayRefusal::Recompile {

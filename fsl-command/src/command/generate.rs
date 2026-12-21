@@ -385,6 +385,7 @@ impl GeneratePackageInputs {
         row_index: usize,
         request_index: usize,
         subject: &fsl_analyze::analyze::document::SubjectSelection,
+        ctx: &fsl_eval::context::EvalContext<'_>,
         hybrid_work_limit: u64,
     ) -> Result<
         (
@@ -397,7 +398,12 @@ impl GeneratePackageInputs {
         let needs_hybrid_read = self.requirement_rows().requires_hybrid_read(row_index)?;
         if needs_hybrid_read && self.hybrid_read.is_none() {
             self.hybrid_read = Some(
-                fsl_package::read_hybrids(&self.package, hybrid_work_limit)
+                fsl_package::read_hybrids(
+                    &self.package,
+                    hybrid_work_limit,
+                    ctx.bounds(),
+                    ctx.storage(),
+                )
                     .map_err(GeneratePackageItemError::HybridRead)?,
             );
         }
@@ -409,6 +415,7 @@ impl GeneratePackageInputs {
                     &bare,
                     &self.package_input,
                     self.limits.subject.normalization,
+                    &mut self.native_join_budget,
                 )
                 .map_err(|error| GeneratePackageItemError::ModelInputRefused {
                     row_index,
@@ -428,6 +435,7 @@ impl GeneratePackageInputs {
             request_index,
             GenerateRouteInputs {
                 subject,
+                ctx,
                 model_input: model_input.as_ref(),
                 hybrid_read: self.hybrid_read.as_ref(),
                 native_join_budget: &mut self.native_join_budget,
@@ -447,6 +455,7 @@ impl GeneratePackageInputs {
         route: &ClaimRoute,
         request_index: usize,
         subject: &fsl_analyze::analyze::document::SubjectSelection,
+        ctx: &fsl_eval::context::EvalContext<'_>,
         hybrid_work_limit: u64,
     ) -> Result<
         (
@@ -458,7 +467,7 @@ impl GeneratePackageInputs {
     > {
         match route {
             ClaimRoute::Row(row_index) => {
-                self.route_context(*row_index, request_index, subject, hybrid_work_limit)
+                self.route_context(*row_index, request_index, subject, ctx, hybrid_work_limit)
             }
             ClaimRoute::FunctionClause(claim) => GeneratePackageRequirementRows::with_supply(
                 &self.package,
@@ -469,6 +478,7 @@ impl GeneratePackageInputs {
                 claim,
                 request_index,
                 subject,
+                ctx,
                 &mut self.native_join_budget,
             ),
         }
@@ -581,6 +591,9 @@ impl GeneratePackageInputs {
 /// item parts, or the strict package did not contain a referenced node.
 #[derive(Debug, thiserror::Error)]
 pub enum GeneratePackageItemError {
+    /// A bounded route operation stopped, carrying its original stop.
+    #[error("the bounded route operation stopped: {0:?}")]
+    Stopped(filament_exact::Stop),
     /// The strict package carries no unique row for the requested claim name.
     #[error("the requested claim `{claim}` is absent or ambiguous in the strict package")]
     ClaimNameUnresolved {
@@ -745,7 +758,44 @@ impl GeneratePackageItemError {
         request_index: usize,
         item: &GenerateRequestItem,
         claim: Option<&GenerateClaimContext>,
-    ) -> GenerateSettlement {
+        ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> Result<GenerateSettlement, filament_exact::Stop> {
+        if let Self::Stopped(stop) = self {
+            let (cause, code, message) = match stop {
+                filament_exact::Stop::Cancelled { cause } => (
+                    Some(match cause {
+                        filament_exact::CancelCause::Requested => "requested",
+                        filament_exact::CancelCause::Deadline => "deadline",
+                    }),
+                    fsl_foundation::Code::Cancelled.as_str(),
+                    "the bounded package route was cancelled",
+                ),
+                filament_exact::Stop::ValueLimit { .. } => (
+                    None,
+                    fsl_foundation::Code::StageLimitExceeded.as_str(),
+                    "the bounded package route reached a value limit",
+                ),
+                filament_exact::Stop::Physical(_) => (
+                    None,
+                    fsl_foundation::Code::ResourceExhausted.as_str(),
+                    "the bounded package route could not reserve storage",
+                ),
+                other => (
+                    None,
+                    "runtime_invariant",
+                    "the bounded package route stopped",
+                ),
+            };
+            return Ok(GenerateSettlement::from_diagnostic(
+                GenerateTerminal::Incomplete,
+                fsl_replay::outcome::OutcomeDiagnostic::new(
+                    cause,
+                    code,
+                    None,
+                    format!("{message}: {stop:?}"),
+                ),
+            ));
+        }
         let native_join = match self {
             Self::NativeJoin { failure, .. }
             | Self::FunctionClauseUnread {
@@ -770,7 +820,7 @@ impl GeneratePackageItemError {
                 crate::Sources::default(),
             )
             .outcome_document();
-            return match GenerateSettlement::from_diagnostics(
+            return Ok(match GenerateSettlement::from_diagnostics(
                 GenerateTerminal::Incomplete,
                 original.diagnostics().to_vec(),
             ) {
@@ -778,7 +828,7 @@ impl GeneratePackageItemError {
                 Err(_) => {
                     internal_invariant_settlement("the native limit owner returned no diagnostic")
                 }
-            };
+            });
         }
         // A stop of the route reaches the item as the stop it is: the
         // caller's cancellation with its cause, or a value bound reached.
@@ -788,7 +838,7 @@ impl GeneratePackageItemError {
                     filament_exact::CancelCause::Requested => "requested",
                     filament_exact::CancelCause::Deadline => "deadline",
                 };
-                return GenerateSettlement::from_diagnostic(
+                return Ok(GenerateSettlement::from_diagnostic(
                     GenerateTerminal::Incomplete,
                     fsl_replay::outcome::OutcomeDiagnostic::new(
                         Some(cause),
@@ -796,10 +846,10 @@ impl GeneratePackageItemError {
                         None,
                         self.to_string(),
                     ),
-                );
+                ));
             }
             Some(filament_exact::Stop::ValueLimit { .. }) => {
-                return GenerateSettlement::from_diagnostic(
+                return Ok(GenerateSettlement::from_diagnostic(
                     GenerateTerminal::Incomplete,
                     fsl_replay::outcome::OutcomeDiagnostic::new(
                         None,
@@ -807,7 +857,7 @@ impl GeneratePackageItemError {
                         None,
                         self.to_string(),
                     ),
-                );
+                ));
             }
             _ => {}
         }
@@ -824,7 +874,7 @@ impl GeneratePackageItemError {
             // These existing owners retain no requested-byte amount. Keep
             // their typed refusal and resource class without inventing the
             // native-allocation payload's requested field or cause.
-            return GenerateSettlement::from_diagnostic(
+            return Ok(GenerateSettlement::from_diagnostic(
                 GenerateTerminal::Incomplete,
                 fsl_replay::outcome::OutcomeDiagnostic::new(
                     None,
@@ -832,7 +882,7 @@ impl GeneratePackageItemError {
                     None,
                     self.to_string(),
                 ),
-            );
+            ));
         }
         let (code, cause, message, mut detail) = match self {
             Self::ClaimNameUnresolved { claim } | Self::ClaimKindUnresolved { claim, .. } => (
@@ -896,10 +946,11 @@ impl GeneratePackageItemError {
             json!(format!("/request/items/{request_index}/claim")),
         );
         if let Some(claim) = claim {
+            let node = bounded_node_key_text(claim.occurrence().node(), ctx)?;
             detail.insert(
                 "claim_occurrence".to_owned(),
                 json!({
-                    "node": claim.occurrence().node().to_string(),
+                    "node": node,
                     "role": claim.occurrence().origin().role().as_str(),
                     "ordinal": claim.occurrence().origin().ordinal(),
                 }),
@@ -918,13 +969,13 @@ impl GeneratePackageItemError {
         } else {
             GenerateTerminal::Refusal
         };
-        GenerateSettlement::from_disposition_diagnostic(
+        Ok(GenerateSettlement::from_disposition_diagnostic(
             terminal,
             GenerateDispositionDiagnostic::new(
                 fsl_replay::outcome::OutcomeDiagnostic::new(Some(cause), code, None, message)
                     .with_details(Some(detail)),
             ),
-        )
+        ))
     }
 }
 
@@ -1009,7 +1060,8 @@ impl UnsupportedClaim {
         request_index: usize,
         item: &GenerateRequestItem,
         backend: &str,
-    ) -> GenerateSettlement {
+        ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> Result<GenerateSettlement, filament_exact::Stop> {
         let message = match self.reason {
             UnsupportedClaimReason::NotAForm => {
                 "the requested function is not a Boolean-result form, so no generator emits for it"
@@ -1018,6 +1070,7 @@ impl UnsupportedClaim {
                 "the requested Boolean function has no claim occurrence to generate for"
             }
         };
+        let node = bounded_node_key_text(self.declaration.node(), ctx)?;
         let detail = serde_json::Map::from_iter([
             ("request_index".to_owned(), json!(request_index)),
             ("claim".to_owned(), json!(item.claim)),
@@ -1032,13 +1085,13 @@ impl UnsupportedClaim {
             (
                 "claim_occurrence".to_owned(),
                 json!({
-                    "node": self.declaration.node().to_string(),
+                    "node": node,
                     "role": self.declaration.origin().role().as_str(),
                     "ordinal": self.declaration.origin().ordinal(),
                 }),
             ),
         ]);
-        GenerateSettlement::from_diagnostic(
+        Ok(GenerateSettlement::from_diagnostic(
             GenerateTerminal::Unsupported,
             fsl_replay::outcome::OutcomeDiagnostic::new(
                 Some("unsupported-requested-capability"),
@@ -1047,8 +1100,16 @@ impl UnsupportedClaim {
                 message,
             )
             .with_details(Some(detail)),
-        )
+        ))
     }
+}
+
+fn bounded_node_key_text(
+    key: &filament_exact::NodeKey,
+    ctx: &fsl_eval::context::EvalContext<'_>,
+) -> Result<String, filament_exact::Stop> {
+    filament_exact::node_wire::node_key_to_text(key, ctx.bounds(), ctx.storage())
+        .map(|text| text.as_str().to_owned())
 }
 
 /// Read-only typed requirement projection over a strictly admitted package.
@@ -1065,6 +1126,8 @@ pub struct GeneratePackageRequirementRows<'a> {
 pub struct GenerateRouteInputs<'a, 'model> {
     /// The admitted run-wide model or protocol subject.
     pub subject: &'a fsl_analyze::analyze::document::SubjectSelection,
+    /// Bounded context for canonical identities and route reads.
+    pub ctx: &'a fsl_eval::context::EvalContext<'_>,
     /// Original admitted model inputs, when the requirement needs them.
     pub model_input: Option<&'a fsl_eval::simulation::model::PackageModelInput<'model>>,
     /// The original admitted hybrid view, when available.
@@ -1152,29 +1215,45 @@ impl<'a> GeneratePackageRequirementRows<'a> {
     pub fn claim_context(
         &self,
         name: &str,
+        ctx: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<GenerateClaimContext, GeneratePackageItemError> {
-        let Some(Resolved::Tables(claim)) = self.resolve_claim(name, None) else {
+        let Some(Resolved::Tables(claim)) = self
+            .resolve_claim(name, None, ctx)
+            .map_err(GeneratePackageItemError::Stopped)?
+        else {
             return Err(GeneratePackageItemError::ClaimNameUnresolved {
                 claim: name.to_owned(),
             });
         };
-        self.context_of_occurrence(&claim)
+        self.context_of_occurrence(&claim, ctx)
     }
 
     fn context_of_occurrence(
         &self,
         claim: &fsl_package::ClaimOccurrence,
+        ctx: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<GenerateClaimContext, GeneratePackageItemError> {
         let node = fsl_package::BarePackage::new(self.package)
-            .node_key(&claim.declaration)
+            .node_key(&claim.declaration, ctx.bounds(), ctx.storage())
+            .map_err(GeneratePackageItemError::Stopped)?
             .ok_or(GeneratePackageItemError::NodeNotInPackage)?;
+        let role = filament_exact::Role::construct(
+            claim.occurrence.role.as_wire().to_owned(),
+            ctx.bounds(),
+            ctx.storage(),
+        )
+        .map_err(GeneratePackageItemError::Stopped)?;
+        let origin = filament_exact::Origin::construct(
+            role,
+            claim.occurrence.ordinal,
+            ctx.bounds(),
+            ctx.storage(),
+        )
+        .map_err(GeneratePackageItemError::Stopped)?;
         Ok(GenerateClaimContext::from_occurrence(
             semantic_value::provenance::OccurrenceKey::new(
                 node,
-                filament_exact::Origin::new(
-                    filament_exact::Role::new(claim.occurrence.role.as_wire()),
-                    claim.occurrence.ordinal,
-                ),
+                origin,
             ),
         ))
     }
@@ -1197,26 +1276,38 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         &self,
         name: &str,
         kind: Option<filament_checked::model::capability::Capability>,
-    ) -> Option<Resolved> {
+        ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> Result<Option<Resolved>, filament_exact::Stop> {
         use fsl_package::AnalysisView;
         let view = fsl_package::BarePackage::new(self.package);
         if let Some(claim) = view.claim_name(name) {
-            return Some(Resolved::Tables(claim));
+            return Ok(Some(Resolved::Tables(claim)));
         }
-        (kind == Some(filament_checked::model::capability::Capability::ValueValidity))
-            .then(|| fsl_analyze::analyze::document::package_value_claim(&view, name, None))
-            .flatten()
-            .map(Resolved::Function)
+        if kind == Some(filament_checked::model::capability::Capability::ValueValidity) {
+            return fsl_analyze::analyze::document::package_value_claim(
+                &view,
+                name,
+                None,
+                ctx.bounds(),
+                ctx.storage(),
+            )
+            .map(|claim| claim.map(Resolved::Function));
+        }
+        Ok(None)
     }
 
     /// Resolve one checked-package claim name using FSL's sealed package
     /// view. The returned node and occurrence can be matched against rows
     /// without interpreting a wire name in the caller.
-    pub fn claim_occurrence(&self, name: &str) -> Option<fsl_package::ClaimOccurrence> {
-        match self.resolve_claim(name, None)? {
-            Resolved::Tables(claim) => Some(claim),
-            Resolved::Function(_) => None,
-        }
+    pub fn claim_occurrence(
+        &self,
+        name: &str,
+        ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> Result<Option<fsl_package::ClaimOccurrence>, filament_exact::Stop> {
+        Ok(match self.resolve_claim(name, None, ctx)? {
+            Some(Resolved::Tables(claim)) => Some(claim),
+            Some(Resolved::Function(_)) | None => None,
+        })
     }
 
     /// Locate a row that is exactly the occurrence selected by the package's
@@ -1227,11 +1318,19 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         &self,
         name: &str,
         kind: filament_checked::model::capability::Capability,
-    ) -> Option<usize> {
-        match self.claim_route(name, kind) {
-            Ok(ClaimRoute::Row(index)) => Some(index),
-            _ => None,
-        }
+        ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> Result<Option<usize>, filament_exact::Stop> {
+        let Some(Resolved::Tables(claim)) = self.resolve_claim(name, Some(kind), ctx)? else {
+            return Ok(None);
+        };
+        let mut found = self.rows.iter().enumerate().filter_map(|(index, row)| {
+            (row.claim == claim.declaration
+                && row.occurrence == claim.occurrence
+                && capability_from_row(row.kind) == kind)
+                .then_some(index)
+        });
+        let first = found.next();
+        Ok(first.filter(|_| found.next().is_none()))
     }
 
     /// Resolve a request claim to the route the driver derives its item
@@ -1248,12 +1347,14 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         &self,
         name: &str,
         kind: filament_checked::model::capability::Capability,
+        ctx: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<ClaimRoute, GeneratePackageItemError> {
         let unresolved = || GeneratePackageItemError::ClaimNameUnresolved {
             claim: name.to_owned(),
         };
         match self
-            .resolve_claim(name, Some(kind))
+            .resolve_claim(name, Some(kind), ctx)
+            .map_err(GeneratePackageItemError::Stopped)?
             .ok_or_else(unresolved)?
         {
             Resolved::Function(claim) => Ok(ClaimRoute::FunctionClause(claim)),
@@ -1280,16 +1381,20 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         &self,
         name: &str,
         kind: filament_checked::model::capability::Capability,
+        ctx: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<(GenerateClaimContext, Option<UnsupportedClaim>), GeneratePackageItemError> {
-        let Some(resolved) = self.resolve_claim(name, Some(kind)) else {
+        let Some(resolved) = self
+            .resolve_claim(name, Some(kind), ctx)
+            .map_err(GeneratePackageItemError::Stopped)?
+        else {
             return Err(GeneratePackageItemError::ClaimNameUnresolved {
                 claim: name.to_owned(),
             });
         };
         match resolved {
-            Resolved::Tables(claim) => Ok((self.context_of_occurrence(&claim)?, None)),
+            Resolved::Tables(claim) => Ok((self.context_of_occurrence(&claim, ctx)?, None)),
             Resolved::Function(claim) => {
-                let occurrence = self.function_claim_occurrence(&claim)?;
+                let occurrence = self.function_claim_occurrence(&claim, ctx)?;
                 let unsupported = match &claim {
                     fsl_analyze::analyze::document::ValueClaim::Clause { .. } => None,
                     fsl_analyze::analyze::document::ValueClaim::NotAForm { function, .. } => {
@@ -1320,6 +1425,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
     fn function_claim_occurrence(
         &self,
         claim: &fsl_analyze::analyze::document::ValueClaim,
+        ctx: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<semantic_value::provenance::OccurrenceKey, GeneratePackageItemError> {
         use fsl_analyze::analyze::document::ValueClaim;
         match claim {
@@ -1328,14 +1434,25 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             }
             ValueClaim::Pending { function } => {
                 let node = fsl_package::BarePackage::new(self.package)
-                    .node_key(&function.node)
+                    .node_key(&function.node, ctx.bounds(), ctx.storage())
+                    .map_err(GeneratePackageItemError::Stopped)?
                     .ok_or(GeneratePackageItemError::NodeNotInPackage)?;
+                let role = filament_exact::Role::construct(
+                    "declaration".to_owned(),
+                    ctx.bounds(),
+                    ctx.storage(),
+                )
+                .map_err(GeneratePackageItemError::Stopped)?;
+                let origin = filament_exact::Origin::construct(
+                    role,
+                    function.declaration.ordinal,
+                    ctx.bounds(),
+                    ctx.storage(),
+                )
+                .map_err(GeneratePackageItemError::Stopped)?;
                 Ok(semantic_value::provenance::OccurrenceKey::new(
                     node,
-                    filament_exact::Origin::new(
-                        filament_exact::Role::new("declaration"),
-                        function.declaration.ordinal,
-                    ),
+                    origin,
                 ))
             }
         }
@@ -1357,6 +1474,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
     fn function_clause_extent(
         &self,
         claim: &fsl_analyze::analyze::document::ValueClaim,
+        ctx: &fsl_eval::context::EvalContext<'_>,
         native_join_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<fsl_semantics::family::ClaimExtent, GeneratePackageItemError> {
         use fsl_analyze::analyze::document::ValueClaim;
@@ -1419,6 +1537,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         claim: &fsl_analyze::analyze::document::ValueClaim,
         request_index: usize,
         subject: &fsl_analyze::analyze::document::SubjectSelection,
+        ctx: &fsl_eval::context::EvalContext<'_>,
         native_join_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<
         (
@@ -1429,8 +1548,8 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         GeneratePackageItemError,
     > {
         use fsl_analyze::analyze::document::ValueClaim;
-        let occurrence = self.function_claim_occurrence(claim)?;
-        let claim_extent = self.function_clause_extent(claim, native_join_budget)?;
+        let occurrence = self.function_claim_occurrence(claim, ctx)?;
+        let claim_extent = self.function_clause_extent(claim, ctx, native_join_budget)?;
         let extent = fsl_route::request::ExtentClassification::of(&claim_extent);
         let unbounded: Vec<_> = match &claim_extent {
             fsl_semantics::family::ClaimExtent::Bounded => Vec::new(),
@@ -1490,6 +1609,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
     > {
         let GenerateRouteInputs {
             subject,
+            ctx,
             model_input,
             hybrid_read,
             native_join_budget,
@@ -1501,18 +1621,30 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             .ok_or(GeneratePackageItemError::MissingRow { row_index })?;
         let view = fsl_package::BarePackage::new(self.package);
         let claim = view
-            .node_key(&row.claim)
+            .node_key(&row.claim, ctx.bounds(), ctx.storage())
+            .map_err(GeneratePackageItemError::Stopped)?
             .ok_or(GeneratePackageItemError::NodeNotInPackage)?;
+        let role = filament_exact::Role::construct(
+            row.occurrence.role.as_wire().to_owned(),
+            ctx.bounds(),
+            ctx.storage(),
+        )
+        .map_err(GeneratePackageItemError::Stopped)?;
+        let origin = filament_exact::Origin::construct(
+            role,
+            row.occurrence.ordinal,
+            ctx.bounds(),
+            ctx.storage(),
+        )
+        .map_err(GeneratePackageItemError::Stopped)?;
         let occurrence = semantic_value::provenance::OccurrenceKey::new(
             claim.clone(),
-            filament_exact::Origin::new(
-                filament_exact::Role::new(row.occurrence.role.as_wire()),
-                row.occurrence.ordinal,
-            ),
+            origin,
         );
         let route = self.candidate_context(
             row_index,
             subject,
+            ctx,
             model_input,
             hybrid_read,
             native_join_budget,
@@ -1533,7 +1665,8 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                             filament_contract_model::DomainKey::Node { node, path } => {
                                 semantic_value::bound::DomainKey::Node {
                                     node: view
-                                        .node_key(node)
+                                        .node_key(node, ctx.bounds(), ctx.storage())
+                                        .map_err(GeneratePackageItemError::Stopped)?
                                         .ok_or(GeneratePackageItemError::NodeNotInPackage)?,
                                     path: path.clone(),
                                 }
@@ -1543,7 +1676,8 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                                 ordinal,
                             } => semantic_value::bound::DomainKey::Population {
                                 member_type: view
-                                    .node_key(member_type)
+                                    .node_key(member_type, ctx.bounds(), ctx.storage())
+                                    .map_err(GeneratePackageItemError::Stopped)?
                                     .ok_or(GeneratePackageItemError::NodeNotInPackage)?,
                                 ordinal: *ordinal,
                             },
@@ -1563,21 +1697,33 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         let (result_bound, conversion_context, path_condition) = match &row.record {
             Some(filament_contract_model::RequirementRecord::ValueValidity(record)) => {
                 let result_bound = view
-                    .node_key(&record.result_bound)
+                    .node_key(&record.result_bound, ctx.bounds(), ctx.storage())
+                    .map_err(GeneratePackageItemError::Stopped)?
                     .ok_or(GeneratePackageItemError::NodeNotInPackage)?;
                 let conversion_context = record
                     .conversion
                     .as_ref()
                     .map(|(node, ordinal)| {
                         let key = view
-                            .node_key(node)
+                            .node_key(node, ctx.bounds(), ctx.storage())
+                            .map_err(GeneratePackageItemError::Stopped)?
                             .ok_or(GeneratePackageItemError::NodeNotInPackage)?;
+                        let role = filament_exact::Role::construct(
+                            "expression".to_owned(),
+                            ctx.bounds(),
+                            ctx.storage(),
+                        )
+                        .map_err(GeneratePackageItemError::Stopped)?;
+                        let origin = filament_exact::Origin::construct(
+                            role,
+                            *ordinal,
+                            ctx.bounds(),
+                            ctx.storage(),
+                        )
+                        .map_err(GeneratePackageItemError::Stopped)?;
                         Ok(semantic_value::provenance::OccurrenceKey::new(
                             key,
-                            filament_exact::Origin::new(
-                                filament_exact::Role::new("expression"),
-                                *ordinal,
-                            ),
+                            origin,
                         ))
                     })
                     .transpose()?;
@@ -1587,15 +1733,26 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                     .iter()
                     .map(|guard| {
                         let key = view
-                            .node_key(guard.guard)
+                            .node_key(guard.guard, ctx.bounds(), ctx.storage())
+                            .map_err(GeneratePackageItemError::Stopped)?
                             .ok_or(GeneratePackageItemError::NodeNotInPackage)?;
+                        let role = filament_exact::Role::construct(
+                            "expression".to_owned(),
+                            ctx.bounds(),
+                            ctx.storage(),
+                        )
+                        .map_err(GeneratePackageItemError::Stopped)?;
+                        let origin = filament_exact::Origin::construct(
+                            role,
+                            guard.occurrence,
+                            ctx.bounds(),
+                            ctx.storage(),
+                        )
+                        .map_err(GeneratePackageItemError::Stopped)?;
                         Ok(fsl_semantics::check::PathGuard::new(
                             semantic_value::provenance::OccurrenceKey::new(
                                 key,
-                                filament_exact::Origin::new(
-                                    filament_exact::Role::new("expression"),
-                                    guard.occurrence,
-                                ),
+                                origin,
                             ),
                             guard.holds,
                         ))
@@ -1605,7 +1762,8 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             }
             Some(filament_contract_model::RequirementRecord::OperationContract(record)) => {
                 let result_bound = view
-                    .node_key(&record.result_bound)
+                    .node_key(&record.result_bound, ctx.bounds(), ctx.storage())
+                    .map_err(GeneratePackageItemError::Stopped)?
                     .ok_or(GeneratePackageItemError::NodeNotInPackage)?;
                 (result_bound, None, Vec::new())
             }
@@ -1647,6 +1805,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         &self,
         row_index: usize,
         subject: &fsl_analyze::analyze::document::SubjectSelection,
+        ctx: &fsl_eval::context::EvalContext<'_>,
         model_input: Option<&fsl_eval::simulation::model::PackageModelInput<'_>>,
         hybrid_read: Option<&fsl_package::HybridRead>,
         native_join_budget: &mut filament_contract_model::NativeJoinBudget,
@@ -1657,7 +1816,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             .get(row_index)
             .ok_or(GeneratePackageItemError::MissingRow { row_index })?;
         let kind = capability_from_row(row.kind);
-        let extent = self.claim_extent(row_index)?;
+        let extent = self.claim_extent(row_index, ctx)?;
         let mut requirements = fsl_semantics::family::Requirements::new(kind, extent);
         if subject_is_model(subject) {
             requirements = requirements.over_model_subject();
@@ -1681,8 +1840,9 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         }
         if kind == filament_checked::model::capability::Capability::Schedulability {
             let roots = fsl_package::schedulability_roots(self.package)
+                .map_err(GeneratePackageItemError::Stopped)?
                 .map_err(GeneratePackageItemError::SchedulabilityRead)?;
-            let occurrence = self.claim_context_for_row(row_index)?;
+            let occurrence = self.claim_context_for_row(row_index, ctx)?;
             let root = roots
                 .into_iter()
                 .find(|root| root.occurrence() == occurrence.occurrence())
@@ -1770,7 +1930,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                             native_join_budget,
                         )
                     })?;
-                let claim = self.claim_context_for_row(row_index)?;
+                let claim = self.claim_context_for_row(row_index, ctx)?;
                 let reason = bare
                     .hyper_clause_hp4_reason(claim.occurrence())
                     .map_err(|_| GeneratePackageItemError::RouteContextRefused {
@@ -1779,13 +1939,13 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                     })?;
                 if let Some(reason) = reason {
                     requirements = fsl_semantics::family::Requirements::hyper_form(
-                        self.claim_extent(row_index)?,
+                        self.claim_extent(row_index, ctx)?,
                         &filament_checked::model::hyper::HyperForm::Other { reason },
                     );
                 }
             } else {
                 let (hybrid, timed, fairness) =
-                    self.temporal_profile_context(row_index, native_join_budget, hybrid_read)?;
+                    self.temporal_profile_context(row_index, ctx, native_join_budget, hybrid_read)?;
                 if hybrid {
                     requirements = requirements.with_hybrid_dynamics();
                 }
@@ -1806,6 +1966,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             self.add_model_candidate_context(
                 row_index,
                 kind,
+                ctx,
                 model_input,
                 native_join_budget,
                 &mut requirements,
@@ -1821,6 +1982,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
     fn claim_extent(
         &self,
         row_index: usize,
+        ctx: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<fsl_semantics::family::ClaimExtent, GeneratePackageItemError> {
         let row = self
             .rows
@@ -1839,7 +2001,8 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                             filament_contract_model::DomainKey::Node { node, path } => {
                                 semantic_value::bound::DomainKey::Node {
                                     node: view
-                                        .node_key(node)
+                                        .node_key(node, ctx.bounds(), ctx.storage())
+                                        .map_err(GeneratePackageItemError::Stopped)?
                                         .ok_or(GeneratePackageItemError::NodeNotInPackage)?,
                                     path: path.clone(),
                                 }
@@ -1849,7 +2012,8 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                                 ordinal,
                             } => semantic_value::bound::DomainKey::Population {
                                 member_type: view
-                                    .node_key(member_type)
+                                    .node_key(member_type, ctx.bounds(), ctx.storage())
+                                    .map_err(GeneratePackageItemError::Stopped)?
                                     .ok_or(GeneratePackageItemError::NodeNotInPackage)?,
                                 ordinal: *ordinal,
                             },
@@ -1883,6 +2047,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         &self,
         row_index: usize,
         kind: filament_checked::model::capability::Capability,
+        ctx: &fsl_eval::context::EvalContext<'_>,
         model_input: Option<&fsl_eval::simulation::model::PackageModelInput<'_>>,
         budget: &mut filament_contract_model::NativeJoinBudget,
         requirements: &mut fsl_semantics::family::Requirements,
@@ -1985,7 +2150,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                     field: "refinement model mapping",
                 })?;
                 *requirements =
-                    fsl_semantics::family::Requirements::new(kind, self.claim_extent(row_index)?)
+                    fsl_semantics::family::Requirements::new(kind, self.claim_extent(row_index, ctx)?)
                         .over_model_subject()
                         .with_fairness(fairness)
                         .with_property_form(
@@ -2032,21 +2197,33 @@ impl<'a> GeneratePackageRequirementRows<'a> {
     fn claim_context_for_row(
         &self,
         row_index: usize,
+        ctx: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<GenerateClaimContext, GeneratePackageItemError> {
         let row = self
             .rows
             .get(row_index)
             .ok_or(GeneratePackageItemError::MissingRow { row_index })?;
         let node = fsl_package::BarePackage::new(self.package)
-            .node_key(&row.claim)
+            .node_key(&row.claim, ctx.bounds(), ctx.storage())
+            .map_err(GeneratePackageItemError::Stopped)?
             .ok_or(GeneratePackageItemError::NodeNotInPackage)?;
+        let role = filament_exact::Role::construct(
+            row.occurrence.role.as_wire().to_owned(),
+            ctx.bounds(),
+            ctx.storage(),
+        )
+        .map_err(GeneratePackageItemError::Stopped)?;
+        let origin = filament_exact::Origin::construct(
+            role,
+            row.occurrence.ordinal,
+            ctx.bounds(),
+            ctx.storage(),
+        )
+        .map_err(GeneratePackageItemError::Stopped)?;
         Ok(GenerateClaimContext::from_occurrence(
             semantic_value::provenance::OccurrenceKey::new(
                 node,
-                filament_exact::Origin::new(
-                    filament_exact::Role::new(row.occurrence.role.as_wire()),
-                    row.occurrence.ordinal,
-                ),
+                origin,
             ),
         ))
     }
@@ -2055,6 +2232,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
     fn temporal_profile_context(
         &self,
         row_index: usize,
+        ctx: &fsl_eval::context::EvalContext<'_>,
         budget: &mut filament_contract_model::NativeJoinBudget,
         hybrid_read: Option<&fsl_package::HybridRead>,
     ) -> Result<
@@ -2092,7 +2270,14 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                 )
             })?;
         let subject =
-            fsl_package::AnalysisView::temporal_subject(&view, &row.claim).map_err(|_| {
+            fsl_package::AnalysisView::temporal_subject(
+                &view,
+                &row.claim,
+                ctx.bounds(),
+                ctx.storage(),
+            )
+            .map_err(GeneratePackageItemError::Stopped)?
+            .map_err(|_| {
                 GeneratePackageItemError::RouteContextUnavailable {
                     row_index,
                     field: "temporal subject profile",
@@ -2116,7 +2301,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                     budget,
                 )
             })?;
-        let claim = self.claim_context_for_row(row_index)?;
+        let claim = self.claim_context_for_row(row_index, ctx)?;
         let hybrid = hybrid_read.is_some_and(|hybrid_read| {
             hybrid_read
                 .claims
@@ -2157,8 +2342,9 @@ impl<'a> GeneratePackageRequirementRows<'a> {
     pub fn node_key(
         &self,
         node: &filament_contract_model::CheckedNodeId,
-    ) -> Option<filament_exact::NodeKey> {
-        fsl_package::BarePackage::new(self.package).node_key(node)
+        ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> Result<Option<filament_exact::NodeKey>, filament_exact::Stop> {
+        fsl_package::BarePackage::new(self.package).node_key(node, ctx.bounds(), ctx.storage())
     }
 
     /// The shared path-condition frames referenced by rows in this view.
@@ -2213,55 +2399,97 @@ impl<'a> GenerateValueValidityRecord<'a> {
         self.record
     }
     /// The exact checked occurrence that owns this value-validity row.
-    pub fn record_occurrence(&self) -> Option<semantic_value::provenance::OccurrenceKey> {
+    pub fn record_occurrence(
+        &self,
+        ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> Result<Option<semantic_value::provenance::OccurrenceKey>, filament_exact::Stop> {
         let package = fsl_package::BarePackage::new(self.package);
-        let node = package.node_key(&self.row.claim)?;
-        Some(semantic_value::provenance::OccurrenceKey::new(
+        let Some(node) = package.node_key(&self.row.claim, ctx.bounds(), ctx.storage())? else {
+            return Ok(None);
+        };
+        let role = filament_exact::Role::construct(
+            self.row.occurrence.role.as_wire().to_owned(),
+            ctx.bounds(),
+            ctx.storage(),
+        )?;
+        let origin = filament_exact::Origin::construct(
+            role,
+            self.row.occurrence.ordinal,
+            ctx.bounds(),
+            ctx.storage(),
+        )?;
+        Ok(Some(semantic_value::provenance::OccurrenceKey::new(
             node,
-            filament_exact::Origin::new(
-                filament_exact::Role::new(self.row.occurrence.role.as_wire()),
-                self.row.occurrence.ordinal,
-            ),
-        ))
+            origin,
+        )))
     }
     /// The record's application node, resolved in the same checked graph.
-    pub fn application_key(&self) -> Option<filament_exact::NodeKey> {
-        fsl_package::BarePackage::new(self.package).node_key(&self.record.application)
+    pub fn application_key(
+        &self,
+        ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> Result<Option<filament_exact::NodeKey>, filament_exact::Stop> {
+        fsl_package::BarePackage::new(self.package)
+            .node_key(&self.record.application, ctx.bounds(), ctx.storage())
     }
     /// The result-bound type node, resolved in the same checked graph.
-    pub fn result_bound_key(&self) -> Option<filament_exact::NodeKey> {
-        fsl_package::BarePackage::new(self.package).node_key(&self.record.result_bound)
+    pub fn result_bound_key(
+        &self,
+        ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> Result<Option<filament_exact::NodeKey>, filament_exact::Stop> {
+        fsl_package::BarePackage::new(self.package)
+            .node_key(&self.record.result_bound, ctx.bounds(), ctx.storage())
     }
     /// The function owner node, resolved in the same checked graph.
-    pub fn owner_key(&self) -> Option<filament_exact::NodeKey> {
-        fsl_package::BarePackage::new(self.package).node_key(&self.record.owner)
+    pub fn owner_key(
+        &self,
+        ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> Result<Option<filament_exact::NodeKey>, filament_exact::Stop> {
+        fsl_package::BarePackage::new(self.package)
+            .node_key(&self.record.owner, ctx.bounds(), ctx.storage())
     }
     /// The wrapping conversion node and occurrence, if the record has one.
-    pub fn conversion_key(&self) -> Option<Option<(filament_exact::NodeKey, u64)>> {
-        self.record.conversion.as_ref().map(|(node, occurrence)| {
-            fsl_package::BarePackage::new(self.package)
-                .node_key(node)
-                .map(|key| (key, *occurrence))
-        })
+    pub fn conversion_key(
+        &self,
+        ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> Result<Option<Option<(filament_exact::NodeKey, u64)>>, filament_exact::Stop> {
+        self.record
+            .conversion
+            .as_ref()
+            .map(|(node, occurrence)| {
+                fsl_package::BarePackage::new(self.package)
+                    .node_key(node, ctx.bounds(), ctx.storage())
+                    .map(|key| key.map(|key| (key, *occurrence)))
+            })
+            .transpose()
     }
     /// The wrapping conversion occurrence, if present, with its exact checked
     /// node identity and expression role.
     pub fn conversion_occurrence(
         &self,
-    ) -> Option<Option<semantic_value::provenance::OccurrenceKey>> {
-        self.record.conversion.as_ref().map(|(node, ordinal)| {
-            fsl_package::BarePackage::new(self.package)
-                .node_key(node)
-                .map(|key| {
-                    semantic_value::provenance::OccurrenceKey::new(
-                        key,
-                        filament_exact::Origin::new(
-                            filament_exact::Role::new("expression"),
-                            *ordinal,
-                        ),
-                    )
-                })
-        })
+        ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> Result<Option<Option<semantic_value::provenance::OccurrenceKey>>, filament_exact::Stop> {
+        self.record
+            .conversion
+            .as_ref()
+            .map(|(node, ordinal)| {
+                let package = fsl_package::BarePackage::new(self.package);
+                let Some(key) = package.node_key(node, ctx.bounds(), ctx.storage())? else {
+                    return Ok(None);
+                };
+                let role = filament_exact::Role::construct(
+                    "expression".to_owned(),
+                    ctx.bounds(),
+                    ctx.storage(),
+                )?;
+                let origin = filament_exact::Origin::construct(
+                    role,
+                    *ordinal,
+                    ctx.bounds(),
+                    ctx.storage(),
+                )?;
+                Ok(Some(semantic_value::provenance::OccurrenceKey::new(key, origin)))
+            })
+            .transpose()
     }
     /// Ordered path guards, with each guard's checked identity, occurrence
     /// and required truth value preserved.
@@ -3102,6 +3330,9 @@ pub struct GenerateResult {
 /// A whole-request failure before a complete outcome can be constructed.
 #[derive(Debug, thiserror::Error)]
 pub enum GenerateRunFailure {
+    /// A bounded identity or route operation stopped before a result was built.
+    #[error("the generation route stopped: {0:?}")]
+    Stopped(#[from] filament_exact::Stop),
     /// Request admission failed.
     #[error(transparent)]
     Admission(#[from] GenerateAdmissionError),
@@ -3140,6 +3371,7 @@ pub fn generate<E: GenerateExecutor>(
     limits: GenerateLimits,
     output: Option<&Path>,
     cancel: &Cancel,
+    ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<GenerateResult, GenerateRunFailure> {
     with_route_deadline(
         cancel,
@@ -3147,7 +3379,7 @@ pub fn generate<E: GenerateExecutor>(
         |deadline| {
             let request = GenerateRequest::admit(document)?;
             deadline.shorten(request.deadline_ms);
-            generate_admitted(request, inputs, executor, limits, output, cancel, deadline)
+            generate_admitted(request, inputs, executor, limits, output, cancel, ctx, deadline)
         },
     )
 }
@@ -3167,6 +3399,7 @@ fn generate_admitted<E: GenerateExecutor>(
     limits: GenerateLimits,
     output: Option<&Path>,
     cancel: &Cancel,
+    ctx: &fsl_eval::context::EvalContext<'_>,
     deadline: &super::analyze::deadline::RouteDeadline<'_>,
 ) -> Result<GenerateResult, GenerateRunFailure> {
     if cancel.poll() {
@@ -3208,7 +3441,7 @@ fn generate_admitted<E: GenerateExecutor>(
     for (index, item) in request.items.iter().enumerate() {
         let resolved = fsl_semantics::check::capability_from_wire(&item.kind)
             .map_err(|_| GenerateRunFailure::SelectionPlan)
-            .map(|kind| rows.claim_target(&item.claim, kind));
+            .map(|kind| rows.claim_target(&item.claim, kind, ctx));
         match resolved? {
             Ok((context, unsupported)) => {
                 claim_contexts.push(Some(context));
@@ -3216,7 +3449,9 @@ fn generate_admitted<E: GenerateExecutor>(
             }
             Err(error) => {
                 selections[index] =
-                    GenerateSelection::Settled(error.settlement_for_item(index, item, None));
+                    GenerateSelection::Settled(
+                        error.settlement_for_item(index, item, None, ctx)?,
+                    );
                 claim_contexts.push(None);
                 unsupported_claims.push(None);
             }
@@ -3250,7 +3485,7 @@ fn generate_admitted<E: GenerateExecutor>(
                     items.push(outcome_item(
                         index,
                         item,
-                        &unsupported.settlement(index, item, &backend),
+                        &unsupported.settlement(index, item, &backend, ctx)?,
                         &[],
                     ));
                     continue 'items;
@@ -3301,11 +3536,18 @@ fn generate_admitted<E: GenerateExecutor>(
                     items.push(outcome_item(index, item, &settlement, &[]));
                     continue 'items;
                 }
+                let node_text = bounded_node_key_text(claim.occurrence().node(), ctx)?;
+                let occurrence_text = format!(
+                    "({}, {}, {})",
+                    node_text,
+                    claim.occurrence().origin().role().as_str(),
+                    claim.occurrence().origin().ordinal()
+                );
                 if execution.artifacts.iter().any(|artifact| {
                     artifact.source_map.is_empty()
                         || artifact.source_map.iter().any(|entry| {
-                            entry.node != claim.occurrence.node().to_string()
-                                || entry.occurrence != claim.occurrence.to_string()
+                            entry.node != node_text
+                                || entry.occurrence != occurrence_text
                                 || entry.start > entry.end
                                 || entry.end
                                     > u64::try_from(artifact.bytes.len()).unwrap_or(u64::MAX)

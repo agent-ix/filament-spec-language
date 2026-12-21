@@ -7,10 +7,9 @@
 use std::fmt;
 
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply};
-use fsl_foundation::{AccountingSetting, Setting, SettingLimits, SettingName};
+use fsl_foundation::{Setting, SettingLimits};
 use fsl_replay::spine::{RequestClocks, SpineLimits};
 use fsl_replay::CallerLimits;
-use fsl_replay_base::limits::{default_value_limits, value_setting_bounds_a_value};
 use fsl_semantics::model::observation::ObservationLimits;
 use fsl_semantics::model::population::PopulationAdmissionLimits;
 use ix_trace_rs::implements;
@@ -190,7 +189,6 @@ fn family(setting: Setting) -> Option<Family> {
 /// The override members a route applies.
 #[derive(Clone, Copy, Debug)]
 struct Reads {
-    accounting: bool,
     clocks: bool,
     output: bool,
     settings: StageSettings,
@@ -205,15 +203,7 @@ enum StageSettings {
 
 impl Reads {
     #[implements("FR-255-AC-24", "FR-255-AC-37", "FR-255-AC-59")]
-    fn accepts(self, name: SettingName) -> bool {
-        let setting = match name {
-            // Only a counter that bounds a value is a setting; the removed
-            // work, result and projection counters bound nothing.
-            SettingName::Accounting(setting) => {
-                return self.accounting && value_setting_bounds_a_value(setting);
-            }
-            SettingName::Stage(setting) => setting,
-        };
+    fn accepts(self, setting: Setting) -> bool {
         if setting == Setting::EvaluationDeadlineMs {
             return true;
         }
@@ -227,7 +217,7 @@ impl Reads {
     }
 }
 
-/// The stage and accounting settings a caller can supply for this route.
+/// The stage settings a caller can supply for this route.
 ///
 /// This is the route's allowlist before reading the request. The command
 /// still checks request-specific constraints, including JIT-only preparation
@@ -237,23 +227,16 @@ impl Reads {
 /// [`RunRoute::Export`] for ordinary source export.
 #[must_use]
 #[implements("FR-255-AC-24", "FR-255-AC-59")]
-pub fn accepted_settings(route: RunRoute) -> Vec<SettingName> {
+pub fn accepted_settings(route: RunRoute) -> Vec<Setting> {
     let reads = route.reads();
     Setting::ALL
         .iter()
         .copied()
-        .map(SettingName::Stage)
-        .chain(
-            AccountingSetting::ALL
-                .into_iter()
-                .map(SettingName::Accounting),
-        )
         .filter(|name| reads.accepts(*name))
         .collect()
 }
 
 const NOTHING: Reads = Reads {
-    accounting: false,
     clocks: false,
     output: false,
     settings: StageSettings::Families(&[]),
@@ -276,7 +259,6 @@ impl RunRoute {
     #[implements("FR-255-AC-59", "FR-296-AC-10")]
     fn reads(self) -> Reads {
         let evaluates = |settings| Reads {
-            accounting: true,
             settings,
             ..NOTHING
         };
@@ -360,9 +342,6 @@ impl RunRoute {
 /// The limits a request states for itself.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct RequestLimits {
-    /// The request's value limits, with the defaults of the counters it
-    /// does not name.
-    pub(super) accounting: filament_exact::ValueLimits,
     /// The request's `observation_limits` member, when it states one.
     pub(super) observation: Option<ObservationLimits>,
 }
@@ -370,7 +349,6 @@ pub(super) struct RequestLimits {
 impl Default for RequestLimits {
     fn default() -> Self {
         Self {
-            accounting: default_value_limits(),
             observation: None,
         }
     }
@@ -418,7 +396,6 @@ pub(super) fn refuse_request_clocks(route: RunRoute, clocks: &RequestClocks) -> 
 pub(super) fn admit(route: RunRoute, overrides: &RequestOverrides<'_>) -> Result<()> {
     // Every override member is named, so a new one is decided here.
     let RequestOverrides {
-        accounting,
         clocks,
         output,
         limits,
@@ -430,19 +407,9 @@ pub(super) fn admit(route: RunRoute, overrides: &RequestOverrides<'_>) -> Result
     if clocks.is_some() && !reads.clocks {
         return Err(unapplied(route, "clocks"));
     }
-    let named = accounting
-        .into_iter()
-        .flatten()
-        .map(|(name, _)| SettingName::Accounting(*name))
-        .chain(
-            limits
-                .into_iter()
-                .flatten()
-                .map(|(name, _)| SettingName::Stage(*name)),
-        );
-    for name in named {
-        if !reads.accepts(name) {
-            return Err(unapplied(route, name.name()));
+    for setting in limits.into_iter().flatten().map(|(setting, _)| *setting) {
+        if !reads.accepts(setting) {
+            return Err(unapplied(route, setting.name()));
         }
     }
     Ok(())
@@ -474,14 +441,12 @@ pub(super) fn item_limits(overrides: &RequestOverrides<'_>) -> AnalyzeLimits {
     )
 }
 
-/// `base`, the limits requirement items and plan steps settle under, with each
-/// value the caller names.
+/// `base`, the limits requirement items and plan steps settle under.
 #[implements("FR-255-AC-32")]
 pub(super) fn analyze_limits(
     mut base: AnalyzeLimits,
     overrides: &RequestOverrides<'_>,
 ) -> AnalyzeLimits {
-    base.value = overrides.accounting_over(base.value);
     for (setting, bound) in overrides.limits.into_iter().flatten() {
         base.subject.observation.set_bound(*setting, *bound);
         base.subject.normalization.set_bound(*setting, *bound);
@@ -498,8 +463,7 @@ pub(super) fn analyze_limits(
     base
 }
 
-/// The limits `route` runs under: each accounting counter the caller names
-/// replaces the request's, and every other counter keeps the request's.
+/// The stage and observation limits `route` runs under.
 ///
 /// # Errors
 ///
@@ -523,7 +487,6 @@ pub(super) fn effective_limits(
     Ok(CallerLimits {
         spine: overrides.spine_limits(),
         observation: observation.or(request.observation).unwrap_or_default(),
-        value: overrides.accounting_over(request.accounting),
         ..CallerLimits::default()
     })
 }
@@ -542,11 +505,7 @@ pub(super) fn command_limits(
 ) -> Result<CommandLimits> {
     admit(route, overrides)?;
     for (setting, bound) in overrides.limits.into_iter().flatten() {
-        base.set(SettingName::Stage(*setting), *bound)
-            .map_err(|_| unapplied(route, setting.name()))?;
-    }
-    for (setting, bound) in overrides.accounting.into_iter().flatten() {
-        base.set(SettingName::Accounting(*setting), *bound)
+        base.set(*setting, *bound)
             .map_err(|_| unapplied(route, setting.name()))?;
     }
     Ok(base)
@@ -618,14 +577,10 @@ mod tests {
         let overrides = RequestOverrides::default();
         let effective = effective_limits(
             RunRoute::ModelBasedTest,
-            RequestLimits {
-                accounting: published.value,
-                observation: None,
-            },
+            RequestLimits { observation: None },
             &overrides,
         )
         .unwrap();
-        assert_eq!(effective.accounting, published.value);
         assert_eq!(
             analyze_limits(published, &overrides)
                 .subject

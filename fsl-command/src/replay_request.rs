@@ -14,7 +14,6 @@
 use std::collections::BTreeMap;
 
 use fsl_foundation::node_wire::{node_key_to_json, node_key_to_text};
-use fsl_foundation::SettingName;
 use fsl_replay::{
     DeclaredDomain, DomainKey, DomainKind, FiniteBound, Integer, ProofBound, ReplayRequestWire,
     ReplaySource, RequestTargetWire, WitnessValue,
@@ -173,7 +172,7 @@ pub fn read_corpus_declared_domain(
 /// FSpec FR-336's common top-level replay request members, in the order a
 /// missing member is reported. `invocation` and `observation` are conditional
 /// on a function target and are checked after the target is decoded.
-pub const MEMBERS: [&str; 14] = [
+pub const MEMBERS: [&str; 13] = [
     "profile_selections",
     "package",
     "dependencies",
@@ -182,7 +181,6 @@ pub const MEMBERS: [&str; 14] = [
     "obligation_identity",
     "backend",
     "state_environment",
-    "accounting_limits",
     "stage_limits",
     "supplied_limits",
     "object_environment",
@@ -553,20 +551,7 @@ fn decode<E: From<RequestDefect>>(
             .map_err(|error| RequestDefect::new(&pointer, error.to_string()))?;
         stage_limits.insert(setting.clone(), bound);
     }
-    let mut value_limits = fsl_replay_base::limits::default_value_limits();
-    for (counter, bound) in object(&value["accounting_limits"], "/accounting_limits")? {
-        let pointer = format!("/accounting_limits/{counter}");
-        let Some(SettingName::Accounting(setting)) =
-            SettingName::from_name(&format!("accounting.{counter}"))
-        else {
-            return Err(RequestDefect::new(pointer, "unknown counter").into());
-        };
-        let bound = unsigned(bound, &pointer)?;
-        // A counter that bounds no value is not a limit.
-        if !fsl_replay_base::limits::ValueLimitsExt::set_bound(&mut value_limits, setting, bound) {
-            return Err(RequestDefect::new(pointer, "the counter bounds no value").into());
-        }
-    }
+    let value_limits = fsl_replay_base::limits::default_value_limits();
     let supplied_limits = optional(&value["supplied_limits"], |value| {
         let parsed = object(value, "/supplied_limits")?
             .iter()

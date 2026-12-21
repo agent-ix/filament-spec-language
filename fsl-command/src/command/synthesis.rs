@@ -897,7 +897,6 @@ fn completed(
 
 struct Selection {
     limits: SearchLimits,
-    accounting: super::wire::Accounting,
 }
 
 /// The `synthesis` member as the caller sent it. Only the declaration is
@@ -975,7 +974,6 @@ fn route_ctx(bounds: &filament_exact::Bounds) -> EvalContext<'_> {
 /// The value limits a value synthesis states for itself.
 fn value_limits(selection: &Selection) -> RequestLimits {
     RequestLimits {
-        accounting: super::call_accounting(&selection.accounting),
         observation: None,
     }
 }
@@ -1116,10 +1114,8 @@ pub(super) fn run_bytes(
         settle.cancel,
     )
     .map_err(|error| match error {
+        crate::package_inputs::Error::Stopped(stop) => super::RunCause::NativeStop(stop),
         crate::package_inputs::Error::Producer(producer) => match *producer {
-            fsl_replay::ReplayRefusal::Cancelled(cause) => {
-                super::RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Cancelled(cause)))
-            }
             fsl_replay::ReplayRefusal::Recompile { refusal, .. } => {
                 super::spine_run_failure(&source, library_sources.iter(), *refusal)
             }
@@ -1611,7 +1607,7 @@ fn read_selection(member: Value) -> super::Result<(Selection, Option<u64>)> {
     };
     if let Some(key) = object
         .keys()
-        .find(|key| !["declaration", "limits", "accounting", "deadline_ms"].contains(&key.as_str()))
+        .find(|key| !["declaration", "limits", "deadline_ms"].contains(&key.as_str()))
     {
         return Err(unknown_member(&format!("/request/synthesis/{key}")));
     }
@@ -1634,18 +1630,6 @@ fn read_selection(member: Value) -> super::Result<(Selection, Option<u64>)> {
         )?);
         limits.max_work = Some(read_limit(object, "max_work", DEFAULT_MAX_WORK)?);
     }
-    let accounting = object
-        .get("accounting")
-        .cloned()
-        .map(serde_json::from_value)
-        .transpose()
-        .map_err(|error| {
-            invalid_value(
-                "/request/synthesis/accounting",
-                format!("invalid accounting object: {error}"),
-            )
-        })?
-        .unwrap_or_default();
     let deadline_ms = match object.get("deadline_ms") {
         None => None,
         Some(value) => Some(
@@ -1660,7 +1644,7 @@ fn read_selection(member: Value) -> super::Result<(Selection, Option<u64>)> {
                 })?,
         ),
     };
-    Ok((Selection { limits, accounting }, deadline_ms))
+    Ok((Selection { limits }, deadline_ms))
 }
 
 fn read_limit(

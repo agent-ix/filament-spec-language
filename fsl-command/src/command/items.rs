@@ -35,7 +35,6 @@ struct CallOutput {
 pub(super) struct ValueInvariantInput<'a> {
     pub(super) selection: &'a Value,
     pub(super) observations: &'a Value,
-    pub(super) accounting: Option<&'a Value>,
     pub(super) observation_limits: Option<&'a Value>,
 }
 
@@ -50,7 +49,6 @@ fn refuse_unknown_members(items: &serde_json::Map<String, Value>) -> Result<()> 
         ![
             "selections",
             "observations",
-            "accounting",
             "observation_limits",
         ]
         .contains(&key.as_str())
@@ -257,7 +255,6 @@ pub(super) fn run_bytes(
         normalized.push((index, kind.clone(), value.clone()));
     }
 
-    let accounting = items.get("accounting").cloned();
     let observation_limits = items.get("observation_limits").cloned();
     let mut expanded = Vec::<(usize, String, Value, Option<Value>, Option<String>)>::new();
     let mut population_parameters = std::collections::BTreeMap::new();
@@ -366,9 +363,6 @@ pub(super) fn run_bytes(
                 .as_object()
                 .cloned()
                 .ok_or_else(|| refused("call", "expected a call object"))?;
-            if let Some(accounting) = accounting.clone() {
-                call.entry("accounting".to_owned()).or_insert(accounting);
-            }
             // FR-650-AC-15: a call selection's `snapshot` names an
             // observation key of the items request; the run reads the
             // snapshot file that key names.
@@ -386,9 +380,6 @@ pub(super) fn run_bytes(
             let selection = json!({kind.clone(): value});
             clause.insert("selection".to_owned(), selection);
             clause.insert("observations".to_owned(), observations.clone());
-            if let Some(accounting) = accounting.clone() {
-                clause.insert("accounting".to_owned(), accounting);
-            }
             if let Some(limits) = observation_limits.clone() {
                 clause.insert("observation_limits".to_owned(), limits);
             }
@@ -399,7 +390,6 @@ pub(super) fn run_bytes(
             let input = ValueInvariantInput {
                 selection: &value,
                 observations: &observations,
-                accounting: accounting.as_ref(),
                 observation_limits: observation_limits.as_ref(),
             };
             let parsed: super::wire::Request =
@@ -421,7 +411,7 @@ pub(super) fn run_bytes(
                 ItemExecution::ValueInvariants(value_invariant_items(
                     result,
                     Some(&package_id),
-                    Some(value_invariant_output_owner(input.accounting, overrides)?),
+                    Some(value_invariant_output_owner(overrides)?),
                 ))
             } else {
                 let prepared = prepare_value_invariants(
@@ -601,18 +591,11 @@ pub(super) fn run_bytes(
                     }
                     _ => None,
                 };
-                let clause_accounting = match batch_selection.as_ref() {
-                    fsl_replay::spine::ProgramBatchSelection::Clause(request) => {
-                        Some(request.accounting)
-                    }
-                    _ => None,
-                };
                 batch_slots.push((
                     slot,
                     call_output.take(),
                     clause_selection,
                     clause_output_owner,
-                    clause_accounting,
                 ));
                 batch_selections.push(*batch_selection);
             }
@@ -662,7 +645,7 @@ pub(super) fn run_bytes(
         if batch.items.len() != batch_slots.len() {
             return Err(RunCause::ItemsFault);
         }
-        for ((slot, call_output, clause_selection, clause_output_owner, clause_accounting), outcome) in
+        for ((slot, call_output, clause_selection, clause_output_owner), outcome) in
             batch_slots.into_iter().zip(batch.items)
         {
             let execution = match (outcome, call_output, clause_selection) {
@@ -675,7 +658,6 @@ pub(super) fn run_bytes(
                         *report,
                         &selection,
                         &mut owner,
-                        clause_accounting.unwrap_or_else(fsl_replay::spine::default_accounting),
                         settle.cancel,
                     ))),
                     None => return Err(RunCause::ItemsFault),
@@ -876,9 +858,6 @@ fn prepare_value_invariants(
     super::validate_extension_entries(&request.extensions)?;
     let observation_files: std::collections::BTreeMap<String, String> =
         serde_json::from_value(input.observations.clone()).map_err(RunCause::Json)?;
-    let accounting: super::wire::Accounting =
-        serde_json::from_value(input.accounting.cloned().unwrap_or_else(|| json!({})))
-            .map_err(RunCause::Json)?;
     let observation_limits: Option<fsl_replay::spine::ObservationLimitsWire> = input
         .observation_limits
         .cloned()
@@ -959,7 +938,6 @@ fn prepare_value_invariants(
             snapshot,
             invocation,
             observation_limits: inputs.observation_limits,
-            accounting: overrides.accounting_over(super::call_accounting(&accounting)),
             cancel: cancel.clone(),
         },
     })
@@ -1149,15 +1127,10 @@ fn value_invariant_items(
     }
 }
 
-/// The output owner of a value-invariants item. Its `accounting` member is
-/// read so a malformed one refuses here as on the source route.
+/// The output owner of a value-invariants item.
 fn value_invariant_output_owner(
-    accounting: Option<&Value>,
     overrides: &RequestOverrides<'_>,
 ) -> Result<fsl_foundation::budget::OutputAdmission> {
-    let _: super::wire::Accounting =
-        serde_json::from_value(accounting.cloned().unwrap_or_else(|| json!({})))
-            .map_err(RunCause::Json)?;
     let output_bytes = super::overrides::stated_emit(overrides)
         .unwrap_or_else(|| fsl_replay::spine::PackageEmissionLimits::default().output_bytes);
     Ok(super::package_run::output_owner(output_bytes))

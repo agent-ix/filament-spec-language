@@ -189,6 +189,7 @@ enum IncompleteCause {
     Deadline,
     Cancelled(CancelCause),
     GridExhausted(Rational),
+    Stopped(filament_exact::Stop),
 }
 
 use adapter::FinalModeCandidateValidation as FinalModeCandidate;
@@ -401,6 +402,9 @@ fn provider_validates_final_mode_candidate(
                 cause: "invalid-result",
             }
         }
+        adapter::HybridCandidateValidationFailure::Stopped(stop) => {
+            super::RunCause::NativeStop(stop)
+        }
     })
 }
 
@@ -438,6 +442,10 @@ fn incomplete_result(input: IncompleteResultInput<'_>) -> super::RunResult {
                 "numerator": dwell_grid.numerator().to_string(),
                 "denominator": dwell_grid.denominator().to_string(),
             },
+        }),
+        IncompleteCause::Stopped(stop) => json!({
+            "type": "stopped",
+            "stop": format!("{stop:?}"),
         }),
     };
     let document = json!({
@@ -478,6 +486,7 @@ fn stopped_result(
         SearchStop::Deadline => IncompleteCause::Deadline,
         SearchStop::Cancelled(cause) => IncompleteCause::Cancelled(cause),
         SearchStop::GridExhausted(grid) => IncompleteCause::GridExhausted(grid),
+        SearchStop::Stopped(stop) => IncompleteCause::Stopped(stop),
     };
     incomplete_result(IncompleteResultInput {
         package,

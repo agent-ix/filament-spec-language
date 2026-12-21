@@ -1394,10 +1394,26 @@ pub fn run_clause_with_cancel<'a>(
     run_clause_under(run.into(), Some(cancel))
 }
 
+/// Execute a clause while returning its original selection to the caller.
+/// The selection is moved once; it is never cloned merely for output writing.
+pub fn run_clause_with_cancel_and_selection<'a>(
+    run: impl Into<ClauseRun<'a>>,
+    cancel: &Cancel,
+) -> Result<(ClauseRunReport, ClauseRunSelection), ClauseRunRefusal> {
+    run_clause_under_with_selection(run.into(), Some(cancel))
+}
+
 fn run_clause_under(
     run: ClauseRun<'_>,
     cancel: Option<&Cancel>,
 ) -> Result<ClauseRunReport, ClauseRunRefusal> {
+    run_clause_under_with_selection(run, cancel).map(|(report, _selection)| report)
+}
+
+fn run_clause_under_with_selection(
+    run: ClauseRun<'_>,
+    cancel: Option<&Cancel>,
+) -> Result<(ClauseRunReport, ClauseRunSelection), ClauseRunRefusal> {
     let ClauseRun {
         request,
         temporal_selections,
@@ -1410,7 +1426,7 @@ fn run_clause_under(
             emitted_map = Some(fsl_package_base::Emission::source_map_shared(emission));
         };
         let mut binding = None;
-        let mut report = run_compiling(
+        let (mut report, selection) = run_compiling_with_selection(
             request,
             temporal_selections,
             false,
@@ -1426,7 +1442,7 @@ fn run_clause_under(
             &mut binding,
         )?;
         report.binding = binding;
-        report
+        (report, selection)
     };
     if let Some(out) = source_map {
         *out = emitted_map;
@@ -1472,6 +1488,14 @@ pub fn run_temporal_valuation_with_cancel(
     run_clause_reading(request, &[], true, None, None, Some(cancel))
 }
 
+/// Read the temporal valuation and return its original selection to the caller.
+pub fn run_temporal_valuation_with_cancel_and_selection(
+    request: ClauseRunRequest,
+    cancel: &Cancel,
+) -> Result<(ClauseRunReport, ClauseRunSelection), ClauseRunRefusal> {
+    run_clause_reading_with_selection(request, &[], true, None, None, Some(cancel))
+}
+
 /// FR-931 `cross_evaluate.initial`: compile the unit as [`run_temporal_valuation`]
 /// does and report [`ClauseDisposition::TemporalValuation`] holding the
 /// valuation of the selected temporal clause over every behaviour of 1 to
@@ -1503,6 +1527,23 @@ pub fn run_temporal_behaviours_with_cancel(
     )
 }
 
+/// Read model behaviours and return their original selection to the caller.
+pub fn run_temporal_behaviours_with_cancel_and_selection(
+    request: ClauseRunRequest,
+    initial: &DocumentRef,
+    max_steps: usize,
+    cancel: &Cancel,
+) -> Result<(ClauseRunReport, ClauseRunSelection), ClauseRunRefusal> {
+    run_clause_reading_with_selection(
+        request,
+        &[],
+        true,
+        None,
+        Some((initial, max_steps)),
+        Some(cancel),
+    )
+}
+
 fn run_clause_reading(
     request: ClauseRunRequest,
     temporal_selections: &[fsl_package_base::TemporalClockSelection],
@@ -1511,8 +1552,27 @@ fn run_clause_reading(
     behaviours: Option<(&DocumentRef, usize)>,
     cancel: Option<&Cancel>,
 ) -> Result<ClauseRunReport, ClauseRunRefusal> {
+    run_clause_reading_with_selection(
+        request,
+        temporal_selections,
+        valuation,
+        function_modes,
+        behaviours,
+        cancel,
+    )
+    .map(|(report, _selection)| report)
+}
+
+fn run_clause_reading_with_selection(
+    request: ClauseRunRequest,
+    temporal_selections: &[fsl_package_base::TemporalClockSelection],
+    valuation: bool,
+    function_modes: Option<&BTreeMap<String, filament_semantic_value::checking::CheckMode>>,
+    behaviours: Option<(&DocumentRef, usize)>,
+    cancel: Option<&Cancel>,
+) -> Result<(ClauseRunReport, ClauseRunSelection), ClauseRunRefusal> {
     let mut binding = None;
-    let mut report = run_compiling(
+    let (mut report, selection) = run_compiling_with_selection(
         request,
         temporal_selections,
         valuation,
@@ -1526,7 +1586,7 @@ fn run_clause_reading(
         &mut binding,
     )?;
     report.binding = binding;
-    Ok(report)
+    Ok((report, selection))
 }
 
 /// Ordinary unit and library locations retain their compiled source documents.
@@ -1553,7 +1613,7 @@ struct ClauseObservers<'capture> {
 #[implements("FR-096-AC-10")]
 #[implements("FR-194-AC-3")]
 #[implements("FR-105-AC-21")]
-fn run_compiling(
+fn run_compiling_with_selection(
     request: ClauseRunRequest,
     temporal_selections: &[fsl_package_base::TemporalClockSelection],
     valuation: bool,
@@ -1561,7 +1621,7 @@ fn run_compiling(
     behaviours: Option<(&DocumentRef, usize)>,
     observers: ClauseObservers<'_>,
     binding: &mut Option<Box<RunBinding>>,
-) -> Result<ClauseRunReport, ClauseRunRefusal> {
+) -> Result<(ClauseRunReport, ClauseRunSelection), ClauseRunRefusal> {
     let ClauseObservers {
         mut retain_source_map,
         consequent_limits,
@@ -1591,9 +1651,12 @@ fn run_compiling(
 
     if let Some(language) = unit.language {
         if NativeLanguage::of(language).is_none() {
-            return Ok(report(ClauseDisposition::UnknownLanguage {
-                language: language.to_owned(),
-            }));
+            return Ok((
+                report(ClauseDisposition::UnknownLanguage {
+                    language: language.to_owned(),
+                }),
+                request.selection,
+            ));
         }
     }
 
@@ -1672,19 +1735,22 @@ fn run_compiling(
     let (models, checked, emitted) = match front_end() {
         Ok(Ok(compiled)) => compiled,
         Ok(Err(actual)) => {
-            return Ok(report(ClauseDisposition::ExtractionClauseCount { actual }));
+            return Ok((report(ClauseDisposition::ExtractionClauseCount { actual }), request.selection));
         }
         Err(fsl_foundation::diagnostic::StageFailure::Cancelled(cause)) => {
-            return Ok(report(ClauseDisposition::ArgumentRefusal(Box::new(
-                RunRefusal::Cancelled(cause),
-            ))));
+            return Ok((
+                report(ClauseDisposition::ArgumentRefusal(Box::new(
+                    RunRefusal::Cancelled(cause),
+                ))),
+                request.selection,
+            ));
         }
         Err(failure) => {
             let disposition = match front_end::refusal_or_fault(failure) {
                 Ok(refusal) => ClauseDisposition::Compile(refusal),
                 Err(fault) => ClauseDisposition::EvaluateFault(fault),
             };
-            return Ok(report(disposition));
+            return Ok((report(disposition), request.selection));
         }
     };
     if let Some(retain_source_map) = retain_source_map.as_mut() {
@@ -1727,12 +1793,15 @@ fn run_compiling(
         ) {
             Ok(evidence) => evidence,
             Err(_) => {
-                return Ok(report(ClauseDisposition::EvaluateFault(
-                    filament_semantic_value::catalog::InternalFault::new(
-                        "FR-050",
-                        "checked-package-admission-evidence-is-retained",
-                    ),
-                )));
+                return Ok((
+                    report(ClauseDisposition::EvaluateFault(
+                        filament_semantic_value::catalog::InternalFault::new(
+                            "FR-050",
+                            "checked-package-admission-evidence-is-retained",
+                        ),
+                    )),
+                    request.selection,
+                ));
             }
         };
         match checked_admission::read(
@@ -1742,13 +1811,13 @@ fn run_compiling(
             emitted.emission().artifact_identity(),
         ) {
             Ok(package) => Some(package),
-            Err(disposition) => return Ok(report(*disposition)),
+            Err(disposition) => return Ok((report(*disposition), request.selection)),
         }
     } else {
         None
     };
     if let Some((initial, max_steps)) = behaviours {
-        return Ok(run.report(match &request.selection {
+        let report = run.report(match &request.selection {
             ClauseRunSelection::Temporal { name, .. }
             | ClauseRunSelection::SampledTemporal { name, .. } => {
                 model_trace::run_behaviours(&run, name, initial, max_steps, &mut ctx)
@@ -1759,25 +1828,28 @@ fn run_compiling(
                     "behaviour-valuation-selects-a-temporal-clause",
                 ),
             ),
-        }));
+        });
+        return Ok((report, request.selection));
     }
-    match request.selection {
-        ClauseRunSelection::Clause(ref selection) => {
+    let report = match &request.selection {
+        ClauseRunSelection::Clause(selection) => {
             let Some(clause) = package.checked().state_clause(&selection.name) else {
-                return Ok(run.report(ClauseDisposition::MissingName {
+                let report = run.report(ClauseDisposition::MissingName {
                     name: selection.name.clone(),
-                }));
+                });
+                return Ok((report, request.selection));
             };
             Ok(check_clause(&run, clause, selection, &mut ctx))
         }
         ClauseRunSelection::ClauseWithPath {
-            ref selection,
-            ref snapshot_path,
+            selection,
+            snapshot_path,
         } => {
             let Some(clause) = package.checked().state_clause(&selection.name) else {
-                return Ok(run.report(ClauseDisposition::MissingName {
+                let report = run.report(ClauseDisposition::MissingName {
                     name: selection.name.clone(),
-                }));
+                });
+                return Ok((report, request.selection));
             };
             Ok(check_clause_with_path(
                 &run,
@@ -1788,10 +1860,10 @@ fn run_compiling(
             ))
         }
         ClauseRunSelection::Function {
-            ref name,
-            ref arguments,
-            ref snapshot,
-            ref snapshot_path,
+            name,
+            arguments,
+            snapshot,
+            snapshot_path,
         } => run_function(
             &run,
             models.models(),
@@ -1802,29 +1874,30 @@ fn run_compiling(
             &mut ctx,
         ),
         ClauseRunSelection::CanonicalFunction {
-            ref name,
-            ref arguments,
-            ref snapshot,
+            name,
+            arguments,
+            snapshot,
             supplied,
         } => Ok(run_canonical_function(
-            &run, &models, name, arguments, snapshot, supplied, &mut ctx,
+            &run, &models, name, arguments, snapshot, *supplied, &mut ctx,
         )),
         ClauseRunSelection::Frame {
-            ref operation,
-            ref invocation,
+            operation,
+            invocation,
         } => Ok(run_frame(&run, operation, invocation, &mut ctx)),
         ClauseRunSelection::SampledTemporal {
-            ref name,
-            ref trace,
-            ref ledger,
+            name,
+            trace,
+            ledger,
         } => {
             let Some(admitted_package) = admitted_package.as_deref() else {
-                return Ok(report(ClauseDisposition::EvaluateFault(
+                let report = report(ClauseDisposition::EvaluateFault(
                     filament_semantic_value::catalog::InternalFault::new(
                         "FR-050",
                         "temporal-selection-retains-strictly-admitted-package",
                     ),
-                )));
+                ));
+                return Ok((report, request.selection));
             };
             Ok(temporal::run_temporal(
                 &run,
@@ -1845,18 +1918,19 @@ fn run_compiling(
             ))
         }
         ClauseRunSelection::Temporal {
-            ref name,
-            ref trace,
-            ref over,
-            ref ledger,
+            name,
+            trace,
+            over,
+            ledger,
         } => {
             let Some(admitted_package) = admitted_package.as_deref() else {
-                return Ok(report(ClauseDisposition::EvaluateFault(
+                let report = report(ClauseDisposition::EvaluateFault(
                     filament_semantic_value::catalog::InternalFault::new(
                         "FR-050",
                         "temporal-selection-retains-strictly-admitted-package",
                     ),
-                )));
+                ));
+                return Ok((report, request.selection));
             };
             Ok(temporal::run_temporal(
                 &run,
@@ -1876,7 +1950,8 @@ fn run_compiling(
                 &mut ctx,
             ))
         }
-    }
+    }?;
+    Ok((report, request.selection))
 }
 
 struct CompiledClauseProgram {

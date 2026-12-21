@@ -302,7 +302,7 @@ pub(super) fn run_bytes(
         Vec::new(),
     )?;
     poll()?;
-    caller.apply_to_replay(&mut request.stage_limits, &mut request.value_limits);
+    caller.apply_to_replay(&mut request.stage_limits);
     let mut output_owner = super::package_run::output_owner(caller.emit_output_bytes());
     let request = fsl_replay::decode_replay_request(request, limits);
     poll()?;

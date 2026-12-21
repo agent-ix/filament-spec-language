@@ -226,6 +226,9 @@ impl Transfer<'_> {
                                     cause: "established-invariant-broken", code: Code::RuntimeInvariant,
                                     message: format!("{}: {}", fault.stage(), fault.invariant()), details: Map::new(),
                                 },
+                                fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
+                                    RunCause::NativeStop(stop)
+                                }
                             },
                             fsl_replay::planner::TransferSettlementRefusal::SelectedUniverse { side, source } => RunCause::TransferSelection {
                                 stage: "admit", member: format!("/refinement_transfer/{side}/universes"),
@@ -241,6 +244,9 @@ impl Transfer<'_> {
                                 cause: "established-invariant-broken", code: Code::RuntimeInvariant,
                                 message: format!("checked transfer binding refused {reason}"), details: Map::new(),
                             },
+                            fsl_replay::planner::TransferSettlementRefusal::Stopped(stop) => {
+                                RunCause::NativeStop(stop)
+                            }
                             fsl_replay::planner::TransferSettlementRefusal::Key(_) => RunCause::AnalyzeFault,
                             fsl_replay::planner::TransferSettlementRefusal::Subject(source) => RunCause::Output(source),
                             fsl_replay::planner::TransferSettlementRefusal::Universe(source) => {
@@ -262,6 +268,9 @@ impl Transfer<'_> {
                     }
                     fsl_analyze::transfer_adapter::TransferExecutionFailure::Fault => {
                         RunCause::AnalyzeFault
+                    }
+                    fsl_analyze::transfer_adapter::TransferExecutionFailure::Stopped(stop) => {
+                        RunCause::NativeStop(stop)
                     }
                     fsl_analyze::transfer_adapter::TransferExecutionFailure::InvalidSelection(
                         reason,
