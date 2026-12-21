@@ -14,7 +14,7 @@ use ix_trace_rs::trace;
 use serde_json::Value;
 
 use super::{
-    compose, CompileRefusal, ComposedUnit, DependencyInput, DependencyInputRefusal,
+    compose, CompileRefusal, ComposeFailure, ComposedUnit, DependencyInput, DependencyInputRefusal,
     DependencyLimits, ImportRefusal, SourceHolder, SpineLimits, SpineStage, SuppliedLibrary,
 };
 
@@ -89,6 +89,10 @@ fn compile_as(
         dependencies,
         SpineLimits::default(),
     )
+    .map_err(|failure| match failure {
+        ComposeFailure::Compile(refusal) => refusal,
+        other => panic!("composition stopped before a compile refusal: {other:?}"),
+    })
 }
 
 /// The importing unit `u`: the header, then `body`.
@@ -492,6 +496,10 @@ fn compile_under(
             ..SpineLimits::default()
         },
     )
+    .map_err(|failure| match failure {
+        ComposeFailure::Compile(refusal) => refusal,
+        other => panic!("composition stopped before a dependency refusal: {other:?}"),
+    })
 }
 
 /// The dependency limit a compile stopped at, and the identity of the

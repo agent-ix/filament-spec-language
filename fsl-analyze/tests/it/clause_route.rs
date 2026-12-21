@@ -50,9 +50,11 @@ fn world(domain: Domain) -> World {
 fn work(world: &World, backend: &str, run: ClauseExplorationLimits) -> NegotiatedItem {
     let node = &world.package.checked().temporal_clauses()[0];
     let fixture = fsl_replay_base::test_support::FixtureContext::new();
-    let identity = node
-        .identity()
-        .checked_copy(fixture.bounds(), fixture.storage())
+    let identity = fsl_foundation::node_wire::node_key_from_view(
+        node.identity().view(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
         .expect("fixture clause identity copies within bounds");
     let role = filament_exact::Role::construct(
         node.claim().role().as_str().to_owned(),

@@ -79,15 +79,12 @@ impl ExternalProvider for InductionProvider {
             );
             answers.push(match index.get() {
                 0 => selection.proof_answer().unwrap(),
-                // Rebind the accounting index to defeat an index-only check.
+                // Return the proof selected for a different request index.
                 1 => request
                     .induction_selection(RequestIndex::new(0))
                     .unwrap()
                     .proof_answer()
-                    .unwrap()
-                    .with_accounting(
-                        AccountingRecord::new(index, AccountingSettlement::Result).unwrap(),
-                    ),
+                    .unwrap(),
                 2 => ProviderAnswer::new(index, item.kind(), ProviderVerdict::Proved).unwrap(),
                 3 => ProviderAnswer::new(
                     index,
@@ -129,7 +126,12 @@ impl ExternalProvider for InductionProvider {
                     ) else {
                         panic!("an induction cannot be encoded as a division query")
                     };
-                    provider::scalar_smt_encoding_refusal_answer(&scalar, refusal, output)?
+                    provider::scalar_smt_encoding_refusal_answer(
+                        &scalar,
+                        refusal,
+                        &crate::route::TestRoot::with_cancel(cancel).exec(),
+                    )
+                    .expect("a fixture-bounded refusal answer fits")
                 }
                 _ => unreachable!(),
             });

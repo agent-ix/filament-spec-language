@@ -36,8 +36,11 @@ fn output_admission() -> fsl_foundation::budget::OutputAdmission {
 fn copy_node_key(
     node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
 ) -> filament_exact::NodeKey {
-    node.identity()
-        .checked_copy(fixture_bounds(), fixture_storage())
+    fsl_foundation::node_wire::node_key_from_view(
+        node.identity().view(),
+        fixture_bounds(),
+        fixture_storage(),
+    )
         .expect("fixture clause identity copies within bounds")
 }
 
@@ -60,8 +63,7 @@ fn occurrence(
     )
     .expect("fixture claim origin copies within bounds");
     OccurrenceKey::new(
-        node.identity()
-            .checked_copy(&bounds, &storage)
+        fsl_foundation::node_wire::node_key_from_view(node.identity().view(), &bounds, &storage)
             .expect("fixture clause identity copies within bounds"),
         origin,
     )

@@ -691,7 +691,7 @@ fn omitted_optional_statistical_settings_equal_the_explicit_defaults() {
     };
     form.max_witnesses = Some(fsl_analyze::statistical::DEFAULT_MAX_WITNESSES);
     form.timed_sampling = Some(fsl_replay::statistical::TimedSampling::default());
-    let mut omitted = explicit.clone();
+    let mut omitted = crate::analyze::routed_service_item(&world);
     let Some(ItemForm::Probabilistic(form)) = &mut omitted.item.form else {
         panic!("statistical form")
     };
@@ -849,9 +849,23 @@ fn claim_construction_resolves_the_complete_checked_occurrence() {
             .claim,
         claim
     );
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let wrong_role = filament_exact::Role::construct(
+        "claim".to_owned(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the fixture role fits");
+    let wrong_origin = filament_exact::Origin::construct(wrong_role, 99, fixture.bounds(), fixture.storage())
+        .expect("the fixture origin fits");
     let wrong = OccurrenceKey::new(
-        clause.identity().clone(),
-        filament_exact::Origin::new(filament_exact::Role::new("claim"), 99),
+        fsl_foundation::node_wire::node_key_from_view(
+            clause.identity().view(),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the fixture clause identity fits"),
+        wrong_origin,
     );
     assert!(matches!(build(wrong), Err(ClaimRefusal::UnknownClaim)));
     let (other, _) = crate::value_validity_support::package_with_source(
@@ -859,14 +873,16 @@ fn claim_construction_resolves_the_complete_checked_occurrence() {
     );
     let (node, origin, _) = other
         .checker_record()
-        .occurrences()
+        .occurrences(fixture.bounds(), fixture.storage())
+        .expect("the fixture occurrence table fits")
         .next()
         .expect("producer-owned occurrence");
     let absent = OccurrenceKey::new(node, origin);
     assert!(!world
         .package
         .checker_record()
-        .occurrences()
+        .occurrences(fixture.bounds(), fixture.storage())
+        .expect("the checked occurrence table fits")
         .any(|(node, _, _)| node == *absent.node()));
     assert!(matches!(build(absent), Err(ClaimRefusal::UnknownClaim)));
 }
@@ -918,7 +934,17 @@ fn a_call_item_fault_is_settled_by_disposition() {
     }
     let node = &world.package.checked().temporal_clauses()[0];
     let call_item = CallItem {
-        claim: OccurrenceKey::generated(node.identity().clone()),
+        claim: OccurrenceKey::generated(
+            fsl_foundation::node_wire::node_key_from_view(
+                node.identity().view(),
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .expect("the generated call identity fits"),
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("the generated occurrence fits"),
         request_index: RequestIndex::new(0),
         backend: None,
         options: std::collections::BTreeMap::new(),

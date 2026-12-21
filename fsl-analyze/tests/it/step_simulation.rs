@@ -20,8 +20,7 @@ fn copy_occurrence(key: &OccurrenceKey, bounds: &Bounds, storage: &StorageBudget
     let origin = Origin::construct(role, key.origin().ordinal(), bounds, storage)
         .expect("the fixture occurrence origin copies within bounds");
     OccurrenceKey::new(
-        key.node()
-            .checked_copy(bounds, storage)
+        fsl_foundation::node_wire::node_key_from_view(key.node().view(), bounds, storage)
             .expect("the fixture occurrence node copies within bounds"),
         origin,
     )
