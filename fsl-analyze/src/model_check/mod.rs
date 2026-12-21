@@ -82,6 +82,7 @@ pub fn protocol_certificate_request<'a>(
         crate::analyze::checked_model_subject,
         exec,
         subject,
+        exec,
         temporal_clock_selections,
         item,
         fsl_engine_kernel::model_check::protocol_certificate::ProtocolCertificateBounds {

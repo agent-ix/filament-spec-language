@@ -301,10 +301,10 @@ pub fn assess_recording_native<'r, 'model, 'input>(
     request: NativeRecordingRequest<'r, 'model, 'input>,
     ctx: &mut fsl_eval::context::EvalContext<'_>,
     mut before_prefix: impl FnMut(
-        &mut fsl_eval::context::EvalContext<'_>,
         &RecordingAssessment,
         &AdmittedRecording,
         Option<&filament_exact::NodeKey>,
+        &mut fsl_eval::context::EvalContext<'_>,
         &mut dyn FnMut(&mut fsl_eval::context::EvalContext<'_>) -> bool,
     ) -> Result<
         Arc<fsl_replay_base::outcome::recording_vocabulary::RecordingConformanceOutput>,
@@ -339,10 +339,10 @@ fn execute<M: fsl_eval::simulation::protocol::MemoryModel + 'static>(
     system: &ProtocolSystem<'_, M>,
     ctx: &mut fsl_eval::context::EvalContext<'_>,
     before_prefix: &mut impl FnMut(
-        &mut fsl_eval::context::EvalContext<'_>,
         &RecordingAssessment,
         &AdmittedRecording,
         Option<&filament_exact::NodeKey>,
+        &mut fsl_eval::context::EvalContext<'_>,
         &mut dyn FnMut(&mut fsl_eval::context::EvalContext<'_>) -> bool,
     ) -> Result<
         Arc<fsl_replay_base::outcome::recording_vocabulary::RecordingConformanceOutput>,
@@ -422,7 +422,7 @@ fn execute<M: fsl_eval::simulation::protocol::MemoryModel + 'static>(
                 false
             }
         };
-        let published = before_prefix(ctx, assessment, admitted, deciding, &mut check);
+        let published = before_prefix(assessment, admitted, deciding, ctx, &mut check);
         if published.is_ok() {
             // A hook cannot bypass the mandatory check by simply returning output.
             let _continue_publication = check(ctx);

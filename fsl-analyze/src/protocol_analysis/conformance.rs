@@ -874,22 +874,22 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
         original,
         locus,
     };
-    let mut before_prefix = |exec: &mut EvalContext<'_>,
-                             assessment: &super::recording::RecordingAssessment,
+    let mut before_prefix = |assessment: &super::recording::RecordingAssessment,
                              admitted: &super::recording::AdmittedRecording,
                              _deciding: Option<&filament_exact::NodeKey>,
+                             context: &mut EvalContext<'_>,
                              check: &mut dyn FnMut(&mut EvalContext<'_>) -> bool| {
         let funds: &mut dyn PublicationFunds = &mut funds;
         let raw = recording_output_funded(
-            assessment, identity, system, original, exec, funds, locus,
+            assessment, identity, system, original, context, funds, locus,
         )?;
-        if prepared.is_none() && assessment.global().label == "refuted" && !check(exec) {
+        if prepared.is_none() && assessment.global().label == "refuted" && !check(context) {
             return Ok(raw);
         }
         let prepare_publication = (|| {
             if prepared.is_none() && assessment.global().label == "refuted" {
                 prepared_counterexample =
-                    Some(prepare_recording_counterexample(assessment, &owner, exec, funds)?);
+                    Some(prepare_recording_counterexample(assessment, &owner, context, funds)?);
             }
 
             let global = fsl_replay::ConformanceGlobalOutput {
@@ -923,7 +923,7 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
                     (None, None)
                 };
 
-            let payload = recording_payload::raw_payload_funded(&raw, &owner, exec, funds)?;
+            let payload = recording_payload::raw_payload_funded(&raw, &owner, context, funds)?;
             let publication = fsl_replay::outcome::SharedRecordingOutput::try_new(raw.clone())
                 .ok_or_else(|| {
                     super::recording::RecordingRefusal::fault(
@@ -943,7 +943,7 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
                     )?;
                     let key = recording_output_text("prefixes", funds)?;
                     funds.reserve(4 * std::mem::size_of::<(String, serde_json::Value)>())?;
-                    let last_payload = recording_payload::raw_payload_funded(&raw, &owner, exec, funds)?;
+                    let last_payload = recording_payload::raw_payload_funded(&raw, &owner, context, funds)?;
                     let last_metadata = fsl_replay::outcome::RecordingDiagnosticStorage::prepare(
                         system,
                         original,

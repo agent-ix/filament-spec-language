@@ -289,7 +289,7 @@ impl Run<'_, '_> {
             None,
             None,
         )
-        .map_err(ReplayFault::Stopped)?
+        .map_err(stopped)?
         .ok_or(ReplayFault::Broken)?;
         let shape = match clause {
             Some(node) => {
@@ -585,7 +585,7 @@ fn refute_package<'a>(
         None,
         claim.as_ref(),
     )
-    .map_err(ReplayFault::Stopped)?
+    .map_err(stopped)?
     .ok_or(ReplayFault::Broken)?;
     let outcome = ModelCheckOutcome::Violated {
         counterexample: Box::new(payload),
