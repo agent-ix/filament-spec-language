@@ -200,7 +200,13 @@ pub(super) fn refute(
         Ok(selected) => selected,
         Err(stop) => return solver_failure(stop),
     };
-    let chain = induced_chain(product, &selected);
+    let chain = match induced_chain(product, &selected, exec) {
+        Ok(chain) => chain,
+        Err(crate::exact_probabilistic::WitnessError::Stopped(stop)) => {
+            return stopped(&stop.0)
+        }
+        Err(_) => return broken(),
+    };
     let reached = match reached(&chain, start, &stop, budget) {
         Ok(reached) => reached,
         Err(error) => return document_failure(error, subject, exec),

@@ -826,7 +826,13 @@ fn every_scheduler(
             Err(_) => return super::broken(),
         }
     }
-    let chain = induced_chain(product, &policy);
+    let chain = match induced_chain(product, &policy, exec) {
+        Ok(chain) => chain,
+        Err(crate::exact_probabilistic::WitnessError::Stopped(stop)) => {
+            return super::stopped(&stop.0)
+        }
+        Err(_) => return broken(),
+    };
     let solved = match crate::exact_probabilistic::decide_long_run_workload(
         &chain, predicate, weight, limits, exec,
     ) {
