@@ -59,6 +59,14 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a,
     ) -> Result<std::cmp::Ordering, Self::Stop> {
         PlanRules::compare_step_keys(rules, left, right, exec)
     }
+    fn copy_step_key(
+        &self,
+        rules: &CheckedPlanReader<'a, T>,
+        exec: &EvalContext<'_>,
+        key: &Self::StepKey,
+    ) -> Result<Self::StepKey, Self::Stop> {
+        PlanRules::copy_step_key(rules, key, exec)
+    }
     fn prepare_step(
         &self,
         rules: &mut CheckedPlanReader<'a, T>,

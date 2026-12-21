@@ -141,7 +141,6 @@ fn settle(
     records.remove(0)
 }
 
-
 /// A refuted exact item settles with its counterexample, and the package-owner
 /// route refutes the Link claim the same way.
 #[trace("FR-203-AC-32")]
@@ -533,7 +532,11 @@ fn a_rejected_certificate_never_settles_proved() {
             .expect("the inconclusive outcome serializes");
     assert_eq!(outcome["result"], "inconclusive");
     assert!(outcome.get("measured").is_none(), "{outcome}");
-    let system = ModelSystem::new(world.subject().simulation).expect("the model admits");
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the model admits");
     let binding = claim_binding(&system, world.claim("Likely"))
         .unwrap()
         .unwrap();
@@ -828,7 +831,11 @@ fn analyzer_document_budgets_preserve_stage_specific_stops_without_certification
 #[test]
 fn the_bound_reference_is_part_of_the_product_key() {
     let world = World::new(&prob_world::link(CLAIMS));
-    let system = ModelSystem::new(world.subject().simulation).expect("the model admits");
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the model admits");
     let binding = claim_binding(&system, world.claim("Likely"))
         .expect("one instance")
         .expect("the claim has an over");
@@ -855,7 +862,11 @@ fn the_bound_reference_is_part_of_the_product_key() {
 #[test]
 fn several_instances_are_an_unsupported_binding() {
     let world = World::with_objects(&prob_world::link(CLAIMS), &["m", "n"]);
-    let system = ModelSystem::new(world.subject().simulation).expect("the model admits");
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the model admits");
     assert!(matches!(
         claim_binding(&system, world.claim("Likely")),
         Err(ExactProbabilityGraphError::UnsupportedBinding)
@@ -1129,7 +1140,11 @@ fn undefined_replay_distinguishes_workload_repeated_keys_and_scheduler_choices()
         "weight Coin::drop = 1; weight Coin::keep = 0;",
     );
     let world = World::new(&model);
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let subject = world.checker();
     let mut workload = undefined_evidence(&world, "Work");
     let every = undefined_evidence(&world, "Every");
@@ -1311,9 +1326,7 @@ fn undefined_replay_preserves_limits_and_cancellation_at_the_final_poll() {
         };
         let settled = fsl_replay::settle_exact_prob_build_issue(
             *issue,
-            fsl_replay::statistical::SubjectLimits {
-                expansion,
-            },
+            fsl_replay::statistical::SubjectLimits { expansion },
         )
         .expect("the fixture native construction succeeds");
         assert!(
@@ -1403,7 +1416,11 @@ fn rekey_undefined(
     use filament_checked::model::probabilistic::ProbForm;
     use fsl_eval::automaton::QualifiedBoundedMonitor;
     use fsl_eval::simulation::model::PredicateReading;
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let claim = world.claim(name);
     witness.path.item = claim_identity(claim).unwrap();
     let binding = claim_binding(&system, claim).unwrap();
@@ -1531,7 +1548,11 @@ fn defined_horizon_zero_always_items_settle_with_checked_exact_evidence() {
         .as_ref()
         .expect("accepted evidence");
     assert_eq!(certificate.value, ratio(1, 1));
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let subject = world.checker();
     let identity = claim_identity(world.claim("True")).unwrap();
     let checked = subject
@@ -1662,7 +1683,11 @@ fn external_always_initial_key(world: &World, system: &ModelSystem<'_>) -> Proba
 #[test]
 fn external_always_probability_certificate_is_accepted_and_a_tampered_one_rejected() {
     let world = external_always_world(">= 0.5");
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let subject = world.checker();
     let key = external_always_initial_key(&world, &system);
     let identity = claim_identity(world.claim("External")).unwrap();
@@ -1690,8 +1715,12 @@ fn external_always_probability_certificate_is_accepted_and_a_tampered_one_reject
         scalar_bits: 256,
         state_edge_visits: u64::MAX,
     };
-    let bytes = fsl_replay::write_probability_certificate(&document, limits, &mut crate::route::TestRoot::new().exec())
-        .expect("well-formed externally offered certificate");
+    let bytes = fsl_replay::write_probability_certificate(
+        &document,
+        limits,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("well-formed externally offered certificate");
     let checked = subject.check_document(
         world.package.checked().probabilistic_model().claims(),
         &identity,
@@ -1709,8 +1738,12 @@ fn external_always_probability_certificate_is_accepted_and_a_tampered_one_reject
     assert_eq!(accepted.document(), Some(bytes.as_slice()));
     let mut tampered = document;
     tampered.values[0].value = ratio(0, 1);
-    let tampered =
-        fsl_replay::write_probability_certificate(&tampered, limits, &mut crate::route::TestRoot::new().exec()).unwrap();
+    let tampered = fsl_replay::write_probability_certificate(
+        &tampered,
+        limits,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     assert!(matches!(
         subject.check_document(
             world.package.checked().probabilistic_model().claims(),
@@ -1726,7 +1759,11 @@ fn external_always_probability_certificate_is_accepted_and_a_tampered_one_reject
 #[test]
 fn external_always_path_set_replays_and_refutes_the_upper_bound() {
     let world = external_always_world("<= 0.5");
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let subject = world.checker();
     let key = external_always_initial_key(&world, &system);
     let identity = claim_identity(world.claim("External")).unwrap();
@@ -1886,8 +1923,7 @@ fn a_value_bounds_document_is_accepted_only_for_the_side_it_certifies() {
     let subject = world.checker();
     let identity = claim_identity(world.claim("NoFault")).unwrap();
     // Replay under the request's own limits, with no scalar bound widened by hand.
-    let limits =
-        fsl_replay::ProbabilityDocumentLimits::for_interval(&request_limits);
+    let limits = fsl_replay::ProbabilityDocumentLimits::for_interval(&request_limits);
     let check = |bytes: &[u8], role| {
         subject.check_document_as(
             world.package.checked().probabilistic_model().claims(),
@@ -2086,8 +2122,7 @@ fn the_lower_document_ranks_by_remaining_horizon_and_a_changed_rank_is_broken() 
     assert_eq!(ranks[2..], (1..=1000).collect::<Vec<u64>>());
     let subject = world.checker();
     let identity = claim_identity(world.claim("NoFault")).unwrap();
-    let limits =
-        fsl_replay::ProbabilityDocumentLimits::for_interval(&request_limits);
+    let limits = fsl_replay::ProbabilityDocumentLimits::for_interval(&request_limits);
     let first = lower["ranking"]
         .as_array_mut()
         .and_then(|rows| rows.iter_mut().find(|row| row["rank"].as_u64() > Some(0)))

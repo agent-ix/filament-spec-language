@@ -54,7 +54,11 @@ fn original<'a>(
             .clone()
             .with_reference_budget(Arc::clone(budget), *identity);
     }
-    let model = ModelSystem::new(subject.model.simulation.clone()).expect("real fixture model");
+    let model = ModelSystem::new(
+        subject.model.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("real fixture model");
     if let Some(cancel) = cancel {
         model.cancel_plan_with(cancel);
     }
@@ -400,7 +404,11 @@ fn native_prefix_requires_original_budget_identity_policy_and_cancel_handle() {
         .input
         .clone()
         .with_reference_budget(Arc::clone(&original_budget.0), original_budget.1);
-    let model = ModelSystem::new(subject.model.simulation.clone()).expect("actual selected model");
+    let model = ModelSystem::new(
+        subject.model.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("actual selected model");
     model.cancel_plan_with(&cancel);
     let selected_tso = ProtocolSystem::new(model, &subject, Tso::default())
         .expect("actual selected Tso owner")
@@ -762,7 +770,11 @@ fn with_source_and_genuine_package_native(
     )
     .expect("actual selected package memory");
     assert!(native.model.simulation.source_package().is_none());
-    let model = ModelSystem::new(native.model.simulation.clone()).expect("actual package model");
+    let model = ModelSystem::new(
+        native.model.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("actual package model");
     model.cancel_plan_with(&cancel);
     let package = ProtocolSystem::new_package(model, &native, Sc)
         .expect("actual package protocol")

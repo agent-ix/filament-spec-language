@@ -2656,7 +2656,11 @@ pub(crate) fn contract_provider_item_over<'a>(
             routed,
             emit,
             read,
-            selection: ProviderSelection::Contract(selection.map(Box::new), universe_selectors, value),
+            selection: ProviderSelection::Contract(
+                selection.map(Box::new),
+                universe_selectors,
+                value,
+            ),
         },
     )
 }
@@ -3001,8 +3005,34 @@ pub(crate) fn settle_items(
             }
             continue;
         };
+        let induction = match induction::bindings(
+            &targets,
+            &indices,
+            package,
+            source_read.as_ref(),
+            exec.bounds(),
+            exec.builder(),
+        ) {
+            Ok(induction) => induction,
+            Err(stop) => {
+                let cause = incomplete_stop(stop);
+                for index in indices {
+                    let cause = match &cause {
+                        fsl_replay::IncompleteCause::TimedOut => {
+                            fsl_replay::IncompleteCause::TimedOut
+                        }
+                        fsl_replay::IncompleteCause::Cancelled { source } => {
+                            fsl_replay::IncompleteCause::Cancelled { source: *source }
+                        }
+                        _ => fsl_replay::IncompleteCause::ResourceExhausted,
+                    };
+                    settled.insert(index, Err(Refusal::Incomplete(cause)));
+                }
+                continue;
+            }
+        };
         let request = ProviderRequest {
-            induction: induction::bindings(&targets, &indices, package, source_read.as_ref()),
+            induction,
             dependencies,
             graph,
             package: bytes,
@@ -3470,7 +3500,10 @@ fn finish_supported(
     cancel: &Cancel,
     engine: &Engine,
     target: Option<(ValueTarget, filament_exact::ValueLimits)>,
-    contract: Option<(crate::contract_check::ContractRequest<'_>, filament_exact::ValueLimits)>,
+    contract: Option<(
+        crate::contract_check::ContractRequest<'_>,
+        filament_exact::ValueLimits,
+    )>,
     composition_scope: Option<CompositionScope<'_>>,
     composition: bool,
     index: RequestIndex,

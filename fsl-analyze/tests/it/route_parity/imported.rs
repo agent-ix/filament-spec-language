@@ -87,8 +87,13 @@ pub(super) fn check(pre: &[&str], post: &[&str], expected: Expected) {
         .expect("package admits the imported contract model");
         let mut request = subject.simulation.clone();
         request.input = owned.input();
-        let source = ModelSystem::new(subject.simulation.clone()).expect("source model");
-        let package = ModelSystem::new(request).expect("package model");
+        let source = ModelSystem::new(
+            subject.simulation.clone(),
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("source model");
+        let package = ModelSystem::new(request, &mut crate::route::TestRoot::new().exec())
+            .expect("package model");
         check_system("source", &source, &receiver, expected);
         check_system("package", &package, &receiver, expected);
     });

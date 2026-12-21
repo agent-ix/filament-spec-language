@@ -7,16 +7,16 @@
 //! expressions of the fixture's unit would evaluate them; the search,
 //! certificates, checker and replay are the engine's.
 
-use filament_exact::{ObjectReference, Value};
 use crate::route::TestRoot;
+use filament_exact::{ObjectReference, Value};
 use fsl_engine_plan::plan_search::{ObjectiveEvaluation, StepTotal};
 use fsl_engine_plan::plan_source::{PlanOperations, PlanPrefix};
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     Action, Draw, NativeCandidateError, ScheduledIdentity, SharedClauseOutcome,
 };
-use fsl_eval::context::EvalContext;
 use fsl_replay::plan_certificate::{
-    PlanRules, PlanStep, PlanView, RetainedPlanSemanticIncomplete, RuleStop,
+    Lent, PlanRules, PlanStep, PlanView, RetainedPlanSemanticIncomplete, RuleStop,
 };
 use fsl_replay::plan_certificate_transport::CertificateStep;
 
@@ -30,11 +30,9 @@ trait VisitPlan {
         cancel: Option<&filament_exact::Cancel>,
         visitor: &mut dyn for<'event> FnMut(
             fsl_eval::simulation::model::NativeCandidateEvent<'event>,
-        ) -> fsl_eval::simulation::model::NativeCandidateControl,
-    ) -> Result<
-        fsl_eval::simulation::model::NativeCandidateVisit,
-        NativeCandidateError,
-    >;
+        )
+            -> fsl_eval::simulation::model::NativeCandidateControl,
+    ) -> Result<fsl_eval::simulation::model::NativeCandidateVisit, NativeCandidateError>;
 }
 
 impl VisitPlan for fsl_eval::simulation::model::ModelSystem<'_> {
@@ -45,11 +43,9 @@ impl VisitPlan for fsl_eval::simulation::model::ModelSystem<'_> {
         cancel: Option<&filament_exact::Cancel>,
         visitor: &mut dyn for<'event> FnMut(
             fsl_eval::simulation::model::NativeCandidateEvent<'event>,
-        ) -> fsl_eval::simulation::model::NativeCandidateControl,
-    ) -> Result<
-        fsl_eval::simulation::model::NativeCandidateVisit,
-        NativeCandidateError,
-    > {
+        )
+            -> fsl_eval::simulation::model::NativeCandidateControl,
+    ) -> Result<fsl_eval::simulation::model::NativeCandidateVisit, NativeCandidateError> {
         let root = match cancel {
             Some(cancel) => TestRoot::with_cancel(cancel),
             None => TestRoot::new(),
@@ -81,27 +77,58 @@ impl<R: PlanRules> PlanOperations<R> for NativePlanOperations {
     fn merges_prefixes(&self, rules: &R) -> bool {
         PlanRules::merges_prefixes(rules)
     }
-    fn step_key(&self, rules: &mut R, step: &Self::Step) -> Result<Self::StepKey, Self::Stop> {
-        PlanRules::step_key(rules, step)
+    fn step_key(
+        &self,
+        rules: &mut R,
+        ctx: &mut EvalContext<'_>,
+        step: &Self::Step,
+    ) -> Result<Self::StepKey, Self::Stop> {
+        PlanRules::step_key(rules, step, ctx)
+    }
+    fn compare_step_keys(
+        &self,
+        rules: &mut R,
+        ctx: &mut EvalContext<'_>,
+        left: &Self::StepKey,
+        right: &Self::StepKey,
+    ) -> Result<std::cmp::Ordering, Self::Stop> {
+        PlanRules::compare_step_keys(rules, left, right, ctx)
+    }
+    fn copy_step_key(
+        &self,
+        rules: &R,
+        ctx: &EvalContext<'_>,
+        key: &Self::StepKey,
+    ) -> Result<Self::StepKey, Self::Stop> {
+        PlanRules::copy_step_key(rules, key, ctx)
     }
     fn prepare_step(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         prefix: PlanPrefix<'_, Self::Step>,
         step: &Self::Step,
         post: &ModelSimState,
     ) -> Result<Option<Self::Step>, Self::Stop> {
-        PlanRules::prepare_step(rules, &native_view(prefix), step, post)
+        PlanRules::prepare_step(rules, &native_view(prefix), step, post, ctx)
     }
     fn prepare_replayed_step(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         prefix: PlanPrefix<'_, PlanStep>,
         step: &PlanStep,
         post: &ModelSimState,
         recorded: &PlanStep,
     ) -> Result<Option<PlanStep>, RuleStop> {
-        PlanRules::prepare_replayed_step(rules, &native_view(prefix), step, post, recorded.delay())
+        PlanRules::prepare_replayed_step(
+            rules,
+            &native_view(prefix),
+            step,
+            post,
+            recorded.delay(),
+            ctx,
+        )
     }
     fn dense_timed_system<'s>(
         &self,
@@ -131,9 +158,10 @@ impl<R: PlanRules> PlanOperations<R> for NativePlanOperations {
     fn objective_bound(
         &self,
         rules: &R,
+        ctx: &mut EvalContext<'_>,
         prefix: PlanPrefix<'_, Self::Step>,
-    ) -> Option<(Rational, bool)> {
-        PlanRules::objective_bound(rules, &native_view(prefix))
+    ) -> Result<Option<(Rational, bool)>, Self::Stop> {
+        PlanRules::objective_bound(rules, &native_view(prefix), ctx)
     }
     fn native_operations(
         &self,
@@ -153,126 +181,156 @@ impl<R: PlanRules> PlanOperations<R> for NativePlanOperations {
     fn policy_count(&self, rules: &R) -> usize {
         PlanRules::policy_count(rules)
     }
-    fn has_empty_policy_instance(&self, rules: &mut R) -> Result<bool, Self::Stop> {
-        PlanRules::has_empty_policy_instance(rules)
+    fn has_empty_policy_instance(
+        &self,
+        rules: &mut R,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<bool, Self::Stop> {
+        PlanRules::has_empty_policy_instance(rules, ctx)
     }
-    fn policy_states(&self, rules: &mut R) -> Result<Vec<Vec<u8>>, Self::Stop> {
-        PlanRules::policy_states(rules)
+    fn policy_states(
+        &self,
+        rules: &mut R,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Vec<Vec<u8>>, Self::Stop> {
+        PlanRules::policy_states(rules, ctx)
     }
     fn copy_policy_states(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         monitors: &[Vec<u8>],
     ) -> Result<Vec<Vec<u8>>, Self::Stop> {
-        PlanRules::copy_policy_states(rules, monitors)
+        PlanRules::copy_policy_states(rules, monitors, ctx)
     }
     fn compare_policy_states(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         left: &[Vec<u8>],
         right: &[Vec<u8>],
     ) -> Result<std::cmp::Ordering, Self::Stop> {
-        PlanRules::compare_policy_states(rules, left, right)
+        PlanRules::compare_policy_states(rules, left, right, ctx)
     }
     fn push_policy_index(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         bucket: &mut Vec<usize>,
         node: usize,
     ) -> Result<(), Self::Stop> {
-        PlanRules::push_policy_index(rules, bucket, node)
+        PlanRules::push_policy_index(rules, bucket, node, ctx)
     }
     fn policy_start(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         policy: usize,
         state: &ModelSimState,
     ) -> Result<MonitorStep, Self::Stop> {
-        PlanRules::policy_start(rules, policy, state)
+        PlanRules::policy_start(rules, policy, state, ctx)
     }
     fn policy_advance(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         policy: usize,
         monitor: &[u8],
         step: &Self::Step,
         state: &ModelSimState,
     ) -> Result<MonitorStep, Self::Stop> {
-        let elapsed = PlanRules::policy_elapsed(rules, policy, step)?;
-        PlanRules::policy_advance(rules, policy, monitor, elapsed.as_ref(), state)
+        let elapsed = PlanRules::policy_elapsed(rules, policy, step, ctx)?;
+        PlanRules::policy_advance(rules, policy, monitor, elapsed.as_ref(), state, ctx)
     }
     fn policy_accepts(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         policy: usize,
         monitor: &[u8],
         prefix: PlanPrefix<'_, Self::Step>,
         last: &ModelSimState,
     ) -> Result<bool, Self::Stop> {
-        PlanRules::policy_accepts(rules, policy, monitor, &native_view(prefix), last)
+        PlanRules::policy_accepts(rules, policy, monitor, &native_view(prefix), last, ctx)
     }
-    fn goal(&self, rules: &mut R, prefix: PlanPrefix<'_, Self::Step>) -> Result<bool, Self::Stop> {
-        PlanRules::goal(rules, &native_view(prefix))
+    fn goal(
+        &self,
+        rules: &mut R,
+        ctx: &mut EvalContext<'_>,
+        prefix: PlanPrefix<'_, Self::Step>,
+    ) -> Result<bool, Self::Stop> {
+        PlanRules::goal(rules, &native_view(prefix), ctx)
     }
     fn step_cost_typed(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         prefix: PlanPrefix<'_, Self::Step>,
         index: usize,
     ) -> Result<Option<StepTotal>, Self::Stop> {
-        PlanRules::step_cost_typed(rules, &native_view(prefix), index)
+        PlanRules::step_cost_typed(rules, &native_view(prefix), index, ctx)
     }
     fn extend_step_sum(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         prefix: PlanPrefix<'_, Self::Step>,
         total: &StepTotal,
         cost: &StepTotal,
     ) -> Result<Option<StepTotal>, Self::Stop> {
-        PlanRules::extend_step_sum(rules, &native_view(prefix), total, cost)
+        PlanRules::extend_step_sum(rules, &native_view(prefix), total, cost, ctx)
     }
     fn add_objective_values(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         left: &Rational,
         right: &Rational,
     ) -> Result<Option<Rational>, Self::Stop> {
-        PlanRules::add_objective_values(rules, left, right)
+        PlanRules::add_objective_values(rules, left, right, ctx)
     }
     fn objective_offset(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         prefix: PlanPrefix<'_, Self::Step>,
     ) -> Result<Option<Rational>, Self::Stop> {
-        PlanRules::objective_offset(rules, &native_view(prefix))
+        PlanRules::objective_offset(rules, &native_view(prefix), ctx)
     }
     fn step_sum_objective(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         prefix: PlanPrefix<'_, Self::Step>,
         total: &Rational,
     ) -> Result<Option<Rational>, Self::Stop> {
-        PlanRules::step_sum_objective(rules, &native_view(prefix), total)
+        PlanRules::step_sum_objective(rules, &native_view(prefix), total, ctx)
     }
     fn objective(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         prefix: PlanPrefix<'_, Self::Step>,
     ) -> Result<Option<Rational>, Self::Stop> {
-        PlanRules::objective(rules, &native_view(prefix))
+        PlanRules::objective(rules, &native_view(prefix), ctx)
     }
     fn objective_evaluation(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         prefix: PlanPrefix<'_, Self::Step>,
     ) -> Result<ObjectiveEvaluation, Self::Stop> {
-        PlanRules::objective_evaluation(rules, &native_view(prefix))
+        PlanRules::objective_evaluation(rules, &native_view(prefix), ctx)
     }
     fn begin_replay(&self, rules: &mut R) {
         PlanRules::begin_replay(rules)
     }
-    fn wrap_transition(&self, invocation: ModelTransition) -> Self::Step {
-        PlanStep::from(invocation)
+    fn wrap_transition(
+        &self,
+        invocation: ModelTransition,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Self::Step, Self::Stop> {
+        PlanStep::new(invocation, None, ctx).map_err(|stop| RuleStop::from_stop(ctx, stop))
     }
     fn retain_native_step(
         &self,
@@ -280,6 +338,7 @@ impl<R: PlanRules> PlanOperations<R> for NativePlanOperations {
         ordinal: Option<u64>,
         receiver: &ObjectReference,
         arguments: &[Value],
+        _system: &ModelSystem<'_>,
         exec: &mut EvalContext<'_>,
     ) -> Result<Self::Step, Self::Stop> {
         PlanStep::from_native(invocation, ordinal, receiver, arguments, exec)
@@ -311,6 +370,9 @@ impl<R: PlanRules> PlanOperations<R> for NativePlanOperations {
     fn certificate_step(&self, step: Self::Step) -> CertificateStep {
         step.into_certificate_step()
     }
+    fn accounting_stop(&self, record: fsl_foundation::stop_record::StopRecord) -> Self::Stop {
+        RuleStop::Stopped(Box::new(record))
+    }
     fn retained_rule_stop(&self, source: Self::Retained) -> Self::Stop {
         RuleStop::RetainedFamilyIncomplete(source)
     }
@@ -320,7 +382,11 @@ impl<R: PlanRules> PlanOperations<R> for NativePlanOperations {
     ) -> Result<Self::Retained, SharedClauseOutcome> {
         RetainedPlanSemanticIncomplete::new(source)
     }
-    fn stop_cause(&self, stop: Self::Stop) -> PlanStopCause<Self::Stop, Self::Retained> {
+    fn stop_cause(
+        &self,
+        stop: Self::Stop,
+        _ctx: &EvalContext<'_>,
+    ) -> PlanStopCause<Self::Stop, Self::Retained> {
         stop_cause(stop)
     }
 }
@@ -331,9 +397,9 @@ fn stop_cause(stop: RuleStop) -> PlanStopCause<RuleStop, RetainedPlanSemanticInc
     match stop {
         RuleStop::NativePolicy(fsl_eval::automaton::PolicyStateError::Stopped(record))
         | RuleStop::Stopped(record) => record_cause(&record),
-        RuleStop::NativePolicy(_) | RuleStop::UnsupportedTimedPolicy { .. } => PlanStopCause::NativeFailure(Box::new(
-            PlanSearchError::RuleStopped(Box::new(stop)),
-        )),
+        RuleStop::NativePolicy(_) | RuleStop::UnsupportedTimedPolicy { .. } => {
+            PlanStopCause::NativeFailure(Box::new(PlanSearchError::RuleStopped(Box::new(stop))))
+        }
         RuleStop::NativeTimed(original) => PlanStopCause::NativeFailure(Box::new(
             PlanSearchError::RuleStopped(Box::new(RuleStop::NativeTimed(original))),
         )),
@@ -612,7 +678,17 @@ fn integer(value: i64) -> Rational {
 }
 
 impl PlanRules for Counter<'_> {
-    type StepKey = (u8, Vec<String>);
+    type StepKey = u8;
+
+    fn compare_step_keys(
+        &mut self,
+        left: &Self::StepKey,
+        right: &Self::StepKey,
+        exec: &mut EvalContext<'_>,
+    ) -> Result<std::cmp::Ordering, RuleStop> {
+        exec.poll()?;
+        Ok(left.cmp(right))
+    }
 
     fn native_operations(&self) -> Option<std::sync::Arc<[(filament_exact::EffectiveId, String)]>> {
         self.native.clone()
@@ -641,7 +717,12 @@ impl PlanRules for Counter<'_> {
     }
 
     /// FSpec FR-804: `inc` is declared before `double`.
-    fn step_key(&mut self, step: &PlanStep) -> Result<Self::StepKey, RuleStop> {
+    fn step_key(
+        &mut self,
+        step: &PlanStep,
+        exec: &mut EvalContext<'_>,
+    ) -> Result<Self::StepKey, RuleStop> {
+        exec.poll()?;
         if let Some(observe) = &mut self.on_native_payload {
             observe(step);
         }
@@ -650,7 +731,16 @@ impl PlanRules for Counter<'_> {
             "double" => 1,
             _ => 2,
         };
-        Ok((order, step.arguments().to_vec()))
+        Ok(order)
+    }
+
+    fn copy_step_key(
+        &self,
+        key: &Self::StepKey,
+        exec: &EvalContext<'_>,
+    ) -> Result<Self::StepKey, RuleStop> {
+        exec.poll()?;
+        Ok(*key)
     }
 
     fn policy_count(&self) -> usize {
@@ -661,8 +751,9 @@ impl PlanRules for Counter<'_> {
         &mut self,
         policy: usize,
         state: &ModelSimState,
+        exec: &mut EvalContext<'_>,
     ) -> Result<MonitorStep, RuleStop> {
-        self.policy_advance(policy, &[0], &integer(0), state)
+        self.policy_advance(policy, &[0], &integer(0), state, exec)
     }
 
     fn policy_advance(
@@ -671,7 +762,9 @@ impl PlanRules for Counter<'_> {
         monitor: &[u8],
         _elapsed: &Rational,
         state: &ModelSimState,
+        exec: &mut EvalContext<'_>,
     ) -> Result<MonitorStep, RuleStop> {
+        exec.poll()?;
         let value = self.value(state);
         let seen = monitor.first().copied().unwrap_or(0);
         Ok(match self.policies[policy] {
@@ -692,7 +785,9 @@ impl PlanRules for Counter<'_> {
         monitor: &[u8],
         _plan: &PlanView<'_>,
         last: &ModelSimState,
+        exec: &mut EvalContext<'_>,
     ) -> Result<bool, RuleStop> {
+        exec.poll()?;
         let seen = monitor.first().copied().unwrap_or(0);
         Ok(match self.policies[policy] {
             Policy::NotFour | Policy::NotEight => true,
@@ -702,7 +797,8 @@ impl PlanRules for Counter<'_> {
         })
     }
 
-    fn goal(&mut self, plan: &PlanView<'_>) -> Result<bool, RuleStop> {
+    fn goal(&mut self, plan: &PlanView<'_>, exec: &mut EvalContext<'_>) -> Result<bool, RuleStop> {
+        exec.poll()?;
         let holds = plan
             .states
             .last()
@@ -721,18 +817,23 @@ impl PlanRules for Counter<'_> {
         &mut self,
         plan: &PlanView<'_>,
         index: usize,
+        exec: &mut EvalContext<'_>,
     ) -> Result<Option<Rational>, RuleStop> {
-        Ok(Some(match self.cost {
+        let cost = match self.cost {
             Cost::DoubleCostsFive if self.operation(&plan.steps[index]) == "double" => integer(5),
             Cost::FreeDouble if self.operation(&plan.steps[index]) == "double" => integer(0),
             _ => integer(1),
-        }))
+        };
+        fsl_eval::automaton::copy_policy_delay(&cost, exec)
+            .map(Some)
+            .map_err(|stop| RuleStop::from_stop(exec, stop))
     }
 
     fn step_sum_objective(
         &mut self,
         plan: &PlanView<'_>,
         total: &Rational,
+        exec: &mut EvalContext<'_>,
     ) -> Result<Option<Rational>, RuleStop> {
         if let Some(remaining) = &mut self.objective_sums {
             if *remaining == 0 {
@@ -740,14 +841,26 @@ impl PlanRules for Counter<'_> {
             }
             *remaining -= 1;
         }
-        Ok(self.objective_offset(plan)?.map(|offset| total.add(&offset)))
+        match self.objective_offset(plan, exec)? {
+            Some(offset) => self.add_objective_values(total, &offset, exec),
+            None => Ok(None),
+        }
     }
 
-    fn objective(&mut self, plan: &PlanView<'_>) -> Result<Option<Rational>, RuleStop> {
+    fn objective(
+        &mut self,
+        plan: &PlanView<'_>,
+        exec: &mut EvalContext<'_>,
+    ) -> Result<Option<Rational>, RuleStop> {
+        exec.poll()?;
         if self.cost == Cost::Undefined {
             return Ok(None);
         }
-        Ok(plan.states.last().map(|state| integer(self.value(state))))
+        plan.states
+            .last()
+            .map(|state| fsl_eval::automaton::copy_policy_delay(&integer(self.value(state)), exec))
+            .transpose()
+            .map_err(|stop| RuleStop::from_stop(exec, stop))
     }
 
     fn begin_replay(&mut self) {
@@ -768,11 +881,10 @@ impl PlanCertificateChecker<RuleStop, RetainedPlanSemanticIncomplete>
 {
     fn check(
         &mut self,
-        _ledger: fsl_eval::simulation::model::plan_ledger::PlanLedger,
         _transport: fsl_replay::plan_certificate_transport::PlanCertificateTransport,
         _budget: fsl_foundation::budget::Budget,
-        _cancel: &Cancel,
         _plan_value: Option<&Rational>,
+        _exec: &mut EvalContext<'_>,
     ) -> Result<CertificateOutcome, PlanStopCause<RuleStop, RetainedPlanSemanticIncomplete>> {
         let rejected = match &self.fault {
             Some(PlanFault::DropSuccessor { entry, .. })
@@ -943,7 +1055,11 @@ fn limited(limit: PlanLimit, value: u64) -> PlanSearchLimits {
 #[trace("TC-2862", "FR-1012-AC-2")]
 fn the_counter_plans_by_length_with_a_potential_certificate() {
     let world = counter_world();
-    let system = ModelSystem::new(world.subject(&["c"]).simulation, &mut crate::route::TestRoot::new().exec()).expect("admits");
+    let system = ModelSystem::new(
+        world.subject(&["c"]).simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("admits");
     let mut rules = Counter::new(&world, &system, 8);
     let result = run(
         &mut rules,
@@ -983,7 +1099,11 @@ fn the_counter_plans_by_length_with_a_potential_certificate() {
 #[trace("TC-2105", "FR-755-AC-1")]
 fn the_counter_plans_by_step_cost() {
     let world = counter_world();
-    let system = ModelSystem::new(world.subject(&["c"]).simulation, &mut crate::route::TestRoot::new().exec()).expect("admits");
+    let system = ModelSystem::new(
+        world.subject(&["c"]).simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("admits");
     let mut rules = Counter::new(&world, &system, 8);
     rules.cost = Cost::DoubleCostsFive;
     let result = run(
@@ -1008,7 +1128,11 @@ fn the_counter_plans_by_step_cost() {
 #[trace("TC-2105", "FR-755-AC-2")]
 fn unreachable_goals_are_infeasible_by_a_closure_certificate() {
     let world = counter_world();
-    let system = ModelSystem::new(world.subject(&["c"]).simulation, &mut crate::route::TestRoot::new().exec()).expect("admits");
+    let system = ModelSystem::new(
+        world.subject(&["c"]).simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("admits");
     for (goal, lengths) in [(21, (0, 5)), (8, (0, 2))] {
         let mut rules = Counter::new(&world, &system, goal);
         let result = run(
@@ -1037,7 +1161,11 @@ fn unreachable_goals_are_infeasible_by_a_closure_certificate() {
 #[trace("TC-2862", "FR-1012-AC-1")]
 fn plans_are_held_to_their_policies() {
     let world = counter_world();
-    let system = ModelSystem::new(world.subject(&["c"]).simulation, &mut crate::route::TestRoot::new().exec()).expect("admits");
+    let system = ModelSystem::new(
+        world.subject(&["c"]).simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("admits");
     let plan = |policy: Policy| {
         let mut rules = Counter::new(&world, &system, 8);
         rules.policies = vec![policy];
@@ -1088,7 +1216,10 @@ fn search_and_replay_keep_the_original_identity_byte_allowance() {
     let world = counter_world();
     let wide = world_system(&world);
     assert_eq!(wide.identity_limits(), IdentityLimits::default());
-    let initial = wide.try_initial(&mut crate::route::TestRoot::new().exec()).unwrap().remove(0);
+    let initial = wide
+        .try_initial(&mut crate::route::TestRoot::new().exec())
+        .unwrap()
+        .remove(0);
     let exact = u64::try_from(
         wide.state_key(
             &initial,
@@ -1116,7 +1247,8 @@ fn search_and_replay_keep_the_original_identity_byte_allowance() {
         request.input = request
             .input
             .with_reference_budget(std::sync::Arc::clone(&native_joins), identity);
-        let system = ModelSystem::new(request, &mut crate::route::TestRoot::new().exec()).expect("the native model admits");
+        let system = ModelSystem::new(request, &mut crate::route::TestRoot::new().exec())
+            .expect("the native model admits");
         assert_eq!(system.identity_limits(), identity);
         let (original_owner, _) = system.input().reference_budget().unwrap();
         assert!(std::sync::Arc::ptr_eq(original_owner, &native_joins));
@@ -1189,15 +1321,34 @@ fn probabilistic_replay_retains_the_recorded_support_identity_refusal() {
     let alternate_key = "device-with-a-longer-original-object-identity";
     let alternate = world(alternate_key);
     let actual_system = world_system(&original);
-    let alternate_system =
-        ModelSystem::new(alternate.subject(&[alternate_key]).simulation, &mut crate::route::TestRoot::new().exec()).unwrap();
-    let initial = actual_system.try_initial(&mut crate::route::TestRoot::new().exec()).unwrap().remove(0);
-    let wrong = alternate_system.try_initial(&mut crate::route::TestRoot::new().exec()).unwrap().remove(0);
+    let alternate_system = ModelSystem::new(
+        alternate.subject(&[alternate_key]).simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
+    let initial = actual_system
+        .try_initial(&mut crate::route::TestRoot::new().exec())
+        .unwrap()
+        .remove(0);
+    let wrong = alternate_system
+        .try_initial(&mut crate::route::TestRoot::new().exec())
+        .unwrap()
+        .remove(0);
     let wide = IdentityLimits {
         input_bytes: u64::MAX,
     };
-    let bound = u64::try_from(actual_system.state_key(&initial, wide, leaked_exec()).unwrap().0.len()).unwrap();
-    let wrong_key = actual_system.state_key(&wrong, wide, leaked_exec()).unwrap().0;
+    let bound = u64::try_from(
+        actual_system
+            .state_key(&initial, wide, leaked_exec())
+            .unwrap()
+            .0
+            .len(),
+    )
+    .unwrap();
+    let wrong_key = actual_system
+        .state_key(&wrong, wide, leaked_exec())
+        .unwrap()
+        .0;
     assert!(u64::try_from(wrong_key.len()).unwrap() > bound);
     let system = actual_system.with_identity_limits(IdentityLimits { input_bytes: bound });
     let synthesis = &original.package.checker_record().syntheses()[0];
@@ -1259,7 +1410,11 @@ fn probabilistic_replay_retains_the_recorded_support_identity_refusal() {
 #[trace("TC-2861", "FR-1011-AC-1")]
 fn the_canonical_exploration_pins_stopped_counts() {
     let world = counter_world();
-    let system = ModelSystem::new(world.subject(&["c"]).simulation, &mut crate::route::TestRoot::new().exec()).expect("admits");
+    let system = ModelSystem::new(
+        world.subject(&["c"]).simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("admits");
     for (limit, value, states, work) in [
         (PlanLimit::MaxStates, 2, 2, 6),
         (PlanLimit::MaxWork, 1, 1, 1),
@@ -1324,7 +1479,11 @@ fn a_denied_dominated_goal_value_leaves_the_representative_whole() {
 #[trace("TC-2105", "FR-755-AC-2")]
 fn a_tampered_certificate_is_rejected_by_the_core() {
     let world = counter_world();
-    let system = ModelSystem::new(world.subject(&["c"]).simulation, &mut crate::route::TestRoot::new().exec()).expect("admits");
+    let system = ModelSystem::new(
+        world.subject(&["c"]).simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("admits");
     let rejected = CertificateOutcome::Rejected {
         rule: CertificateRule::Closure,
         entry: 0,
@@ -1377,7 +1536,11 @@ fn a_tampered_certificate_is_rejected_by_the_core() {
 #[trace("TC-2105", "FR-755-AC-4")]
 fn a_substituted_plan_that_fails_replay_is_a_method_failure() {
     let world = counter_world();
-    let system = ModelSystem::new(world.subject(&["c"]).simulation, &mut crate::route::TestRoot::new().exec()).expect("admits");
+    let system = ModelSystem::new(
+        world.subject(&["c"]).simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("admits");
     let mut rules = Counter::new(&world, &system, 8);
     let fault = PlanFault::ReportPlan(vec!["double".to_owned(); 5]);
     let error = run(
@@ -1404,7 +1567,11 @@ fn a_substituted_plan_that_fails_replay_is_a_method_failure() {
 #[trace("TC-2862", "FR-1012-AC-2")]
 fn the_empty_plan_and_a_general_objective() {
     let world = counter_world();
-    let system = ModelSystem::new(world.subject(&["c"]).simulation, &mut crate::route::TestRoot::new().exec()).expect("admits");
+    let system = ModelSystem::new(
+        world.subject(&["c"]).simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("admits");
     let mut rules = Counter::new(&world, &system, 1);
     let result = run(
         &mut rules,
@@ -1439,7 +1606,11 @@ fn the_empty_plan_and_a_general_objective() {
 }
 
 fn world_system(world: &World) -> ModelSystem<'_> {
-    ModelSystem::new(world.subject(&["c"]).simulation, &mut crate::route::TestRoot::new().exec()).expect("admits")
+    ModelSystem::new(
+        world.subject(&["c"]).simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("admits")
 }
 
 /// FSpec FR-650 "admissible": an invariant that excludes the otherwise-best
@@ -1876,13 +2047,16 @@ fn source_plan_policy_selection_stops_before_copying_request() {
 
     use filament_exact::CancelCause;
     use fsl_analyze::plan_adapter::{
-        execute_plan_with, PlanAdapterError, PlanExecutionError, PlanExecutionInput, PlanRenderFailure,
+        execute_plan_with, PlanAdapterError, PlanExecutionError, PlanExecutionInput,
+        PlanRenderFailure,
     };
     use fsl_eval::automaton::PolicyStateError;
 
     let world = source_policy_world(&[("c", json!({"value": {"integer": "0"}}))]);
     let synthesis = &world.package.checker_record().syntheses()[0];
-    let name = world.package.checked().temporal_clauses()[0].clause().name();
+    let name = world.package.checked().temporal_clauses()[0]
+        .clause()
+        .name();
     let policies = vec![name.to_owned(); 32];
     let run = |cancel: &Cancel, exec: &mut EvalContext<'_>| {
         let failure = execute_plan_with(
@@ -1897,12 +2071,18 @@ fn source_plan_policy_selection_stops_before_copying_request() {
                 exec,
                 None,
             ),
-            |_, _, _| -> Result<(), Infallible> { panic!("policy selection stopped before rendering") },
-        ).expect_err("the original policy-selection stop must reach the command");
+            |_, _, _| -> Result<(), Infallible> {
+                panic!("policy selection stopped before rendering")
+            },
+        )
+        .expect_err("the original policy-selection stop must reach the command");
         let PlanRenderFailure::Analysis(failure) = failure else {
             panic!("unexpected render failure: {failure:?}");
         };
-        let PlanExecutionError::Search(PlanAdapterError::Search(PlanSearchError::RuleStopped(stop))) = *failure else {
+        let PlanExecutionError::Search(PlanAdapterError::Search(PlanSearchError::RuleStopped(
+            stop,
+        ))) = *failure
+        else {
             panic!("unexpected policy-selection refusal: {failure:?}");
         };
         *stop
@@ -1939,8 +2119,11 @@ fn source_policy_acceptance_requires_closed_truth_and_raw_clause_reading() {
         };
         let world = source_policy_world(&objects);
         let keys = if empty { vec![] } else { vec!["c"] };
-        let system = ModelSystem::new(world.subject(&keys).simulation, &mut crate::route::TestRoot::new().exec())
-            .expect("the declared population is complete");
+        let system = ModelSystem::new(
+            world.subject(&keys).simulation,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("the declared population is complete");
         let state = system
             .try_initial(&mut crate::route::TestRoot::new().exec())
             .expect("the fixture native initial domain constructs")
@@ -1958,7 +2141,7 @@ fn source_policy_acceptance_requires_closed_truth_and_raw_clause_reading() {
         )
         .expect("the source plan is checked");
         let MonitorStep::Continue(monitor) = rules
-            .policy_start(0, &state)
+            .policy_start(0, &state, &mut exec)
             .expect("the initial policy prefix reads")
         else {
             panic!("the initial prefix cannot refute eventual truth");
@@ -1974,20 +2157,15 @@ fn source_policy_acceptance_requires_closed_truth_and_raw_clause_reading() {
                         scenarios: &[],
                         probability: None
                     },
-                    &state
+                    &state,
+                    &mut exec,
                 )
                 .expect("the closed policy reads"),
             empty
         );
         assert_eq!(
-            read_clause(
-                &system,
-                node,
-                std::slice::from_ref(&state),
-                true,
-                &mut exec,
-            )
-            .expect("the closed policy is readable"),
+            read_clause(&system, node, std::slice::from_ref(&state), true, &mut exec,)
+                .expect("the closed policy is readable"),
             if empty {
                 ClauseReading::Holds
             } else {
@@ -2087,9 +2265,6 @@ fn timed_replay_checks_a_recorded_delay_against_the_native_guard() {
         Err(PlanSearchError::ReplayFailed { step: 0, .. })
     ));
 }
-
-
-
 
 fn native_plan_world_with_clauses(
     model: &str,
@@ -2883,8 +3058,11 @@ fn native_invocations_follow_operation_receiver_and_typed_argument_order() {
     let world = native_plan_world(
         "language \"ix:native\" edition \"1-draft\"; domain \"test/native-plan\"; type ValueRange = Int[0,0]; type ArgumentRange = Int[2,10]; object Counter { number: ValueRange; operation zeta(amount: ArgumentRange); operation alpha(amount: ArgumentRange); } population counters: Counter;",
         "", &[("9",json!({"number":{"integer":"0"}})),("10",json!({"number":{"integer":"0"}}))]);
-    let system = ModelSystem::new(world.subject(&["9", "10"]).simulation, &mut crate::route::TestRoot::new().exec())
-        .expect("both native receivers admit");
+    let system = ModelSystem::new(
+        world.subject(&["9", "10"]).simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("both native receivers admit");
     let mut invocations = Vec::new();
     let operations = system.operations();
     let visit = system
@@ -3008,7 +3186,10 @@ fn inline_integer_initial_values_refuse_outside_the_declared_interval() {
                 "",
                 &[("c", json!({"number":{"integer":initial.to_string()}}))],
             );
-            let failure = match ModelSystem::new(world.subject(&["c"]).simulation, &mut crate::route::TestRoot::new().exec()) {
+            let failure = match ModelSystem::new(
+                world.subject(&["c"]).simulation,
+                &mut crate::route::TestRoot::new().exec(),
+            ) {
                 Ok(_) => panic!("{initial} must not admit under {field}"),
                 Err(failure) => failure,
             };
@@ -3208,8 +3389,27 @@ impl<'a> PlanRules for CancelPotentialAdd<'a, '_> {
     fn merges_prefixes(&self) -> bool {
         self.source.merges_prefixes()
     }
-    fn step_key(&mut self, step: &PlanStep) -> Result<Self::StepKey, RuleStop> {
-        self.source.step_key(step)
+    fn compare_step_keys(
+        &mut self,
+        left: &Self::StepKey,
+        right: &Self::StepKey,
+        exec: &mut EvalContext<'_>,
+    ) -> Result<std::cmp::Ordering, RuleStop> {
+        self.source.compare_step_keys(left, right, exec)
+    }
+    fn step_key(
+        &mut self,
+        step: &PlanStep,
+        exec: &mut EvalContext<'_>,
+    ) -> Result<Self::StepKey, RuleStop> {
+        self.source.step_key(step, exec)
+    }
+    fn copy_step_key(
+        &self,
+        key: &Self::StepKey,
+        exec: &EvalContext<'_>,
+    ) -> Result<Self::StepKey, RuleStop> {
+        self.source.copy_step_key(key, exec)
     }
     fn native_operations(&self) -> Option<std::sync::Arc<[(filament_exact::EffectiveId, String)]>> {
         self.source.native_operations()
@@ -3221,15 +3421,17 @@ impl<'a> PlanRules for CancelPotentialAdd<'a, '_> {
         &mut self,
         policy: usize,
         state: &ModelSimState,
+        exec: &mut EvalContext<'_>,
     ) -> Result<MonitorStep, RuleStop> {
-        self.source.policy_start(policy, state)
+        self.source.policy_start(policy, state, exec)
     }
     fn policy_elapsed<'step>(
         &mut self,
         policy: usize,
         step: &'step PlanStep,
-    ) -> Result<std::borrow::Cow<'step, Rational>, RuleStop> {
-        self.source.policy_elapsed(policy, step)
+        exec: &mut EvalContext<'_>,
+    ) -> Result<Lent<'step, Rational>, RuleStop> {
+        self.source.policy_elapsed(policy, step, exec)
     }
     fn policy_advance(
         &mut self,
@@ -3237,8 +3439,10 @@ impl<'a> PlanRules for CancelPotentialAdd<'a, '_> {
         monitor: &[u8],
         elapsed: &Rational,
         state: &ModelSimState,
+        exec: &mut EvalContext<'_>,
     ) -> Result<MonitorStep, RuleStop> {
-        self.source.policy_advance(policy, monitor, elapsed, state)
+        self.source
+            .policy_advance(policy, monitor, elapsed, state, exec)
     }
     fn policy_accepts(
         &mut self,
@@ -3246,56 +3450,71 @@ impl<'a> PlanRules for CancelPotentialAdd<'a, '_> {
         monitor: &[u8],
         plan: &PlanView<'_>,
         last: &ModelSimState,
+        exec: &mut EvalContext<'_>,
     ) -> Result<bool, RuleStop> {
-        self.source.policy_accepts(policy, monitor, plan, last)
+        self.source
+            .policy_accepts(policy, monitor, plan, last, exec)
     }
-    fn goal(&mut self, plan: &PlanView<'_>) -> Result<bool, RuleStop> {
-        self.source.goal(plan)
+    fn goal(&mut self, plan: &PlanView<'_>, exec: &mut EvalContext<'_>) -> Result<bool, RuleStop> {
+        self.source.goal(plan, exec)
     }
     fn step_cost(
         &mut self,
         plan: &PlanView<'_>,
         index: usize,
+        exec: &mut EvalContext<'_>,
     ) -> Result<Option<Rational>, RuleStop> {
-        self.source.step_cost(plan, index)
+        self.source.step_cost(plan, index, exec)
     }
     fn step_cost_typed(
         &mut self,
         plan: &PlanView<'_>,
         index: usize,
+        exec: &mut EvalContext<'_>,
     ) -> Result<Option<fsl_engine_plan::plan_search::StepTotal>, RuleStop> {
-        self.source.step_cost_typed(plan, index)
+        self.source.step_cost_typed(plan, index, exec)
     }
     fn extend_step_sum(
         &mut self,
         plan: &PlanView<'_>,
         total: &fsl_engine_plan::plan_search::StepTotal,
         cost: &fsl_engine_plan::plan_search::StepTotal,
+        exec: &mut EvalContext<'_>,
     ) -> Result<Option<fsl_engine_plan::plan_search::StepTotal>, RuleStop> {
-        self.source.extend_step_sum(plan, total, cost)
+        self.source.extend_step_sum(plan, total, cost, exec)
     }
     fn add_objective_values(
         &mut self,
         left: &Rational,
         right: &Rational,
+        exec: &mut EvalContext<'_>,
     ) -> Result<Option<Rational>, RuleStop> {
         self.reached = true;
         self.system.cancel_plan_with(self.cancel);
         self.cancel.cancel(self.cause);
-        self.source.add_objective_values(left, right)
+        self.source.add_objective_values(left, right, exec)
     }
-    fn objective_offset(&mut self, plan: &PlanView<'_>) -> Result<Option<Rational>, RuleStop> {
-        self.source.objective_offset(plan)
+    fn objective_offset(
+        &mut self,
+        plan: &PlanView<'_>,
+        exec: &mut EvalContext<'_>,
+    ) -> Result<Option<Rational>, RuleStop> {
+        self.source.objective_offset(plan, exec)
     }
     fn step_sum_objective(
         &mut self,
         plan: &PlanView<'_>,
         total: &Rational,
+        exec: &mut EvalContext<'_>,
     ) -> Result<Option<Rational>, RuleStop> {
-        self.source.step_sum_objective(plan, total)
+        self.source.step_sum_objective(plan, total, exec)
     }
-    fn objective(&mut self, plan: &PlanView<'_>) -> Result<Option<Rational>, RuleStop> {
-        self.source.objective(plan)
+    fn objective(
+        &mut self,
+        plan: &PlanView<'_>,
+        exec: &mut EvalContext<'_>,
+    ) -> Result<Option<Rational>, RuleStop> {
+        self.source.objective(plan, exec)
     }
     fn begin_replay(&mut self) {
         self.source.begin_replay();
@@ -3346,12 +3565,15 @@ fn plan_expression_owner_fault_keeps_its_native_cause_through_search() {
         )
         .expect("the original plan owner admits");
         assert!(!rules
-            .goal(&PlanView {
-                states: std::slice::from_ref(&initial),
-                steps: &[],
-                scenarios: &[],
-                probability: None,
-            })
+            .goal(
+                &PlanView {
+                    states: std::slice::from_ref(&initial),
+                    steps: &[],
+                    scenarios: &[],
+                    probability: None,
+                },
+                &mut exec
+            )
             .expect("the same goal has a native Boolean under its actual owner"));
     }
     let mut rules = CheckedPlanReader::new(
@@ -3443,13 +3665,21 @@ fn lambda_objective_arithmetic_keeps_requested_and_deadline_cancellation() {
         scenarios: &[],
         probability: None,
     };
-    let cost = rules.step_cost_typed(&first, 0).unwrap().unwrap();
+    let cost = rules
+        .step_cost_typed(&first, 0, &mut exec)
+        .unwrap()
+        .unwrap();
     let total = rules
-        .extend_step_sum(&first, &StepTotal::from_rational(integer(0)), &cost)
+        .extend_step_sum(
+            &first,
+            &StepTotal::from_rational(integer(0)),
+            &cost,
+            &mut exec,
+        )
         .unwrap()
         .unwrap();
     let second_cost = rules
-        .step_cost_typed(&native_view(plan.view()), 1)
+        .step_cost_typed(&native_view(plan.view()), 1, &mut exec)
         .unwrap()
         .unwrap();
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
@@ -3470,16 +3700,21 @@ fn lambda_objective_arithmetic_keeps_requested_and_deadline_cancellation() {
             .unwrap();
             let outcome = match operation {
                 "typed-add" => rules
-                    .extend_step_sum(&native_view(plan.view()), &total, &second_cost)
+                    .extend_step_sum(
+                        &native_view(plan.view()),
+                        &total,
+                        &second_cost,
+                        &mut cancelled_exec,
+                    )
                     .map(|_| ()),
                 "potential-add" => rules
-                    .add_objective_values(&integer(2), &integer(7))
+                    .add_objective_values(&integer(2), &integer(7), &mut cancelled_exec)
                     .map(|_| ()),
                 "offset" => rules
-                    .objective_offset(&native_view(plan.view()))
+                    .objective_offset(&native_view(plan.view()), &mut cancelled_exec)
                     .map(|_| ()),
                 "objective" => rules
-                    .step_sum_objective(&native_view(plan.view()), &integer(0))
+                    .step_sum_objective(&native_view(plan.view()), &integer(0), &mut cancelled_exec)
                     .map(|_| ()),
                 _ => unreachable!(),
             };
@@ -3918,7 +4153,7 @@ fn native_tick_plan_preparation_keeps_original_period_and_cancellation() {
             )
             .unwrap();
             let prepared = reader
-                .prepare_step(&prefix, &step, &post)
+                .prepare_step(&prefix, &step, &post, leaked_exec())
                 .unwrap()
                 .expect("native timed step");
             assert!(prepared.delay().is_zero(), "tick time is not a dense delay");
@@ -3931,7 +4166,7 @@ fn native_tick_plan_preparation_keeps_original_period_and_cancellation() {
             };
             assert_eq!(
                 reader
-                    .goal(&completed)
+                    .goal(&completed, leaked_exec())
                     .expect("original native elapsed goal"),
                 name == "right"
             );
@@ -3951,7 +4186,7 @@ fn native_tick_plan_preparation_keeps_original_period_and_cancellation() {
                 .unwrap();
                 cancel.cancel(cause);
                 assert!(
-                    matches!(reader.prepare_step(&prefix, &step, &post), Err(RuleStop::Cancelled(actual)) if actual == cause)
+                    matches!(reader.prepare_step(&prefix, &step, &post, &mut cancelled_exec), Err(RuleStop::Cancelled(actual)) if actual == cause)
                 );
             }
         }
@@ -4077,14 +4312,8 @@ fn step_profile_plan_tails_keep_counting_through_search_replay_and_certification
                         !has_successor, terminal,
                         "{profile}: native plan terminality"
                     );
-                    let model_reading = read_clause(
-                        &system,
-                        node,
-                        &plan.states,
-                        true,
-                        leaked_exec(),
-                    )
-                    .unwrap();
+                    let model_reading =
+                        read_clause(&system, node, &plan.states, true, leaked_exec()).unwrap();
                     assert_eq!(
                         model_reading,
                         if profile == model_world::BOUNDED && !bounded_model_holds {
@@ -4350,7 +4579,10 @@ fn imported_operation_contracts_enforce_preconditions_and_exact_poststates() {
         assert_eq!(disabled, expected_disabled, "pre-state {before}");
     }
     assert_eq!(seen.into_iter().collect::<Vec<_>>(), [0, 1, 2, 3, 4]);
-    let start = system.try_initial(&mut crate::route::TestRoot::new().exec()).unwrap().remove(0);
+    let start = system
+        .try_initial(&mut crate::route::TestRoot::new().exec())
+        .unwrap()
+        .remove(0);
     let visited = system
         .visit_plan(&start, &order, None, &mut |event| {
             assert!(matches!(event, Event::Begin(_)));
@@ -4780,17 +5012,18 @@ fn positive_source_policy_cancellation_keeps_the_original_session() {
                 check_work(),
             )
             .unwrap();
-            let MonitorStep::Continue(bytes) = rules.policy_start(0, &initial).unwrap() else {
+            let MonitorStep::Continue(bytes) = rules.policy_start(0, &initial, &mut exec).unwrap()
+            else {
                 panic!("safe initial state")
             };
             system.cancel_plan_with(&cancel);
             cancel.cancel(cause);
             assert!(matches!(
-                rules.policy_advance(0, &bytes, &integer(0), &initial),
+                rules.policy_advance(0, &bytes, &integer(0), &initial, &mut exec),
                 Err(RuleStop::Cancelled(actual)) if actual == cause
             ));
             assert!(matches!(
-                rules.policy_accepts(0, &bytes, &PlanView { states: std::slice::from_ref(&initial), steps: &[], scenarios: &[], probability: None }, &initial),
+                rules.policy_accepts(0, &bytes, &PlanView { states: std::slice::from_ref(&initial), steps: &[], scenarios: &[], probability: None }, &initial, &mut exec),
                 Err(RuleStop::Cancelled(actual)) if actual == cause
             ));
         }
@@ -4819,13 +5052,17 @@ fn positive_source_policy_instances_preserve_order_and_cancellation() {
             &start,
         );
         let keys: Vec<_> = start.iter().map(|(key, _)| *key).collect();
-        let system = ModelSystem::new(world.subject(&keys).simulation, &mut crate::route::TestRoot::new().exec()).unwrap();
+        let system = ModelSystem::new(
+            world.subject(&keys).simulation,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .unwrap();
         let node = &world.package.checked().temporal_clauses()[0];
         let over = &node.clause().over().1;
-        let expected = system.instances(over, leaked_root().bounds(), leaked_exec().builder()).unwrap();
-        let actual = system
-            .instances_with_context(over, leaked_exec())
+        let expected = system
+            .instances(over, leaked_root().bounds(), leaked_exec().builder())
             .unwrap();
+        let actual = system.instances_with_context(over, leaked_exec()).unwrap();
         assert_eq!(actual, expected);
         if !start.is_empty() {
             assert_eq!(
@@ -4849,7 +5086,8 @@ fn positive_source_policy_instances_preserve_order_and_cancellation() {
             .try_initial(&mut crate::route::TestRoot::new().exec())
             .expect("the fixture native initial domain constructs")
             .remove(0);
-        let MonitorStep::Continue(bytes) = rules.policy_start(0, &state).unwrap() else {
+        let MonitorStep::Continue(bytes) = rules.policy_start(0, &state, leaked_exec()).unwrap()
+        else {
             panic!("all admitted instances are safe")
         };
         assert!(rules
@@ -4862,7 +5100,8 @@ fn positive_source_policy_instances_preserve_order_and_cancellation() {
                     scenarios: &[],
                     probability: None
                 },
-                &state
+                &state,
+                leaked_exec(),
             )
             .unwrap());
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
@@ -4887,8 +5126,11 @@ fn positive_source_policy_instances_preserve_order_and_cancellation() {
 #[trace("TC-520", "FR-125-AC-8", "FR-125-AC-10")]
 fn source_policy_instances_exclude_unadmitted_universe_keys() {
     let world = source_policy_world(&[("c", json!({"value": {"integer": "0"}}))]);
-    let system = ModelSystem::new(world.subject(&["c", "created-later"]).simulation, &mut crate::route::TestRoot::new().exec())
-        .expect("the population is bounded");
+    let system = ModelSystem::new(
+        world.subject(&["c", "created-later"]).simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the population is bounded");
     let node = &world.package.checked().temporal_clauses()[0];
     let actual = system
         .instances_with_context(&node.clause().over().1, leaked_exec())
@@ -4939,7 +5181,10 @@ fn positive_source_policy_stage_boundary_keeps_required_future_forms_explicit() 
         )
         .expect("the supported positive-length policy is admitted");
         assert!(
-            matches!(rules.policy_start(0, &state), Ok(MonitorStep::Continue(_))),
+            matches!(
+                rules.policy_start(0, &state, leaked_exec()),
+                Ok(MonitorStep::Continue(_))
+            ),
             "{formula}"
         );
     }
@@ -4975,7 +5220,14 @@ fn prepared_policy_readers_release_observations_and_read_changed_states() {
     }
     assert_eq!(world.extra.domain.integer(&violating, "c", "number"), 4);
     let node = &world.package.checked().temporal_clauses()[0];
-    let instance = system.instances(&node.clause().over().1, leaked_root().bounds(), leaked_exec().builder()).unwrap().remove(0);
+    let instance = system
+        .instances(
+            &node.clause().over().1,
+            leaked_root().bounds(),
+            leaked_exec().builder(),
+        )
+        .unwrap()
+        .remove(0);
     let policy = StepPolicy::new(node.clause()).unwrap();
     let root = TestRoot::new();
     let mut exec = root.exec();
@@ -5012,18 +5264,19 @@ fn prepared_policy_readers_release_observations_and_read_changed_states() {
         check_work(),
     )
     .unwrap();
-    let MonitorStep::Continue(before) = rules.policy_start(0, &initial).unwrap() else {
+    let MonitorStep::Continue(before) = rules.policy_start(0, &initial, leaked_exec()).unwrap()
+    else {
         panic!("initial safety")
     };
     assert_eq!(
         rules
-            .policy_advance(0, &before, &integer(0), &violating)
+            .policy_advance(0, &before, &integer(0), &violating, leaked_exec())
             .unwrap(),
         MonitorStep::Reject
     );
     assert!(matches!(
         rules
-            .policy_advance(0, &before, &integer(0), &initial)
+            .policy_advance(0, &before, &integer(0), &initial, leaked_exec())
             .unwrap(),
         MonitorStep::Continue(_)
     ));
@@ -5045,7 +5298,11 @@ fn prepared_policy_readers_preserve_cold_empty_close_and_malformed_monitors() {
         &clauses,
         &[],
     );
-    let system = ModelSystem::new(world.subject(&[]).simulation, &mut crate::route::TestRoot::new().exec()).unwrap();
+    let system = ModelSystem::new(
+        world.subject(&[]).simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let node = &world.package.checked().temporal_clauses()[0];
     let mut rules = CheckedPlanReader::new(
         &world.package,
@@ -5057,20 +5314,18 @@ fn prepared_policy_readers_preserve_cold_empty_close_and_malformed_monitors() {
     )
     .unwrap();
     let policy = StepPolicy::new(node.clause()).unwrap();
-    let before = policy
-        .encode_source_monitor(0, &[], leaked_exec())
-        .unwrap();
+    let before = policy.encode_source_monitor(0, &[], leaked_exec()).unwrap();
     let state = system
         .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    assert!(rules.has_empty_policy_instance().unwrap());
-    assert!(policy
-        .admit_source_monitor(0, &[0], leaked_exec())
-        .is_err());
+    assert!(rules.has_empty_policy_instance(leaked_exec()).unwrap());
+    assert!(policy.admit_source_monitor(0, &[0], leaked_exec()).is_err());
     for _ in 0..2 {
         assert!(
-            rules.policy_advance(0, &[0], &integer(0), &state).is_err(),
+            rules
+                .policy_advance(0, &[0], &integer(0), &state, leaked_exec())
+                .is_err(),
             "a malformed monitor refuses before preparation even on a cold cache"
         );
     }
@@ -5089,7 +5344,8 @@ fn prepared_policy_readers_preserve_cold_empty_close_and_malformed_monitors() {
                         scenarios: &[],
                         probability: None
                     },
-                    &state
+                    &state,
+                    leaked_exec(),
                 )
                 .unwrap(),
             "valid empty close retains its checked preparation"
@@ -5165,7 +5421,11 @@ fn undefined_guard_world() -> World {
 /// `optimal`, `infeasible` or certified.
 fn undefined_guard(goal: i64) {
     let world = undefined_guard_world();
-    let system = ModelSystem::new(world.subject(&["c"]).simulation, &mut crate::route::TestRoot::new().exec()).expect("admits");
+    let system = ModelSystem::new(
+        world.subject(&["c"]).simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("admits");
     let mut rules = Counter::new(&world, &system, goal);
     let result = run(
         &mut rules,
@@ -5208,7 +5468,11 @@ fn a_native_candidate_event_names_the_clause_with_no_value() {
         NativeCandidateControl as Control, NativeCandidateEvent as Event,
     };
     let world = undefined_guard_world();
-    let system = ModelSystem::new(world.subject(&["c"]).simulation, &mut crate::route::TestRoot::new().exec()).expect("admits");
+    let system = ModelSystem::new(
+        world.subject(&["c"]).simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("admits");
     let order = native_order(&system, &["inc"]);
     let mut next = None;
     system
@@ -5275,41 +5539,69 @@ fn native_plan_invocation_keeps_the_operation_identity_refusal() {
         "Counter",
         "counters",
         "",
-        &[("counters", "Counter", &[("c", json!({"number":{"integer":"0"}}))])],
+        &[(
+            "counters",
+            "Counter",
+            &[("c", json!({"number":{"integer":"0"}}))],
+        )],
     );
     let uncapped = world_system(&world);
-    let initial = uncapped.try_initial(&mut crate::route::TestRoot::new().exec()).unwrap().remove(0);
-    let original = uncapped.operations().into_iter().find(|(_, name, _)| *name == operation).unwrap();
+    let initial = uncapped
+        .try_initial(&mut crate::route::TestRoot::new().exec())
+        .unwrap()
+        .remove(0);
+    let original = uncapped
+        .operations()
+        .into_iter()
+        .find(|(_, name, _)| *name == operation)
+        .unwrap();
     let required = u64::try_from(original.2.len()).unwrap();
     let allowed = required - 1;
-    let identity = IdentityLimits { input_bytes: allowed };
-    assert!(uncapped.state_key(&initial, identity, leaked_exec()).is_ok());
+    let identity = IdentityLimits {
+        input_bytes: allowed,
+    };
+    assert!(uncapped
+        .state_key(&initial, identity, leaked_exec())
+        .is_ok());
 
-    let mut request = world.subject_populations(&[("counters", &["c"])]).simulation;
+    let mut request = world
+        .subject_populations(&[("counters", &["c"])])
+        .simulation;
     request.input = request.input.with_reference_budget(
         std::sync::Arc::new(std::sync::Mutex::new(fsl_package::NativeJoinBudget::new(
-            u64::MAX, u64::MAX,
+            u64::MAX,
+            u64::MAX,
         ))),
         identity,
     );
-    let system = ModelSystem::new(request, &mut crate::route::TestRoot::new().exec()).expect("admit the constructor's original allowance");
+    let system = ModelSystem::new(request, &mut crate::route::TestRoot::new().exec())
+        .expect("admit the constructor's original allowance");
     let mut visits = 0;
-    let refusal = system.visit_plan(
-        &initial,
-        &native_order(&system, &[operation.as_str()]),
-        None,
-        &mut |_| {
-            visits += 1;
-            NativeCandidateControl::Continue
-        },
-    ).expect_err("the operation text exceeds the selected identity allowance");
+    let refusal = system
+        .visit_plan(
+            &initial,
+            &native_order(&system, &[operation.as_str()]),
+            None,
+            &mut |_| {
+                visits += 1;
+                NativeCandidateControl::Continue
+            },
+        )
+        .expect_err("the operation text exceeds the selected identity allowance");
     let NativeCandidateError::Identity(PolicyStateError::NativeKey(ModelKeyError::Transition(
         original,
-    ))) = refusal else {
+    ))) = refusal
+    else {
         panic!("expected the native operation identity refusal, got {refusal:?}");
     };
     assert_eq!(original.site(), TransitionSite::Operation);
-    assert_eq!(*original.cause(), TransitionCause::InputBytes { bound: allowed, required });
+    assert_eq!(
+        *original.cause(),
+        TransitionCause::InputBytes {
+            bound: allowed,
+            required
+        }
+    );
     assert_eq!(visits, 0);
 }
 
@@ -5328,7 +5620,10 @@ fn native_policy_histories_keep_the_original_identity_byte_allowance() {
         &[("c", json!({"number":{"integer":"0"}}))],
     );
     let wide = world_system(&world);
-    let initial = wide.try_initial(&mut crate::route::TestRoot::new().exec()).unwrap().remove(0);
+    let initial = wide
+        .try_initial(&mut crate::route::TestRoot::new().exec())
+        .unwrap()
+        .remove(0);
     let bytes = wide
         .state_key(
             &initial,
@@ -5344,7 +5639,10 @@ fn native_policy_histories_keep_the_original_identity_byte_allowance() {
     for bound in [0, exact - 1, exact, u64::MAX] {
         let system =
             world_system(&world).with_identity_limits(IdentityLimits { input_bytes: bound });
-        let initial = system.try_initial(&mut crate::route::TestRoot::new().exec()).unwrap().remove(0);
+        let initial = system
+            .try_initial(&mut crate::route::TestRoot::new().exec())
+            .unwrap()
+            .remove(0);
         let equal = policy_states_equal(&system, &initial, &initial, leaked_exec());
         let prefix = vec![initial];
         let mut traces = Vec::new();
@@ -5393,7 +5691,10 @@ fn prepared_policy_readers_keep_the_original_identity_allowance() {
 
     let world = positive_policy_world("always holds(c.number != 4)");
     let wide = world_system(&world);
-    let initial = wide.try_initial(&mut crate::route::TestRoot::new().exec()).unwrap().remove(0);
+    let initial = wide
+        .try_initial(&mut crate::route::TestRoot::new().exec())
+        .unwrap()
+        .remove(0);
     let bytes = wide
         .state_key(
             &initial,
@@ -5411,8 +5712,18 @@ fn prepared_policy_readers_keep_the_original_identity_allowance() {
     for bound in [0, exact - 1, exact, u64::MAX] {
         let system =
             world_system(&world).with_identity_limits(IdentityLimits { input_bytes: bound });
-        let initial = system.try_initial(&mut crate::route::TestRoot::new().exec()).unwrap().remove(0);
-        let instance = system.instances(&node.clause().over().1, leaked_root().bounds(), leaked_exec().builder()).unwrap().remove(0);
+        let initial = system
+            .try_initial(&mut crate::route::TestRoot::new().exec())
+            .unwrap()
+            .remove(0);
+        let instance = system
+            .instances(
+                &node.clause().over().1,
+                leaked_root().bounds(),
+                leaked_exec().builder(),
+            )
+            .unwrap()
+            .remove(0);
         let root = TestRoot::new();
         let mut exec = root.exec();
         let prepared = system
@@ -5447,7 +5758,10 @@ fn compact_policy_readers_keep_the_original_identity_refusal() {
     use fsl_replay::plan_certificate::CheckedPlanReader;
     let world = positive_policy_world("always holds(c.number != 4)");
     let wide = world_system(&world);
-    let initial = wide.try_initial(&mut crate::route::TestRoot::new().exec()).unwrap().remove(0);
+    let initial = wide
+        .try_initial(&mut crate::route::TestRoot::new().exec())
+        .unwrap()
+        .remove(0);
     let exact = u64::try_from(
         wide.state_key(
             &initial,
@@ -5465,7 +5779,10 @@ fn compact_policy_readers_keep_the_original_identity_refusal() {
     for bound in [0, exact - 1, exact, u64::MAX] {
         let system =
             world_system(&world).with_identity_limits(IdentityLimits { input_bytes: bound });
-        let initial = system.try_initial(&mut crate::route::TestRoot::new().exec()).unwrap().remove(0);
+        let initial = system
+            .try_initial(&mut crate::route::TestRoot::new().exec())
+            .unwrap()
+            .remove(0);
         let node = &world.package.checked().temporal_clauses()[0];
         let mut rules = CheckedPlanReader::new(
             &world.package,
@@ -5476,7 +5793,7 @@ fn compact_policy_readers_keep_the_original_identity_refusal() {
             check_work(),
         )
         .unwrap();
-        let actual = rules.policy_start(0, &initial);
+        let actual = rules.policy_start(0, &initial, leaked_exec());
         if bound >= exact {
             assert!(matches!(actual, Ok(MonitorStep::Continue(_))), "{actual:?}");
         } else {
@@ -5511,8 +5828,16 @@ fn native_policy_timestamps_keep_distinct_times_and_cancellation() {
         &[("c", json!({"number":{"integer":"0"}}))],
     );
     let system = world_system(&world);
-    let initial = system.try_initial(&mut crate::route::TestRoot::new().exec()).unwrap().remove(0);
-    let post = system.successors(&initial, &mut crate::route::TestRoot::new().exec()).unwrap().successors.remove(0).1;
+    let initial = system
+        .try_initial(&mut crate::route::TestRoot::new().exec())
+        .unwrap()
+        .remove(0);
+    let post = system
+        .successors(&initial, &mut crate::route::TestRoot::new().exec())
+        .unwrap()
+        .successors
+        .remove(0)
+        .1;
     let exec = leaked_exec();
     let mut states = Vec::new();
     for state in [&initial, &post] {
@@ -5527,16 +5852,8 @@ fn native_policy_timestamps_keep_distinct_times_and_cancellation() {
             append_policy_stamp(&system, &mut stamps, &integer(increment), exec).unwrap();
         }
         let prefix = copy_policy_trace(&system, &states, exec).unwrap();
-        let id = retain_policy_trace(
-            &system,
-            0,
-            prefix,
-            stamps,
-            &mut traces,
-            &mut index,
-            exec,
-        )
-        .unwrap();
+        let id =
+            retain_policy_trace(&system, 0, prefix, stamps, &mut traces, &mut index, exec).unwrap();
         assert_eq!(
             copy_policy_stamps(&system, 0, &id, &index, exec).unwrap(),
             [integer(0), integer(delay)],
@@ -5554,7 +5871,8 @@ fn native_policy_timestamps_keep_distinct_times_and_cancellation() {
         system.cancel_plan_with(&cancel);
         cancel.cancel(cause);
         let cancelled = TestRoot::with_cancel(&cancel);
-        let result = append_policy_stamp(&system, &mut Vec::new(), &integer(1), &mut cancelled.exec());
+        let result =
+            append_policy_stamp(&system, &mut Vec::new(), &integer(1), &mut cancelled.exec());
         assert!(
             matches!(&result, Err(PolicyStateError::Stopped(record)) if stopped_by(record, cause)),
             "{result:?}"
@@ -5566,12 +5884,17 @@ fn native_policy_timestamps_keep_distinct_times_and_cancellation() {
 #[trace("FR-1012-AC-22", "FR-1012-AC-23")]
 fn independent_fixed_plan_rules_reject_forged_goal_free_answers() {
     use fsl_replay::plan_certificate_transport::CertificateKind;
-    use fsl_replay::{PlanCertificateCheckRequest, PlanCertificateCheckStop, PlanCertificateOutcome};
+    use fsl_replay::{
+        PlanCertificateCheckRequest, PlanCertificateCheckStop, PlanCertificateOutcome,
+    };
 
     fn check_forged_answer(
         mut request: PlanCertificateCheckRequest<'_>,
     ) -> Result<PlanCertificateOutcome, PlanCertificateCheckStop> {
-        assert!(request.plan_value.is_some(), "the producer found a replayable plan");
+        assert!(
+            request.plan_value.is_some(),
+            "the producer found a replayable plan"
+        );
         request.plan_value = None;
         request.transport.kind = CertificateKind::Closure;
         for entry in &mut request.transport.entries {
@@ -5741,7 +6064,9 @@ fn an_unbounded_dense_source_window_holds_on_every_divergent_tail() {
     let selection = fsl_replay::SourcePlanSelection::new(&world.package, synthesis, &policies);
     let mut checker = CheckedPackagePlanCertificateChecker::new(
         fsl_replay::checked_subject(
-            &world.subject_populations(&[("counters", &["c"])]).simulation,
+            &world
+                .subject_populations(&[("counters", &["c"])])
+                .simulation,
             Vec::new(),
         )
         .unwrap(),
@@ -5806,11 +6131,14 @@ fn dense_policy_preparation_observes_the_request_cancellation() {
         check_work(),
     )
     .unwrap();
-    assert!(!reader.has_empty_policy_instance().unwrap());
+    assert!(!reader.has_empty_policy_instance(&mut exec).unwrap());
 
     system.cancel_plan_with(&cancel);
     cancel.cancel(CancelCause::Deadline);
-    assert!(matches!(reader.has_empty_policy_instance(), Err(RuleStop::Cancelled(CancelCause::Deadline))));
+    assert!(matches!(
+        reader.has_empty_policy_instance(&mut exec),
+        Err(RuleStop::Cancelled(CancelCause::Deadline))
+    ));
 }
 
 #[test]
@@ -5826,12 +6154,27 @@ fn independent_tick_checker_rejects_forged_wins_at_wrong_ticks_and_activations()
         population counters: Counter;"#;
     let captured = "capture e: Boolean = q.number = 2; once[2 ms,2 ms] holds((c.number = 2) = e)";
     let tick = ("filament.temporal.timed/v1", "model-time");
-    let word = |activation, formula| model_world::Clause { activation, formula };
+    let word = |activation, formula| model_world::Clause {
+        activation,
+        formula,
+    };
     for (length, clauses, rejection) in [
-        (0, [word("on origin", "eventually[2 ms,2 ms] holds(c.number = 0)"),
-             word("on origin", "eventually[1 ms,1 ms] holds(c.number = 0)")], CertificateRule::Goal),
-        (2, [word("on each (q: M::Counter) when (q.number = 3)", captured),
-             word("on each (q: M::Counter) when (q.number >= 2)", captured)], CertificateRule::Closure),
+        (
+            0,
+            [
+                word("on origin", "eventually[2 ms,2 ms] holds(c.number = 0)"),
+                word("on origin", "eventually[1 ms,1 ms] holds(c.number = 0)"),
+            ],
+            CertificateRule::Goal,
+        ),
+        (
+            2,
+            [
+                word("on each (q: M::Counter) when (q.number = 3)", captured),
+                word("on each (q: M::Counter) when (q.number >= 2)", captured),
+            ],
+            CertificateRule::Closure,
+        ),
     ] {
         let world = native_plan_world_with_clock(
             model,
@@ -5846,25 +6189,59 @@ fn independent_tick_checker_rejects_forged_wins_at_wrong_ticks_and_activations()
         for (checked, expected) in [(&policies[0], None), (&policies[1], Some(rejection))] {
             let system = world_system(&world);
             let policy = [checked];
-            let selection = fsl_replay::SourcePlanSelection::new(&world.package, synthesis, &policy);
+            let selection =
+                fsl_replay::SourcePlanSelection::new(&world.package, synthesis, &policy);
             let mut checker = CheckedPackagePlanCertificateChecker::new(
-                fsl_replay::checked_subject(&world.subject_populations(&[("counters", &["c"])]).simulation, Vec::new()).unwrap(),
+                fsl_replay::checked_subject(
+                    &world
+                        .subject_populations(&[("counters", &["c"])])
+                        .simulation,
+                    Vec::new(),
+                )
+                .unwrap(),
                 fsl_replay::PlanCertificateSelection::Source(selection),
                 checker_stop_cause,
                 fsl_replay::check_plan_certificate,
             );
-            let mut rules = fsl_replay::plan_certificate::CheckedPlanReader::new(&world.package, synthesis, &system, vec![supplied], leaked_exec(), check_work()).unwrap();
-            let result = search(&system, &mut rules, &NativePlanOperations, &mut checker, PlanSearchRequest {
-                lengths: PlanLengths::new(length, length).unwrap(),
-                limits: PlanSearchLimits::default(),
-                cancel: &Cancel::new(),
-                fault: None,
-            }).unwrap();
-            assert!(result.plan.is_some(), "the producer supplied the genuine sibling witness: {result:?}");
-            let outcome = result.certificate.expect("actual independent certificate verdict").outcome;
+            let mut rules = fsl_replay::plan_certificate::CheckedPlanReader::new(
+                &world.package,
+                synthesis,
+                &system,
+                vec![supplied],
+                leaked_exec(),
+                check_work(),
+            )
+            .unwrap();
+            let result = search(
+                &system,
+                &mut rules,
+                &NativePlanOperations,
+                &mut checker,
+                PlanSearchRequest {
+                    lengths: PlanLengths::new(length, length).unwrap(),
+                    limits: PlanSearchLimits::default(),
+                    cancel: &Cancel::new(),
+                    fault: None,
+                },
+            )
+            .unwrap();
+            assert!(
+                result.plan.is_some(),
+                "the producer supplied the genuine sibling witness: {result:?}"
+            );
+            let outcome = result
+                .certificate
+                .expect("actual independent certificate verdict")
+                .outcome;
             match expected {
                 None => assert_eq!(outcome, CertificateOutcome::Accepted),
-                Some(expected) => assert_eq!(outcome, CertificateOutcome::Rejected { rule: expected, entry: 0 }),
+                Some(expected) => assert_eq!(
+                    outcome,
+                    CertificateOutcome::Rejected {
+                        rule: expected,
+                        entry: 0
+                    }
+                ),
             }
         }
     }
@@ -5888,11 +6265,20 @@ fn native_tick_word_reads_lasso_and_finite_traces() {
         );
         let system = world_system(&world);
         let clause = &world.package.checked().temporal_clauses()[0];
-        let states = system.try_initial(&mut crate::route::TestRoot::new().exec()).unwrap();
-        let instances = system.instances_with_context(&clause.clause().over().1, &exec).unwrap();
-        let letters = system.prepare_plan_clause_letters(ClauseSource::Source(clause), &mut exec).unwrap();
+        let states = system
+            .try_initial(&mut crate::route::TestRoot::new().exec())
+            .unwrap();
+        let instances = system
+            .instances_with_context(&clause.clause().over().1, &exec)
+            .unwrap();
+        let letters = system
+            .prepare_plan_clause_letters(ClauseSource::Source(clause), &mut exec)
+            .unwrap();
         let trace = TimedTrace::lasso(vec![integer(0)], 0, integer(2)).unwrap();
-        let outcome = read_prepared_tick_plan_clause::<RuleStop>(&letters, &instances, &states, &trace, &mut exec).unwrap();
+        let outcome = read_prepared_tick_plan_clause::<RuleStop>(
+            &letters, &instances, &states, &trace, &mut exec,
+        )
+        .unwrap();
         assert!(matches!(outcome, TemporalOutcome::Holds), "{activation}");
     }
 
@@ -5905,23 +6291,18 @@ fn native_tick_word_reads_lasso_and_finite_traces() {
     );
     let system = world_system(&world);
     let clause = &world.package.checked().temporal_clauses()[0];
-    let states = system.try_initial(&mut crate::route::TestRoot::new().exec()).unwrap();
-    let instances = system.instances_with_context(
-        &clause.clause().over().1,
-        &exec,
-    ).unwrap();
-    let letters = system.prepare_plan_clause_letters(
-        ClauseSource::Source(clause),
-        &mut exec,
-    ).unwrap();
+    let states = system
+        .try_initial(&mut crate::route::TestRoot::new().exec())
+        .unwrap();
+    let instances = system
+        .instances_with_context(&clause.clause().over().1, &exec)
+        .unwrap();
+    let letters = system
+        .prepare_plan_clause_letters(ClauseSource::Source(clause), &mut exec)
+        .unwrap();
     let mut read = |trace: &TimedTrace| {
-        read_prepared_tick_plan_clause::<RuleStop>(
-            &letters,
-            &instances,
-            &states,
-            trace,
-            &mut exec,
-        ).unwrap()
+        read_prepared_tick_plan_clause::<RuleStop>(&letters, &instances, &states, trace, &mut exec)
+            .unwrap()
     };
 
     for (through, insufficient) in [(integer(0), true), (integer(1), false), (integer(2), false)] {
@@ -5933,7 +6314,10 @@ fn native_tick_word_reads_lasso_and_finite_traces() {
             "finite trace through its boundary yields {result:?}",
         );
         if !insufficient {
-            assert!(matches!(result, TemporalOutcome::Violated { .. }), "{result:?}");
+            assert!(
+                matches!(result, TemporalOutcome::Violated { .. }),
+                "{result:?}"
+            );
         }
     }
 
@@ -5957,25 +6341,57 @@ fn independent_counted_checker_requires_the_reported_value_to_have_a_goal() {
     );
     let synthesis = &world.package.checker_record().syntheses()[0];
     let policies = world.package.checked().temporal_clauses();
-    for (checked, expected) in [(&policies[0], CertificateOutcome::Accepted),
-                                (&policies[1], CertificateOutcome::Rejected { rule: CertificateRule::Goal, entry: 0 })] {
+    for (checked, expected) in [
+        (&policies[0], CertificateOutcome::Accepted),
+        (
+            &policies[1],
+            CertificateOutcome::Rejected {
+                rule: CertificateRule::Goal,
+                entry: 0,
+            },
+        ),
+    ] {
         let system = world_system(&world);
         let policy = [checked];
         let selection = fsl_replay::SourcePlanSelection::new(&world.package, synthesis, &policy);
         let mut checker = CheckedPackagePlanCertificateChecker::new(
-            fsl_replay::checked_subject(&world.subject_populations(&[("counters", &["c"])]).simulation, Vec::new()).unwrap(),
+            fsl_replay::checked_subject(
+                &world
+                    .subject_populations(&[("counters", &["c"])])
+                    .simulation,
+                Vec::new(),
+            )
+            .unwrap(),
             fsl_replay::PlanCertificateSelection::Source(selection),
             checker_stop_cause,
             fsl_replay::check_plan_certificate,
         );
-        let mut rules = fsl_replay::plan_certificate::CheckedPlanReader::new(&world.package, synthesis, &system, vec![&policies[0]], leaked_exec(), check_work()).unwrap();
-        let result = search(&system, &mut rules, &NativePlanOperations, &mut checker, PlanSearchRequest {
-            lengths: PlanLengths::new(0, 0).unwrap(),
-            limits: PlanSearchLimits::default(),
-            cancel: &Cancel::new(),
-            fault: None,
-        }).unwrap();
-        assert!(result.plan.is_some(), "the producer supplied the genuine sibling witness: {result:?}");
+        let mut rules = fsl_replay::plan_certificate::CheckedPlanReader::new(
+            &world.package,
+            synthesis,
+            &system,
+            vec![&policies[0]],
+            leaked_exec(),
+            check_work(),
+        )
+        .unwrap();
+        let result = search(
+            &system,
+            &mut rules,
+            &NativePlanOperations,
+            &mut checker,
+            PlanSearchRequest {
+                lengths: PlanLengths::new(0, 0).unwrap(),
+                limits: PlanSearchLimits::default(),
+                cancel: &Cancel::new(),
+                fault: None,
+            },
+        )
+        .unwrap();
+        assert!(
+            result.plan.is_some(),
+            "the producer supplied the genuine sibling witness: {result:?}"
+        );
         assert_eq!(result.certificate.unwrap().outcome, expected);
     }
 }

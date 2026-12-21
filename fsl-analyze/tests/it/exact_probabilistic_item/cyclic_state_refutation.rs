@@ -529,7 +529,11 @@ fn cyclic_always_over_every_scheduler_carries_its_witness_scheduler() {
             always("AtMost", "<= rational(1,2)"),
         ),
     ));
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let initial = &system
         .try_initial()
         .expect("the fixture native initial domain constructs")[0];
@@ -874,7 +878,11 @@ fn a_fair_minimum_ranking_over_the_repeatable_operation_cycle_is_malformed() {
 
     let checked_claim = world.claim("FairEmpty");
     let item_identity = claim_identity(checked_claim).unwrap();
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let binding = claim_binding(&system, checked_claim).unwrap().unwrap();
     let raw = system
         .state_key(

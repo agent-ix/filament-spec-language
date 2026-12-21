@@ -66,7 +66,8 @@ fn admitted_timed_clauses_compose_all_preconditions_and_postconditions() {
     .expect("composed package clauses");
     let mut request = world.request();
     request.input = input.input();
-    let package = ModelSystem::new(request).expect("package system");
+    let package = ModelSystem::new(request, &mut crate::route::TestRoot::new().exec())
+        .expect("package system");
     let source = world.system();
     for (system, model) in [(&source, "M"), (&package, "test/timed")] {
         let timed = TimedSystem::new(system, model).expect("timed subject");
@@ -113,7 +114,8 @@ fn admitted_urgencies_preserve_the_source_delay_boundary() {
         .expect("urgency input");
         let mut request = world.request();
         request.input = input.input();
-        let package = ModelSystem::new(request).expect("package system");
+        let package = ModelSystem::new(request, &mut crate::route::TestRoot::new().exec())
+            .expect("package system");
         let source = world.system();
         for (system, model) in [(&source, "M"), (&package, "test/timed")] {
             let timed = TimedSystem::new(system, model).expect("timed subject");
@@ -152,7 +154,8 @@ fn admitted_bounded_slot_clocks_keep_their_places_and_valuations() {
     .expect("slot clock input");
     let mut request = world.request();
     request.input = input.input();
-    let package = ModelSystem::new(request).expect("package system");
+    let package = ModelSystem::new(request, &mut crate::route::TestRoot::new().exec())
+        .expect("package system");
     let source = world.system();
     let source = TimedSystem::new(&source, "M").expect("source timed");
     let package = TimedSystem::new(&package, "test/timed").expect("package timed");

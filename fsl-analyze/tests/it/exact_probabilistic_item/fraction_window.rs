@@ -63,10 +63,7 @@ fn a_ten_step_fraction_mean_on_two_states_proves_under_the_default_limits() {
 
 /// The checker's reading of a value-free `fraction` document under an edge
 /// ceiling: its product enumeration runs before any value is compared.
-fn build_document(
-    world: &World,
-    edges: usize,
-) -> Result<(), fsl_replay::ProbabilityDocumentError> {
+fn build_document(world: &World, edges: usize) -> Result<(), fsl_replay::ProbabilityDocumentError> {
     let root = crate::route::TestRoot::new();
     let system = ModelSystem::new(world.subject().simulation, &mut root.exec()).unwrap();
     let claim = world.claim("Up");

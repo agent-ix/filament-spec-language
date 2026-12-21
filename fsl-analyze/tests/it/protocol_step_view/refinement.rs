@@ -106,7 +106,11 @@ fn compare_with_successors(
     assert!(edges.next().is_none());
     assert_eq!(graph.states(), states.len());
     assert_eq!(graph.final_states(), finals.as_slice());
-    let model = ModelSystem::new(subject.model.simulation.clone()).unwrap();
+    let model = ModelSystem::new(
+        subject.model.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let owner = protocol_new(model, &subject).unwrap();
     assert_eq!(
         graph.assumptions(),

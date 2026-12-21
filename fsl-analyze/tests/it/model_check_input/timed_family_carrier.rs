@@ -92,7 +92,8 @@ fn admitted_unbounded_family_preserves_disjunctive_body_at_each_live_slot() {
     .expect("strict admitted package retains the original family body");
     let mut request = world.request();
     request.input = input.input();
-    let package_system = ModelSystem::new(request).expect("package model system");
+    let package_system = ModelSystem::new(request, &mut crate::route::TestRoot::new().exec())
+        .expect("package model system");
     let package = TimedSystem::new(&package_system, "test/timed").expect("admitted timed family");
     assert_eq!(package.places().len(), source.places().len());
     for index in 0..source.places().len() {

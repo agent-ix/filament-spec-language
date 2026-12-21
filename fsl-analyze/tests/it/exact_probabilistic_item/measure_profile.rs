@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TC-3152: finite-horizon products, independent payoff/rank checking and limits.
 use super::*;
+use crate::route::TestRoot;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use fsl_analyze::analyze::claim_identity;
-use crate::route::TestRoot;
 use fsl_foundation::stop_record::StopCause;
 use fsl_replay::ExactProbabilityCertificate;
 use serde_json::{json, Value};
@@ -1105,7 +1105,8 @@ fn unreachable_activation_has_a_certified_value_free_vacuity_basis_for_each_sche
                 "probability <= 0.5 [steps from holds(false) until holds(m.delivered) within 4 <= 2]",
             )),
         ));
-        let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
+        let system =
+            ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
         let numeric = settle(&world, "Numeric", ModelCheckLimits::default());
         let numeric_document = fsl_replay::read_measure_probability_certificate(
             numeric
@@ -1178,7 +1179,10 @@ fn unreachable_activation_has_a_certified_value_free_vacuity_basis_for_each_sche
             let numeric = if scheduler == "Steady" {
                 fsl_replay::conditional_measure_probability_certificate(
                     zero_document(fsl_replay::MeasurePayoffKind::Satisfied),
-                    zero_document(fsl_replay::MeasurePayoffKind::Activated), document_limits(), &Cancel::new())
+                    zero_document(fsl_replay::MeasurePayoffKind::Activated),
+                    document_limits(),
+                    &Cancel::new(),
+                )
                 .unwrap()
             } else {
                 zero_document(fsl_replay::MeasurePayoffKind::Shifted)
@@ -1232,7 +1236,8 @@ fn unreachable_activation_has_a_certified_value_free_vacuity_basis_for_each_sche
         };
         let numeric = proof(&activated, "Q", expected);
         assert_ne!(numeric["conditional"]["mode"], "vacuous");
-        let system = ModelSystem::new(activated.subject().simulation, &mut TestRoot::new().exec()).unwrap();
+        let system =
+            ModelSystem::new(activated.subject().simulation, &mut TestRoot::new().exec()).unwrap();
         let item = claim_identity(activated.claim("Q")).unwrap();
         let forged = fsl_replay::assemble_measure_probability_document(
             item.clone(),
@@ -1399,12 +1404,8 @@ fn workload_mean_refutation_uses_a_checked_subsystem_and_equality_never_refutes(
     document.values[0].value = ratio(1, 7);
     let mut offered = token.evidence().clone();
     offered.subsystem = Some(Box::new(
-        fsl_replay::subsystem_from_measure_document(
-            &document,
-            document_limits(),
-            &Cancel::new(),
-        )
-        .unwrap(),
+        fsl_replay::subsystem_from_measure_document(&document, document_limits(), &Cancel::new())
+            .unwrap(),
     ));
     let replay = subject.replay_witness(
         &offered.item,
@@ -1444,7 +1445,10 @@ fn every_scheduler_exact_mean_witness_attains_the_deciding_extremum() {
         .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    let actions = system.actions(&initial, &mut TestRoot::new().exec()).unwrap().unwrap();
+    let actions = system
+        .actions(&initial, &mut TestRoot::new().exec())
+        .unwrap()
+        .unwrap();
     let [fast, slow] = actions.as_slice() else {
         panic!("expected exactly fast and slow: {actions:?}");
     };
@@ -1638,12 +1642,8 @@ fn settle_mean_document(
         world.request(name, ModelCheckLimits::default()),
         move |witness| {
             witness.subsystem = Some(Box::new(
-                fsl_replay::subsystem_from_bytes(
-                    &bytes,
-                    document_limits(),
-                    &Cancel::new(),
-                )
-                .unwrap(),
+                fsl_replay::subsystem_from_bytes(&bytes, document_limits(), &Cancel::new())
+                    .unwrap(),
             ));
         },
         crate::route::value_limits(),
@@ -2503,7 +2503,9 @@ fn residual_measure_paths_replay_one_positive_physical_draw_and_reject_wrong_pos
         let original = system
             .state_key(
                 &first.post,
-                filament_semantic_value::identity_limits::IdentityLimits::default(), &TestRoot::new().exec())
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &TestRoot::new().exec(),
+            )
             .unwrap()
             .0;
         let alternate = system
@@ -2522,7 +2524,9 @@ fn residual_measure_paths_replay_one_positive_physical_draw_and_reject_wrong_pos
                 system
                     .state_key(
                         post,
-                        filament_semantic_value::identity_limits::IdentityLimits::default(), &TestRoot::new().exec())
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        &TestRoot::new().exec(),
+                    )
                     .unwrap()
                     .0
                     != original
@@ -2690,12 +2694,8 @@ fn a_slack_mean_bound_emits_the_checked_policy_and_refuses_the_old_optimizer_pol
         move |witness| {
             witness.scheduler = policy.clone();
             witness.subsystem = Some(Box::new(
-                fsl_replay::subsystem_from_bytes(
-                    &bytes,
-                    document_limits(),
-                    &Cancel::new(),
-                )
-                .unwrap(),
+                fsl_replay::subsystem_from_bytes(&bytes, document_limits(), &Cancel::new())
+                    .unwrap(),
             ));
         },
         crate::route::value_limits(),
@@ -2917,7 +2917,8 @@ fn zero_weight_fraction_replays_its_tentative_value_before_an_outside_window_pre
         assert_eq!(context[6][4], json!(["0", "1"]));
         let wire = token.wire.as_ref().unwrap();
         assert_eq!(wire["evidence"]["undefined"]["cause"], "division-by-zero");
-        let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
+        let system =
+            ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
         let subject = world.checker();
         let post = &undefined.path.paths[0].steps[0].post;
         let readings = system
@@ -3060,12 +3061,16 @@ fn object_parameter_reward_candidates_are_checked_before_runtime() {
         );
     }
     let admitted = World::new(&source("if peer = peer then 1 else 0"));
-    let system = ModelSystem::new(admitted.subject().simulation, &mut TestRoot::new().exec()).unwrap();
+    let system =
+        ModelSystem::new(admitted.subject().simulation, &mut TestRoot::new().exec()).unwrap();
     let initial = system
         .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    let actions = system.actions(&initial, &mut TestRoot::new().exec()).unwrap().unwrap();
+    let actions = system
+        .actions(&initial, &mut TestRoot::new().exec())
+        .unwrap()
+        .unwrap();
     assert!(!actions.is_empty());
     assert!(actions.iter().flat_map(|action| &action.draws).any(|draw| draw.rewards.iter().any(|(reward, value)| reward.as_str() == "duration" && matches!(value, filament_exact::Value::Integer(value) if value == &Integer::one()))));
 }
@@ -3272,8 +3277,7 @@ fn a_partial_lower_expands_only_named_states_and_their_immediate_successors() {
     let mut limits = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
     limits.model.limits.max_states = cap;
     let subject = world.checker();
-    let accepted =
-        subject.replay_witness(&offered.item, &offered, &limits, &Cancel::new());
+    let accepted = subject.replay_witness(&offered.item, &offered, &limits, &Cancel::new());
     assert!(
         matches!(
             accepted,
@@ -3744,12 +3748,9 @@ fn the_producer_objective_is_the_hand_read_objective_the_checker_derives() {
     assert_eq!(accepted["objective"]["measure"]["kind"], "steps");
     assert_eq!(accepted["objective"]["measure"]["comparison"], "lt");
     assert_eq!(accepted["objective"]["measure"]["window"], 4);
-    let document = fsl_replay::read_measure_probability_certificate(
-        bytes,
-        document_limits(),
-        &Cancel::new(),
-    )
-    .unwrap();
+    let document =
+        fsl_replay::read_measure_probability_certificate(bytes, document_limits(), &Cancel::new())
+            .unwrap();
     let item = claim_identity(world.claim("Q")).unwrap();
     for changed in [
         fsl_replay::MeasureObjective {

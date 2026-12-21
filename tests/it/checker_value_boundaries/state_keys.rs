@@ -54,10 +54,25 @@ fn deep_record_state_keys_preserve_each_link_and_the_absent_terminal() {
         let shallow = reference("original:empty-chain");
         let deep = reference("original:deep-chain");
         let snapshots = BTreeMap::from([(shallow.clone(),snapshot(&shallow.identity,r#"{"absent":{}}"#)),(deep.clone(),snapshot(&deep.identity,&chain))]);
+        let bounds = filament_exact::Bounds::new(
+            fsl_replay_base::test_support::prelude::scalar_limits(),
+            filament_exact::Cancel::new(),
+        );
+        let mut context = fsl_eval::context::EvalContext::route_root(
+            &bounds,
+            filament_eval::StorageLimits {
+                pending_bytes: 1 << 30,
+                builder_bytes: 1 << 30,
+            },
+            fsl_eval::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
         let system = ModelSystem::new(ModelSimulationRequest {input:ModelCheckInput::source(checked.package()),packages:&packages,snapshots:&snapshots,initial:vec![shallow,deep],
             universes:vec![PopulationUniverse {population:filament_checked::key::DeclarationKey {package:carrier::PACKAGE.into(),node:carrier::id("cargo")},keys:vec!["box".into()]}],
 limits: fsl_eval::simulation::model::SubjectRunLimits { normalization: ModelNormalizationLimits::default(), observation: ObservationLimits::default(), expansion: ExpansionLimits {max_candidates:1}, emit: fsl_package::EmitLimits::new(1_048_576) },
-}).expect("both real initial states admit");
+}, &mut context).expect("both real initial states admit");
         let states = system.try_initial().expect("the initial states construct");
         assert_eq!(states.len(),2,"a nonempty deep chain must not coalesce with absence");
         let encode = |state| filament_canonical::to_vec(&system.key(state),filament_canonical::Limits::new(16_777_216)).unwrap();

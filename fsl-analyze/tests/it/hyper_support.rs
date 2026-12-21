@@ -5,10 +5,10 @@
 )]
 //! Shared hyperproperty outcome helpers.
 
+use fsl_eval::context::EvalContext;
 use fsl_eval::hyper::{MatchReading, ParameterBinding, StepLabel, StepMatch};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
-use fsl_eval::context::EvalContext;
 use fsl_replay::{HyperCounterexample, HyperOutcome, HyperStep};
 
 use crate::hyper_world::{high, low, World};
@@ -61,7 +61,11 @@ pub(crate) fn positions(
     counterexample: &HyperCounterexample,
     trace: usize,
 ) -> Vec<(i64, i64)> {
-    let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the subject admits");
     let trace = &counterexample.traces[trace];
     let mut state = system
         .try_initial()

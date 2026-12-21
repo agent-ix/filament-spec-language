@@ -4,9 +4,8 @@
 use crate::long_run_certificate::{availability, produce};
 use crate::long_run_support::limits;
 use crate::prob_world::{Model, Operation, World};
-use filament_exact::{
-    Cancel,
-};
+use crate::route::TestRoot;
+use filament_exact::Cancel;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_analyze::analyze::{
     admit_expected_reward_subject, admit_expected_reward_subject_with_identity, claim_binding,
@@ -15,7 +14,6 @@ use fsl_analyze::analyze::{
 use fsl_analyze::exact_probabilistic::{
     build_product_with_key_budget, BudgetedProductError, ProbBuild,
 };
-use crate::route::TestRoot;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::{BackendId, RequestIndex, Setting};
@@ -60,7 +58,11 @@ fn reward_model(mut model: Model) -> Model {
 #[test]
 fn reward_admission_preserves_the_identity_limit_separate_from_document_limits() {
     let world = World::new(&reward_model(growth_model()));
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let root = TestRoot::new();
     admit_expected_reward_subject(
         &system,
@@ -143,7 +145,11 @@ fn identity_bytes_keep_their_actual_setting_and_wire_limit() {
 #[test]
 fn producer_bounds_larger_candidate_keys_after_a_small_initial_key() {
     for world in [growth(), World::new(&reward_model(growth_model()))] {
-        let system = ModelSystem::new(world.subject().simulation).unwrap();
+        let system = ModelSystem::new(
+            world.subject().simulation,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .unwrap();
         let initial = system
             .try_initial()
             .expect("the fixture native initial domain constructs")
@@ -204,12 +210,15 @@ fn producer_bounds_larger_candidate_keys_after_a_small_initial_key() {
     }
 }
 
-
 #[trace("TC-1401", "FR-201-AC-30")]
 #[test]
 fn caller_storage_remains_cumulative_across_raw_keys() {
     let world = availability();
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let initial = system
         .try_initial()
         .expect("the fixture native initial domain constructs")
@@ -298,7 +307,11 @@ fn model_representation_bits_are_distinct_from_probability_value_bits() {
 #[test]
 fn full_product_parse_staging_and_output_share_the_raw_key_storage_scope() {
     let world = availability();
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let initial = system
         .try_initial()
         .expect("the fixture native initial domain constructs")

@@ -133,8 +133,11 @@ fn assessed_root(name: &str, protocol: &str) -> Value {
         .expect("the original public compiler handoff");
     let documents = crate::litmus::Documents::new();
     let subject = documents.subject(compiled.checked(), "R", &[]);
-    let system = fsl_eval::simulation::model::ModelSystem::new(subject.model.simulation)
-        .expect("the original selected model owner");
+    let system = fsl_eval::simulation::model::ModelSystem::new(
+        subject.model.simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the original selected model owner");
     let declared = system
         .reference_model()
         .type_identity(&crate::litmus::key("Core"))
@@ -306,8 +309,11 @@ fn native_lifecycle(_name: &str, protocol: &str, recording: &Value) -> (Value, V
         role: "w".to_owned(),
         model: crate::litmus::PACKAGE.to_owned(),
     }];
-    let model = ModelSystem::new(subject.model.simulation.clone())
-        .expect("the original model owner admits");
+    let model = ModelSystem::new(
+        subject.model.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the original model owner admits");
     let system =
         ProtocolSystem::new(model, &subject, Sc).expect("the original protocol owner admits");
     let mut state = system
