@@ -120,10 +120,9 @@ pub use fsl_package_read::{
 };
 
 #[cfg(feature = "std")]
-pub use fsl_package_base::NativeJoinLimitError;
 pub use fsl_package_base::{CheckedPackage, ResolvedDependency};
 #[cfg(feature = "std")]
-pub use fsl_package_base::{EmitLimits, EmittedPackage, NativeJoinLimits, V2ReadLimits};
+pub use fsl_package_base::{EmitLimits, EmittedPackage, V2ReadLimits};
 #[cfg(feature = "std")]
 pub use fsl_package_read::bare::{
     state_model_with_population_domains, state_model_with_population_domains_and_type_owner,
@@ -305,11 +304,8 @@ pub use fsl_package_read::internal::package_admission::{
     PackageAdmissionRefusal,
 };
 #[cfg(all(feature = "std", feature = "test-support"))]
-pub use fsl_package_read::internal::package_admission::admit_checked_package_with_evidence;
-#[cfg(all(feature = "std", feature = "test-support"))]
 pub use fsl_package_read::internal::test_support::package_admission::{
-    admit_checked_package, admit_checked_package_with_budget,
-    admit_checked_package_with_dependencies, PackageDocumentSource,
+    admit_checked_package, admit_checked_package_with_dependencies, PackageDocumentSource,
 };
 #[cfg(feature = "std")]
 pub use fsl_package_read::source_operation::select_source_operation_clause;

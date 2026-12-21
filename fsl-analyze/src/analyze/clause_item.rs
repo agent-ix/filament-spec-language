@@ -2912,13 +2912,6 @@ protocol Flow using p over (input: M::Widget) on origin {
             universes: vec![],
         };
         let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-        let mut replay_owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-                output_bytes: fsl_package_base::internal::emit_limit_values(&limits.subject.emit).0,
-            },
-        );
-        let output_owner = &mut replay_owner;
         let invocation = filament_semantic_value::value_path::InvocationDocumentRef {
             authority: "agent-ix".to_owned(),
             identity: "ix://test/run".to_owned(),
@@ -2969,7 +2962,7 @@ protocol Flow using p over (input: M::Widget) on origin {
             final_delay: None,
             closure_stutters: Vec::new(),
         };
-        let (wire, _) = replay_wire(
+        let (wire, _, _) = replay_wire(
             &inputs,
             ReplayShape {
                 target: RequestTargetWire::function(target.clone(), occurrence.clone()),
@@ -2979,7 +2972,6 @@ protocol Flow using p over (input: M::Widget) on origin {
                 transcript: "<<<assertion|model_check|deadlock|>>>",
             },
             &payload,
-            output_owner,
         )
         .expect("the Source replay request emits its actual package");
         assert_eq!(wire.invocation.as_ref(), Some(&invocation));

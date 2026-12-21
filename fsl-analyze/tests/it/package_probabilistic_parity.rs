@@ -576,17 +576,19 @@ fn probabilistic_package_preserves_whole_result_exit_and_predicate_evaluation() 
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(&bytes, &packages, limits)
         .expect("the actual producer package admits");
-    let mut budget = limits.native_join_limits().budget();
+    let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, witness_storage) = limits.execution_resources(witness_bounds.cancel());
     let identities = ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).expect("handoff identities"),
         &admitted,
-        &mut budget,
+        witness_bounds,
+        &witness_storage,
     )
     .expect("identity rows admit");
     let equality = std::fs::read(ws.path(&format!("{HANDOFF}/equality.json")))
         .ok()
         .map(|bytes| {
-            ReadEqualityRows::read(&bytes, &admitted, budget.bounds(), budget.storage())
+            ReadEqualityRows::read(&bytes, &admitted, witness_bounds, &witness_storage)
                 .expect("equality admits")
         });
     let bare = BarePackage::new(&admitted)
@@ -595,12 +597,14 @@ fn probabilistic_package_preserves_whole_result_exit_and_predicate_evaluation() 
                 identities: &identities,
                 equality: equality.as_ref(),
             },
-            &mut budget,
+            witness_bounds,
+            &witness_storage,
         )
         .expect("the handoff supply joins");
     let package_form = {
-        let mut preparation = fsl_package::input_preparation::InputPreparation::of(
-            &budget,
+        let mut preparation = fsl_package::input_preparation::InputPreparation::new(
+            witness_bounds,
+            &witness_storage,
             filament_contract_model::NativeJoinLocus {
                 source: filament_contract_model::NativeJoinLocusSource::Package,
                 form: "timed-model-input",

@@ -48,7 +48,12 @@ fn complete_package_round_trips_and_native_admission_keeps_graph_and_lock() {
     );
     let admitted = request
         .package()
-        .admit(emission.evidence(), CheckedPackageReadLimits::bounded())
+        .admit_bounded(
+            emission.evidence(),
+            fsl_package_base::V2ReadLimits::fixture(),
+            fixture_bounds(),
+            fixture_storage(),
+        )
         .unwrap();
     assert_eq!(admitted.name(), "fixture");
     assert!(

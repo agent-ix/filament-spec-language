@@ -4,7 +4,6 @@
 use super::*;
 use crate::fill::CellStarts as _;
 use crate::route::TestRoot;
-use filament_contract_model::NativeJoinBudget;
 use filament_exact::{Cancel, CancelCause, ObjectReference, Stop};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelKeyError, PackageModelInput};
@@ -12,9 +11,6 @@ use fsl_package::{BarePackage, BareSupply, EmitLimits};
 use fsl_replay_base::test_support::{
     fixture_bounds, fixture_object_reference, fixture_storage, prelude::FixtureContext,
 };
-
-const VISITS: u64 = 1_000_000_000;
-const STORAGE: u64 = 1_000_000_000;
 
 fn identity() -> IdentityLimits {
     IdentityLimits {
@@ -72,7 +68,6 @@ fn with_models(inspect: impl Fn(&str, &ModelSystem<'_>, &Cancel)) {
         .expect("actual source model with split member types");
     inspect("source", &source_system, &source_cancel);
 
-    let mut native = NativeJoinBudget::new(VISITS, STORAGE);
     let package_cancel = Cancel::new();
     let emission = fsl_package::emit(
         compiled.checked(),
@@ -103,7 +98,8 @@ fn with_models(inspect: impl Fn(&str, &ModelSystem<'_>, &Cancel)) {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut native,
+            fixture_bounds(),
+            fixture_storage(),
         )
         .unwrap();
     let root = TestRoot::with_cancel(&package_cancel);

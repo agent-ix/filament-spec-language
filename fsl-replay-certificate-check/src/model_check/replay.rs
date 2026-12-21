@@ -422,6 +422,18 @@ pub(crate) fn handoff_identities_refusal(
     }
 }
 
+pub(super) fn handoff_equality_refusal(
+    refusal: fsl_package_read::equality_file::EqualityFileRefusal,
+    fault: impl FnOnce(&'static str) -> ReplayRefusal,
+) -> ReplayRefusal {
+    match refusal {
+        fsl_package_read::equality_file::EqualityFileRefusal::Stopped(stop) => {
+            ReplayRefusal::ValueMaterialization(stop)
+        }
+        _ => fault("handoff-equality-admit"),
+    }
+}
+
 /// Preserve the original stop or admission refusal of a handoff join.
 fn native_join_refusal(
     failure: fsl_package_base::NativeJoinFailure,
@@ -806,7 +818,7 @@ fn replay_model_trace_from_package_with_target<
                 )
             })
             .transpose()
-            .map_err(|_| fault("handoff-equality-admit"))?;
+            .map_err(|refusal| handoff_equality_refusal(refusal, fault))?;
         let bare = fsl_package_read::bare::BarePackage::new(&admitted)
             .with_dependency_artifacts(&dependencies, ctx.bounds(), ctx.builder())
             .and_then(|package| {
@@ -826,13 +838,9 @@ fn replay_model_trace_from_package_with_target<
             let selections = fsl_package_read::analysis_view::AnalysisView::model_selections(&bare);
             let mut selected = false;
             for selection in &selections {
-                match fsl_semantics::check::model_root_key(selection, ctx.bounds(), ctx.builder()) {
-                    Ok(root) if root == *target.model_root() => {
-                        selected = true;
-                        break;
-                    }
-                    Ok(_) | Err(Stop::Semantic(_)) => {}
-                    Err(stop) => return Err(stop_refusal(ctx, stop)),
+                if model_root(selection, ctx)? == *target.model_root() {
+                    selected = true;
+                    break;
                 }
             }
             if !selected {
@@ -939,7 +947,6 @@ fn replay_model_trace_from_package_with_target<
                 .map(|selection| model_root(selection, ctx))
                 .collect::<Result<Vec<_>, _>>()?
                 .into_iter()
-                .flatten()
                 .any(|root| root == *envelope.clause_node());
             if !anchored {
                 return Err(refused(ModelTraceRefusal::UnknownTemporalClause {
@@ -2003,7 +2010,7 @@ fn replay_protocol_trace_from_package_with_target<
             )
         })
         .transpose()
-        .map_err(|_| fault("handoff-equality-admit"))?;
+        .map_err(|refusal| handoff_equality_refusal(refusal, fault))?;
     let bare = fsl_package_read::bare::BarePackage::new(&admitted)
         .with_dependency_artifacts(&dependencies, ctx.bounds(), ctx.builder())
         .and_then(|package| {
@@ -2026,7 +2033,6 @@ fn replay_protocol_trace_from_package_with_target<
             .map(|selection| model_root(selection, ctx))
             .collect::<Result<Vec<_>, _>>()?
             .into_iter()
-            .flatten()
             .any(|root| root == *target.model_root());
         if !selected {
             return Err(refused(ModelTraceRefusal::UnknownTemporalClause {
@@ -2516,7 +2522,6 @@ fn replay_on(
             .map(|selection| model_root(selection, ctx))
             .collect::<Result<Vec<_>, _>>()?
             .into_iter()
-            .flatten()
             .any(|root| root == *target.model_root());
         if !selected {
             return Err(refused(ModelTraceRefusal::UnknownTemporalClause {
@@ -2705,10 +2710,7 @@ fn resolve_item<'p, T: SubjectTransition>(
                     .model_selections()
                     .iter()
                     .map(|selection| model_root(selection, ctx))
-                    .collect::<Result<Vec<_>, _>>()?
-                    .into_iter()
-                    .flatten()
-                    .collect::<Vec<_>>(),
+                    .collect::<Result<Vec<_>, _>>()?,
                 "generated",
             ),
             DerivedAnchors::Protocol(name) => (
@@ -3053,7 +3055,10 @@ fn own_clause_letters<'s, 'p>(
             ctx,
         ),
     };
-    letters.map_err(|_| fault("the-replayed-checked-clause-has-letters"))
+    letters.map_err(|refusal| match refusal {
+        fsl_eval::simulation::model::LettersRefusal::Stopped(stop) => stop_refusal(ctx, stop),
+        _ => fault("the-replayed-checked-clause-has-letters"),
+    })
 }
 
 #[implements("FR-531-AC-69")]
@@ -4508,7 +4513,9 @@ pub fn stop_refusal(ctx: &EvalContext<'_>, stop: Stop) -> ReplayRefusal {
     }
     match ctx.portable_stop(stop, None) {
         Ok(record) => ReplayRefusal::Stopped(record),
-        Err(_) => fault("a-limit-or-cancel-is-a-portable-stop"),
+        Err(fsl_foundation::stop_record::NotAStop(stop)) => {
+            ReplayRefusal::ValueMaterialization(stop)
+        }
     }
 }
 
@@ -4536,18 +4543,13 @@ fn occurrence_origin(
         .map_err(|stop| stop_refusal(ctx, stop))
 }
 
-/// The model root node of `selection`, under the route's bounds. A
-/// selection whose root path names no node is no model root (`None`); any
-/// other stop is carried.
+/// Construct the selected model's root key under the route's bounds.
 fn model_root(
     selection: &filament_checked::model::domain_package::DomainPackageRef,
     ctx: &EvalContext<'_>,
-) -> Result<Option<NodeKey>, ReplayRefusal> {
-    match fsl_semantics::check::model_root_key(selection, ctx.bounds(), ctx.builder()) {
-        Ok(root) => Ok(Some(root)),
-        Err(Stop::Semantic(_)) => Ok(None),
-        Err(stop) => Err(stop_refusal(ctx, stop)),
-    }
+) -> Result<NodeKey, ReplayRefusal> {
+    fsl_semantics::check::model_root_key(selection, ctx.bounds(), ctx.builder())
+        .map_err(|stop| stop_refusal(ctx, stop))
 }
 
 /// The refusal of a clause whose package form was not built: a pending fact

@@ -476,6 +476,11 @@ fn report_stop(report: &ClauseRunReport) -> Option<ClauseRefusal> {
             fsl_replay_spine::spine::RunRefusal::Stopped(record) => {
                 Some(ClauseRefusal::Stopped(record.clone()))
             }
+            fsl_replay_spine::spine::RunRefusal::KernelStop(stop) => {
+                Some(ClauseRefusal::NativeConstruction(
+                    fsl_replay_spine::spine::NativeConstructionFailure::KernelStop(stop.clone()),
+                ))
+            }
             fsl_replay_spine::spine::RunRefusal::Cancelled(cause) => {
                 Some(ClauseRefusal::Cancelled(*cause))
             }

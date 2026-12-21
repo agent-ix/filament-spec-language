@@ -13,13 +13,13 @@ use filament_checked::model::state_graph::CheckedStatePredicate;
 use filament_checked::model::state_graph::PredicateRole;
 use filament_checked::model::state_graph::StateGraphFormView;
 use filament_checked::model::temporal::TemporalProfile;
-use filament_exact::ObjectReference;
+use filament_exact::{ObjectReference, Stop};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{
-    ModelSimState, ModelSimulationRequest, ModelSystem, PredicateReading, ReferenceBudget,
-    TerminalClass, TimedSystem,
+    ModelSimState, ModelSimulationRequest, ModelSystem, PendingClauseForm, PredicateReading,
+    ReferenceBudget, TerminalClass, TimedSubjectRefusal, TimedSystem,
 };
 use fsl_eval::simulation::{StateKey, StateKeyMap, TransitionSystem};
 use fsl_route::deadlock::ObligationKind;
@@ -29,7 +29,8 @@ use crate::certificate::package_binding::{confirms_hyper, confirms_state_graph};
 use crate::certificate::subject::{ModelTraceSubject, TimedReplay};
 use crate::certificate::zone_certificate::{
     check_state_graph_certificate, read_stored_certificate, CertifiedItem,
-    StateGraphCertificateDecision, ZoneCertificateRequest, ZoneCertificateVerdict,
+    StateGraphCertificateDecision, ZoneCertificateRefusal, ZoneCertificateRequest,
+    ZoneCertificateVerdict,
 };
 use crate::execute::recompile::request_limits;
 use crate::execute::refusal::ReplayRefusal;
@@ -38,8 +39,8 @@ use crate::model_check::graph_evidence_read::{
     invalid, read_graph_evidence, EvidenceForm, EvidenceSubject, OccurrenceTable,
 };
 use crate::model_check::replay::{
-    admit_handoff_package, fault, handoff_identities_refusal, handoff_join_refusal, refused,
-    stop_refusal, ModelTraceRefusal,
+    admit_handoff_package, fault, handoff_equality_refusal, handoff_identities_refusal,
+    handoff_join_refusal, refused, stop_refusal, ModelTraceRefusal,
 };
 use crate::model_check::state_graph::{
     GraphEvidence, GraphEvidenceEnvelope, ModelPath, TrapClosure, WitnessPath,
@@ -486,7 +487,7 @@ pub fn replay_model_graph_from_package(
             )
         })
         .transpose()
-        .map_err(|_| fault("handoff-equality-admit"))?;
+        .map_err(|refusal| handoff_equality_refusal(refusal, fault))?;
     let bare = fsl_package_read::bare::BarePackage::new(&admitted)
         .with_dependency_artifacts(&dependencies, ctx.bounds(), ctx.builder())
         .and_then(|package| {
@@ -519,9 +520,7 @@ pub fn replay_model_graph_from_package(
             ctx.bounds(),
             ctx.builder(),
         )
-        .map_err(|_| ReplayRefusal::ModelGraphMismatch {
-            member: "claim_identity",
-        })?;
+        .map_err(|refusal| graph_claim_refusal(refusal, ctx))?;
     let documents = request.byte_provision().snapshots();
     let simulation = ModelSimulationRequest {
         input: input.input(),
@@ -557,9 +556,7 @@ pub fn replay_model_graph_from_package(
         if reading.digital {
             let span = bare
                 .state_graph_claim_form(envelope.occurrence_key(), ctx.bounds(), ctx.builder())
-                .map_err(|_| ReplayRefusal::ModelGraphMismatch {
-                    member: "claim_identity",
-                })?
+                .map_err(|refusal| graph_claim_refusal(refusal.into(), ctx))?
                 .span;
             admit_digital_state_graph(timed, &claim, span)?;
         }
@@ -674,10 +671,45 @@ fn state_graph_truth<S>(
             ctx,
         )
         .map(|checked| checked.into_observations())
-        .map_err(|_| ReplayRefusal::ModelGraphMismatch {
-            member: "zone_certificate",
+        .map_err(|refusal| {
+            let mismatch = ReplayRefusal::ModelGraphMismatch {
+                member: "zone_certificate",
+            };
+            match refusal {
+                ZoneCertificateRefusal::NativeConstruction(failure) => failure
+                    .kernel
+                    .map_or(mismatch, |stop| stop_refusal(ctx, *stop)),
+                ZoneCertificateRefusal::Admission(failure) => match *failure {
+                    fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
+                        stop_refusal(ctx, stop)
+                    }
+                    _ => mismatch,
+                },
+                ZoneCertificateRefusal::TimedSubject(failure) => match *failure {
+                    TimedSubjectRefusal::Construction(failure) => failure
+                        .kernel
+                        .map_or(mismatch, |stop| stop_refusal(ctx, *stop)),
+                    TimedSubjectRefusal::Cancelled(cause) => {
+                        stop_refusal(ctx, Stop::Cancelled { cause })
+                    }
+                    TimedSubjectRefusal::NotSimulated(
+                        fsl_eval::simulation::NotSimulated::Stopped(stop),
+                    ) => stop_refusal(ctx, stop),
+                    _ => mismatch,
+                },
+                _ => mismatch,
+            }
         })?;
         match (verdict, decision) {
+            (ZoneCertificateVerdict::Stopped(crate::IncompleteCause::Stopped { stop }), _) => {
+                return Err(ReplayRefusal::Stopped(stop));
+            }
+            (
+                ZoneCertificateVerdict::Stopped(crate::IncompleteCause::Cancelled {
+                    source: cause,
+                }),
+                _,
+            ) => return Err(stop_refusal(ctx, Stop::Cancelled { cause })),
             (_, Some(StateGraphCertificateDecision::Holds)) => Some(Ok(true)),
             (_, Some(StateGraphCertificateDecision::Violated)) => Some(Ok(false)),
             (ZoneCertificateVerdict::Rejected(rejection), None)
@@ -1714,12 +1746,9 @@ impl CheckedDigitalGraph {
         };
         let timed_stop = |stop: TimedStop| match stop {
             TimedStop::PredicateStopped(stop) => DigitalStop::Stopped(stop),
-            TimedStop::Expansion(stop) => match stop.kernel {
-                Some(kernel) if !matches!(*kernel, filament_exact::Stop::Semantic(_)) => {
-                    DigitalStop::Stopped(*kernel)
-                }
-                _ => DigitalStop::Unbounded,
-            },
+            TimedStop::Expansion(stop) => stop
+                .kernel
+                .map_or(DigitalStop::Unbounded, |stop| DigitalStop::Stopped(*stop)),
             _ => DigitalStop::Unbounded,
         };
         let mut admit = |graph: &mut Self,
@@ -2230,18 +2259,24 @@ fn explore_closure(
     Ok((seen.len() as u64, None, None))
 }
 
-/// The refusal of an expansion that stopped: a kernel stop other than a
-/// semantic one is carried, and any other stop is the replay's `cause` fault.
+/// The refusal of an expansion that stopped: preserve a carried kernel stop.
 pub(super) fn expansion_fault(
     ctx: &EvalContext<'_>,
     stop: fsl_eval::simulation::ExpansionStop,
     cause: &'static str,
 ) -> ReplayRefusal {
     match stop.kernel {
-        Some(kernel) if !matches!(*kernel, filament_exact::Stop::Semantic(_)) => {
-            stop_refusal(ctx, *kernel)
-        }
-        _ => fault(cause),
+        Some(kernel) => stop_refusal(ctx, *kernel),
+        None => fault(cause),
+    }
+}
+
+fn graph_claim_refusal(refusal: PendingClauseForm, ctx: &EvalContext<'_>) -> ReplayRefusal {
+    match refusal.into_stop() {
+        Ok(stop) => stop_refusal(ctx, stop),
+        Err(_) => ReplayRefusal::ModelGraphMismatch {
+            member: "claim_identity",
+        },
     }
 }
 

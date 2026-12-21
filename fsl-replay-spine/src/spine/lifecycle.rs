@@ -2512,7 +2512,15 @@ pub fn package_with_temporal_selections<W: SourceWriter>(
     limits: PackageEmissionLimits,
     cancel: &Cancel,
 ) -> Result<Staged<EmittedUnit>, FrontEndFailure> {
-    package_with_temporal_selections_impl::<W>(checked, selections, limits, cancel, W::protocols)
+    package_with_temporal_selections_impl::<W>(
+        checked,
+        selections,
+        limits,
+        cancel,
+        |owner, package, selections, emit_limits, cancel, output| {
+            W::protocols_for_e4(owner, package, selections, emit_limits, cancel, output)
+        },
+    )
 }
 
 /// E4 test-support route using a caller-owned per-emission observer.
@@ -2527,9 +2535,9 @@ pub fn package_with_temporal_selections_and_probe(
 ) -> Result<Staged<EmittedUnit>, FrontEndFailure> {
     package_with_temporal_selections_impl::<fsl_package::UseEmissionBudget>(
         checked, selections, limits, cancel,
-        |owner, package, selections, limits, cancel, output| {
+        |_owner, package, selections, limits, cancel, output| {
             let probe = std::cell::RefCell::new(probe);
-            let produced = fsl_package::source_emission_operation(package, owner)?
+            let produced = fsl_package::original_source_operation(package)?
                 .emit(&fsl_package::EmitRequest::new(limits)
                     .selections(selections)
                     .cancel(cancel)
@@ -2557,7 +2565,7 @@ fn package_with_temporal_selections_impl<W: SourceWriter>(
     limits: PackageEmissionLimits,
     cancel: &Cancel,
     produce: impl for<'a> FnOnce(
-        &'a mut W,
+        Option<&'a mut W>,
         &'a pkg::CheckedPackage,
         &[pkg::TemporalClockSelection],
         pkg::EmitLimits,
@@ -2603,13 +2611,13 @@ fn package_with_temporal_selections_impl<W: SourceWriter>(
                 })
                 .cloned()
                 .collect();
-            // This E4 request pays for its own traversal, borrowing the
-            // original checked source captures under the caller's limits.
-            let mut owner = W::begin(limits.emit(), cancel);
+            // E4 continues the source-use owner retained by the original
+            // check and linked package.
+            let mut owner = W::begin_for_e4(limits.emit(), cancel);
             let output = std::sync::OnceLock::new();
             let mut protocol_emission = charged(cancel, &mut work.e4, || {
                 produce(
-                    &mut owner,
+                    owner.as_mut(),
                     &checked.package,
                     &own,
                     limits.emit(),
@@ -4773,8 +4781,13 @@ fn retains_source_owner(
     let Ok(state) = owner.lock() else {
         return false;
     };
+    let graph_limits = filament_contract_model::CheckedPackageReadLimits::bounded();
+    let graph_bytes = usize::try_from(graph_limits.bytes).unwrap_or(usize::MAX);
+    let owner_value_limits = fsl_package_base::V2ReadLimits::bounded(0)
+        .with_artifact_bytes(graph_bytes)
+        .value_limits();
     state.bounds.cancel() == cancel
-        && state.bounds.limits() == &limits.read_limits().value_limits()
+        && state.bounds.limits() == &owner_value_limits
         && state.storage.bound() == limits.use_location_storage
         && state.retention_grant.is_none()
         && state

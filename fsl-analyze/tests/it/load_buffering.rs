@@ -422,7 +422,7 @@ fn load_buffering_warnings_survive_terminal_conversion_and_the_shared_reader() {
             RequestIndex::new(0),
             BackendId::new("en-1"),
             root.bounds(),
-            exec.storage(),
+            exec.builder(),
             |diagnostics| {
                 assert!(
                     diagnostics.is_none(),
@@ -438,7 +438,7 @@ fn load_buffering_warnings_survive_terminal_conversion_and_the_shared_reader() {
         let wire = OutcomeItem::wire_from_terminal_using(
             &terminal,
             &mut output_admission,
-            &fsl_foundation::identity_text::WireLimits::new(root.bounds(), exec.storage()),
+            &fsl_foundation::identity_text::WireLimits::new(root.bounds(), exec.builder()),
         )
         .expect("the terminal outcome writes");
         if model != Ra {
@@ -469,7 +469,7 @@ fn load_buffering_warnings_survive_terminal_conversion_and_the_shared_reader() {
         let combined = OutcomeItem::wire_from_terminal_using(
             &with_cross_check,
             &mut output_admission,
-            &fsl_foundation::identity_text::WireLimits::new(root.bounds(), exec.storage()),
+            &fsl_foundation::identity_text::WireLimits::new(root.bounds(), exec.builder()),
         )
         .expect("combined warnings write");
         assert_eq!(
@@ -584,17 +584,19 @@ fn completed_shapes(
     let item = OutcomeItem::from_terminal_using(
         &mut terminal,
         output_admission,
-        &fsl_foundation::identity_text::WireLimits::new(root.bounds(), exec.storage()),
+        &fsl_foundation::identity_text::WireLimits::new(root.bounds(), exec.builder()),
     )
         .expect("the original outcome projects under its request owner");
     let bytes =
         fsl_analyze::analyze::document::test_support_prove_item(&terminal, &item, output_admission)
             .expect("the actual produced terminal writes");
     if applicable {
-        assert!(
-            fsl_replay::read_outcome_document(&bytes).is_err(),
-            "the diagnostic grant requires the original request context"
-        );
+        assert!(matches!(
+            fsl_replay::read_outcome_document(&bytes),
+            Err(fsl_replay::OutcomeReadError::Diagnostics(
+                fsl_replay::DiagnosticReadError::ContextRequired
+            ))
+        ));
     }
     let read = fsl_replay::read_outcome_document_with_diagnostics(
         &bytes,
@@ -634,19 +636,20 @@ fn with_strict_package_input<Output>(
         V2ReadLimits::fixture(),
     )
     .expect("strict package admission");
-    let mut budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, witness_storage) = V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
     let identities = fsl_package::identity_rows(
         &emission,
         &admitted,
-        budget.bounds(),
-        budget.storage(),
+        witness_bounds,
+        &witness_storage,
     )
     .expect("identity supply");
     let equality = fsl_package::equality_witness(
         &emission,
         &admitted,
-        budget.bounds(),
-        budget.storage(),
+        witness_bounds,
+        &witness_storage,
     )
     .expect("equality supply");
     let bare = BarePackage::new(&admitted)
@@ -655,15 +658,16 @@ fn with_strict_package_input<Output>(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            witness_bounds,
+            &witness_storage,
         )
         .expect("bare package supply");
     let input = PackageModelInput::of_bounded(
         &bare,
         &case.documents.packages,
         ModelNormalizationLimits::default(),
-        budget.bounds(),
-        budget.storage(),
+        witness_bounds,
+        &witness_storage,
     )
     .expect("package model input");
     run(&input)
@@ -874,7 +878,7 @@ fn load_buffering_warnings_survive_cross_check_disagreement() {
         let wire = OutcomeItem::wire_from_terminal_using(
             &disagreed,
             &mut output_admission,
-            &fsl_foundation::identity_text::WireLimits::new(root.bounds(), exec.storage()),
+            &fsl_foundation::identity_text::WireLimits::new(root.bounds(), exec.builder()),
         )
         .unwrap();
         assert_eq!(
@@ -990,7 +994,7 @@ fn load_buffering_warning_payloads_obey_the_envelope_input_bound() {
         RequestIndex::new(0),
         BackendId::new("en-1"),
         root.bounds(),
-        exec.storage(),
+        exec.builder(),
         |diagnostics| {
             assert!(
                 diagnostics.is_none(),
@@ -1006,7 +1010,7 @@ fn load_buffering_warning_payloads_obey_the_envelope_input_bound() {
         // admitted by the same canonical native retention operation, without
         // replacing fields on the authentic model-check result.
         let (_, returned, value, source) = fsl_replay::RecordWarnings::from(warnings)
-            .try_split_with_value(original_value, root.bounds(), exec.storage())
+            .try_split_with_value(original_value, root.bounds(), exec.builder())
             .expect("the same original owner admits this warning observation");
         original_value = returned;
         let mut terminal = fsl_replay_base::proof_result::TerminalRecord::decoded_observation(
@@ -1831,10 +1835,12 @@ fn assert_scoped_native_incomplete<'scope>(
     let bytes =
         fsl_analyze::analyze::document::test_support_prove_item(&terminal, &item, output_admission)
             .expect("actual produced outcome writes");
-    assert!(
-        fsl_replay::read_outcome_document(&bytes).is_err(),
-        "contextless read cannot admit diagnostic grant authority"
-    );
+    assert!(matches!(
+        fsl_replay::read_outcome_document(&bytes),
+        Err(fsl_replay::OutcomeReadError::Diagnostics(
+            fsl_replay::DiagnosticReadError::ContextRequired
+        ))
+    ));
     let read = fsl_replay::read_outcome_document_with_diagnostics(
         &bytes,
         ReplayLimits::default(),

@@ -316,7 +316,7 @@ fn enum_draws_preserve_workload_package_refutation_parity() {
 /// index to spell its actual non-random arguments and random draws.
 #[trace("FR-940-AC-6", "FR-741-AC-3", "FR-203-AC-8")]
 #[test]
-fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
+fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() -> Result<(), filament_exact::Stop> {
     use fsl_analyze::analyze::document::{
         resolve_items, settle_run, AnalyzeRun, ItemSelection, SubjectSelection,
     };
@@ -498,18 +498,20 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(&bytes, compiled.packages(), limits)
         .expect("the actual package admits");
-    let mut budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, witness_storage) = limits.execution_resources(witness_bounds.cancel());
     let identities = ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).expect("identity rows"),
         &admitted,
-        &mut budget,
+        witness_bounds,
+        &witness_storage,
     )
     .expect("identity rows join");
     let equality = ReadEqualityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/equality.json"))).expect("equality rows"),
         &admitted,
-        budget.bounds(),
-        budget.storage(),
+        witness_bounds,
+        &witness_storage,
     )
     .expect("equality rows join");
     let bare = BarePackage::new(&admitted)
@@ -518,7 +520,8 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            witness_bounds,
+            &witness_storage,
         )
         .expect("the actual supply joins");
     let world = bare.world(fixture_bounds(), fixture_storage())
@@ -529,15 +532,23 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
     )
         .expect("bounded probability claim")
         .expect("an eventuality has a claim bound");
+    let state_key_stop = std::cell::RefCell::new(None);
     let state_key = |state: &fsl_eval::simulation::model::ModelSimState| {
-        system
-            .state_key(
-                state,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-                &root.exec(),
-            )
-            .ok()
-            .map(|(_, key)| key)
+        match system.state_key(
+            state,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &root.exec(),
+        ) {
+            Ok((_, key)) => Some(key),
+            Err(fsl_eval::simulation::StateKeyError::Encoding(_)) => None,
+            Err(fsl_eval::simulation::StateKeyError::Stopped(stop)) => {
+                let mut saved = state_key_stop.borrow_mut();
+                if saved.is_none() {
+                    *saved = Some(stop);
+                }
+                None
+            }
+        }
     };
     let scope = checked.checked().scope();
     let expected = fsl_replay::probabilistic_wire(
@@ -550,8 +561,11 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
         ),
         &state_key,
         &scheduler,
-    )
-    .expect("source declarations spell the actual evidence");
+    );
+    if let Some(stop) = state_key_stop.borrow_mut().take() {
+        return Err(stop);
+    }
+    let expected = expected.expect("source declarations spell the actual evidence");
     let actual = fsl_replay::probabilistic_wire(
         witness,
         &bound,
@@ -559,8 +573,11 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
             .with_enum_members(world.enum_members()),
         &state_key,
         &scheduler,
-    )
-    .expect("authenticated package declarations spell the same evidence");
+    );
+    if let Some(stop) = state_key_stop.borrow_mut().take() {
+        return Err(stop);
+    }
+    let actual = actual.expect("authenticated package declarations spell the same evidence");
     assert_eq!(actual, expected);
     assert_eq!(
         actual,
@@ -582,6 +599,7 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
         .any(|entry| entry["choice"]["arguments"]
             .as_array()
             .is_some_and(|arguments| arguments.iter().any(|value| value["type"] == "enum"))));
+    Ok(())
 }
 
 fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde_json::Value {
@@ -635,17 +653,19 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(&bytes, &packages, limits)
         .expect("the actual producer package admits");
-    let mut budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, witness_storage) = limits.execution_resources(witness_bounds.cancel());
     let identities = ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).expect("handoff identities"),
         &admitted,
-        &mut budget,
+        witness_bounds,
+        &witness_storage,
     )
     .expect("identity rows admit");
     let equality = std::fs::read(ws.path(&format!("{HANDOFF}/equality.json")))
         .ok()
         .map(|bytes| {
-            ReadEqualityRows::read(&bytes, &admitted, budget.bounds(), budget.storage())
+            ReadEqualityRows::read(&bytes, &admitted, witness_bounds, &witness_storage)
                 .expect("equality admits")
         });
     let bare = BarePackage::new(&admitted)
@@ -654,12 +674,14 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
                 identities: &identities,
                 equality: equality.as_ref(),
             },
-            &mut budget,
+            witness_bounds,
+            &witness_storage,
         )
         .expect("the handoff supply joins");
     let package_form = {
-        let mut preparation = fsl_package::input_preparation::InputPreparation::of(
-            &budget,
+        let mut preparation = fsl_package::input_preparation::InputPreparation::new(
+            witness_bounds,
+            &witness_storage,
             filament_contract_model::NativeJoinLocus {
                 source: filament_contract_model::NativeJoinLocusSource::Package,
                 form: "timed-model-input",
@@ -829,7 +851,8 @@ fn package_replay_authenticates_owner_ordinal_model_and_slice(claim: &str) {
     )
     .expect("the same checked owner emits");
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
-    let mut budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, witness_storage) = limits.execution_resources(witness_bounds.cancel());
     let admitted =
         fsl_package::admit_checked_package(emission.package().bytes(), simulation.packages, limits)
             .expect("the real bytes admit");
@@ -853,11 +876,12 @@ fn package_replay_authenticates_owner_ordinal_model_and_slice(claim: &str) {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            witness_bounds,
+            &witness_storage,
         )
         .expect("the real supply joins");
     let owner = PackageModelInput::of_bounded(
-        &bare, simulation.packages, simulation.limits.normalization, budget.bounds(), budget.storage(),
+        &bare, simulation.packages, simulation.limits.normalization, witness_bounds, &witness_storage,
     )
         .expect("the real owner reads all eventuality facts");
     let subject = fsl_replay::ProbabilityCheckSubject::from_package(

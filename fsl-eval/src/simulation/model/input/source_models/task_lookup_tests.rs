@@ -41,11 +41,11 @@ fn fixture(
     let (bounds, storage) = limits.execution_resources(&filament_exact::Cancel::new());
     let identities = fsl_package::identity_rows(&emission, &original, &bounds, &storage)
         .unwrap()
-        .to_bytes(&original, &kernel().0, &kernel().1)
+        .to_bytes(&original, &bounds, &storage)
         .unwrap();
     let equality = fsl_package::equality_witness(&emission, &original, &bounds, &storage)
         .unwrap()
-        .to_bytes(&original, &kernel().0, &kernel().1)
+        .to_bytes(&original, &bounds, &storage)
         .unwrap();
     let mut wire: serde_json::Value = serde_json::from_slice(emission.package().bytes()).unwrap();
     assert!(wire
@@ -58,8 +58,7 @@ fn fixture(
     let identities =
         fsl_package::ReadIdentityRows::read(&identities, &admitted, &bounds, &storage).unwrap();
     let equality =
-        fsl_package::ReadEqualityRows::read(&equality, &admitted, &kernel().0, &kernel().1)
-            .unwrap();
+        fsl_package::ReadEqualityRows::read(&equality, &admitted, &bounds, &storage).unwrap();
     let bare = BarePackage::new(&admitted)
         .with_supply(
             fsl_package::BareSupply {

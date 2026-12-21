@@ -72,14 +72,6 @@ mod threshold_tests {
     fn reset_metadata_rejections_retain_the_closed_native_member() {
         let root = crate::test_context::TestRoot::new();
         let exec = crate::exact_probabilistic::ItemExec::new(root.exec(), u64::MAX);
-        let request_limits =
-            super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
-        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-                output_bytes: request_limits.subject.emit.output_bytes,
-            },
-        );
 
         let subject = SubjectLimits {
             expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 1 },
@@ -110,7 +102,7 @@ mod threshold_tests {
                 .settle(
                     RequestIndex::new(0),
                     BackendId::new("en-5"),
-                    &mut output_owner,
+                    &exec.ctx(),
                 )
                 .expect("the declared request owner admits the original terminal");
             let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }) =
@@ -131,14 +123,8 @@ mod threshold_tests {
     #[trace("TC-1197", "FR-201-AC-6", "FR-203-AC-3")]
     #[test]
     fn threshold_rejection_retains_its_rule_and_complete_product_key() {
-        let request_limits =
-            super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
-        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-                output_bytes: request_limits.subject.emit.output_bytes,
-            },
-        );
+        let route = crate::test_context::TestRoot::new();
+        let exec = route.exec();
 
         let key = fsl_replay::model_state_product_key(
             None,
@@ -154,7 +140,7 @@ mod threshold_tests {
         .settle(
             RequestIndex::new(0),
             BackendId::new("en-5"),
-            &mut output_owner,
+            &exec,
         )
         .expect("the declared request owner admits the original terminal");
         let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }) =
@@ -173,13 +159,12 @@ mod threshold_tests {
     #[trace("FSpec-FR-331-AC-87")]
     #[test]
     fn exact_certificate_retention_denial_preserves_the_original_rejection() {
-        let mut request_limits =
-            super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
-        request_limits.subject.emit.output_bytes = 0;
-        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-                output_bytes: request_limits.subject.emit.output_bytes,
+        let bounds = fsl_replay_spine::route::test_bounds();
+        let exec = fsl_replay_spine::route::route_ctx(
+            &bounds,
+            filament_eval::StorageLimits {
+                pending_bytes: 0,
+                builder_bytes: 0,
             },
         );
         let key = fsl_replay::model_state_product_key(
@@ -198,11 +183,11 @@ mod threshold_tests {
         .settle(
             RequestIndex::new(0),
             BackendId::new("en-5"),
-            &mut output_owner,
+            &exec,
         );
         let Err(super::super::AnalyzeRefusal::CertificateRetention { rejection, failure }) = result
         else {
-            panic!("zero output allowance must retain the original rejected source");
+            panic!("zero builder storage must retain the original rejected source");
         };
         assert_eq!(rejection.rule, CertificateRule::ThresholdMissed);
         let CertificateLocus::ProbabilityProductState(returned) = rejection.at else {
@@ -210,27 +195,14 @@ mod threshold_tests {
         };
         assert_eq!(returned.as_bytes().as_ptr(), original_bytes);
         assert_eq!(returned.as_bytes().len(), original_length);
-        assert!(matches!(
-            failure,
-            fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
-                limit: 0,
-                consumed: 0,
-                requested,
-            } if requested > 0
-        ));
+        assert!(matches!(failure, filament_exact::Stop::Physical(_)));
     }
 
     #[trace("FR-203-AC-11")]
     #[test]
     fn an_engine_proved_assertion_without_checker_acceptance_fails_invariant() {
-        let request_limits =
-            super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
-        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-                output_bytes: request_limits.subject.emit.output_bytes,
-            },
-        );
+        let route = crate::test_context::TestRoot::new();
+        let exec = route.exec();
 
         let check = ExactProbabilityCertificateCheck::Rejected(ProbabilityCertificateRejection {
             rule: ProbabilityCertificateRule::InequalityFails,
@@ -246,7 +218,7 @@ mod threshold_tests {
         .settle(
             RequestIndex::new(0),
             BackendId::new("en-5"),
-            &mut output_owner,
+            &exec,
         )
         .expect("the declared request owner admits the original terminal");
         assert!(matches!(terminal.value(), TerminalValue::Failed));
@@ -369,14 +341,8 @@ mod threshold_tests {
     #[trace("FR-203-AC-11")]
     #[test]
     fn an_inequality_rejection_settles_inconclusive_at_the_same_complete_key() {
-        let request_limits =
-            super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
-        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-                output_bytes: request_limits.subject.emit.output_bytes,
-            },
-        );
+        let route = crate::test_context::TestRoot::new();
+        let exec = route.exec();
 
         let key = fsl_replay::model_state_product_key(
             None,
@@ -392,7 +358,7 @@ mod threshold_tests {
         .settle(
             RequestIndex::new(0),
             BackendId::new("en-5"),
-            &mut output_owner,
+            &exec,
         )
         .expect("the declared request owner admits the original terminal");
         let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }) =
