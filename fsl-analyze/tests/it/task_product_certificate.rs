@@ -62,7 +62,8 @@ pub(crate) type Certificate = ZoneCertificate<OccurrenceKey>;
 pub(crate) type Stored = fsl_replay::StoredZoneCertificate<OccurrenceKey>;
 
 fn fixture_zone_copy(zone: &Zone) -> Zone {
-    let exec = TestRoot::new().exec();
+    let root = TestRoot::new();
+    let exec = root.exec();
     match zone.copy(&exec) {
         Ok(copy) => copy,
         Err(fsl_replay::ZoneError::Stopped(stop)) => std::panic::panic_any(stop),
