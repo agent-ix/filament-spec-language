@@ -964,28 +964,30 @@ fn bare_terminal_keys(
         V2ReadLimits::fixture(),
     )
     .expect("the strict reader admits the package");
+    let bounds = fixture_bounds();
+    let storage = fixture_storage();
     let identities = fsl_package::identity_rows(
         &emission,
         &admitted,
-        fixture_bounds(),
-        fixture_storage(),
+        &bounds,
+        &storage,
     )
     .expect("the identity rows");
     let equality = fsl_package::equality_witness(
         &emission,
         &admitted,
-        fixture_bounds(),
-        fixture_storage(),
+        &bounds,
+        &storage,
     )
-        .expect("the equality rows");
-    let mut budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    .expect("the equality rows");
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            &bounds,
+            &storage,
         )
         .expect("the package witnesses join");
     filament_checked::model::terminal::TerminalKeys::of(
