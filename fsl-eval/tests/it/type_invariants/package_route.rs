@@ -147,11 +147,14 @@ fn source_selection(documents: &Documents) -> ValueInvariantObservations {
 
 /// The same selection admitted over the package's own model world.
 fn package_selection(documents: &Documents, bare: &BarePackage<'_>) -> ValueInvariantObservations {
-    let model = PackageModelInput::of(
+    let bounds = route::bounds();
+    let storage = route::builder(route::STORAGE_BYTES);
+    let model = PackageModelInput::of_bounded(
         bare,
         &documents.packages,
         ModelNormalizationLimits::default(),
-        &mut NativeJoinBudget::unlimited(),
+        &bounds,
+        &storage,
     )
     .expect("the package model world");
     let input = model.input();
@@ -577,27 +580,32 @@ fn ordinary_package_reconstruction_keeps_the_callers_cancel_and_storage() {
 
     let documents = with_snapshot(&package_fixture(|_| {}), &[]);
     with_bare(&documents, |bare| {
-        let build = |ledger: &mut NativeJoinBudget| {
-            PackageModelInput::of_with_native_budget(
+        let build = |bounds: &filament_exact::Bounds,
+                     storage: &filament_exact::StorageBudget| {
+            PackageModelInput::of_bounded(
                 bare,
                 &documents.packages,
                 ModelNormalizationLimits::default(),
-                ledger,
+                bounds,
+                storage,
             )
             .map(|input| input.state_clauses().len())
         };
-        let ordinary = PackageModelInput::of(
+        let ordinary_bounds = route::bounds();
+        let ordinary_storage = route::builder(route::STORAGE_BYTES);
+        let ordinary = PackageModelInput::of_bounded(
             bare,
             &documents.packages,
             ModelNormalizationLimits::default(),
-            &mut NativeJoinBudget::unlimited(),
+            &ordinary_bounds,
+            &ordinary_storage,
         )
         .expect("ordinary reconstruction admits");
         let live = route::bounds();
-        let mut ledger = ledger_over(&live, route::STORAGE_BYTES);
-        assert_eq!(build(&mut ledger).unwrap(), ordinary.state_clauses().len());
+        let storage = route::builder(route::STORAGE_BYTES);
+        assert_eq!(build(&live, &storage).unwrap(), ordinary.state_clauses().len());
         assert_eq!(
-            build(&mut ledger).unwrap(),
+            build(&live, &storage).unwrap(),
             ordinary.state_clauses().len(),
             "a repeated read over the same context admits the same input"
         );
@@ -609,15 +617,14 @@ fn ordinary_package_reconstruction_keeps_the_callers_cancel_and_storage() {
             failure.stop().cloned().expect("an original typed stop")
         };
         let cancelled = route::cancelled(CancelCause::Deadline);
+        let cancelled_storage = route::builder(route::STORAGE_BYTES);
         assert_eq!(
-            preparation_stop(build(&mut ledger_over(&cancelled, route::STORAGE_BYTES))),
+            preparation_stop(build(&cancelled, &cancelled_storage)),
             Stop::Cancelled {
                 cause: CancelCause::Deadline
             }
         );
-        assert!(matches!(
-            preparation_stop(build(&mut ledger_over(&live, 0))),
-            Stop::Physical(_)
-        ));
+        let empty_storage = route::builder(0);
+        assert!(matches!(preparation_stop(build(&live, &empty_storage)), Stop::Physical(_)));
     });
 }

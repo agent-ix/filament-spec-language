@@ -6,7 +6,7 @@ use fsl_eval::simulation::model::{PackageModelInput, PendingPackageForm};
 use ix_trace_rs::trace;
 
 use super::{documents_with, fixture_f, id, json, order_unit, origin, type_named_mut, with_bare};
-use super::{route, ModelNormalizationLimits, NativeJoinBudget};
+use super::{route, ModelNormalizationLimits};
 
 #[test]
 #[trace("FR-1039-AC-19", "FR-940-AC-76")]
@@ -25,11 +25,14 @@ fn admitted_inherited_and_missing_operations_use_the_callers_bounds() {
     });
     let documents = documents_with(&document, &order_unit("requote"));
     with_bare(&documents, |bare| {
-        let model = PackageModelInput::of_with_native_budget(
+        let bounds = route::bounds();
+        let storage = route::builder(route::STORAGE_BYTES);
+        let model = PackageModelInput::of_bounded(
             bare,
             &documents.packages,
             ModelNormalizationLimits::default(),
-            &mut NativeJoinBudget::unlimited(),
+            &bounds,
+            &storage,
         )
         .expect("the strict package and normalized model are admitted");
         let selected = model
