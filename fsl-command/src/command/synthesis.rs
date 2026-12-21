@@ -1188,9 +1188,7 @@ pub(super) fn run_bytes(
     )
     .map_err(|error| match error {
         crate::package_inputs::Error::Producer(producer) => match *producer {
-            fsl_replay::ReplayRefusal::Stopped(record) => super::RunCause::SpineRun(Box::new(
-                fsl_replay::spine::RunRefusal::Stopped(record),
-            )),
+            fsl_replay::ReplayRefusal::Stopped(record) => super::stopped(record),
             fsl_replay::ReplayRefusal::Recompile { refusal, .. } => {
                 super::spine_run_failure(&source, library_sources.iter(), *refusal)
             }
@@ -1208,11 +1206,8 @@ pub(super) fn run_bytes(
     ) {
         admit(RunRoute::ValueSynthesis, overrides)?;
     }
-    let model_documents = super::package_input_from_selected_models(
-        &intake,
-        &request.models,
-        &model_sources,
-    )?;
+    let model_documents =
+        super::package_input_from_selected_models(&intake, &request.models, &model_sources)?;
     let read_limits = spine.imports;
     let evidence =
         fsl_package::checked_package_evidence(&model_documents, &std::collections::BTreeMap::new())
@@ -1435,12 +1430,11 @@ impl SourceEvaluator<'_, '_> {
         body: &filament_checked::CheckedBody,
         candidate: &ExactValue,
     ) -> Result<ExactValue, Halt> {
-        let candidate = {
-            let ctx = self.ctx.borrow();
-            candidate
-                .checked_copy(ctx.bounds(), ctx.builder())
-                .map_err(|stop| halt(&ctx, stop, None))?
-        };
+        let context = self.ctx.borrow();
+        let candidate = candidate
+            .checked_copy(context.bounds(), context.builder())
+            .map_err(|stop| halt(&context, stop, None))?;
+        drop(context);
         let evaluation = fsl_eval::value::evaluate_protocol_slot(
             self.package,
             body,
@@ -1659,13 +1653,16 @@ impl PackageEvaluator<'_, '_> {
         candidate: &ExactValue,
     ) -> Result<ExactValue, Halt> {
         let slot = self.projected.candidate_slot();
-        let mut frame = vec![None; expression.frame_slots().max(slot.saturating_add(1))];
-        frame[slot] = Some({
-            let ctx = self.ctx.borrow();
-            candidate
-                .checked_copy(ctx.bounds(), ctx.builder())
-                .map_err(|stop| halt(&ctx, stop, None))?
-        });
+        let context = self.ctx.borrow();
+        let candidate = candidate
+            .checked_copy(context.bounds(), context.builder())
+            .map_err(|stop| halt(&context, stop, None))?;
+        drop(context);
+        let frame_slots = expression.frame_slots().max(slot.saturating_add(1));
+        let mut frame = std::iter::repeat_with(|| None)
+            .take(frame_slots)
+            .collect::<Vec<_>>();
+        frame[slot] = Some(candidate);
         let evaluation = fsl_eval::bare::evaluate_bare_expression(
             self.world,
             expression,
