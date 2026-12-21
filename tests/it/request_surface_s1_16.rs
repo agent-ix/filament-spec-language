@@ -2153,7 +2153,7 @@ fn unit_both_routes_over_model(
             "models": models, "program": {"source": source("unit.native")},
             "output": {"package": "package.json"},
             "handoff": {"directory": "handoff", "package_name": "test:s1-16:unit.native",
-                "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}}}))
+                "native_join": {"storage": 1_u64 << 24}}}}))
         .unwrap(),
     )
     .unwrap();
@@ -2199,7 +2199,7 @@ fn a_tl_lowering_over_a_package_returns_the_source_record() {
             "models": models, "program": {"source": source("unit.native")},
             "output": {"package": "package.json"},
             "handoff": {"directory": "handoff", "package_name": "test:s1-16:unit.native",
-                "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}}}))
+                "native_join": {"storage": 1_u64 << 24}}}}))
         .unwrap(),
     )
     .unwrap();
@@ -2292,7 +2292,7 @@ fn compile_handoff_with_clocks(directory: &Path, unit: &str, clocks: Option<Valu
         "models": models, "program": {"source": source("unit.native")},
         "output": {"package": "package.json"},
         "handoff": {"directory": "handoff", "package_name": "test:s1-16:unit.native",
-            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}}});
+            "native_join": {"storage": 1_u64 << 24}}}});
     if let Some(clocks) = clocks {
         request["request"]["clocks"] = clocks;
     }
@@ -2679,7 +2679,7 @@ fn a_reading_clause_with_a_capture_lowers_alike_on_both_routes() {
             "models": [], "program": {"source": source("unit.native")},
             "output": {"package": "package.json"},
             "handoff": {"directory": "handoff", "package_name": "test:s1-16:unit.native",
-                "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}}}))
+                "native_join": {"storage": 1_u64 << 24}}}}))
         .unwrap(),
     )
     .unwrap();

@@ -1056,7 +1056,7 @@ fn settle(
             let bounds = fsl_replay_base::test_support::fixture_bounds();
             let mut eval = fsl_eval::context::EvalContext::route_root(
                 bounds,
-                fsl_eval::StorageLimits::default(),
+                filament_eval::StorageLimits::default(),
                 fsl_eval::context::StorageSettings {
                     builder: "storage.builder_bytes",
                     pending: "storage.pending_bytes",

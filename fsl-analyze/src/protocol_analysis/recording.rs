@@ -398,15 +398,15 @@ mod tests {
     use filament_exact::{Cancel, CancelCause, PhysicalStop, Stop, StorageBudget, StorageClass};
     use filament_semantic_value::identity_limits::IdentityLimits;
     use fsl_eval::context::EvalContext;
-    use fsl_eval::simulation::model::{ModelSystem, ReferenceBudget};
+    use fsl_eval::simulation::model::{ModelSystem, ReferenceBudget, ReferenceExecution};
     use fsl_eval::simulation::protocol::{ProtocolSystem, Sc};
     use fsl_replay::NativeProtocolPrefixRefusal;
     use ix_trace_rs::trace;
     use std::sync::Arc;
 
     /// Run `run` over the counter protocol under a route observing `cancel`,
-    /// whose model owns an original native-join budget bound to the route's
-    /// bounds and to a workspace storage owner of `storage` bytes.
+    /// whose model shares the route's bounds and a workspace storage owner
+    /// of `storage` bytes.
     fn with_original(
         storage: u64,
         cancel: &Cancel,
@@ -441,10 +441,7 @@ mod tests {
         let mut exec = root.exec();
         let route_storage = StorageBudget::new(StorageClass::Workspace, storage);
         let original: ReferenceBudget = (
-            Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
-                exec.bounds(),
-                &route_storage,
-            )),
+            Arc::new(ReferenceExecution::new(exec.bounds(), &route_storage)),
             IdentityLimits {
                 input_bytes: 8_000_000,
             },

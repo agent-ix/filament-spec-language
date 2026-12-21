@@ -140,7 +140,7 @@ impl Error {
             | Self::UnknownClause { .. }
             | Self::AmbiguousClause { .. }
             | Self::DuplicateClause { .. } => None,
-            Self::Stopped(_) => None,
+            Self::Stopped(stop) => Some(fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).0),
         };
         code.map_or(Category::Refusal.exit_code(), |code| {
             code.category().exit_code()
@@ -448,30 +448,23 @@ fn formal_identity(path: &Path) -> Result<filament_contract_model::SourceIdentit
 }
 
 /// The refusal a failed stage becomes.
-/// A route stop becomes its portable replay record under the same execution.
-fn stopped(exec: &fsl_foundation::exec::Exec<'_>, stop: filament_exact::Stop) -> Error {
-    Error::Producer(Box::new(match exec.stop_record(stop) {
-        Ok(record) => ReplayRefusal::Stopped(record),
-        Err(_) => ReplayRefusal::Fault(filament_semantic_value::catalog::InternalFault::new(
-            "package-inputs",
-            "a-bounded-route-stop-is-not-semantic",
-        )),
-    }))
-}
-
-/// The refusal a failed stage becomes.
-fn refusal(failure: spine::FrontEndFailure, exec: &fsl_foundation::exec::Exec<'_>) -> Error {
+fn refusal(failure: spine::FrontEndFailure) -> Error {
     match failure {
         fsl_foundation::diagnostic::StageFailure::Cancelled(cause) => {
-            stopped(exec, filament_exact::Stop::Cancelled { cause })
+            Error::Stopped(filament_exact::Stop::Cancelled { cause })
         }
-        failure => Error::Producer(Box::new(match spine::refusal_or_fault(failure) {
-            Ok(refusal) => ReplayRefusal::Recompile {
-                refusal,
-                pointer: None,
+        failure => match spine::refusal_or_fault(failure) {
+            Ok(refusal) => match *refusal {
+                spine::CompileRefusal::Emit(fsl_package::EmitRefusal::Stopped(stop), _) => {
+                    Error::Stopped(*stop)
+                }
+                other => Error::Producer(Box::new(ReplayRefusal::Recompile {
+                    refusal: Box::new(other),
+                    pointer: None,
+                })),
             },
-            Err(fault) => ReplayRefusal::Fault(fault),
-        })),
+            Err(fault) => Error::Producer(Box::new(ReplayRefusal::Fault(fault))),
+        },
     }
 }
 
@@ -560,8 +553,10 @@ fn read_inputs(request: &Request) -> Result<Inputs, Error> {
 pub(crate) fn compile(
     parser: &fsl_cst::ParserContext,
     request: &Request,
+    exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<EmittedPackageInputs, Error> {
-    compile_inputs(parser, read_inputs(request)?)
+    exec.bounds().poll().map_err(Error::Stopped)?;
+    compile_inputs_using(parser, read_inputs(request)?, exec, |_| false)
 }
 
 /// Run the spine over `inputs`.
@@ -585,7 +580,9 @@ pub(crate) fn compile_inputs_with_cancel(
     inputs: Inputs,
     cancel: &Cancel,
 ) -> Result<EmittedPackageInputs, Error> {
-    compile_inputs_using(parser, inputs, cancel, |_| false)
+    let bounds = fsl_replay_spine::route::route_bounds(fsl_replay_base::limits::default_value_limits(), cancel);
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    compile_inputs_using(parser, inputs, &exec, |_| false)
 }
 
 /// Emit a selected source plan with the original model-supplied step clock.
@@ -596,7 +593,9 @@ pub(crate) fn compile_synthesis_inputs(
     declaration: Option<&str>,
     cancel: &Cancel,
 ) -> Result<EmittedPackageInputs, Error> {
-    compile_inputs_using(parser, inputs, cancel, |checked| {
+    let bounds = fsl_replay_spine::route::route_bounds(fsl_replay_base::limits::default_value_limits(), cancel);
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    compile_inputs_using(parser, inputs, &exec, |checked| {
         let graph = checked.package().checker_record();
         match declaration {
             Some(name) => graph
@@ -615,7 +614,7 @@ pub(crate) fn compile_synthesis_inputs(
 fn compile_inputs_using(
     parser: &fsl_cst::ParserContext,
     inputs: Inputs,
-    cancel: &Cancel,
+    exec: &fsl_foundation::exec::Exec<'_>,
     model_step_policies: impl FnOnce(&CheckedUnit) -> bool,
 ) -> Result<EmittedPackageInputs, Error> {
     let Inputs {
@@ -630,11 +629,7 @@ fn compile_inputs_using(
         limits,
     } = inputs;
     let dependencies = DependencyInput::new(libraries.clone()).map_err(Error::Dependencies)?;
-    let bounds = fsl_replay_spine::route::route_bounds(
-        fsl_replay_base::limits::default_value_limits(),
-        cancel,
-    );
-    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    let cancel = exec.bounds().cancel();
     let unit = source_identity.unwrap_or_else(|| identity("source", &source_path));
     let path = source_path.display().to_string();
     let package = LibraryName::new(package_name)
@@ -648,7 +643,7 @@ fn compile_inputs_using(
         fsl_semantics::model::intake::ReadFailure::Refused(refused) => {
             Error::Producer(Box::new(ReplayRefusal::DomainPackages(Box::new(refused))))
         }
-        fsl_semantics::model::intake::ReadFailure::Stopped(stop) => stopped(&exec, stop),
+        fsl_semantics::model::intake::ReadFailure::Stopped(stop) => Error::Stopped(stop),
     })?;
     let parsed = spine::parse_with_context(
         &ParseRequest {
@@ -657,10 +652,10 @@ fn compile_inputs_using(
             bytes: &source,
         },
         limits.source,
-        &cancel,
+        cancel,
         parser,
     )
-    .map_err(|failure| refusal(failure, &exec))?
+    .map_err(refusal)?
     .into_value();
     let admitted = spine::select(
         &parsed,
@@ -669,7 +664,7 @@ fn compile_inputs_using(
         exec.bounds(),
         exec.storage().budget(),
     )
-    .map_err(|failure| refusal(failure, &exec))?
+    .map_err(refusal)?
     .into_value();
     let outcome: Result<_, spine::FrontEndFailure> = spine::check(
         fsl_replay::spine::CheckSubject {
@@ -693,7 +688,7 @@ fn compile_inputs_using(
             .map_err(InventoryError::Refused)
     });
     let checked = outcome
-        .map_err(|failure| refusal(failure, &exec))?
+        .map_err(refusal)?
         .into_value();
     let selections = clock_selections_using(
         &checked,
@@ -701,8 +696,8 @@ fn compile_inputs_using(
         model_step_policies(&checked),
     )?;
     let emitted =
-        spine::package_with_temporal_selections(&checked, &selections, limits.package, &cancel)
-            .map_err(|failure| refusal(failure, &exec))?
+        spine::package_with_temporal_selections(&checked, &selections, limits.package, cancel)
+            .map_err(refusal)?
             .into_value();
     Ok(EmittedPackageInputs {
         source,
@@ -937,7 +932,7 @@ fn per_trace_clocks(checked: &CheckedUnit, clause: &str, span: fsl_foundation::S
 /// the spine's parse, select, check and package operations.
 pub fn emit(request: &Request) -> Result<Vec<u8>, Error> {
     let parser = fsl_cst::ParserContext::new();
-    Ok(compile(&parser, request)?
+    Ok(compile_inputs(&parser, read_inputs(request)?)?
         .emitted
         .package()
         .bytes()

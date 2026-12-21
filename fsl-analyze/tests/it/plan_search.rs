@@ -1320,13 +1320,15 @@ fn search_and_replay_keep_the_original_identity_byte_allowance() {
     for bound in [0, exact - 1, exact, u64::MAX] {
         let identity = IdentityLimits { input_bytes: bound };
         let mut request = world.subject(&["c"]).simulation;
-        let native_joins = std::sync::Arc::new(std::sync::Mutex::new(
-            fsl_package::NativeJoinBudget::new(u64::MAX, u64::MAX),
+        let root = crate::route::TestRoot::new();
+        let mut exec = root.exec();
+        let native_joins = std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+            exec.bounds(), exec.builder(),
         ));
         request.input = request
             .input
             .with_reference_budget(std::sync::Arc::clone(&native_joins), identity);
-        let system = ModelSystem::new(request, &mut crate::route::TestRoot::new().exec())
+        let system = ModelSystem::new(request, &mut exec)
             .expect("the native model admits");
         assert_eq!(system.identity_limits(), identity);
         let (original_owner, _) = system.input().reference_budget().unwrap();
@@ -5670,14 +5672,16 @@ fn native_plan_invocation_keeps_the_operation_identity_refusal() {
     let mut request = world
         .subject_populations(&[("counters", &["c"])])
         .simulation;
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     request.input = request.input.with_reference_budget(
-        std::sync::Arc::new(std::sync::Mutex::new(fsl_package::NativeJoinBudget::new(
-            u64::MAX,
-            u64::MAX,
-        ))),
+        std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+            exec.bounds(),
+            exec.builder(),
+        )),
         identity,
     );
-    let system = ModelSystem::new(request, &mut crate::route::TestRoot::new().exec())
+    let system = ModelSystem::new(request, &mut exec)
         .expect("admit the constructor's original allowance");
     let mut visits = 0;
     let refusal = system

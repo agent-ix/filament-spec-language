@@ -262,7 +262,7 @@ fn refinement_package_matches_source_without_source(item_kind: &str) {
         "models": request["request"]["models"],
         "output": {"package": "package.json"},
         "handoff": {"directory": "handoff", "package_name": package_name,
-            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}
+            "native_join": {"storage": 1_u64 << 24}}
     }});
     let compile_path = directory.path().join("compile.json");
     std::fs::write(&compile_path, serde_json::to_vec(&compile).unwrap()).unwrap();

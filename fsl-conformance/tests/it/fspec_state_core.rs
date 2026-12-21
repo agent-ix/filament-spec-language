@@ -27,14 +27,15 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::{Cancel, CancelCause};
+use filament_exact::{Cancel, CancelCause, ValueLimits};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{
-    self, default_accounting, CallOutcome, ClauseArgument, ClauseArgumentValue, ClauseDisposition,
+    self, CallOutcome, ClauseArgument, ClauseArgumentValue, ClauseDisposition,
     ClauseRunRequest, ClauseRunSource, DependencyInput, ParseRequest,
     RunRefusal, SpineLimits, SuppliedObservation,
 };
 use fsl_replay_spine::spine::ClauseRunSelection;
+use fsl_replay_base::test_support::FixtureContext;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
     AdmissionFailure, AnchorKind, ClauseSelection, ClauseSelectionInput, DocumentProvision,
@@ -58,7 +59,6 @@ const PACKAGE: &str = "example/config";
 const CONFIG_VERSION: &str = "ix://example/config/ConfigVersion";
 const POPULATION: &str = "ix://example/config/config_history";
 const FIXTURE_TYPE: &str = "ix://example/config/type/ConfigVersion";
-const WORK: u64 = 1_000_000;
 
 /// One case file: its short name and its cases.
 struct File {
@@ -477,27 +477,32 @@ struct Run {
     snapshots: DocumentProvision,
     invocations: DocumentProvision,
     selection: ClauseRunSelection,
-    work: u64,
 }
 
 fn run(run: Run) -> Result<Observed, String> {
     let started = std::time::Instant::now();
     let input = run.input;
     let input_bytes = run.unit.len();
+    let value_limits = ValueLimits {
+        integer_bits: 1 << 30,
+        decimal_digits: 1 << 30,
+        scale_expansion: 1 << 30,
+        text_input_bytes: 1 << 30,
+        text_scalars: 1 << 30,
+        normalized_scalars: 1 << 30,
+        unit_edges: 1 << 30,
+        value_occurrences: 1 << 30,
+    };
+    let fixture = FixtureContext::new().with_limits(value_limits);
     let packages = match &run.model {
-        Some(model) => fsl_model_intake::package_input([model.as_bytes()])
+        Some(model) => fsl_model_intake::package_input_from_documents(
+            [model.as_bytes()],
+            fixture.bounds(),
+            fixture.storage(),
+        )
             .map_err(|refusal| format!("the model package: {refusal:?}"))?,
         None => ModelPackageInput::new(),
     };
-    let mut accounting = default_accounting();
-    accounting.integer_bits = 1 << 30;
-    accounting.decimal_digits = 1 << 30;
-    accounting.scale_expansion = 1 << 30;
-    accounting.text_input_bytes = 1 << 30;
-    accounting.text_scalars = 1 << 30;
-    accounting.normalized_scalars = 1 << 30;
-    accounting.unit_edges = 1 << 30;
-    accounting.value_occurrences = 1 << 30;
     let request = ClauseRunRequest {
         clocks: Default::default(),
         package_name: "state-core".to_owned(),
@@ -513,45 +518,15 @@ fn run(run: Run) -> Result<Observed, String> {
         selection: run.selection,
         limits: SpineLimits::default(),
         observation_limits: ObservationLimits::default(),
-        accounting,
+        accounting: value_limits,
+        cancel: fixture.bounds().cancel().clone(),
     };
     let report = spine::run_clause(request).map_err(|error| format!("{error:?}"))?;
     let elapsed_ns = started.elapsed().as_nanos();
-    let consumed = &report.usage.evaluation_consumed;
-    let kinds = [
-        filament_exact::LimitKind::IntegerBits,
-        filament_exact::LimitKind::DecimalDigits,
-        filament_exact::LimitKind::ScaleExpansion,
-        filament_exact::LimitKind::TextInputBytes,
-        filament_exact::LimitKind::TextScalars,
-        filament_exact::LimitKind::NormalizedScalars,
-        filament_exact::LimitKind::UnitEdges,
-        filament_exact::LimitKind::ValueOccurrences,
-    ];
-    let mut peaks = [None; 8];
-    for (kind, value) in consumed {
-        if let Some(index) = kinds.iter().position(|measured| *measured == *kind) {
-            assert!(peaks[index].is_none(), "duplicate Meter kind {kind:?}");
-            peaks[index] = Some(*value);
-        }
-    }
-    let [integer_bits, decimal_digits, scale_expansion, text_input_bytes, text_scalars, normalized_scalars, unit_edges, value_occurrences] = peaks;
-    let measurement = |value: Option<u64>| {
-        value.map_or_else(|| "missing".to_owned(), |value| value.to_string())
-    };
     println!(
-        "QSL4938 route=state_core_conformance input={input:?} classification={:?} accounting_size_cap={} work_cap={} input_bytes={input_bytes} timing_scope=clause_route_root integer_bits={} decimal_digits={} scale_expansion={} text_input_bytes={} text_scalars={} normalized_scalars={} unit_edges={} value_occurrences={} elapsed_ns={elapsed_ns}",
+        "QSL4938 route=state_core_conformance input={input:?} classification={:?} value_limit={} input_bytes={input_bytes} timing_scope=clause_route_root elapsed_ns={elapsed_ns}",
         observe(&report.disposition),
         1 << 30,
-        run.work,
-        measurement(integer_bits),
-        measurement(decimal_digits),
-        measurement(scale_expansion),
-        measurement(text_input_bytes),
-        measurement(text_scalars),
-        measurement(normalized_scalars),
-        measurement(unit_edges),
-        measurement(value_occurrences),
     );
     Ok(observe(&report.disposition))
 }
@@ -638,7 +613,6 @@ fn run_state(case: &Value, input: &str) -> Result<Settled, String> {
         snapshots: BTreeMap::from([(identity, bytes)]),
         invocations: BTreeMap::new(),
         selection,
-        work: WORK,
     })?;
     Ok(compare(&expected_observation(&case["expected"])?, &actual))
 }
@@ -731,7 +705,6 @@ fn run_invocation(case: &Value, input: &str) -> Result<Settled, String> {
             name: clause.to_owned(),
             input: ClauseSelectionInput::Invocation { invocation },
         }),
-        work: WORK,
     })?;
     Ok(compare(&expected_observation(&case["expected"])?, &actual))
 }
@@ -1169,7 +1142,6 @@ fn run_typing_invocation(case: &Value, expression: &str, input: &str) -> Result<
         snapshots,
         invocations: BTreeMap::from([(invocation, invocation_bytes)]),
         selection,
-        work: WORK,
     })
 }
 
@@ -1214,7 +1186,6 @@ fn run_cancelled_typing(_case: &Value, expression: &str, input: &str) -> Result<
         snapshots: BTreeMap::new(),
         invocations: BTreeMap::new(),
         selection,
-        work: WORK,
     })
 }
 
@@ -1367,14 +1338,6 @@ fn run_typing(case: &Value, input: &str) -> Result<Settled, String> {
     } else {
         snapshot(&typing_state(&hypotheses, "", false), "current", &identity)
     };
-    let work = if g14 {
-        case["budget"]["graphExpansions"]
-            .as_u64()
-            .or_else(|| case["budget"]["expressionSteps"].as_u64())
-            .unwrap_or(WORK)
-    } else {
-        WORK
-    };
     let actual = run(Run {
         input: input.to_owned(),
         unit,
@@ -1382,7 +1345,6 @@ fn run_typing(case: &Value, input: &str) -> Result<Settled, String> {
         snapshots: BTreeMap::from([(identity.clone(), bytes)]),
         invocations: BTreeMap::new(),
         selection: current_selection("Case", &identity, Some("self")),
-        work,
     })?;
     let evaluation = &expected["evaluation"];
     let wanted = match evaluation["state"].as_str() {

@@ -10,7 +10,7 @@ use filament_exact::{Cancel, CancelCause, ObjectReference};
 use filament_contract_model::CheckedPackageV2;
 use fsl_eval::model_subject::{ModelSubject, ProtocolSubject, RoleBinding};
 use fsl_eval::simulation::model::{ModelCheckInput, PackageModelInput};
-use fsl_foundation::budget::OutputAdmissionLimits;
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::identity_text::WireLimits;
 use fsl_replay_base::proof_result::protocol_key::{BoundsDraft, ProjectionBoundsDraft};
 use fsl_replay_base::proof_result::{Certification, ProofBasis};
@@ -100,7 +100,7 @@ fn project_native<'r, 'p>(
 fn realize_native<'r, 'p>(
     package: &'p CheckedPackageV2,
     request: &'r RealizabilityRequest<'p>,
-    context: &'r mut fsl_eval::context::EvalContext<'r>,
+    context: &mut fsl_eval::context::EvalContext<'r>,
     owner: &mut OutputAdmission,
 ) -> (
     Result<
@@ -176,6 +176,17 @@ fn settle_protocol_realizability<'p>(
     );
     let (completed, budget) = realize_native(package, request, &mut context, owner);
     super::settle_protocol_realizability(index, backend, completed, budget, &context)
+}
+
+fn denied_publication(fixture: &FixtureContext) -> EvalContext<'_> {
+    EvalContext::route_root(
+        fixture.bounds(),
+        filament_eval::StorageLimits { builder_bytes: 0, pending_bytes: 0 },
+        fsl_eval::context::StorageSettings {
+            builder: "storage.builder_bytes",
+            pending: "storage.pending_bytes",
+        },
+    )
 }
 
 fn same_subject<'a>(subject: &ProtocolSubject<'a>) -> ProtocolSubject<'a> {
@@ -452,7 +463,7 @@ fn assert_cancelled(
 #[test]
 #[trace("FR-289-AC-3", "FR-621-AC-37", "FR-1051-AC-43")]
 fn native_protocol_late_cancel_keeps_original_stop_on_both_routes() {
-    const METER_PROTOCOL: &str = r#"
+    const PREDICATE_PROTOCOL: &str = r#"
 record Ack { ok: Boolean; }
 function both using v(left: Boolean, right: Boolean): Boolean pure { left and right }
 protocol Flow using pp over (k: M::Counter) on origin {
@@ -467,7 +478,7 @@ protocol Flow using pp over (k: M::Counter) on origin {
     finish Done as (zz: Boolean) { true };
 }
 "#;
-    both_routes_with(METER_PROTOCOL, |route, package, subject, object| {
+    both_routes_with(PREDICATE_PROTOCOL, |route, package, subject, object| {
         let budget = RunBudget {
             max_states: 1_000,
             max_transitions: 1_000,
@@ -485,6 +496,7 @@ protocol Flow using pp over (k: M::Counter) on origin {
             package,
             &request,
             &cancel,
+            &mut original_output(),
         );
         let (_, artifact) = result.expect("the actual native completion publishes");
         let expected = None;
@@ -494,7 +506,6 @@ protocol Flow using pp over (k: M::Counter) on origin {
             route,
         );
         assert_eq!(controls.1.as_ref().map(|reached| reached.limit), expected);
-        assert_eq!(controls.1.unwrap().value, 0);
 
         let cancel = Cancel::new();
         let mut owner = original_output();
@@ -513,14 +524,7 @@ protocol Flow using pp over (k: M::Counter) on origin {
         cancel.cancel(CancelCause::Requested);
         assert!(cancel.poll());
         let fixture = FixtureContext::new().with_cancel(cancel.clone());
-        let context = fsl_eval::context::EvalContext::route_root(
-            fixture.bounds(),
-            filament_eval::StorageLimits::default(),
-            fsl_eval::context::StorageSettings {
-                builder: "storage.builder_bytes",
-                pending: "storage.pending_bytes",
-            },
-        );
+        let context = denied_publication(&fixture);
         let (result, controls) = finish_realizability(
             RequestIndex::new(20),
             BackendId::new("protocol-analysis"),
@@ -614,14 +618,7 @@ fn native_protocol_late_cancel_preserves_real_limits_and_skips_artifacts_on_both
                 "trip the original token only after native completion"
             );
             let fixture = FixtureContext::new().with_cancel(cancel.clone());
-            let context = fsl_eval::context::EvalContext::route_root(
-                fixture.bounds(),
-                filament_eval::StorageLimits::default(),
-                fsl_eval::context::StorageSettings {
-                    builder: "storage.builder_bytes",
-                    pending: "storage.pending_bytes",
-                },
-            );
+            let context = denied_publication(&fixture);
             let (result, controls) = finish_projection(
                 RequestIndex::new(7),
                 BackendId::new("protocol-analysis"),
@@ -654,12 +651,14 @@ fn native_protocol_late_cancel_preserves_real_limits_and_skips_artifacts_on_both
             assert_native_outcome(completed.outcome(), expected, route);
             cancel.cancel(CancelCause::Requested);
             assert!(cancel.poll());
+            let fixture = FixtureContext::new().with_cancel(cancel.clone());
+            let context = denied_publication(&fixture);
             let (result, controls) = finish_realizability(
                 RequestIndex::new(8),
                 BackendId::new("protocol-analysis"),
                 completed,
                 captured,
-                &mut owner,
+                &context,
             );
             assert_cancelled(
                 result.expect("cancellation precedes publication denial"),

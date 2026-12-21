@@ -135,8 +135,9 @@ fn recording<R>(
 }
 
 fn bind<'r>(context: &AnalyzeReadContext<'_>, result: &'r RunResult) -> RecordingAttachment<'r> {
+    let fixture = FixtureContext::new();
     context
-        .recording_attachment(result, RequestIndex::new(ITEM))
+        .recording_attachment(result, RequestIndex::new(ITEM), fixture.bounds(), fixture.storage())
         .expect("original binding")
 }
 
@@ -360,16 +361,17 @@ fn genuine_originals_refuse_crossing_and_preserve_graph_precedence() {
 fn refuses_foreign_result_and_conflicting_logical_run() {
     recording(false, None, &Cancel::new(), |first, original| {
         recording(false, None, &Cancel::new(), |second, other| {
+            let fixture = FixtureContext::new();
             assert_eq!(
                 original.value.to_bytes().unwrap(),
                 other.value.to_bytes().unwrap()
             );
             assert!(
-                matches!(first.recording_attachment(other, RequestIndex::new(ITEM)),
+                matches!(first.recording_attachment(other, RequestIndex::new(ITEM), fixture.bounds(), fixture.storage()),
                 Err(RecordingAttachmentError::WrongSession { item }) if item.get() == ITEM)
             );
             assert!(second
-                .recording_attachment(other, RequestIndex::new(ITEM))
+                .recording_attachment(other, RequestIndex::new(ITEM), fixture.bounds(), fixture.storage())
                 .is_ok());
         });
         recording(true, None, &Cancel::new(), |second, other| {
@@ -633,7 +635,12 @@ fn recording_binding_preserves_projection_deadline() {
     let cancel = fixture.bounds().cancel().clone();
     recording(false, None, &cancel, |context, result| {
         cancel.cancel(CancelCause::Deadline);
-        let binding = context.recording_attachment(result, RequestIndex::new(ITEM));
+        let binding = context.recording_attachment(
+            result,
+            RequestIndex::new(ITEM),
+            fixture.bounds(),
+            fixture.storage(),
+        );
         assert!(matches!(
             binding,
             Err(RecordingAttachmentError::Admission(
