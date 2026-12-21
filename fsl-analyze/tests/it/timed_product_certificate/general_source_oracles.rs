@@ -1389,7 +1389,12 @@ fn given_minimum_source_repeats_a_while_physical_b_remains_enabled() {
                         fixture_bounds(),
                         fixture_storage(),
                     )
-                    .expect("fixture transition fits");
+                    .unwrap_or_else(|error| match error {
+                        fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
+                            std::panic::panic_any(stop)
+                        }
+                        other => panic!("fixture transition copies: {other:?}"),
+                    });
                 if let Some(previous) = &a_transition {
                     assert_eq!(
                         previous, &transition,
@@ -2366,7 +2371,7 @@ fn general_actual_race_post_preserves_the_undefined_predicate_refutation() {
             .map(|value| {
                 value
                     .checked_copy(fixture_bounds(), fixture_storage())
-                    .expect("fixture draw fits")
+                    .unwrap_or_else(|stop| std::panic::panic_any(stop))
             })
             .collect();
         let metadata: Value =
@@ -2485,7 +2490,12 @@ fn general_actual_race_post_preserves_the_undefined_predicate_refutation() {
                                 fixture_bounds(),
                                 fixture_storage(),
                             )
-                            .expect("fixture transition fits"),
+                            .unwrap_or_else(|error| match error {
+                                fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
+                                    std::panic::panic_any(stop)
+                                }
+                                other => panic!("fixture transition copies: {other:?}"),
+                            }),
                     ),
                     draw: Some(draw),
                     post: post.discrete().clone(),

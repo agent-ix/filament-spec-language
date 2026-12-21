@@ -17,14 +17,14 @@ use crate::analyze_family_support::{rpc_snapshot, rpc_unit};
 fn fixture_declared_type(object: &filament_exact::EffectiveId) -> filament_exact::EffectiveId {
     let owner = object
         .checked_owner_effective_type(fixture_bounds(), fixture_storage())
-        .expect("the fixture's owning type fits");
+        .unwrap_or_else(|stop| std::panic::panic_any(stop));
     filament_exact::EffectiveId::construct(
         owner.as_ref(),
         object.original().clone(),
         fixture_bounds(),
         fixture_storage(),
     )
-    .expect("the fixture's declared type fits")
+    .unwrap_or_else(|stop| std::panic::panic_any(stop))
 }
 
 const CLAIMS: &str = "possible ReplyPossible using v over (c: M::Call) { c.phase = 2 }\n\
