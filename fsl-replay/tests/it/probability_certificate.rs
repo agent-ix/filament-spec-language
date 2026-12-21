@@ -10,11 +10,6 @@ use filament_exact::{Cancel, CancelCause, NodeKey, Rational};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_package::ObligationIdentity;
-use fsl_replay_base::test_support::{fixture_key, fixture_rational, fixture_storage};
-use fsl_replay_certificate_check::probability_certificate::{
-    ExactGraphLimits, ProbabilityBounds, ProbabilityCheck,
-};
-use fsl_replay_spine::route::{route_bounds, test_limits};
 use fsl_replay::{
     check_probability_certificate_package, check_probability_certificate_source, spine,
     ByteProvision, CertificateRole, DefinitionSourceRef, ExactProbabilityCertificate,
@@ -24,6 +19,13 @@ use fsl_replay::{
     ProbabilityDocumentLimits, ProbabilityPackageRequest, ProbabilityProductKey,
     ProbabilitySourceError, ProbabilitySourceLimits, ProbabilitySubjectInput,
 };
+use fsl_replay_base::test_support::{
+    fixture_bounds, fixture_key, fixture_rational, fixture_storage,
+};
+use fsl_replay_certificate_check::probability_certificate::{
+    ExactGraphLimits, ProbabilityBounds, ProbabilityCheck,
+};
+use fsl_replay_spine::route::{route_bounds, test_limits};
 use ix_trace_rs::trace;
 
 use crate::vault_world::{ctx, with_body, Build, World, SECURE, UNLIMITED};
@@ -303,9 +305,19 @@ fn typed_value_coverage_and_order_rejections_name_the_values_member() {
     )
     .expect("a valid key from a different model");
     assert_ne!(foreign, root);
-    let mut duplicate = valid.clone();
-    duplicate.values.push(duplicate.values[0].clone());
-    let mut extra = valid.clone();
+    let mut duplicate = valid
+        .checked_copy(fixture_bounds(), fixture_storage())
+        .expect("the fixture certificate copies");
+    duplicate.values.push(ExactProbabilityValue {
+        state: duplicate.values[0].state.clone(),
+        value: duplicate.values[0]
+            .value
+            .checked_copy(fixture_bounds(), fixture_storage())
+            .expect("the fixture probability copies"),
+    });
+    let mut extra = valid
+        .checked_copy(fixture_bounds(), fixture_storage())
+        .expect("the fixture certificate copies");
     extra.values.push(ExactProbabilityValue {
         state: foreign,
         value: one(),
@@ -489,9 +501,13 @@ fn source_package_node_count(unit: &str) -> usize {
     )
     .expect("the deep source parses")
     .into_value();
-    let packages = fsl_model_intake::package_input(std::iter::once(include_bytes!(
-        "../../../tools/fsl-probability-check/tests/fixtures/link.semantic-ir.json"
-    ) as &[u8]))
+    let packages = fsl_model_intake::package_input(
+        std::iter::once(include_bytes!(
+            "../../../tools/fsl-probability-check/tests/fixtures/link.semantic-ir.json"
+        ) as &[u8]),
+        fixture_bounds(),
+        fixture_storage(),
+    )
     .expect("the Link model package is admitted");
     let models = spine::select(&parsed, &packages, limits.model, &bounds, fixture_storage())
         .expect("the Link model is selected")
@@ -603,10 +619,14 @@ fn source_route_returns_malformed_for_a_deep_held_id_then_bad_index_on_512_kib_s
                     expected_source: &expected_source,
                     package_name: "source-probe",
                     provision: &provision,
-                    packages: &fsl_model_intake::package_input([include_bytes!(
+                    packages: &fsl_model_intake::package_input(
+                        [include_bytes!(
                         "../../../tools/fsl-probability-check/tests/fixtures/link.semantic-ir.json"
                     )
-                    .as_slice()])
+                        .as_slice()],
+                        fixture_bounds(),
+                        fixture_storage(),
+                    )
                     .expect("the source check receives its supplied model"),
                     item: &item,
                     initial: vec![DocumentRef {

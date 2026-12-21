@@ -22,8 +22,8 @@ use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::trace;
 
 use crate::ring_world::{
-    custom_state, key, ring_is_queue, ring_state, twin_refinement, MapWorld, RingSpec, RingWorld,
-    Variant, QUEUE, RING,
+    box_value, custom_state, key, ring_is_queue, ring_state, twin_refinement, MapWorld, RingSpec,
+    RingWorld, Variant, QUEUE, RING,
 };
 
 const ITEMS_ROW: &str = "items = seq(i in 0 .. self.size - 1: only(s in R::slots where s.ring = self and s.index + 0 = (self.head + i) mod 2: s.value));";
@@ -118,7 +118,11 @@ fn a_reference_to_an_unmapped_type_is_undetermined_at_the_referencing_row() {
     .expect("the route is not stopped")
     .expect("the state maps");
     let queue = &mapped.visible.populations[&key(QUEUE, "queues")]["a"];
-    let Some(Value::Reference(next)) = queue.fields.get(&key(QUEUE, "Queue/next")) else {
+    let Some(Value::Reference(next)) = queue
+        .fields
+        .get(&key(QUEUE, "Queue/next"))
+        .map(AsRef::as_ref)
+    else {
         panic!("a.next is a reference");
     };
     assert_eq!(
@@ -319,7 +323,11 @@ fn a_reference_field_lifts_to_the_declared_type_among_two_rows() {
         .expect("the route is not stopped")
         .expect("the state maps");
         let queue = &mapped.visible.populations[&key(QUEUE, "queues")]["r"];
-        let Some(Value::Reference(twin)) = queue.fields.get(&key(QUEUE, "Queue/twin")) else {
+        let Some(Value::Reference(twin)) = queue
+            .fields
+            .get(&key(QUEUE, "Queue/twin"))
+            .map(AsRef::as_ref)
+        else {
             panic!("twin is a reference (cell_first {cell_first})");
         };
         assert_eq!(
@@ -557,7 +565,11 @@ fn a_sequence_of_references_maps_element_by_element_in_order() {
     .expect("the route is not stopped")
     .expect("the state maps");
     let queue = &mapped.visible.populations[&key(QUEUE, "queues")]["a"];
-    let Some(Value::Collection(chain)) = queue.fields.get(&key(QUEUE, "Queue/chain")) else {
+    let Some(Value::Collection(chain)) = queue
+        .fields
+        .get(&key(QUEUE, "Queue/chain"))
+        .map(AsRef::as_ref)
+    else {
         panic!("chain is a collection");
     };
     let expected: Vec<String> = ["b", "a"]
@@ -711,7 +723,11 @@ fn a_population_reference_row_maps_element_by_element() {
     .expect("the route is not stopped")
     .expect("the state maps");
     let queue = &mapped.visible.populations[&key(QUEUE, "queues")]["r"];
-    let Some(Value::Collection(cells)) = queue.fields.get(&key(QUEUE, "Queue/cells")) else {
+    let Some(Value::Collection(cells)) = queue
+        .fields
+        .get(&key(QUEUE, "Queue/cells"))
+        .map(AsRef::as_ref)
+    else {
         panic!("cells is a collection");
     };
     let expected: Vec<Value> = ["s0", "s1"]
@@ -787,7 +803,11 @@ fn optional_abstract_field_rows_preserve_absence_and_unwrap_present_values() {
     .expect("the route is not stopped")
     .expect("the populated ring maps");
     let queue = &mapped_full.visible.populations[&key(QUEUE, "queues")]["r"];
-    let Some(Value::Integer(head)) = queue.fields.get(&key(QUEUE, "Queue/head")) else {
+    let Some(Value::Integer(head)) = queue
+        .fields
+        .get(&key(QUEUE, "Queue/head"))
+        .map(AsRef::as_ref)
+    else {
         panic!("a populated optional field takes its present payload");
     };
     assert_eq!(*head, filament_exact::Integer::from(1_i64));
@@ -826,7 +846,11 @@ fn explicit_option_abstract_field_rows_preserve_none_and_some_values() {
     .expect("the route is not stopped")
     .expect("the empty ring maps");
     let queue = &mapped_empty.visible.populations[&key(QUEUE, "queues")]["r"];
-    let Some(Value::Option(head)) = queue.fields.get(&key(QUEUE, "Queue/head")) else {
+    let Some(Value::Option(head)) = queue
+        .fields
+        .get(&key(QUEUE, "Queue/head"))
+        .map(AsRef::as_ref)
+    else {
         panic!("the required option field contains an explicit value");
     };
     assert!(head.payload().is_none());
@@ -854,7 +878,11 @@ fn explicit_option_abstract_field_rows_preserve_none_and_some_values() {
     .expect("the route is not stopped")
     .expect("the populated ring maps");
     let queue = &mapped_full.visible.populations[&key(QUEUE, "queues")]["r"];
-    let Some(Value::Option(head)) = queue.fields.get(&key(QUEUE, "Queue/head")) else {
+    let Some(Value::Option(head)) = queue
+        .fields
+        .get(&key(QUEUE, "Queue/head"))
+        .map(AsRef::as_ref)
+    else {
         panic!("the populated option field contains a value");
     };
     let Some(Value::Integer(head)) = head.payload() else {
@@ -882,7 +910,11 @@ fn required_option_fields_admit_present_snapshot_values() {
         .expect("the fixture native initial domain constructs")[0]
         .state();
     let queue = &initial.populations[&key(QUEUE, "queues")]["r"];
-    let Some(Value::Option(head)) = queue.fields.get(&key(QUEUE, "Queue/head")) else {
+    let Some(Value::Option(head)) = queue
+        .fields
+        .get(&key(QUEUE, "Queue/head"))
+        .map(AsRef::as_ref)
+    else {
         panic!("the required option field is admitted under its field identity");
     };
     let Some(Value::Integer(payload)) = head.payload() else {
@@ -1060,7 +1092,7 @@ fn an_internal_fault_replaces_the_row_outcome_a_state_would_give() {
         .object_mut(&key(RING, "slots"), "s1")
         .expect("the slot s1")
         .fields
-        .insert(key(RING, "Slot/ring"), ghost);
+        .insert(key(RING, "Slot/ring"), box_value(ghost));
     let MappingFailure::Fault(code) = map_failure(&world, &state) else {
         panic!("a dangling reference is a fault");
     };
@@ -1219,10 +1251,13 @@ fn an_inherited_operation_row_lifts_its_receiver_against_its_target_subtype() {
         .expect("the emitted package reads back");
         let admitted = read.admitted();
         let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
-        let identities = fsl_package::identity_rows(&emitted, admitted, &mut budget)
-            .expect("the package identity rows read");
-        let equality = fsl_package::equality_witness(&emitted, admitted, &mut budget)
-            .expect("the package equality rows read");
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let identities =
+            fsl_package::identity_rows(&emitted, admitted, fixture.bounds(), fixture.storage())
+                .expect("the package identity rows read");
+        let equality =
+            fsl_package::equality_witness(&emitted, admitted, fixture.bounds(), fixture.storage())
+                .expect("the package equality rows read");
         let bare = fsl_package::BarePackage::new(admitted)
             .with_supply(
                 fsl_package::BareSupply {
@@ -1232,11 +1267,12 @@ fn an_inherited_operation_row_lifts_its_receiver_against_its_target_subtype() {
                 &mut budget,
             )
             .expect("the emitted package identities join");
-        let input = PackageModelInput::of(
+        let input = PackageModelInput::of_bounded(
             &bare,
             world.packages(),
             ModelNormalizationLimits::default(),
-            &mut budget,
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("the admitted package model input");
         let refinement_node = admitted

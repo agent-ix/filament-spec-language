@@ -13,8 +13,8 @@ use filament_exact::{Quantity, Rational, Value, ValueType};
 use filament_semantic_value::declaration::{TypeEnvironment, TypeEnvironmentLimits};
 use filament_semantic_value::quantity::{convert_quantity, ConvertedValue, QuantityTarget};
 use fsl_replay::{
-    compile_admitted, AdmittedContext, AdmittedUnit, DependencyInput, ReplayLimits,
-    SourceIdentity, StageLimits,
+    compile_admitted, AdmittedContext, AdmittedUnit, DependencyInput, ReplayLimits, SourceIdentity,
+    StageLimits,
 };
 use fsl_replay_base::test_support::{
     fixture_bounds, fixture_identifier, fixture_rational, fixture_storage,
@@ -74,7 +74,9 @@ fn a_consumer_builds_a_quantity_conversion_from_admitted_units() {
     let context = context();
     let (m, km) = (unit(&context, "m"), unit(&context, "km"));
     assert_ne!(m.id(), km.id());
-    assert!(m.converts_to(km));
+    assert!(m
+        .converts_to(km, fixture_bounds(), fixture_storage())
+        .expect("unit comparison completes"));
 
     let types = TypeEnvironment::bounded(
         Vec::new(),
@@ -84,7 +86,12 @@ fn a_consumer_builds_a_quantity_conversion_from_admitted_units() {
         fixture_storage(),
     )
     .expect("an empty environment")
-    .with_units(context.unit_table().clone());
+    .with_units(
+        context
+            .unit_table()
+            .checked_copy(fixture_bounds(), fixture_storage())
+            .expect("the fixture unit table copies"),
+    );
     let metres = Quantity::new(rational(5, 1), m.id());
     assert!(types
         .admits(
@@ -124,5 +131,16 @@ fn a_consumer_builds_a_quantity_conversion_from_admitted_units() {
         conversion.value(),
         &ConvertedValue::Exact(rational(5, 1000))
     );
-    assert_eq!(conversion.unit().id().expect("an id"), km.id());
+    assert_eq!(
+        conversion
+            .unit()
+            .id(
+                filament_canonical::Limits::default(),
+                fixture_bounds(),
+                fixture_storage()
+            )
+            .expect("identification completes")
+            .expect("an id"),
+        km.id()
+    );
 }

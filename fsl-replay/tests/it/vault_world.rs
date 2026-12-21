@@ -341,7 +341,12 @@ fn other_document(document: &[u8]) -> Vec<u8> {
 
 fn declarations(documents: &[&[u8]], text: &str) -> PackageDeclarations {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let packages = fsl_model_intake::package_input(documents.iter().copied(), fixture_bounds(), fixture_storage()).unwrap();
+    let packages = fsl_model_intake::package_input(
+        documents.iter().copied(),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .unwrap();
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new("agent-ix", "hyper"),
@@ -645,7 +650,12 @@ impl World {
             temporal_clause,
             temporal_occurrence,
             unassembled,
-            packages: fsl_model_intake::package_input(documents.iter().copied(), fixture_bounds(), fixture_storage()).unwrap(),
+            packages: fsl_model_intake::package_input(
+                documents.iter().copied(),
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .unwrap(),
             snapshots,
             no_snapshots: BTreeMap::new(),
             initial,
@@ -970,8 +980,8 @@ mod tp4 {
 
     use filament_checked::model::temporal::CheckedTemporalClause;
     use filament_checked::model::temporal::TemporalProfile;
-    use filament_exact::ValueType;
     use filament_exact::Cancel;
+    use filament_exact::ValueType;
     use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_eval::automaton::{
         translate, BuchiState, BuchiStates, ContextBinding, Letter, StateContext, SubjectKind,
@@ -1787,20 +1797,20 @@ mod tp4 {
                 )
                 .expect("the fixture native construction succeeds")
             };
-            let original = settlement();
+            let expected = settlement();
             let TerminalValue::Proved {
                 basis,
                 certification,
-            } = original.value()
+            } = expected.value()
             else {
                 panic!("the fixture proof must be certified before cross-check settlement");
             };
-            let expected_basis = basis.clone();
+            let expected_basis = basis;
             let expected_certification = *certification;
             let refused = TerminalRecord::from_smt_settlement(
                 RequestIndex::new(0),
                 BackendId::new("cvc5"),
-                original,
+                settlement(),
             )
             .expect_err("an unnamed tool is refused, not dropped");
             assert_eq!(refused.refusal, CrossCheckRefusal::EmptyTool);
@@ -2796,8 +2806,8 @@ mod tp4 {
                 fsl_package::EmitLimits::fixture(),
             )
             .expect("the clause resolves in its package");
-            let system = ModelSystem::new(subject.simulation, &mut super::ctx())
-                .expect("the model admits");
+            let system =
+                ModelSystem::new(subject.simulation, &mut super::ctx()).expect("the model admits");
             let over = &self.clause().over().1;
             let storage = fsl_replay_base::test_support::fixture_storage();
             let instance = system

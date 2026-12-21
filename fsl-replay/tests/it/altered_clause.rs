@@ -6,6 +6,7 @@ use filament_checked::construct;
 use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::temporal::{CheckedTemporalClause, TemporalProfile};
 use filament_exact::NodeKey;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 
 /// `clause` with every object parameter's alias replaced by `alias`.
 pub fn with_parameter_alias(clause: &CheckedHyperClause, alias: &str) -> CheckedHyperClause {
@@ -30,9 +31,38 @@ pub fn with_parameter_alias(clause: &CheckedHyperClause, alias: &str) -> Checked
                 .condition(
                     filament_checked::model::temporal::FormulaNodeId::from_arena_index(index),
                 )
-                .map(|condition| (index, condition.clone()))
+                .map(|condition| {
+                    (
+                        index,
+                        construct::checked_atom_condition(
+                            condition
+                                .body()
+                                .checked_copy(fixture_bounds(), fixture_storage())
+                                .expect("the fixture atom copies"),
+                            condition.slots(),
+                            condition.components().clone(),
+                        ),
+                    )
+                })
         })
         .collect();
+    let predicates = |predicates: &[filament_checked::model::hyper::CheckedStepPredicate]| {
+        predicates
+            .iter()
+            .map(|predicate| {
+                let (condition, slots) = predicate.condition();
+                construct::checked_step_predicate(
+                    predicate.variables().to_vec(),
+                    predicate.reads().to_vec(),
+                    predicate.slots().to_vec(),
+                    condition
+                        .checked_copy(fixture_bounds(), fixture_storage())
+                        .expect("the step predicate copies"),
+                    slots,
+                )
+            })
+            .collect()
+    };
     construct::checked_hyper_clause(
         clause.name().to_owned(),
         clause.profile(),
@@ -42,8 +72,8 @@ pub fn with_parameter_alias(clause: &CheckedHyperClause, alias: &str) -> Checked
         clause.formula().clone(),
         clause.form(),
         clause.copy_group().clone(),
-        clause.mu_universal().to_vec(),
-        clause.mu_existential().to_vec(),
+        predicates(clause.mu_universal()),
+        predicates(clause.mu_existential()),
         clause.atom_slots().to_vec(),
         atoms,
         clause.package_atoms().clone(),
@@ -62,17 +92,24 @@ pub fn with_profile(
     profile: TemporalProfile,
 ) -> CheckedTemporalClause {
     let _: &NodeKey = clause.clock_binding();
+    let named_type = |(name, ty): &(String, filament_exact::ValueType)| {
+        (
+            name.clone(),
+            ty.checked_copy(fixture_bounds(), fixture_storage())
+                .expect("the fixture type copies"),
+        )
+    };
     construct::checked_temporal_clause(
         clause.name().to_owned(),
         profile,
-        clause.over().clone(),
+        named_type(clause.over()),
         clause.clock().to_owned(),
         clause.clock_binding().clone(),
         clause.horizon(),
         clause.formula().clone(),
         clause.activation(),
-        clause.trigger().cloned(),
-        clause.captures().to_vec(),
+        clause.trigger().map(named_type),
+        clause.captures().iter().map(named_type).collect(),
         clause.fairness().to_vec(),
         clause.protocol_fairness().to_vec(),
         clause.claim().clone(),
@@ -80,5 +117,8 @@ pub fn with_profile(
         clause.aggregates().clone(),
         clause.property_form(),
         clause.timed_form().is_some(),
+        fixture_bounds(),
+        fixture_storage(),
     )
+    .expect("the altered fixture clause constructs")
 }

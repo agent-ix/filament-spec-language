@@ -242,9 +242,13 @@ fn every_fence_takes_the_supplied_law() {
         extensions: None,
         integer_division: Some(&law),
     };
-    let report = spine::check_native_fences(&request, Default::default(), &uncancelled_ctx(&test_bounds()))
-        .unwrap()
-        .into_value();
+    let report = spine::check_native_fences(
+        &request,
+        Default::default(),
+        &mut uncancelled_ctx(&test_bounds()),
+    )
+    .unwrap()
+    .into_value();
     assert_eq!(report.fences.len(), 2);
     assert_eq!(
         report
@@ -268,9 +272,13 @@ fn every_fence_takes_the_supplied_law() {
         "doc#First"
     );
     request.integer_division = None;
-    let report = spine::check_native_fences(&request, Default::default(), &uncancelled_ctx(&test_bounds()))
-        .unwrap()
-        .into_value();
+    let report = spine::check_native_fences(
+        &request,
+        Default::default(),
+        &mut uncancelled_ctx(&test_bounds()),
+    )
+    .unwrap()
+    .into_value();
     assert_eq!(report.fences.len(), 2);
     for fence in report.fences {
         assert_eq!(fence.category, Category::Refusal);
@@ -307,7 +315,7 @@ fn refused_fence_keeps_body_span_and_original_coordinates() {
             integer_division: None,
         },
         Default::default(),
-        &uncancelled_ctx(&test_bounds()),
+        &mut uncancelled_ctx(&test_bounds()),
     )
     .unwrap()
     .into_value();
@@ -376,7 +384,7 @@ fn native_fence_headings_accept_at_most_three_leading_spaces() {
                 integer_division: Some(&law),
             },
             Default::default(),
-            &uncancelled_ctx(&test_bounds()),
+            &mut uncancelled_ctx(&test_bounds()),
         )
         .unwrap()
         .into_value();
@@ -428,14 +436,22 @@ fn duplicate_and_headless_fences_refuse_independently_and_cancel_returns_no_repo
         extensions: None,
         integer_division: Some(&law),
     };
-    let first = spine::check_native_fences(&request, Default::default(), &uncancelled_ctx(&test_bounds()))
-        .unwrap()
-        .into_value();
+    let first = spine::check_native_fences(
+        &request,
+        Default::default(),
+        &mut uncancelled_ctx(&test_bounds()),
+    )
+    .unwrap()
+    .into_value();
     assert_eq!(
         first,
-        spine::check_native_fences(&request, Default::default(), &uncancelled_ctx(&test_bounds()))
-            .unwrap()
-            .into_value()
+        spine::check_native_fences(
+            &request,
+            Default::default(),
+            &mut uncancelled_ctx(&test_bounds())
+        )
+        .unwrap()
+        .into_value()
     );
     assert_eq!(first.fences.len(), 4);
     assert_eq!(
@@ -458,7 +474,11 @@ fn duplicate_and_headless_fences_refuse_independently_and_cancel_returns_no_repo
     cancel.cancel(filament_exact::CancelCause::Requested);
     let cancelled = route_bounds(test_limits(), &cancel);
     assert!(matches!(
-        spine::check_native_fences(&request, Default::default(), &uncancelled_ctx(&cancelled)),
+        spine::check_native_fences(
+            &request,
+            Default::default(),
+            &mut uncancelled_ctx(&cancelled)
+        ),
         Err(fsl_foundation::diagnostic::StageFailure::Cancelled(
             filament_exact::CancelCause::Requested
         ))

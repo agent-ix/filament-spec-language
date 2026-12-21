@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 
 use fsl_replay::{
-    call_site, CallSiteUnit, CanonicalAssignment, DependencyInput, QualifiedName,
-    ReplayLimits, ReplayPackage, ReplayRequestWire, ReplaySource, RequestClocks, RequestTargetWire,
+    call_site, CallSiteUnit, CanonicalAssignment, DependencyInput, QualifiedName, ReplayLimits,
+    ReplayPackage, ReplayRequestWire, ReplaySource, RequestClocks, RequestTargetWire,
     SourceIdentity, StateEnvironment, WitnessValue,
 };
 use fsl_replay_base::test_support::{fixture_identifier, FixtureContext};
@@ -106,15 +106,14 @@ pub(crate) fn settle_plugin_request(
         fixture.storage(),
     )
     .expect("fixture model packages admit");
+    let route = fixture.with_limits(wire.effective_value_limits());
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
             projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         },
     );
-    let mut ctx = fsl_replay_spine::route::route_ctx(
-        fixture.bounds(),
-        filament_eval::StorageLimits::default(),
-    );
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(route.bounds(), filament_eval::StorageLimits::default());
     fsl_replay::settle::plugin_counterexample_record(
         index,
         backend,
@@ -124,7 +123,7 @@ pub(crate) fn settle_plugin_request(
             limits,
             &mut ctx,
             &mut output_owner,
-            fixture.storage(),
+            route.storage(),
         ),
     )
 }

@@ -86,24 +86,31 @@ fn replay_denies_a_pre_cancelled_request_before_evaluation() {
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let cancel = Cancel::new();
         cancel.cancel(cause);
+        let fixture = fsl_replay_base::test_support::FixtureContext::new()
+            .with_limits(wire.effective_value_limits())
+            .with_cancel(cancel);
+        let mut ctx = fsl_replay_spine::route::route_ctx(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+        );
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: u64::MAX,
-                output_bytes: u64::MAX,
+                projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
             },
         );
         let refusal = replay(fsl_replay::ReplayJob::new(
             fsl_replay::decode_replay_request(wire.fixture_copy(), ReplayLimits::default()),
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             ReplayLimits::default(),
-            &cancel,
+            &mut ctx,
             &mut output_owner,
+            fixture.storage(),
         ));
         assert!(
             matches!(&refusal, Err(ReplayRefusal::Stopped(stop)) if stop.cause == StopCause::from(cause)),
             "{refusal:?}"
         );
-        assert_eq!(output_owner.work_units(), 0);
+        assert_eq!(output_owner.projected_nodes(), 0);
     }
 
     let mut malformed = wire;
@@ -115,22 +122,27 @@ fn replay_denies_a_pre_cancelled_request_before_evaluation() {
     ));
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
+    let fixture = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel);
+    let mut ctx = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: u64::MAX,
-            output_bytes: u64::MAX,
+            projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         },
     );
     let refusal = replay(fsl_replay::ReplayJob::new(
         admission,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         ReplayLimits::default(),
-        &cancel,
+        &mut ctx,
         &mut output_owner,
+        fixture.storage(),
     ));
     assert!(
         matches!(&refusal, Err(ReplayRefusal::Stopped(stop)) if stop.cause == StopCause::Cancelled),
         "{refusal:?}"
     );
-    assert_eq!(output_owner.work_units(), 0);
+    assert_eq!(output_owner.projected_nodes(), 0);
 }

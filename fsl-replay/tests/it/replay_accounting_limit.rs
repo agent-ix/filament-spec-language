@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Replay accounting and recompile-limit behavior for TC-921.
+//! Replay value bounds and recompile-limit behavior for TC-921.
 
+use crate::input_replay_fixture::request_with_value;
 use filament_exact::ValueLimits;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::diagnostic::Code;
 use fsl_replay::spine::SpineStage;
-use fsl_replay::{
-    ReplayLimits, ReplayRefusal, ReplayRequest, ReplayRequestWire, WitnessValue,
-};
-use crate::input_replay_fixture::request_with_value;
+use fsl_replay::{ReplayLimits, ReplayRefusal, ReplayRequest, ReplayRequestWire, WitnessValue};
 use ix_trace_rs::trace;
 
 mod function_observation;
@@ -49,20 +47,25 @@ fn execute_as_source(
 ) -> Result<fsl_replay::ReplayResult, ReplayRefusal> {
     let mut owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: u64::MAX,
-            output_bytes: u64::MAX,
+            projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         },
     );
-    let cancel = fsl_replay::Cancel::new();
+    let fixture =
+        fsl_replay_base::test_support::FixtureContext::new().with_limits(request.value_limits());
+    let mut ctx = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
     let result = fsl_replay::replay(fsl_replay::ReplayJob::new(
         Ok(request),
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         limits,
-        &cancel,
+        &mut ctx,
         &mut owner,
+        fixture.storage(),
     ));
     assert_eq!(
-        owner.work_units(),
+        owner.projected_nodes(),
         0,
         "job mismatch must precede observation admission: {result:?}"
     );
@@ -79,15 +82,21 @@ fn replay_rejects_an_admission_over_the_job_limit_without_an_s1_override() {
         fsl_replay::decode_replay_request(crate::clone_wire(&wire), ReplayLimits::default())
             .expect("admitted")
     };
+    let fixture = fsl_replay_base::test_support::FixtureContext::new()
+        .with_limits(wire.effective_value_limits());
+    let mut ctx = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
     assert!(fsl_replay::replay(fsl_replay::ReplayJob::new(
         Ok(admit()),
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         ReplayLimits::default(),
-        &fsl_replay::Cancel::new(),
+        &mut ctx,
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: u64::MAX,
-            output_bytes: u64::MAX
+            projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         }),
+        fixture.storage(),
     ))
     .is_ok());
     let larger = ReplayLimits::default().with_input_bytes(u64::MAX);
@@ -284,7 +293,7 @@ fn replay_recompile_applies_each_s1_s3_setting_and_omitted_defaults() {
         crate::clone_wire(&diagnostic_limit),
         ReplayLimits::default(),
     )
-        .expect_err("the diagnostic ceiling is reached");
+    .expect_err("the diagnostic ceiling is reached");
     let ReplayRefusal::Recompile { refusal, .. } = &refused else {
         panic!("expected a parser refusal, got {refused:?}");
     };
@@ -323,11 +332,10 @@ fn replay_recompile_applies_each_s1_s3_setting_and_omitted_defaults() {
     );
 }
 
-/// TC-921: replay's accounting entries replace exactly the named counter.
+/// TC-921: replay's value limit entries replace exactly the named maximum.
 #[trace("TC-921", "FR-263-AC-4")]
-#[ignore = "QSL-4939: section 7 removes the accounting namespace and its counter replacement path"]
 #[test]
-fn replay_accounting_entries_replace_only_the_named_counter() {
+fn replay_value_entries_replace_only_the_named_limit() {
     let base = ValueLimits {
         integer_bits: 101,
         decimal_digits: 102,
@@ -340,7 +348,7 @@ fn replay_accounting_entries_replace_only_the_named_counter() {
     };
     let cases = [
         (
-            "accounting.integer_bits",
+            "value.integer_bits",
             201,
             ValueLimits {
                 integer_bits: 201,
@@ -348,7 +356,7 @@ fn replay_accounting_entries_replace_only_the_named_counter() {
             },
         ),
         (
-            "accounting.decimal_digits",
+            "value.decimal_digits",
             202,
             ValueLimits {
                 decimal_digits: 202,
@@ -356,7 +364,7 @@ fn replay_accounting_entries_replace_only_the_named_counter() {
             },
         ),
         (
-            "accounting.scale_expansion",
+            "value.scale_expansion",
             203,
             ValueLimits {
                 scale_expansion: 203,
@@ -364,7 +372,7 @@ fn replay_accounting_entries_replace_only_the_named_counter() {
             },
         ),
         (
-            "accounting.text_input_bytes",
+            "value.text_input_bytes",
             204,
             ValueLimits {
                 text_input_bytes: 204,
@@ -372,7 +380,7 @@ fn replay_accounting_entries_replace_only_the_named_counter() {
             },
         ),
         (
-            "accounting.text_scalars",
+            "value.text_scalars",
             205,
             ValueLimits {
                 text_scalars: 205,
@@ -380,7 +388,7 @@ fn replay_accounting_entries_replace_only_the_named_counter() {
             },
         ),
         (
-            "accounting.normalized_scalars",
+            "value.normalized_scalars",
             206,
             ValueLimits {
                 normalized_scalars: 206,
@@ -388,7 +396,7 @@ fn replay_accounting_entries_replace_only_the_named_counter() {
             },
         ),
         (
-            "accounting.unit_edges",
+            "value.unit_edges",
             207,
             ValueLimits {
                 unit_edges: 207,
@@ -396,7 +404,7 @@ fn replay_accounting_entries_replace_only_the_named_counter() {
             },
         ),
         (
-            "accounting.value_occurrences",
+            "value.value_occurrences",
             208,
             ValueLimits {
                 value_occurrences: 208,
@@ -415,12 +423,6 @@ fn replay_accounting_entries_replace_only_the_named_counter() {
             .expect("the accounting setting decodes");
         assert_eq!(decoded.value_limits(), expected, "{setting}");
         assert_eq!(decoded.stage_limits().iter().count(), 0, "{setting}");
-        let entries = decoded
-            .stage_limits()
-            .value_entries()
-            .map(|(setting, bound)| (setting.name(), bound))
-            .collect::<Vec<_>>();
-        assert_eq!(entries, [(setting, bound)], "{setting}");
     }
 
     let published_defaults = fsl_replay_base::limits::default_value_limits();
@@ -430,13 +432,11 @@ fn replay_accounting_entries_replace_only_the_named_counter() {
     let decoded = fsl_replay::decode_replay_request(omitted, ReplayLimits::default())
         .expect("omitted accounting entries decode");
     assert_eq!(decoded.value_limits(), published_defaults);
-    assert_eq!(decoded.stage_limits().value_entries().count(), 0);
+    assert_eq!(decoded.stage_limits().iter().count(), 0);
 
     let mut stage_only = request(SOURCE, "p", 3);
     stage_only.value_limits = base;
-    stage_only
-        .stage_limits
-        .insert("s3.nodes".to_owned(), 17);
+    stage_only.stage_limits.insert("s3.nodes".to_owned(), 17);
     assert_eq!(stage_only.effective_value_limits(), base);
     let decoded = fsl_replay::decode_replay_request(stage_only, ReplayLimits::default())
         .expect("a stage setting decodes");
@@ -449,5 +449,4 @@ fn replay_accounting_entries_replace_only_the_named_counter() {
             .collect::<Vec<_>>(),
         [("s3.nodes", 17)]
     );
-    assert_eq!(decoded.stage_limits().value_entries().count(), 0);
 }

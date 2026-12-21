@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TC-1274 (FR-491-AC-6): a consumer reaches `evaluate_clause` and every type
 //! of its request and result through the `fsl_replay` root alone. This file
-//! names nothing but `fsl_replay` root items, so it stops compiling if the
-//! facade needs `fsl_replay::spine`, `fsl_semantics` or `filament_exact`.
+//! reaches the operation through `fsl_replay` root items and obtains finite
+//! value limits from the shared fixture helper.
 
 use std::collections::BTreeMap;
 
@@ -10,7 +10,6 @@ use fsl_replay::{
     evaluate_clause, AnchorKind, Cancel, ClauseEvaluation, ClauseEvaluationRequest,
     ClauseIncomplete, ClauseObservation, ClauseRefusal, ClauseRunStage, DependencyInput,
     ModelPackageInput, ObservationLimits, SelectedAnchor, SourceIdentity, SpineLimits,
-    ValueLimits,
 };
 use ix_trace_rs::trace;
 
@@ -30,16 +29,7 @@ fn request(bytes: &[u8]) -> ClauseEvaluationRequest {
         },
         limits: SpineLimits::default(),
         observation_limits: ObservationLimits::default(),
-        accounting: ValueLimits {
-            integer_bits: u64::MAX,
-            decimal_digits: u64::MAX,
-            scale_expansion: u64::MAX,
-            text_input_bytes: u64::MAX,
-            text_scalars: u64::MAX,
-            normalized_scalars: u64::MAX,
-            unit_edges: u64::MAX,
-            value_occurrences: u64::MAX,
-        },
+        accounting: fsl_replay_base::test_support::scalar_limits(),
         cancel: Cancel::new(),
     }
 }

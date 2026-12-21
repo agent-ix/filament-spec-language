@@ -56,6 +56,7 @@ fn a_driver_builds_a_prove_document_through_the_facade() {
 fn plugin_proof_keeps_the_trusted_certification() {
     let backend = BackendId::new("acme-prover");
     let basis = read_plugin_basis(&serde_json::json!({"type": "exhaustive"}))
+        .expect("plugin basis decoding completes")
         .expect("exhaustive is an admitted plugin basis");
     let mut record = TerminalRecord::from_plugin_proof(RequestIndex::new(0), backend, basis)
         .expect("plugin proof settles as trusted");
@@ -91,8 +92,8 @@ mod determinism {
         self, Call, CallOutcome, CallValue, DependencyInput, ProgramBatchItemResult,
         ProgramBatchSelection, ProgramCompilationRequest, SpineLimits,
     };
-    use fsl_replay_base::limits::default_value_limits;
     use fsl_replay::OutcomeDocument;
+    use fsl_replay_base::limits::default_value_limits;
     use ix_trace_rs::trace;
     use proptest::prelude::*;
 
@@ -219,8 +220,12 @@ mod determinism {
             value_limits: default_value_limits(),
             bytes: source.as_bytes().to_vec(),
             package_name: "fixture".to_owned(),
-            packages: fsl_model_intake::package_input(std::iter::empty(), fsl_replay_base::test_support::fixture_bounds(), fsl_replay_base::test_support::fixture_storage())
-                .expect("value-only functions need no model packages"),
+            packages: fsl_model_intake::package_input(
+                std::iter::empty(),
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
+            .expect("value-only functions need no model packages"),
             dependencies: DependencyInput::default(),
             limits: SpineLimits::default(),
             clocks: Default::default(),

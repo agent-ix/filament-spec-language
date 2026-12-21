@@ -11,9 +11,9 @@ use fsl_replay::{
 };
 use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use fsl_replay_spine::spine::call_site::CallSiteInputs;
-use std::sync::Arc;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
+use std::sync::Arc;
 
 fn fixture() -> ReplayRequestWire {
     const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -46,10 +46,14 @@ fn run(mut wire: ReplayRequestWire, package: bool) -> Result<ReplayResult, Repla
         .retain(|(a, i, _)| a != "agent-ix" || i != "test:tc-921");
     let packages = fsl_semantics::model::intake::ModelPackageInput::new();
     let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: u64::MAX,
-        output_bytes: u64::MAX,
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
     });
-    let cancel = fsl_replay::Cancel::new();
+    let fixture = fsl_replay_base::test_support::FixtureContext::new()
+        .with_limits(wire.effective_value_limits());
+    let mut ctx = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
     fsl_replay::replay(ReplayJob {
         route: ReplayRoute::CheckedPackage(fsl_replay::HandoffSupply {
             dependencies: &[],
@@ -61,8 +65,9 @@ fn run(mut wire: ReplayRequestWire, package: bool) -> Result<ReplayResult, Repla
             fsl_replay::decode_replay_request_package_route(wire, limits),
             &packages,
             limits,
-            &cancel,
+            &mut ctx,
             &mut owner,
+            fixture.storage(),
         )
     })
 }
@@ -182,8 +187,7 @@ fn nullary_fixture() -> ReplayRequestWire {
     )
     .unwrap();
     assert!(site.site.parameters.is_empty());
-    wire.package =
-        ReplayPackage::read(&site.package, ReplayLimits::default().input_bytes).unwrap();
+    wire.package = ReplayPackage::read(&site.package, ReplayLimits::default().input_bytes).unwrap();
     wire.replay_target = RequestTargetWire::function(name, site.site.declaration.clone());
     wire.obligation_identity = site.site.obligation_identity().clone();
     wire.source = Arc::new(ReplaySource::Input(Vec::new()));
