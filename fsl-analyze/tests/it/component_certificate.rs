@@ -13,12 +13,8 @@
 //! `fsl-replay`'s own unit tests, and FR-339-AC-7's protocol vectors, which
 //! QSL-1060 owns over this producer.
 
-use filament_checked::model::temporal::CheckedTemporalClauseNode;
-use std::num::NonZeroUsize;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::Arc;
-
 use crate::route::TestRoot;
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_exact::{Cancel, CancelCause};
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
 use fsl_eval::model_subject::ModelLetters;
@@ -34,6 +30,7 @@ use fsl_replay::{
     TerminalValue,
 };
 use fsl_replay_base::test_support::prelude::*;
+use std::num::NonZeroUsize;
 
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -932,21 +929,28 @@ fn component_work_charges_no_budget_and_the_closure_check_stops_first() {
         panic!("a closure with no components is not a partition");
     };
 
-    // A cancel at the first poll after the closure check's last: the
-    // closure check of an unpartitioned closure polls no more, and the
-    // checks of the whole certificate poll beyond it.
-    let count = |certificate: &ComponentCertificate| {
-        let polls = Arc::new(AtomicU32::new(0));
-        let counted = Arc::clone(&polls);
-        let counting = Cancel::observing(move || {
-            counted.fetch_add(1, Ordering::Relaxed);
-        });
-        let context = FixtureContext::new().with_cancel(counting);
-        unit_check(&fixture, ring_atoms(), certificate, &defaults, &context);
-        polls.load(Ordering::Relaxed)
-    };
-    let components_start = count(&closure_only);
-    assert!(count(&certificate) > components_start);
+    // Find the first cancellation poll beyond the closure check. The
+    // unpartitioned closure stops polling after closure validation, while the
+    // complete certificate polls again for its component checks.
+    let mut first_poll_after_closure = NonZeroUsize::MIN;
+    loop {
+        let context = FixtureContext::new()
+            .with_cancel_at_poll(first_poll_after_closure, CancelCause::Requested);
+        match unit_check(&fixture, ring_atoms(), &closure_only, &defaults, &context) {
+            TemporalCertificateCheck::Rejected(CertificateRejection {
+                rule: CertificateRule::NotPartition,
+                ..
+            }) => break,
+            TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled {
+                source: CancelCause::Requested,
+            }) => {
+                first_poll_after_closure = first_poll_after_closure
+                    .checked_add(1)
+                    .expect("the closure poll count fits usize");
+            }
+            result => panic!("unexpected closure-only check result: {result:?}"),
+        }
+    }
     let expired = FixtureContext::new().with_deadline();
     assert_check(
         &unit(&defaults, &expired),
@@ -954,12 +958,8 @@ fn component_work_charges_no_budget_and_the_closure_check_stops_first() {
             source: CancelCause::Deadline,
         }),
     );
-    let poll = usize::try_from(components_start)
-        .expect("the observed poll count fits usize")
-        .checked_add(1)
-        .and_then(NonZeroUsize::new)
-        .expect("the cancellation poll is nonzero");
-    let nth = FixtureContext::new().with_cancel_at_poll(poll, CancelCause::Requested);
+    let nth =
+        FixtureContext::new().with_cancel_at_poll(first_poll_after_closure, CancelCause::Requested);
     assert_check(
         &unit(&defaults, &nth),
         &TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled {
