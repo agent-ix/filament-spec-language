@@ -47,6 +47,14 @@ pub(crate) use zone_certificate_fixtures::{
 
 mod forged_obligation;
 
+fn fixture_zone_result<T>(result: Result<T, fsl_replay::ZoneError>, context: &str) -> T {
+    match result {
+        Ok(value) => value,
+        Err(fsl_replay::ZoneError::Stopped(stop)) => std::panic::panic_any(stop),
+        Err(error) => panic!("{context}: {error:?}"),
+    }
+}
+
 /// `NoLateReply` over `Rpc` with `T = 4 ms`, proved, with its certificate.
 fn no_late_reply() -> (crate::timed_world::World, Certificate) {
     let world = rpc(4);
@@ -82,7 +90,7 @@ fn with_unclosed_zone(certificate: &Certificate, target: usize) -> Certificate {
     let mut lowered = false;
     for i in 0..dim {
         for j in 0..dim {
-            let bound = zone.bound(i, j, &ctx).expect("a cell inside the zone");
+            let bound = fixture_zone_result(zone.bound(i, j, &ctx), "a cell inside the zone");
             bounds.push(bound.map(|(value, strict)| {
                 if lowered {
                     (value, strict)
@@ -406,12 +414,15 @@ fn each_tampering_is_rejected_at_its_rule_and_locus() {
         .find(|edge| edge.from == 0 && edge.to != 0)
         .expect("an edge out of the initial node")
         .to;
+    let root = crate::route::TestRoot::new();
     shrunk.nodes[send].zone = crate::timed_zone_checker::stored_of(
-        &Zone::zero(
-            shrunk.nodes[send].zone.dim(),
-            &crate::route::TestRoot::new().exec(),
-        )
-        .expect("the zero zone fits"),
+        &fixture_zone_result(
+            Zone::zero(
+                shrunk.nodes[send].zone.dim(),
+                &root.exec(),
+            ),
+            "the zero zone fits",
+        ),
     );
     assert_verdict(
         &(verdict(&world, &shrunk)),
@@ -954,8 +965,11 @@ fn a_deadlock_is_not_hidden_by_coverage() {
     let scale = certificate.scale.fixture_copy();
     for listed in &mut certificate.nodes {
         crate::timed_zone_checker::edit_zone(&mut listed.zone, |zone| {
-            zone.constrain(1, 0, &scale, false, &crate::route::TestRoot::new().exec())
-                .expect("a clock");
+            let root = crate::route::TestRoot::new();
+            fixture_zone_result(
+                zone.constrain(1, 0, &scale, false, &root.exec()),
+                "a clock",
+            );
         });
     }
     assert!(matches!(

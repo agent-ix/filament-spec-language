@@ -59,25 +59,40 @@ pub(super) fn copy_step(
         action: step.action.as_ref().map(|action| {
             system
                 .clone_scheduled_identity_within(action, identity, bounds, storage)
-                .expect("fixture scheduled identity fits")
+                .unwrap_or_else(|error| match error {
+                    fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
+                        std::panic::panic_any(stop)
+                    }
+                    other => panic!("fixture scheduled identity copies: {other:?}"),
+                })
         }),
         transition: step.transition.as_ref().map(|transition| {
             system
                 .clone_transition_within(transition, identity, bounds, storage)
-                .expect("fixture transition fits")
+                .unwrap_or_else(|error| match error {
+                    fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
+                        std::panic::panic_any(stop)
+                    }
+                    other => panic!("fixture transition copies: {other:?}"),
+                })
         }),
         draw: step.draw.as_ref().map(|draw| {
             draw.iter()
                 .map(|value| {
                     value
                         .checked_copy(bounds, storage)
-                        .expect("fixture draw fits")
+                        .unwrap_or_else(|stop| std::panic::panic_any(stop))
                 })
                 .collect()
         }),
         post: system
             .clone_state_within(&step.post, identity, bounds, storage)
-            .expect("fixture state fits"),
+            .unwrap_or_else(|error| match error {
+                fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
+                    std::panic::panic_any(stop)
+                }
+                other => panic!("fixture state copies: {other:?}"),
+            }),
         post_key: step.post_key.clone(),
         resolved: step.resolved.clone(),
         elapsed: step.elapsed.fixture_copy(),
@@ -115,7 +130,12 @@ pub(super) fn copy_witness(
                 fixture_bounds(),
                 fixture_storage(),
             )
-            .expect("fixture initial state fits"),
+            .unwrap_or_else(|error| match error {
+                fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
+                    std::panic::panic_any(stop)
+                }
+                other => panic!("fixture initial state copies: {other:?}"),
+            }),
         initial_key: witness.initial_key.clone(),
         scheduler: witness
             .scheduler
@@ -140,7 +160,7 @@ pub(super) fn copy_undefined_witness(
         evaluation: witness
             .evaluation
             .copy_within(fixture_bounds(), fixture_storage())
-            .expect("fixture evaluation fits"),
+            .unwrap_or_else(|stop| std::panic::panic_any(stop)),
         product_state: witness.product_state.clone(),
     }
 }
@@ -598,7 +618,12 @@ fn a_step_records_what_the_run_does() {
                     fixture_bounds(),
                     fixture_storage(),
                 )
-                .expect("fixture scheduled identity fits")
+                .unwrap_or_else(|error| match error {
+                    fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
+                        std::panic::panic_any(stop)
+                    }
+                    other => panic!("fixture scheduled identity copies: {other:?}"),
+                })
         });
     });
     refused(&world, "Claim", operation, |step| {
@@ -610,7 +635,12 @@ fn a_step_records_what_the_run_does() {
                     fixture_bounds(),
                     fixture_storage(),
                 )
-                .expect("fixture transition fits")
+                .unwrap_or_else(|error| match error {
+                    fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
+                        std::panic::panic_any(stop)
+                    }
+                    other => panic!("fixture transition copies: {other:?}"),
+                })
         });
     });
     refused(&world, "Claim", wait, |step| {

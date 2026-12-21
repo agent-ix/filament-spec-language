@@ -42,14 +42,14 @@ pub(super) fn fixture_declared_type(
 ) -> filament_exact::EffectiveId {
     let owner = object
         .checked_owner_effective_type(fixture_bounds(), fixture_storage())
-        .expect("the owning fixture type fits");
+        .unwrap_or_else(|stop| std::panic::panic_any(stop));
     filament_exact::EffectiveId::construct(
         owner.as_ref(),
         object.original().clone(),
         fixture_bounds(),
         fixture_storage(),
     )
-    .expect("the declared fixture type fits")
+    .unwrap_or_else(|stop| std::panic::panic_any(stop))
 }
 
 fn world() -> crate::timed_world::World {
