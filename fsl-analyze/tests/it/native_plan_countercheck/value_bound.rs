@@ -9,6 +9,7 @@ use fsl_eval::simulation::model::{
     PopulationUniverse,
 };
 use fsl_eval::simulation::ExplorationLimits;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 
 const PROGRAM: &str = r#"language "ix:native" edition "1-draft";
 profile p = "filament.temporal.infinite-trace/v1";
@@ -156,7 +157,7 @@ fn paired(
     let mut request = direct_request(package, &plans[0], inputs, &limits);
     let direct = |request: &ModelBasedTestRequest<'_>| {
         run_model_based_test(
-            ModelBasedTestInput::Source(ModelCheckInput::source(package)),
+            ModelBasedTestInput::Source(Box::new(ModelCheckInput::source(package))),
             request,
             &NativeAdmission,
             &mut crate::route::TestRoot::with_limits(limits.value, &cancel).exec(),
@@ -406,9 +407,15 @@ fn assert_gauge_value_bound(record: &ModelBasedTestRecord, with_integer: bool) {
     );
     if with_integer {
         assert_three_values(record, &[0, 0]);
-        let integer_owner =
-            fsl_semantics::model::key::model_node_key(MODEL_ID, "model", "object_type", WIDGET)
-                .expect("the selected Widget has a structural model identity");
+        let integer_owner = fsl_semantics::model::key::model_node_key(
+            MODEL_ID,
+            "model",
+            "object_type",
+            WIDGET,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("the selected Widget has a structural model identity");
         assert_eq!(record.provenance.size_bounded[0].node, integer_owner);
     } else {
         assert!(record.provenance.size_bounded.is_empty());
@@ -580,6 +587,8 @@ fn assert_unsupported_quantity_root(amount_type: &str) {
         "model",
         "object_type",
         &gauge.node,
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the source Gauge has a structural model identity");
     let plans = emit_verification_plans(
@@ -605,7 +614,7 @@ fn assert_unsupported_quantity_root(amount_type: &str) {
     for bits in [None, Some(1)] {
         inputs.max_value_bits = bits;
         let direct = run_model_based_test(
-            ModelBasedTestInput::Source(ModelCheckInput::source(&package)),
+            ModelBasedTestInput::Source(Box::new(ModelCheckInput::source(&package))),
             &direct_request(&package, &plans[0], &inputs, &limits),
             &NativeAdmission,
             &mut crate::route::TestRoot::with_limits(limits.value, &cancel).exec(),
@@ -762,7 +771,7 @@ fn a_foreign_model_cannot_supply_the_initial_snapshot_or_demand_its_value_bound(
     };
     let direct = |inputs: &PlanInputs<'_>| {
         run_model_based_test_in_model(
-            ModelBasedTestInput::Source(ModelCheckInput::source(&package)),
+            ModelBasedTestInput::Source(Box::new(ModelCheckInput::source(&package))),
             &direct_request(&package, &plans[0], inputs, &limits),
             MODEL_ID,
             &NativeAdmission,

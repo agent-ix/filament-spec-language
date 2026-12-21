@@ -11,7 +11,9 @@ mod unlisted_rejection_route_tests {
         at: CertificateLocus,
     ) -> Result<SettledRun, AnalyzeDocumentError> {
         let limits = AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
-        let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
+        let root = crate::test_context::TestRoot::new();
+        let exec = root.exec();
+        let output_admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
                 projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
             },
@@ -21,8 +23,8 @@ mod unlisted_rejection_route_tests {
             fsl_foundation::BackendId::new("backend"),
             InconclusiveCause::CertificateRejected {
                 rule,
-                at: fsl_replay::SharedCertificateLocus::try_new(at, &mut output_admission)
-                    .expect("the declared run owner admits the authored locus"),
+                at: fsl_replay::SharedCertificateLocus::try_new(at, exec.bounds(), exec.builder())
+                    .expect("the fixture bounds admit the authored locus"),
             },
         );
         write_run(
