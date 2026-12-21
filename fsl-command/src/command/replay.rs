@@ -256,12 +256,20 @@ pub(super) fn run_bytes(
     poll()?;
     let Object(envelope): Object<wire::Envelope<'_>> = serde_json::from_slice(bytes)?;
     let limits = fsl_replay::ReplayLimits::default().with_input_bytes(caller.replay_input_bytes());
+    let mut route_value_limits = fsl_replay_base::limits::default_value_limits();
+    let mut route_stage_limits = fsl_replay::StageLimits::default();
+    caller.apply_to_replay(&mut route_stage_limits, &mut route_value_limits);
+    let route_bounds = fsl_replay_spine::route::route_bounds(route_value_limits, cancel);
+    let route_ctx =
+        fsl_replay_spine::route::route_ctx(&route_bounds, filament_eval::StorageLimits::default());
     let mut intake =
         intake_with_bytes(directory, FileCounts::default(), dependent_bytes)?.with_cancel(cancel);
     let mut files = 0_usize;
     let mut request = crate::replay_request::read(
         envelope.request.get().as_bytes(),
         limits.input_bytes,
+        route_ctx.bounds(),
+        route_ctx.builder(),
         |path, pointer| {
             deadline.poll_at(DeadlineCheckpoint::ReplayInput(files));
             if let Some(cause) = cancel.cause() {
@@ -300,7 +308,16 @@ pub(super) fn run_bytes(
             })
         },
         Vec::new(),
-    )?;
+    )
+    .map_err(|failure| match failure {
+        crate::replay_request::ReplayRequestReadError::Request(defect) => {
+            RunCause::ReplayRequest(defect)
+        }
+        crate::replay_request::ReplayRequestReadError::Stopped(stop) => {
+            super::ctx_stop(&route_ctx, stop)
+        }
+        crate::replay_request::ReplayRequestReadError::Provider(cause) => cause,
+    })?;
     poll()?;
     caller.apply_to_replay(&mut request.stage_limits, &mut request.value_limits);
     let mut output_owner = super::package_run::output_owner(caller.emit_output_bytes());

@@ -781,6 +781,7 @@ pub fn execute_plan_with<T, E>(
         &ModelSystem<'_>,
         &CheckedPlanReader<'_>,
         &PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete>,
+        &EvalContext<'_>,
     ) -> Result<T, E>,
 ) -> RenderedPlanResult<T, E> {
     let PlanExecutionInput {
@@ -835,7 +836,7 @@ pub fn execute_plan_with<T, E>(
         exec,
     )
     .map_err(PlanRenderFailure::analysis)?;
-    let rendered = render(&system, &rules, &result).map_err(PlanRenderFailure::Render)?;
+    let rendered = render(&system, &rules, &result, &*exec).map_err(PlanRenderFailure::Render)?;
     Ok((result, rendered))
 }
 
@@ -855,6 +856,7 @@ pub fn execute_package_plan_with<'a, T, E>(
         &ModelSystem<'reader>,
         &CheckedPlanReader<'reader, &'reader fsl_package::BareSynthesis>,
         &PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete>,
+        &EvalContext<'_>,
     ) -> Result<T, E>,
 ) -> Result<
     (
@@ -1035,6 +1037,6 @@ pub fn execute_package_plan_with<'a, T, E>(
     );
     let result = search_with_reader(&system, &mut rules, &mut checker, request, exec)
         .map_err(PlanRenderFailure::analysis)?;
-    let rendered = render(&system, &rules, &result).map_err(PlanRenderFailure::Render)?;
+    let rendered = render(&system, &rules, &result, &*exec).map_err(PlanRenderFailure::Render)?;
     Ok((result, rendered))
 }

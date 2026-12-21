@@ -340,8 +340,14 @@ pub(super) fn run(
             #[cfg(not(feature = "test-support"))]
             None,
         ),
-        |system, rules, result| {
-            render(Some(package.checked().scope()), system, rules, result, &ctx)
+        |system, rules, result, render_ctx| {
+            render(
+                Some(package.checked().scope()),
+                system,
+                rules,
+                result,
+                render_ctx,
+            )
         },
     )
     .or_else(|failure| {
@@ -611,7 +617,6 @@ pub(super) fn run_package(
         Ok,
     )?;
     let package = bare.package().name();
-    let pending = |original| super::analyze::package_input_refusal(original, package, ctx);
     // The package plan search is its own route root: the request's value
     // limits over the run's cancellation handle.
     let (mut result, rendered, objective) = {
@@ -621,11 +626,11 @@ pub(super) fn run_package(
             effective.spine.model,
             &mut budget,
         )
-        .map_err(pending)?
+        .map_err(|original| super::analyze::package_input_refusal(original, package, ctx))?
         .with_reference_budget(std::sync::Arc::new(std::sync::Mutex::new(budget)), identity);
         let projected = owner
-            .project_plan(bare, &claim.declaration, &mut ctx)
-            .map_err(pending)?;
+            .project_plan(bare, &claim.declaration, ctx)
+            .map_err(|original| super::analyze::package_input_refusal(original, package, ctx))?;
         let objective = package_objective(
             bare,
             owner.refinement_world(),
@@ -675,8 +680,8 @@ pub(super) fn run_package(
                 #[cfg(not(feature = "test-support"))]
                 fault: None,
             },
-            &mut ctx,
-            |system, rules, result| render(None, system, rules, result, &ctx),
+            ctx,
+            |system, rules, result, render_ctx| render(None, system, rules, result, render_ctx),
         )
         .or_else(|error| match error {
             PlanRenderFailure::Render(original) => Err(original),
@@ -703,9 +708,13 @@ pub(super) fn run_package(
                 PlanExecutionError::PolicyPopulation(identity) => {
                     policy_population_failure(initial, identity)
                 }
-                PlanExecutionError::Model(PlanModelError::Admission(original)) => pending(
-                    fsl_eval::simulation::model::PendingPackageForm::Model(original),
-                ),
+                PlanExecutionError::Model(PlanModelError::Admission(original)) => {
+                    super::analyze::package_input_refusal(
+                        fsl_eval::simulation::model::PendingPackageForm::Model(original),
+                        package,
+                        ctx,
+                    )
+                }
                 PlanExecutionError::Model(PlanModelError::PopulationOutOfBound {
                     population,
                     count,
@@ -719,7 +728,7 @@ pub(super) fn run_package(
                 ))
                 | PlanExecutionError::Search(PlanAdapterError::Search(
                     PlanSearchError::PackageInput(original),
-                )) => pending(*original),
+                )) => super::analyze::package_input_refusal(*original, package, ctx),
                 PlanExecutionError::Search(PlanAdapterError::Search(
                     PlanSearchError::PackagePolicy(original),
                 )) => super::package_run::clause_form_not_read(&ctx, *original),
@@ -866,7 +875,7 @@ fn run_hybrid_plan(
                                 })
                             })
                             .collect::<Result<Vec<_>, RunCause>>()?;
-                        Ok(RenderedPlan {
+                        Ok::<_, RunCause>(RenderedPlan {
                             steps,
                             states: vec![
                                 json!({"mode": initial_mode}),
@@ -1225,7 +1234,7 @@ fn render<'a, T: fsl_eval::value::PlanTerms<'a>>(
                         let mut delay = super::plan_request::rational(delay, ctx)
                             .map_err(|stop| super::ctx_stop(ctx, stop))?;
                         delay["unit"] = json!(unit);
-                        Ok(delay)
+                        Ok::<_, RunCause>(delay)
                     })
                     .transpose()?,
                 receiver: step.receiver().map(rendered_argument).transpose()?,

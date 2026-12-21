@@ -141,6 +141,9 @@ pub(super) fn execute(
     work: Work,
     settle: &super::super::settle::Settle<'_>,
 ) -> Result<RunResult> {
+    let bounds = super::route_bounds(limits.value, settle.cancel);
+    let route =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let model = PackageModelInput::of_item_inputs_cancellable(
         bare,
         None,
@@ -149,7 +152,9 @@ pub(super) fn execute(
         limits.subject.normalization,
         &mut budget,
     )
-    .map_err(|error| super::super::analyze::package_input_refusal(error, bare.package().name()))?
+    .map_err(|error| {
+        super::super::analyze::package_input_refusal(error, bare.package().name(), &route)
+    })?
     .with_reference_budget(
         std::sync::Arc::new(std::sync::Mutex::new(budget)),
         filament_semantic_value::identity_limits::IdentityLimits {

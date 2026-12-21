@@ -764,7 +764,11 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
             request: &request,
             sources: make_sources(),
             counts,
-            cause: IncompleteCause::GridExhausted((*grid).clone()),
+            cause: IncompleteCause::GridExhausted(
+                (*grid)
+                    .checked_copy(ctx.bounds(), ctx.builder())
+                    .map_err(|stop| super::ctx_stop(&ctx, stop))?,
+            ),
             ctx: &ctx,
         });
     };
@@ -834,7 +838,11 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
         request: &request,
         sources: make_sources(),
         counts,
-        cause: IncompleteCause::GridExhausted((*grid).clone()),
+        cause: IncompleteCause::GridExhausted(
+            (*grid)
+                .checked_copy(ctx.bounds(), ctx.builder())
+                .map_err(|stop| super::ctx_stop(&ctx, stop))?,
+        ),
         ctx: &ctx,
     })
 }
