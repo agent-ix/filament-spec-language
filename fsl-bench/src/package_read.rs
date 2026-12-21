@@ -9,8 +9,7 @@ use filament_exact::{Cancel, ValueLimits};
 use filament_semantic_value::supplied_stop::SuppliedLimits;
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_package::{
-    BarePackage, BareSupply, NativeJoinFailure, PackageAdmissionRefusal, ReadIdentityRows,
-    V2ReadLimits,
+    BarePackage, BareSupply, PackageAdmissionRefusal, ReadIdentityRows, V2ReadLimits,
 };
 use fsl_replay::spine::{
     self, Call, CallOutcome, DependencyInput, DomainPackages, PackageEmissionLimits, ParseRequest,
@@ -41,7 +40,7 @@ struct Seed {
     documents: ModelPackageInput,
 }
 
-type JoinedCall = Result<Result<CallOutcome, Box<RunRefusal>>, NativeJoinFailure>;
+type JoinedCall = Result<Result<CallOutcome, Box<RunRefusal>>, filament_exact::Stop>;
 type ReadRun = Result<JoinedCall, PackageAdmissionRefusal>;
 
 /// A prepared corpus for `fuzz/fuzz_targets/package_read.rs`.
