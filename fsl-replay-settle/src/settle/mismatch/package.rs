@@ -717,6 +717,7 @@ fn read<'a, 'p>(
     // reader; move them instead of copying or reconstructing attribution.
     for member in view.members(work.bounds, work.storage) {
         let member = member?;
+        work.visit()?;
         authored.push(member.into_parts());
     }
     for end in 1..authored.len() {
