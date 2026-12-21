@@ -39,10 +39,10 @@ use super::{
 #[implements("FR-204-AC-46", "FSpec-FR-411-AC-12")]
 #[implements("FR-204-AC-59")]
 #[implements("FR-621-AC-37")]
-pub(super) fn run(
+pub(super) fn run<'a>(
     request: ProductRequest<'_>,
     cancel: &Cancel,
-    exec: &ItemExec<'_>,
+    exec: &'a ItemExec<'a>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
@@ -523,7 +523,6 @@ fn reset_certificate(
     boundary: WindowResetBoundary<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     limits: &crate::exact_probabilistic::ExactProbLimits,
-    document_limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     exec: &ItemExec<'_>,
     accounting: &mut accounting::Capture,
@@ -669,14 +668,14 @@ fn reset_certificate(
     reason = "each parameter is a distinct input of this one call; a bundling struct would only rename them"
 )]
 #[implements("FR-204-AC-57", "FR-286-AC-31", "FR-621-AC-33", "FR-621-AC-37")]
-fn on_each_window_document(
+fn on_each_window_document<'a>(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     item: &fsl_package_base::ObligationIdentity,
     limits: &crate::exact_probabilistic::ExactProbLimits,
     document_limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &ItemExec<'_>,
+    exec: &'a ItemExec<'a>,
     accounting: &mut accounting::Capture,
 ) -> Result<WindowDocument, WindowDocumentFailure> {
     let Some(value_type) = claim.activation().value_type() else {
@@ -838,7 +837,6 @@ fn on_each_window_document(
                 },
                 claim,
                 limits,
-                document_limits,
                 cancel,
                 exec,
                 accounting,

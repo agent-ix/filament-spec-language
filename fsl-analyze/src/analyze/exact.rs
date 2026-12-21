@@ -2763,7 +2763,15 @@ fn run_timed_mean(
         };
         let ExactProbabilityCertificateCheck::Accepted(accepted) = &check else {
             return proof_output(
-                checked_report_at_claim(Ok(check), certificate, binding, extremum, subject, claim),
+                checked_report_at_claim(
+                    Ok(check),
+                    certificate,
+                    binding,
+                    extremum,
+                    subject,
+                    claim,
+                    exec,
+                ),
                 &system,
                 cancel,
             );
@@ -4959,6 +4967,7 @@ fn settle_fair_proved(
             ),
             system,
             cancel,
+            exec,
         ));
     }
     None
@@ -4967,6 +4976,28 @@ fn settle_fair_proved(
 /// The proved settlement of a claim over a partial product (FSpec FR-411
 /// "Evidence on a partial product"): a lower certificate for the bound of a
 /// holding claim, and the state limit for every other.
+fn copy_probability_values(
+    exec: &ItemExec<'_>,
+    values: &[ExactProbabilityValue],
+) -> Result<Vec<ExactProbabilityValue>, ProbabilityDocumentError> {
+    values
+        .iter()
+        .map(|row| {
+            Ok(ExactProbabilityValue {
+                state: row.state.clone(),
+                value: arithmetic::owned_copy(exec, &row.value).map_err(|fail| match fail {
+                    crate::exact_probabilistic::Fail::Stopped(record) => {
+                        ProbabilityDocumentError::Stopped(record)
+                    }
+                    crate::exact_probabilistic::Fail::Kernel(stop) => {
+                        ProbabilityDocumentError::Kernel(stop)
+                    }
+                })?,
+            })
+        })
+        .collect()
+}
+
 #[implements("FR-1042-AC-11", "FSpec-FR-411-AC-8")]
 fn settle_partial_lower(
     at: &Settling<'_, '_>,
@@ -5025,10 +5056,9 @@ fn settle_partial_lower(
                 item,
                 &certificate,
                 accounting::document(accounting, document_limits),
-                cancel,
                 exec,
             )?;
-            certificate.values = document.document().values.clone();
+            certificate.values = copy_probability_values(exec, &document.document().values)?;
             let bytes = fsl_replay::write_value_bounds_proof_document(
                 &document,
                 fsl_replay::SubsystemBoundKind::Lower,
@@ -5061,13 +5091,60 @@ fn settle_partial_lower(
         let upper = if expected_reward {
             fsl_replay::ExactBound::Infinity
         } else {
-            fsl_replay::ExactBound::Finite(fsl_replay::ExactRational::new(Rational::from_integer(
-                1_i64.into(),
-            )))
+            let one = exec.one().map_err(|fail| match fail {
+                crate::exact_probabilistic::Fail::Stopped(record) => {
+                    ProbabilityDocumentError::Stopped(record)
+                }
+                crate::exact_probabilistic::Fail::Kernel(stop) => {
+                    ProbabilityDocumentError::Kernel(stop)
+                }
+            });
+            let one = match one {
+                Ok(one) => arithmetic::owned_copy(exec, &one).map_err(|fail| match fail {
+                    crate::exact_probabilistic::Fail::Stopped(record) => {
+                        ProbabilityDocumentError::Stopped(record)
+                    }
+                    crate::exact_probabilistic::Fail::Kernel(stop) => {
+                        ProbabilityDocumentError::Kernel(stop)
+                    }
+                }),
+                Err(error) => Err(error),
+            };
+            let one = match one {
+                Ok(one) => one,
+                Err(error) => return Some(document_failure_at_claim(error, subject, claim)),
+            };
+            let upper = match fsl_replay::ExactRational::new(one, exec.bounds(), exec.storage()) {
+                Ok(upper) => upper,
+                Err(stop) => {
+                    let error = match exec.fail(stop) {
+                        crate::exact_probabilistic::Fail::Stopped(record) => {
+                            ProbabilityDocumentError::Stopped(record)
+                        }
+                        crate::exact_probabilistic::Fail::Kernel(stop) => {
+                            ProbabilityDocumentError::Kernel(stop)
+                        }
+                    };
+                    return Some(document_failure_at_claim(error, subject, claim));
+                }
+            };
+            fsl_replay::ExactBound::Finite(upper)
         };
         let evidence = Box::new(ExactProbabilityEvidence {
             certificate,
-            value: accepted.value().clone(),
+            value: match arithmetic::owned_copy(exec, accepted.value()) {
+                Ok(value) => value,
+                Err(crate::exact_probabilistic::Fail::Stopped(record)) => {
+                    return Some(stopped(&record))
+                }
+                Err(crate::exact_probabilistic::Fail::Kernel(stop)) => {
+                    return Some(document_failure_at_claim(
+                        ProbabilityDocumentError::Kernel(stop),
+                        subject,
+                        claim,
+                    ))
+                }
+            },
             side: accepted.side(),
         });
         let binding = binding.map(|bound| bound.reference);
@@ -5089,7 +5166,7 @@ fn settle_partial_lower(
                 evidence,
             })),
             system,
-            cancel,
+            exec,
         ));
     }
     None
@@ -5098,12 +5175,12 @@ fn settle_partial_lower(
 /// The refutation of a claim whose bound does not hold: the fair witness, the
 /// subsystem lower certificate, or the replayed path set, by the claim's form
 /// and the subject's shape.
-fn refute<'s>(
-    at: &Settling<'s, '_>,
+fn refute(
+    at: &Settling<'_, '_>,
     interval: Option<&Interval>,
     monitor: Option<PropertyMonitor>,
-    candidate_budget: &mut Option<candidate::CandidateBudget<'s>>,
-    exec: &mut EvalContext<'_>,
+    candidate_budget: &mut Option<candidate::CandidateBudget<'_, '_>>,
+    exec: &ItemExec<'_>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let Settling {
@@ -5444,11 +5521,10 @@ fn settle_certificate(
                 reference,
                 &certificate,
                 accounting::document(accounting, document_limits),
-                cancel,
                 exec,
             )?,
             None => {
-                let mut cx = proof_document::Cx::new(document_limits, cancel, exec);
+                let mut cx = proof_document::Cx::new(document_limits, exec);
                 proof_document::probability_proof_document_with_infinite_values(
                     system,
                     claim,
@@ -5459,8 +5535,8 @@ fn settle_certificate(
                 )?
             }
         };
-        let document = document.with_positive_infinity_values(positive_infinity_values.clone());
-        certificate.values = document.document().values.clone();
+        let document = document.with_positive_infinity_values(positive_infinity_values);
+        certificate.values = copy_probability_values(exec, &document.document().values)?;
         let bytes = write_probability_proof_document(
             &document,
             accounting::document(accounting, document_limits),
@@ -5476,23 +5552,34 @@ fn settle_certificate(
         )
     })();
     proof_output(
-        checked_report_at_claim(checked, certificate, binding, extremum, subject, claim),
+        checked_report_at_claim(
+            checked,
+            certificate,
+            binding,
+            extremum,
+            subject,
+            claim,
+            exec,
+        ),
         system,
-        cancel,
+        exec,
     )
 }
 
 fn compare_ext_rational(
     left: &crate::exact_probabilistic::ExtRational,
     right: &crate::exact_probabilistic::ExtRational,
-) -> std::cmp::Ordering {
+    exec: &ItemExec<'_>,
+) -> Result<std::cmp::Ordering, crate::exact_probabilistic::Fail> {
     use crate::exact_probabilistic::ExtRational;
-    match (left, right) {
-        (ExtRational::Finite(left), ExtRational::Finite(right)) => left.cmp(right),
+    Ok(match (left, right) {
+        (ExtRational::Finite(left), ExtRational::Finite(right)) => {
+            return arithmetic::compare(exec, left, right);
+        }
         (ExtRational::Finite(_), ExtRational::PlusInfinity) => std::cmp::Ordering::Less,
         (ExtRational::PlusInfinity, ExtRational::Finite(_)) => std::cmp::Ordering::Greater,
         (ExtRational::PlusInfinity, ExtRational::PlusInfinity) => std::cmp::Ordering::Equal,
-    }
+    })
 }
 
 /// The model state named by a product root, for source-bound witness replay.
@@ -5540,7 +5627,7 @@ fn acyclic_subject(
 fn proof_output(
     mut report: EngineReport,
     system: &ModelSystem<'_>,
-    cancel: &Cancel,
+    item: &ItemExec<'_>,
 ) -> EngineReport {
     if system.input().reference_budget().is_none() {
         return report;
@@ -5548,6 +5635,13 @@ fn proof_output(
     let EngineReport::Exact(exact) = &mut report else {
         return report;
     };
+    let output_exec = fsl_foundation::exec::Exec::route_root(
+        item.bounds(),
+        fsl_foundation::exec::StorageOwner::new(
+            item.storage().clone(),
+            fsl_foundation::Setting::StorageBuilderBytes.name(),
+        ),
+    );
     let basis = match exact.as_ref() {
         ExactReport::Proved {
             check,
@@ -5558,6 +5652,7 @@ fn proof_output(
             check,
             *extremum,
             binding.clone(),
+            &output_exec,
         ),
         ExactReport::ProvedBounds {
             claim,
@@ -5572,6 +5667,7 @@ fn proof_output(
             *method,
             *extremum,
             binding.clone(),
+            &output_exec,
         ),
         ExactReport::ProvedPartialBounds {
             claim,
@@ -5586,19 +5682,30 @@ fn proof_output(
             *method,
             *extremum,
             binding.clone(),
+            &output_exec,
         ),
         _ => return report,
     };
-    let Some(basis) = basis else {
-        return broken();
+    let basis = match basis {
+        Ok(Some(basis)) => basis,
+        Ok(None) => return broken(),
+        Err(stop) => match item.fail(stop) {
+            crate::exact_probabilistic::Fail::Stopped(record) => return stopped(&record),
+            crate::exact_probabilistic::Fail::Kernel(_) => return broken(),
+        },
     };
     let wire = match serde_json::to_value(basis) {
         Ok(wire) => wire,
         Err(_) => return broken(),
     };
-    let output = match super::reference_output::with_system(system, cancel, |scope| {
-        scope.retain_output(&wire, fsl_replay::ReferenceOutputKind::ProofBasis)
-    }) {
+    let output = match super::reference_output::with_system(
+        system,
+        item.bounds(),
+        item.storage(),
+        |scope| {
+            scope.retain_output(&wire, fsl_replay::ReferenceOutputKind::ProofBasis)
+        },
+    ) {
         Ok(output) => output,
         Err(cause) => return EngineReport::Refused(Refusal::ReferenceOutput(Box::new(cause))),
     };
@@ -5620,9 +5727,10 @@ fn checked_report_in(
     subject: SubjectLimits<'_>,
     system: &ModelSystem<'_>,
     cancel: &Cancel,
+    exec: &ItemExec<'_>,
 ) -> EngineReport {
     proof_output(
-        checked_report(checked, certificate, binding, extremum, subject),
+        checked_report(checked, certificate, binding, extremum, subject, exec),
         system,
         cancel,
     )
@@ -5635,8 +5743,9 @@ fn checked_report(
     binding: Option<fsl_replay::ClaimBinding>,
     extremum: Option<Extremum>,
     subject: SubjectLimits<'_>,
+    exec: &ItemExec<'_>,
 ) -> EngineReport {
-    checked_report_with_claim(checked, certificate, binding, extremum, subject, None)
+    checked_report_with_claim(checked, certificate, binding, extremum, subject, None, exec)
 }
 
 #[implements("FR-203-AC-18", "FR-203-AC-19", "FR-203-AC-21", "FR-203-AC-22")]
@@ -5647,6 +5756,7 @@ fn checked_report_at_claim(
     extremum: Option<Extremum>,
     subject: SubjectLimits<'_>,
     claim: fsl_replay::ClaimRef<'_>,
+    exec: &ItemExec<'_>,
 ) -> EngineReport {
     checked_report_with_claim(
         checked,
@@ -5655,6 +5765,7 @@ fn checked_report_at_claim(
         extremum,
         subject,
         Some(claim),
+        exec,
     )
 }
 
@@ -5666,13 +5777,20 @@ fn checked_report_with_claim(
     extremum: Option<Extremum>,
     subject: SubjectLimits<'_>,
     claim: Option<fsl_replay::ClaimRef<'_>>,
+    exec: &ItemExec<'_>,
 ) -> EngineReport {
     match checked {
         Ok(check) => match &check {
             ExactProbabilityCertificateCheck::Accepted(accepted) => {
                 let evidence = Box::new(ExactProbabilityEvidence {
                     certificate,
-                    value: accepted.value().clone(),
+                    value: match arithmetic::owned_copy(exec, accepted.value()) {
+                        Ok(value) => value,
+                        Err(crate::exact_probabilistic::Fail::Stopped(record)) => {
+                            return stopped(&record)
+                        }
+                        Err(crate::exact_probabilistic::Fail::Kernel(_)) => return broken(),
+                    },
                     side: accepted.side(),
                 });
                 let binding = binding.map(|bound| bound.reference);
@@ -6945,7 +7063,7 @@ fn replay_produced_witness<
     Produced: Into<crate::exact_probabilistic::ProducedRandomizedWitness>,
 >(
     request: ReplayProducedWitness<'_, '_, Produced>,
-    exec: &mut EvalContext<'_>,
+    exec: &ItemExec<'_>,
 ) -> EngineReport {
     let ReplayProducedWitness {
         system,

@@ -34,13 +34,6 @@ struct Part {
     reference: Option<ObjectReference>,
 }
 
-/// Bridge the existing candidate owners after its temporary admission borrow
-/// has ended. The candidate's execution context is the same, and retained
-/// storage remains the candidate's original counter.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "Pass existing source and caller owners without a second budget context."
-)]
 #[implements("FR-204-AC-44", "FR-204-AC-45")]
 fn refine_source_locks(
     source: &mut kernel::Source,
@@ -49,10 +42,7 @@ fn refine_source_locks(
     grid: &kernel::Grid,
     needed: &[bool],
     limits: &ExactProbLimits,
-    storage_bound: u64,
-    candidate: &mut CandidateBudget<'_, '_>,
-    exec: &mut EvalContext<'_>,
-    cancel: &Cancel,
+    exec: &ItemExec<'_>,
 ) -> Result<bool, kernel::SourceError> {
     source.mark_ready_source_locks(
         timed,
@@ -61,9 +51,6 @@ fn refine_source_locks(
         needed,
         limits,
         exec,
-        &mut candidate.retained,
-        storage_bound,
-        cancel,
         candidate::NativeProbabilityOperations,
     )
 }
@@ -84,17 +71,12 @@ fn complete_source_locks(
     claim: fsl_replay::ClaimRef<'_>,
     grid: &kernel::Grid,
     limits: &ExactProbLimits,
-    storage_bound: u64,
     candidate: &mut CandidateBudget<'_, '_>,
-    exec: &mut EvalContext<'_>,
-    cancel: &Cancel,
+    exec: &ItemExec<'_>,
 ) -> Result<(), Failure> {
     let count = source.product.states.len();
     let mut observed = Vec::new();
-    {
-        let mut admission = candidate.admission();
-        kernel::reserve_source_capacity(&mut admission, &mut observed, count)?;
-    }
+    kernel::reserve_source_capacity(candidate.admission(), &mut observed, count)?;
     observed.resize(count, false);
     for component in accepting {
         for state in component {
@@ -114,18 +96,7 @@ fn complete_source_locks(
         candidate.poll()?;
         *reached = !*reached;
     }
-    refine_source_locks(
-        source,
-        timed,
-        claim,
-        grid,
-        &needed,
-        limits,
-        storage_bound,
-        candidate,
-        exec,
-        cancel,
-    )?;
+    refine_source_locks(source, timed, claim, grid, &needed, limits, exec)?;
     Ok(())
 }
 
@@ -164,6 +135,7 @@ pub(in crate::analyze::exact) fn run(
     let simulation = request.subject.simulation.clone();
     let subject = SubjectLimits {
         expansion: simulation.limits.expansion,
+        meter: route.ctx().bounds().limits(),
     };
     let unavailable = || {
         settled(
@@ -187,8 +159,7 @@ pub(in crate::analyze::exact) fn run(
         Ok(system) => system,
         Err(error) => return build_refusal(error, subject),
     };
-    let mut exec = route.ctx_mut();
-    let timed = match TimedSystem::for_subject(&system, claim.subject(), exec) {
+    let timed = match TimedSystem::for_subject(&system, claim.subject(), &route.ctx()) {
         Ok(timed) => timed,
         Err(_) => return unavailable(),
     };
@@ -206,13 +177,12 @@ pub(in crate::analyze::exact) fn run(
         &timed,
         claim,
         &limits,
-        cancel,
         candidate.admission(),
     ) {
         Ok(grid) => grid,
         Err(error) => return reset_long_run::build_error(error, subject),
     };
-    let bindings = match reset_long_run::bindings(&system, claim) {
+    let bindings = match reset_long_run::bindings(&system, claim, route) {
         Ok(bindings) => bindings,
         Err(error) => return build_refusal(error, subject),
     };
@@ -240,7 +210,7 @@ pub(in crate::analyze::exact) fn run(
             },
             document_limits,
             cancel,
-            candidate.admission(),
+            candidate::NativeProbabilityAdmission::new(route),
         ) {
             Ok(source) => source,
             Err(error)
@@ -251,7 +221,6 @@ pub(in crate::analyze::exact) fn run(
                 ) || matches!(&error, SourceError::Kernel(error)
                         if matches!(error.as_ref(), BuildError::UndefinedReplay)) =>
             {
-                drop(exec);
                 return super::run(request, cancel, route, tamper, tamper_witness, accounting);
             }
             Err(kernel::SourceError::Document(error)) => return document_failure(error, subject),
@@ -261,7 +230,7 @@ pub(in crate::analyze::exact) fn run(
             }
             Err(kernel::SourceError::Timed(error)) => {
                 return reset_long_run::build_error(
-                    crate::exact_probabilistic::reset_long_run::timed_error(error),
+                    crate::exact_probabilistic::reset_long_run::timed_error(error, route),
                     subject,
                 )
             }
@@ -275,10 +244,8 @@ pub(in crate::analyze::exact) fn run(
             claim,
             &grid,
             &limits,
-            document_limits,
             &mut candidate,
-            exec,
-            cancel,
+            route,
             objective,
             accounting,
         ) {
@@ -297,7 +264,7 @@ pub(in crate::analyze::exact) fn run(
             }
             Err(Failure::Source(kernel::SourceError::Timed(error))) => {
                 return reset_long_run::build_error(
-                    crate::exact_probabilistic::reset_long_run::timed_error(error),
+                    crate::exact_probabilistic::reset_long_run::timed_error(error, route),
                     subject,
                 )
             }
@@ -322,18 +289,15 @@ pub(in crate::analyze::exact) fn run(
         .iter()
         .map(|part| (&part.source.product, &part.solution))
         .collect::<Vec<_>>();
-    drop(exec);
     let fairness = match fairness_records::fair_records(
         &system,
         claim,
         document_limits,
-        cancel,
         route,
     ) {
         Ok(fairness) => fairness,
         Err(error) => return document_failure(error, subject),
     };
-    let mut exec = route.ctx_mut();
     let mut document = match document::document(
         document::Subject {
             identity: identity.clone(),
@@ -345,7 +309,7 @@ pub(in crate::analyze::exact) fn run(
         &borrowed,
         fairness,
         &mut candidate,
-        exec,
+        route,
         |part, state, choice, candidate, exec| {
             action(&system, &parts[part].source, state, choice, candidate, exec)
         },
@@ -353,26 +317,27 @@ pub(in crate::analyze::exact) fn run(
         Ok(document) => document,
         Err(error) => return document_failure(error, subject),
     };
-    let failing = parts.iter().enumerate().find_map(|(part, data)| {
-        data.source
-            .product
-            .initial
-            .iter()
-            .find_map(|(_, _, state)| {
-                let Some(ExtRational::Finite(value)) = data.solution.values.get(state.index())
-                else {
-                    return None;
-                };
-                (!holds(bound, value)).then_some((part, *state))
-            })
-    });
-    drop(exec);
+    let mut failing = None;
+    'parts: for (part, data) in parts.iter().enumerate() {
+        for (_, _, state) in &data.source.product.initial {
+            let Some(ExtRational::Finite(value)) = data.solution.values.get(state.index()) else {
+                continue;
+            };
+            match holds(bound, value, route) {
+                Ok(true) => {}
+                Ok(false) => {
+                    failing = Some((part, *state));
+                    break 'parts;
+                }
+                Err(error) => return document_failure(error, subject),
+            }
+        }
+    }
     let checker = match check_subject(&simulation, route) {
         Some(Ok(checker)) => checker,
         Some(Err(error)) => return EngineReport::Refused(admission(&error)),
         None => return broken(),
     };
-    let mut exec = route.ctx_mut();
     if let Some((part, state)) = failing {
         let bytes = match write_general_long_run_probability_certificate(
             &document,
@@ -430,16 +395,16 @@ pub(in crate::analyze::exact) fn run(
             &limits,
             subject,
             cancel,
-            exec,
+            route,
         );
     }
     let mut certificate = ExactProbabilityCertificate {
-        values: document.certificate.values.clone(),
+        values: std::mem::take(&mut document.certificate.values),
     };
     if let Some(tamper) = tamper {
         tamper(&mut certificate);
-        document.certificate.values = certificate.values.clone();
     }
+    std::mem::swap(&mut document.certificate.values, &mut certificate.values);
     let bytes = match write_general_long_run_probability_certificate(
         &document,
         accounting::document(accounting, document_limits),
@@ -448,6 +413,7 @@ pub(in crate::analyze::exact) fn run(
         Ok(bytes) => bytes,
         Err(error) => return document_failure(error, subject),
     };
+    std::mem::swap(&mut document.certificate.values, &mut certificate.values);
     let claims = match simulation.input.source_probabilistic {
         Some(probabilistic) => probabilistic.claims(),
         None => return broken(),
@@ -463,10 +429,32 @@ pub(in crate::analyze::exact) fn run(
     checked_report(checked, certificate, None, None, subject)
 }
 
-fn holds(bound: &Bound, value: &Rational) -> bool {
+fn holds(
+    bound: &Bound,
+    value: &Rational,
+    exec: &ItemExec<'_>,
+) -> Result<bool, ProbabilityDocumentError> {
     match bound {
-        Bound::AtLeast(threshold) => value >= threshold,
-        Bound::AtMost(threshold) => value <= threshold,
+        Bound::AtLeast(threshold) => crate::analyze::exact::arithmetic::compare(exec, value, threshold)
+            .map(|ordering| ordering != std::cmp::Ordering::Less)
+            .map_err(|failure| match failure {
+                crate::exact_probabilistic::Fail::Stopped(record) => {
+                    ProbabilityDocumentError::Stopped(record)
+                }
+                crate::exact_probabilistic::Fail::Kernel(stop) => {
+                    ProbabilityDocumentError::Kernel(stop)
+                }
+            }),
+        Bound::AtMost(threshold) => crate::analyze::exact::arithmetic::compare(exec, value, threshold)
+            .map(|ordering| ordering != std::cmp::Ordering::Greater)
+            .map_err(|failure| match failure {
+                crate::exact_probabilistic::Fail::Stopped(record) => {
+                    ProbabilityDocumentError::Stopped(record)
+                }
+                crate::exact_probabilistic::Fail::Kernel(stop) => {
+                    ProbabilityDocumentError::Kernel(stop)
+                }
+            }),
     }
 }
 

@@ -67,7 +67,8 @@ fn long_run_subject<'a>(
     ) {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    let bindings = super::claim_subject::claim_bindings(system, claim)?;
+    let bindings = super::claim_subject::claim_bindings(system, claim, exec)
+        .map_err(super::reward_admission::claim_subject_error)?;
     #[cfg(feature = "test-support")]
     let binding = match bindings.as_slice() {
         [binding] => Some(binding.clone()),
@@ -77,7 +78,7 @@ fn long_run_subject<'a>(
     let fairness = if claim.fairness().is_empty() {
         Vec::new()
     } else {
-        super::fairness_records::fair_records(system, claim, limits, cancel, exec)?
+        super::fairness_records::fair_records(system, claim, limits, exec)?
     };
     let weight = match weight {
         // Delay weighting reads a timed subject, which the guard above refused.

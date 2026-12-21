@@ -73,6 +73,7 @@ pub(super) fn run(
     let limits = request.limits;
     let subject = SubjectLimits {
         expansion: simulation.limits.expansion,
+        meter: exec.bounds().limits(),
     };
     let system = match admit_in_scope(simulation.clone(), &mut *exec, cancel) {
         Ok(system) => system,
@@ -82,9 +83,15 @@ pub(super) fn run(
         Ok(item) => item,
         Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim)),
     };
-    let binding = match claim_binding(&system, claim) {
+    let binding = match claim_binding(&system, claim, exec) {
         Ok(binding) => binding,
-        Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim)),
+        Err(error) => {
+            return document_failure_at_claim(
+                super::reward_admission::claim_subject_error(error),
+                subject,
+                claim,
+            )
+        }
     };
     let io = ProbabilityDocumentIoLimits {
         bytes: limits.document.bytes,
@@ -96,6 +103,7 @@ pub(super) fn run(
         states: limits.model.limits.max_states,
         edges: limits.model.limits.max_transitions,
         scalar_bits: limits.max_rational_bits,
+        state_edge_visits: limits.max_state_edge_visits,
     };
     let claims = probabilistic.claims();
     // The delay-weighted workload and the every-scheduler weighted form over a
@@ -142,12 +150,10 @@ pub(super) fn run(
         CandidateBudget::new(accounting::candidate(accounting, document_limits), exec);
     let product = {
         let identity = candidate.identity;
-        let mut admission = candidate.admission();
         let proof_bounds = std::mem::take(&mut request.subject.proof_bounds);
         match build_retaining_monitor_with_budget_in_scope(
             accounting::product(accounting, request),
             identity,
-            &mut admission,
             exec,
             cancel,
             candidate::NativeProbabilityOperations,
@@ -171,7 +177,7 @@ pub(super) fn run(
             }
             Err(BudgetedProductError::Product(error)) => return build_refusal(error, subject),
             Err(BudgetedProductError::Key(error)) => {
-                return document_failure(admission.refusal(error), subject);
+                return document_failure(candidate::key_refusal(&exec.ctx(), error), subject);
             }
             Err(BudgetedProductError::Undefined(_)) => {
                 let undefined_request = ProductRequest {
@@ -316,9 +322,7 @@ pub(super) fn run(
                 subject,
             );
         }
-        Err(UnboundedError::Cancelled(cause)) => {
-            return settled(ExactProbBuildIssue::Cancelled(cause), subject);
-        }
+        Err(UnboundedError::Stopped(stop)) => return super::stopped(&stop.0),
         Err(UnboundedError::ZeroWeightComponent) => {
             return EngineReport::Refused(Refusal::Unsupported(ZERO_WEIGHT_COMPONENT));
         }
@@ -338,34 +342,46 @@ pub(super) fn run(
     if starts.is_empty() {
         return EngineReport::Exact(Box::new(ExactReport::NoInitialState));
     }
-    let selected = starts
-        .iter()
-        .filter_map(|initial| match solution.values.get(initial.index()) {
-            Some(ExtRational::Finite(value)) => Some((initial, value)),
-            _ => None,
-        })
-        .reduce(|left, right| match bound {
-            Bound::AtLeast(_) => {
-                if left.1 <= right.1 {
-                    left
-                } else {
-                    right
+    let mut selected = None;
+    for initial in &starts {
+        let Some(ExtRational::Finite(value)) = solution.values.get(initial.index()) else {
+            continue;
+        };
+        let replace = match selected {
+            None => true,
+            Some((_, previous)) => {
+                let ordering = match super::arithmetic::compare(exec, previous, value) {
+                    Ok(ordering) => ordering,
+                    Err(error) => {
+                        return document_failure(super::candidate::arithmetic_error(error), subject)
+                    }
+                };
+                match bound {
+                    Bound::AtLeast(_) => ordering == std::cmp::Ordering::Greater,
+                    Bound::AtMost(_) => ordering == std::cmp::Ordering::Less,
                 }
             }
-            Bound::AtMost(_) => {
-                if left.1 >= right.1 {
-                    left
-                } else {
-                    right
-                }
-            }
-        });
+        };
+        if replace {
+            selected = Some((initial, value));
+        }
+    }
     let Some((initial, value)) = selected else {
         return broken();
     };
+    let ordering = match bound {
+        Bound::AtLeast(threshold) | Bound::AtMost(threshold) => {
+            match super::arithmetic::compare(exec, value, threshold) {
+                Ok(ordering) => ordering,
+                Err(error) => {
+                    return document_failure(super::candidate::arithmetic_error(error), subject)
+                }
+            }
+        }
+    };
     let holds = match bound {
-        Bound::AtLeast(threshold) => *value >= *threshold,
-        Bound::AtMost(threshold) => *value <= *threshold,
+        Bound::AtLeast(_) => ordering != std::cmp::Ordering::Less,
+        Bound::AtMost(_) => ordering != std::cmp::Ordering::Greater,
     };
     let reference = binding.as_ref().map(|b| &b.reference);
     let mut certificate = match super::candidate::values_for_reference(
@@ -385,7 +401,7 @@ pub(super) fn run(
         None,
         None,
         &mut candidate,
-        &exec.ctx(),
+        exec,
     ) {
         Ok(components) => components,
         Err(error) => return document_failure(error, subject),
@@ -483,7 +499,7 @@ pub(super) fn run(
             &system,
             claim,
             &item,
-            certificate.values.clone(),
+            std::mem::take(&mut certificate.values),
             components,
             accounting::document(accounting, document_limits),
             cancel,
@@ -501,7 +517,7 @@ pub(super) fn run(
             &system,
             claim,
             &item,
-            certificate.values.clone(),
+            std::mem::take(&mut certificate.values),
             components,
             accounting::document(accounting, document_limits),
             cancel,

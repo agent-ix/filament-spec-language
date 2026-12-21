@@ -14,7 +14,6 @@ pub(super) fn original(
     claim: fsl_replay::ClaimRef<'_>,
     grid: &kernel::Grid,
     limits: &ExactProbLimits,
-    document_limits: ProbabilityDocumentLimits,
     candidate: &mut CandidateBudget<'_, '_>,
     exec: &ItemExec<'_>,
     objective: UnboundedObjective,
@@ -33,10 +32,7 @@ pub(super) fn original(
             grid,
             &needed,
             limits,
-            document_limits.storage_bytes,
-            candidate,
-            &mut exec.ctx_mut(),
-            exec.cancel(),
+            exec,
         )?;
         if !source.dead.is_empty() {
             return Err(Failure::Unavailable);
@@ -57,10 +53,8 @@ pub(super) fn original(
         claim,
         grid,
         limits,
-        document_limits.storage_bytes,
         candidate,
-        &mut exec.ctx_mut(),
-        exec.cancel(),
+        exec,
     )?;
     candidate.reserve( source.product.states.len())?;
     let mut target = vec![false; source.product.states.len()];
@@ -84,10 +78,7 @@ pub(super) fn original(
             grid,
             &domain,
             limits,
-            document_limits.storage_bytes,
-            candidate,
-            &mut exec.ctx_mut(),
-            exec.cancel(),
+            exec,
         )? {
             return Err(Failure::Unavailable);
         }
