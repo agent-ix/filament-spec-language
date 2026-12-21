@@ -119,7 +119,7 @@ fn closed_source_and_package_publish_the_actual_finish_absence_witness_and_repla
                 Vec::new(), &ProviderOptions::default(), &Cancel::new(), |operation| {
                 let (reader, compute) = operation.into_parts();
                 let result = compute.execute()
-                    .unwrap_or_else(|error| std::panic::panic_any((route.to_owned(), error)));
+                    .unwrap_or_else(|error| panic!("{route}: {error:?}"));
                 let document = result.value.as_value();
                 let item = &document["items"][0];
                 assert_eq!(item["record"]["result"], "refuted", "{route}: {item}");
@@ -149,7 +149,7 @@ fn closed_source_and_package_publish_the_actual_finish_absence_witness_and_repla
                     .unwrap_or_else(|error| std::panic::panic_any((route.to_owned(), error)));
                 reader.read_recording_result(&bytes, limits)
                     .unwrap_or_else(|error| std::panic::panic_any((route.to_owned(), error)));
-            }).unwrap_or_else(|error| std::panic::panic_any((route.to_owned(), error)));
+            }).unwrap_or_else(|error| panic!("{route}: {error:?}"));
         },
     );
 }
@@ -276,7 +276,7 @@ fn genuine_source_and_package_complete_proof_withholding_keeps_global_and_prefix
                 Vec::new(),&ProviderOptions::default(),&Cancel::new(),|operation| {
                 let (reader,compute)=operation.into_parts();
                 let result=compute.execute()
-                    .unwrap_or_else(|error| std::panic::panic_any((route.to_owned(), error)));
+                    .unwrap_or_else(|error| panic!("{route}: {error:?}"));
                 let item=&result.value.as_value()["items"][0];
                 let label=if required{"inconclusive"}else{"proved"};
                 assert_eq!(item["record"]["result"],label,"{route}: {item}");
@@ -299,10 +299,10 @@ fn genuine_source_and_package_complete_proof_withholding_keeps_global_and_prefix
                     ordinary=Some(item.clone());
                 }
                 let bytes = result.value.to_bytes()
-                    .unwrap_or_else(|error| std::panic::panic_any((route.to_owned(), error)));
+                    .unwrap_or_else(|error| panic!("{route}: {error:?}"));
                 reader.read_recording_result(&bytes,AnalyzeReadLimits{bytes:16_777_216,items:1,replay_cases:0})
-                    .unwrap_or_else(|error| std::panic::panic_any((route.to_owned(), error)));
-            }).unwrap_or_else(|error| std::panic::panic_any((route.to_owned(), error)));
+                    .unwrap_or_else(|error| panic!("{route}: {error:?}"));
+            }).unwrap_or_else(|error| panic!("{route}: {error:?}"));
             }
         },
     );

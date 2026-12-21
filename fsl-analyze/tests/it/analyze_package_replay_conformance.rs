@@ -450,7 +450,7 @@ fn assert_recording_predicate_parity(ws: &Workspace, bytes: &[u8], document: &Va
         2,
         &mut source_exec,
     )
-    .unwrap_or_else(std::panic::panic_any);
+    .unwrap_or_else(|error| panic!("source recording predicate: {error:?}"));
     let package = fsl_analyze::protocol_analysis::recording::recording_predicate_package(
         &input,
         &payload,
@@ -458,7 +458,7 @@ fn assert_recording_predicate_parity(ws: &Workspace, bytes: &[u8], document: &Va
         2,
         &mut package_exec,
     )
-    .unwrap_or_else(std::panic::panic_any);
+    .unwrap_or_else(|error| panic!("package recording predicate: {error:?}"));
     assert!(matches!(source, Some(ExactValue::Boolean(true))));
     match (&package, &source) {
         (Some(ExactValue::Boolean(actual)), Some(ExactValue::Boolean(expected))) => {
@@ -483,7 +483,7 @@ fn assert_recording_predicate_parity(ws: &Workspace, bytes: &[u8], document: &Va
             2,
             &mut root.exec(),
         )
-        .unwrap_or_else(std::panic::panic_any)
+        .unwrap_or_else(|error| panic!("foreign source recording predicate: {error:?}"))
         .is_none()
     );
     assert!(
@@ -494,7 +494,7 @@ fn assert_recording_predicate_parity(ws: &Workspace, bytes: &[u8], document: &Va
             2,
             &mut root.exec(),
         )
-        .unwrap_or_else(std::panic::panic_any)
+        .unwrap_or_else(|error| panic!("foreign package recording predicate: {error:?}"))
         .is_none()
     );
 }
