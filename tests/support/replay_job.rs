@@ -23,8 +23,8 @@ pub(crate) fn test_output_owner(
     _wire: &ReplayRequestWire,
 ) -> fsl_foundation::budget::OutputAdmission {
     fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-        // Output preparation is funded independently of the replay's kernel
-        // accounting limit. Tests that exercise output exhaustion supply a
+        // Output preparation is bounded independently of evaluator execution.
+        // Tests that exercise output exhaustion supply a
         // deliberately bounded owner at the call site.
         work_units: u64::MAX,
         output_bytes: u64::MAX,

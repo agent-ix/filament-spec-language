@@ -17,7 +17,7 @@ use fsl_replay::spine::{
 use ix_trace_rs::implements;
 use serde::de::Error as _;
 use serde::ser::Error as _;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Deserialize, Serialize, Serializer};
 use serde_json::value::RawValue;
 
 /// The marker of [`WireFormat::RefinementTransferResult`].
@@ -194,7 +194,6 @@ impl RefinementTransferDocument {
         Ok(Value::Object(document))
     }
 }
-
 /// Read the result of a refinement-transfer run: its own document, or the
 /// `native-run-result/2` command error of a refused request.
 ///

@@ -9,7 +9,9 @@ use filament_checked::model::task::CheckedScheduleClaim;
 use filament_checked::model::task::SchedulingPolicy;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::schedulability::manifest;
-use fsl_replay_base::test_support::{fixture_identifier, fixture_origin, fixture_rational, FixtureContext};
+use fsl_replay_base::test_support::{
+    fixture_identifier, fixture_origin, fixture_rational, FixtureContext,
+};
 use fsl_route::request::items_from_requirements;
 use fsl_route::{CandidateOutcome, ProviderOrigin, Registry};
 use fsl_semantics::check::SourceCheckedGraph;
@@ -115,7 +117,7 @@ impl World {
         let provision =
             fsl_analyze::analyze::SourceProvision::single(graph.source(), source.as_bytes());
         Self {
-            package: fsl_package::CheckedPackage::link(graph),
+            package: std::sync::Arc::new(fsl_package::CheckedPackage::link(graph)),
             documents: ModelDocuments::without_models(),
             initial: Vec::new(),
             extra: RoutingExtra { provision },
@@ -131,8 +133,12 @@ impl World {
             .iter()
             .find(|claim| claim.name() == name)
             .and_then(|claim| {
-                fsl_semantics::source::schedule_claim_occurrence(claim, fixture.bounds(), fixture.storage())
-                    .expect("the claim occurrence fits fixture bounds")
+                fsl_semantics::source::schedule_claim_occurrence(
+                    claim,
+                    fixture.bounds(),
+                    fixture.storage(),
+                )
+                .expect("the claim occurrence fits fixture bounds")
             })
             .expect("an authored schedulability claim")
     }
@@ -167,6 +173,7 @@ impl World {
             .find(|item| item.occurrence() == &claim)
             .expect("the checked claim has a requirement item")
             .candidates();
+        let fixture = FixtureContext::new();
         let mut item = ClaimItem::new(
             &self.package,
             fsl_foundation::RequestIndex::new(index),
@@ -175,6 +182,8 @@ impl World {
             fsl_route::request::ExtentClassification::Unbounded {
                 finite_bound_available: false,
             },
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("a checked schedulability claim");
         // This helper stands in for Codegen's `negotiate_*` (FR-281, AD-016);
@@ -577,9 +586,13 @@ fn three_task_claim_records_and_package_rows_preserve_occurrence_order() {
     let claim_occurrences = claims
         .iter()
         .map(|claim| {
-            fsl_semantics::source::schedule_claim_occurrence(claim, fixture.bounds(), fixture.storage())
-                .expect("the occurrence fits fixture bounds")
-                .expect("checked claim occurrence")
+            fsl_semantics::source::schedule_claim_occurrence(
+                claim,
+                fixture.bounds(),
+                fixture.storage(),
+            )
+            .expect("the occurrence fits fixture bounds")
+            .expect("checked claim occurrence")
         })
         .collect::<Vec<_>>();
     for occurrence in &claim_occurrences {
@@ -749,7 +762,9 @@ fn schedulability_candidate_sets_ignore_registration_order() {
             None,
             false,
             backed_all,
-        );
+            &fixture.exec(),
+        )
+        .expect("tie resolution fits fixture bounds");
         let CandidateOutcome::Candidates(final_set) = &backed_unnamed_final else {
             panic!("the backed unnamed item has a candidate: {backed_unnamed_final:?}");
         };
@@ -771,7 +786,9 @@ fn schedulability_candidate_sets_ignore_registration_order() {
             Some(&fsl_foundation::BackendId::new("en-6")),
             false,
             backed_named,
-        );
+            &fixture.exec(),
+        )
+        .expect("tie resolution fits fixture bounds");
         outcomes.push((
             candidate_ids(ordinary_all),
             candidate_ids(ordinary_named),

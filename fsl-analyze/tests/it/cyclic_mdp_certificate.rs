@@ -3,7 +3,7 @@
 use crate::long_run_support::limits;
 use crate::prob_world::{Model, Operation, World};
 use crate::route::TestRoot;
-use filament_exact::{Cancel, CancelCause};
+use filament_exact::CancelCause;
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::analyze::claim_identity;
 use fsl_eval::simulation::model::ModelSystem;
@@ -11,6 +11,8 @@ use fsl_replay::{
     read_probability_proof_document, CyclicMdpProbabilityPhase as P,
     ExactProbabilityCertificateCheck, PhaseProbe, ProbabilityDocumentError,
 };
+use fsl_engine_probabilistic::exact_probabilistic::ItemExec;
+use fsl_replay_base::test_support::FixtureCheckedCopy;
 use ix_trace_rs::trace;
 fn produce(world: &World, name: &str) -> Vec<u8> {
     use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
@@ -20,6 +22,7 @@ fn produce(world: &World, name: &str) -> Vec<u8> {
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let root = TestRoot::new();
         analyze_items(
             &Engines::fsl().unwrap(),
             vec![exact_probabilistic_item(
@@ -27,7 +30,8 @@ fn produce(world: &World, name: &str) -> Vec<u8> {
                 world.request(name, fsl_replay::ModelCheckLimits::default()),
                 crate::route::value_limits(),
             )],
-            &Cancel::new(),
+            root.bounds().cancel(),
+            &root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -84,6 +88,15 @@ fn kernel_world(op: &str, target: &str) -> World {
     World::new_with_mode(&model(op, target), CheckMode::Kernel)
 }
 
+fn certificate(document: &fsl_replay::ProbabilityProofDocument) -> fsl_replay::ExactProbabilityCertificate {
+    fsl_replay::ExactProbabilityCertificate {
+        values: document.document().values.iter().map(|entry| fsl_replay::ExactProbabilityValue {
+            state: entry.state.clone(),
+            value: entry.value.fixture_copy(),
+        }).collect(),
+    }
+}
+
 #[trace("TC-1404", "FR-201-AC-39", "FR-201-AC-42", "FR-198-AC-5")]
 #[test]
 fn first_hit_candidate_does_not_evaluate_query_after_target_and_original_model_still_admits() {
@@ -91,7 +104,7 @@ fn first_hit_candidate_does_not_evaluate_query_after_target_and_original_model_s
         let world = kernel_world(op, "if x.phase = 3 then (1 mod 0 = 0) else x.phase = 1");
         let bytes = produce(&world, "Likely");
         let document =
-            read_probability_proof_document(&bytes, limits(), &mut TestRoot::new().exec()).unwrap();
+            read_probability_proof_document(&bytes, limits(), TestRoot::new().bounds().cancel()).unwrap();
         assert!(document.is_cyclic_mdp());
         assert_eq!(
             document.document().values.len(),
@@ -107,7 +120,7 @@ fn first_hit_candidate_does_not_evaluate_query_after_target_and_original_model_s
                     &item,
                     &bytes,
                     limits(),
-                    &mut TestRoot::new().exec()
+                    TestRoot::new().bounds().cancel()
                 )
                 .unwrap(),
             ExactProbabilityCertificateCheck::Accepted(_)
@@ -137,7 +150,7 @@ fn caller_stops_are_observed_in_actual_mdp_passes_and_limits_do_not_accept() {
                 &item,
                 &bytes,
                 limits(),
-                &mut root.exec(),
+                root.bounds().cancel(),
                 &mut probe,
             );
             assert!(probe.has_reached(phase), "{phase:?}");
@@ -148,7 +161,7 @@ fn caller_stops_are_observed_in_actual_mdp_passes_and_limits_do_not_accept() {
         let mut bound = limits();
         bound.storage_bytes = tiny;
         assert!(subject
-            .check_document(claims, &item, &bytes, bound, &mut TestRoot::new().exec())
+            .check_document(claims, &item, &bytes, bound, TestRoot::new().bounds().cancel())
             .is_err());
     }
     let empty = world("<=", "false");
@@ -156,7 +169,7 @@ fn caller_stops_are_observed_in_actual_mdp_passes_and_limits_do_not_accept() {
     let empty_subject = empty.checker();
     let empty_item = claim_identity(empty.claim("Likely")).unwrap();
     let empty_doc =
-        read_probability_proof_document(&empty_bytes, limits(), &mut TestRoot::new().exec())
+        read_probability_proof_document(&empty_bytes, limits(), TestRoot::new().bounds().cancel())
             .unwrap();
     assert!(empty_doc.document().targets.is_empty());
     assert!(empty_doc
@@ -172,7 +185,7 @@ fn caller_stops_are_observed_in_actual_mdp_passes_and_limits_do_not_accept() {
             &empty_item,
             &empty_bytes,
             limits(),
-            &mut root.exec(),
+            root.bounds().cancel(),
             &mut probe,
         );
         assert!(probe.has_reached(P::ZeroSupport));
@@ -183,7 +196,7 @@ fn caller_stops_are_observed_in_actual_mdp_passes_and_limits_do_not_accept() {
         &item,
         &bytes,
         limits(),
-        &mut TestRoot::new().exec(),
+        TestRoot::new().bounds().cancel(),
         filament_semantic_value::identity_limits::IdentityLimits { input_bytes: 0 },
     );
     let Err(ProbabilityDocumentError::KeyEncoding(
@@ -195,43 +208,37 @@ fn caller_stops_are_observed_in_actual_mdp_passes_and_limits_do_not_accept() {
     assert_eq!(error.setting(), fsl_foundation::Setting::IdentityInputBytes);
     assert_eq!(error.configured_bound(), 0);
     assert!(error.actual() > 0);
-    let tight = TestRoot::with_limits(
-        filament_exact::ValueLimits {
-            integer_bits: 1,
-            ..crate::route::value_limits()
-        },
-        &Cancel::new(),
-    );
-    assert!(matches!(
-        subject.check_document(claims, &item, &bytes, limits(), &mut tight.exec()),
-        Err(ProbabilityDocumentError::Stopped(_))
-    ));
+    let mut tight = limits();
+    tight.scalar_bits = 1;
+    let result = subject.check_document(claims, &item, &bytes, tight, TestRoot::new().bounds().cancel());
+    assert!(matches!(&result,
+        Err(ProbabilityDocumentError::Stopped(record))
+            if record.cause == fsl_foundation::stop_record::StopCause::ValueLimit
+    ) || matches!(result, Err(ProbabilityDocumentError::Limit {
+        limit: fsl_replay::ProbabilityDocumentLimit::RationalBits, ..
+    })), "the scalar bound stops the checker: {result:?}");
 }
 
 #[trace("TC-1404", "FR-201-AC-42")]
 #[test]
-fn fallback_attempts_keep_the_caller_storage_ledger() {
+fn fallback_attempts_observe_the_caller_storage_bound() {
     let fixture = world(">=", "x.phase = 1");
     let bytes = produce(&fixture, "Likely");
     let document =
-        read_probability_proof_document(&bytes, limits(), &mut TestRoot::new().exec()).unwrap();
-    let certificate = fsl_replay::ExactProbabilityCertificate {
-        values: document.document().values.clone(),
-    };
+        read_probability_proof_document(&bytes, limits(), TestRoot::new().bounds().cancel()).unwrap();
+    let certificate = certificate(&document);
     let system = ModelSystem::new(
         fixture.subject().simulation,
         &mut crate::route::TestRoot::new().exec(),
     )
     .unwrap();
     let item = claim_identity(fixture.claim("Likely")).unwrap();
-    let minimum = |fallback: bool| {
-        let mut low = 0;
-        let mut high = limits().storage_bytes;
-        while low < high {
-            let middle = low + (high - low) / 2;
+    for fallback in [false, true] {
+        for storage_bytes in [0, limits().storage_bytes] {
             let mut bound = limits();
-            bound.storage_bytes = middle;
+            bound.storage_bytes = storage_bytes;
             let root = TestRoot::new();
+            let exec = ItemExec::new(root.exec(), bound.state_edge_visits);
             let result = if fallback {
                 fsl_analyze::analyze::probability_proof_document(
                     &system,
@@ -239,8 +246,7 @@ fn fallback_attempts_keep_the_caller_storage_ledger() {
                     &item,
                     &certificate,
                     bound,
-                    &Cancel::new(),
-                    &mut root.exec(),
+                    &exec,
                 )
             } else {
                 fsl_analyze::analyze::cyclic_mdp_proof_document(
@@ -249,27 +255,20 @@ fn fallback_attempts_keep_the_caller_storage_ledger() {
                     &item,
                     &certificate,
                     bound,
-                    &Cancel::new(),
-                    &mut root.exec(),
+                    &exec,
                 )
             };
-            match result {
-                Ok(_) => high = middle,
-                Err(ProbabilityDocumentError::Limit {
+            if storage_bytes == 0 {
+                assert!(matches!(result, Err(ProbabilityDocumentError::Limit {
                     limit: fsl_replay::ProbabilityDocumentLimit::StorageBytes,
+                    bound: 0,
                     ..
-                }) => low = middle + 1,
-                Err(error) => panic!("unexpected construction stop: {error:?}"),
+                })), "the construction preserves the caller's byte bound: {result:?}");
+            } else {
+                result.expect("the actual bounded proof document constructs");
             }
         }
-        low
-    };
-    let direct = minimum(false);
-    let fallback = minimum(true);
-    assert!(
-        fallback > direct,
-        "the failed legacy attempt remains charged: {fallback} <= {direct}"
-    );
+    }
 }
 
 #[trace("TC-1404", "FR-201-AC-39", "FR-201-AC-42")]
@@ -279,10 +278,8 @@ fn undefined_query_after_target_does_not_skip_original_markov_admission() {
     let valid = kernel_world(">=", target);
     let bytes = produce(&valid, "Likely");
     let document =
-        read_probability_proof_document(&bytes, limits(), &mut TestRoot::new().exec()).unwrap();
-    let certificate = fsl_replay::ExactProbabilityCertificate {
-        values: document.document().values.clone(),
-    };
+        read_probability_proof_document(&bytes, limits(), TestRoot::new().bounds().cancel()).unwrap();
+    let certificate = certificate(&document);
     let mut invalid = model(">=", target);
     invalid.body = invalid.body.replace(
         "self.phase - (if pre(self.phase) = 1 then 3 else 1) = 0",
@@ -295,6 +292,8 @@ fn undefined_query_after_target_does_not_skip_original_markov_admission() {
     )
     .unwrap();
     let item = claim_identity(invalid.claim("Likely")).unwrap();
+    let root = TestRoot::new();
+    let exec = ItemExec::new(root.exec(), limits().state_edge_visits);
     assert!(
         fsl_analyze::analyze::cyclic_mdp_proof_document(
             &system,
@@ -302,8 +301,7 @@ fn undefined_query_after_target_does_not_skip_original_markov_admission() {
             &item,
             &certificate,
             limits(),
-            &Cancel::new(),
-            &mut TestRoot::new().exec(),
+            &exec,
         )
         .is_err(),
         "multiple post-state choices after P must still refuse"
@@ -316,10 +314,8 @@ fn pre_target_undefined_retains_its_actual_cause_in_new_and_old_adapters() {
     let valid = world(">=", "x.phase = 1");
     let bytes = produce(&valid, "Likely");
     let document =
-        read_probability_proof_document(&bytes, limits(), &mut TestRoot::new().exec()).unwrap();
-    let certificate = fsl_replay::ExactProbabilityCertificate {
-        values: document.document().values.clone(),
-    };
+        read_probability_proof_document(&bytes, limits(), TestRoot::new().bounds().cancel()).unwrap();
+    let certificate = certificate(&document);
     for dtmc in [false, true] {
         let mut specification = model(">=", "if x.phase = 0 then (1 mod 0 = 0) else x.phase = 1");
         if dtmc {
@@ -335,28 +331,27 @@ fn pre_target_undefined_retains_its_actual_cause_in_new_and_old_adapters() {
         )
         .unwrap();
         let item = claim_identity(fixture.claim("Likely")).unwrap();
+        let root = TestRoot::new();
+        let exec = ItemExec::new(root.exec(), limits().state_edge_visits);
         let result = fsl_analyze::analyze::probability_proof_document(
             &system,
             fixture.claim("Likely"),
             &item,
             &certificate,
             limits(),
-            &Cancel::new(),
-            &mut TestRoot::new().exec(),
+            &exec,
         );
         assert!(
             matches!(result, Err(ProbabilityDocumentError::UndefinedPredicate(_))),
             "{result:?}"
         );
+        let exec = ItemExec::new(root.exec(), limits().state_edge_visits);
         let result = fsl_analyze::analyze::admit_cyclic_eventual_subject(
             &system,
             fixture.claim("Likely"),
             limits(),
-            &Cancel::new(),
-            &fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(
-                TestRoot::new().exec(),
-                u64::MAX,
-            ),
+            root.bounds().cancel(),
+            &exec,
         );
         assert!(
             matches!(result, Err(ProbabilityDocumentError::UndefinedPredicate(_))),

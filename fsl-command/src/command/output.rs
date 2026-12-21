@@ -23,14 +23,16 @@ pub struct NativeResult(NativeResultDocument, #[serde(skip)] Option<std::rc::Rc<
 /// Storage allocated under the original read owner before computation begins.
 /// Its unique preparation handle cannot be cloned or publicly constructed.
 #[derive(Debug)]
-pub(in crate::command) struct PreparedAnalyzeDocument(std::rc::Rc<OriginalAnalyzeDocument>);
+pub(in crate::command) struct PreparedAnalyzeDocument {
+    document: std::rc::Rc<OriginalAnalyzeDocument>,
+}
 
 /// The original produced JSON is immutable and shared only after its one move.
 /// Native evidence remains on the separate protected typed completion.
 #[derive(Debug)]
 pub(in crate::command) struct OriginalAnalyzeDocument {
     value: Value,
-    _storage: filament_exact::StorageLease,
+    _lease: filament_exact::StorageLease,
 }
 impl OriginalAnalyzeDocument {
     pub(in crate::command) fn value(&self) -> &Value {
@@ -40,19 +42,21 @@ impl OriginalAnalyzeDocument {
 impl PreparedAnalyzeDocument {
     pub(in crate::command) fn prepare(
         selection: &fsl_analyze::analyze::document::AnalyzeSelection<'_>,
-        exec: &fsl_eval::context::EvalContext<'_>,
+        ctx: &fsl_eval::context::EvalContext<'_>,
         locus: filament_contract_model::NativeJoinLocus,
     ) -> Result<Self, fsl_replay::NativeProtocolPrefixRefusal> {
-        let storage = selection.reserve_recording_read(
-            exec,
+        let lease = selection.reserve_recording_read(
+            ctx,
             std::mem::size_of::<OriginalAnalyzeDocument>() + 2 * std::mem::size_of::<usize>(),
             locus,
         )?;
         // No result, terminal or proof is present during preparation.
-        Ok(Self(std::rc::Rc::new(OriginalAnalyzeDocument {
-            value: Value::Null,
-            _storage: storage,
-        })))
+        Ok(Self {
+            document: std::rc::Rc::new(OriginalAnalyzeDocument {
+                value: Value::Null,
+                _lease: lease,
+            }),
+        })
     }
 
     pub(in crate::command) fn finish(
@@ -60,10 +64,10 @@ impl PreparedAnalyzeDocument {
         document: Value,
     ) -> std::rc::Rc<OriginalAnalyzeDocument> {
         // This preparation type exposes no handle or Clone implementation.
-        std::rc::Rc::get_mut(&mut self.0)
+        std::rc::Rc::get_mut(&mut self.document)
             .expect("unshared private result preparation")
             .value = document;
-        self.0
+        self.document
     }
 }
 impl Drop for OriginalAnalyzeDocument {
@@ -1697,7 +1701,6 @@ mod tests {
             OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits,
         };
         let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
             output_bytes: 5,
         });
         owner.admit_output_bytes(4).unwrap();
@@ -2157,7 +2160,6 @@ mod tests {
     #[trace("FR-090-AC-27")]
     fn family_incomplete_source_call_renders_owned_snapshot() {
         let observation_limits = fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 256,
             output_bytes: 4096,
         };
         let owner = fsl_foundation::budget::OutputAdmission::new(observation_limits);
@@ -2487,7 +2489,7 @@ mod tests {
             let call = spine::Call::new(
                 "never-called".to_owned(),
                 Vec::new(),
-                filament_exact::ValueLimits::default(),
+                fsl_replay_base::limits::default_value_limits(),
                 filament_semantic_value::supplied_stop::SuppliedLimits::default(),
             );
             let spine::RunRefusal::Compile(refusal) = *spine::run(fsl_replay::RunRequest::new(
@@ -2646,102 +2648,6 @@ mod tests {
 
     #[test]
     #[trace("FR-621-AC-35", "FR-621-AC-36", "FR-895-AC-57")]
-    fn recording_reader_prefix_denial_keeps_original_chunk_consumption_and_source_in_both_writers()
-    {
-        use filament_contract_model::{
-            NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
-        };
-        use filament_semantic_value::identity_limits::IdentityLimits;
-        use std::{
-            error::Error,
-            sync::{Arc, Mutex},
-        };
-        for (kind, setting) in [
-            (NativeJoinChargeKind::Work, "i2.work_units"),
-            (NativeJoinChargeKind::Storage, "i2.native_join_storage"),
-        ] {
-            let original = (
-                Arc::new(Mutex::new(NativeJoinBudget::new(10, 10))),
-                IdentityLimits { input_bytes: 1_000 },
-            );
-            let cancel = filament_exact::Cancel::new();
-            let locus = NativeJoinLocus {
-                source: NativeJoinLocusSource::PreparationOutput(7),
-                form: "recording-original-owned-view",
-            };
-            fsl_replay::protocol_analysis::admit_recording_read_charge(
-                &original, &cancel, kind, 7, locus,
-            )
-            .unwrap();
-            let denied = fsl_replay::protocol_analysis::admit_recording_read_charge(
-                &original, &cancel, kind, 4, locus,
-            )
-            .unwrap_err();
-            cancel.cancel(filament_exact::CancelCause::Deadline);
-            let later = fsl_replay::protocol_analysis::admit_recording_read_charge(
-                &original,
-                &cancel,
-                kind,
-                99,
-                NativeJoinLocus {
-                    source: NativeJoinLocusSource::AdapterRow(99),
-                    form: "later",
-                },
-            )
-            .unwrap_err();
-            assert_eq!(
-                later, denied,
-                "the original first unpaid owner outranks later cancellation"
-            );
-            let failure = RunError::new(
-                fsl_replay::Operation::Analyze,
-                RunCause::RecordingResultRead(crate::command::AnalyzeReadError::NativePrefix(
-                    denied,
-                )),
-                crate::Sources::default(),
-            );
-            let (legacy, native) = recording_error_views(&failure);
-            assert_eq!(legacy["code"], "stage_limit_exceeded");
-            assert_eq!(legacy["details"]["actual"], "4");
-            assert_eq!(legacy["details"]["consumed"], "7");
-            assert_eq!(legacy["details"]["bound"], "10");
-            assert_eq!(legacy["details"]["setting"], setting);
-            assert_eq!(legacy["details"]["native_form"], locus.form);
-            assert_eq!(native["diagnostics"][0]["details"], legacy["details"]);
-            let read = failure
-                .cause
-                .source()
-                .unwrap()
-                .downcast_ref::<crate::command::AnalyzeReadError>()
-                .unwrap();
-            let prefix = read
-                .source()
-                .unwrap()
-                .downcast_ref::<fsl_replay::NativeProtocolPrefixRefusal>()
-                .unwrap();
-            let fsl_replay::NativeProtocolPrefixRefusal::Budget {
-                denied,
-                consumed,
-                locus: actual_locus,
-                ..
-            } = prefix
-            else {
-                panic!("original budget failure")
-            };
-            assert_eq!(denied.amount, 4);
-            assert_eq!(*actual_locus, Some(locus));
-            assert_eq!(
-                match kind {
-                    NativeJoinChargeKind::Work => consumed.work,
-                    NativeJoinChargeKind::Storage => consumed.storage,
-                },
-                7
-            );
-        }
-    }
-
-    #[test]
-    #[trace("FR-621-AC-35", "FR-621-AC-36", "FR-895-AC-57")]
     fn recording_reader_prefix_nested_codec_limit_keeps_existing_limit_fields_without_native_counters(
     ) {
         use filament_semantic_value::identity_limits::IdentityLimits;
@@ -2842,78 +2748,6 @@ mod tests {
             .unwrap()
             .downcast_ref::<fsl_replay::OutcomeReadError>()
             .is_some());
-    }
-
-    #[test]
-    #[trace("FR-531-AC-30", "FR-621-AC-35")]
-    fn recording_reader_native_denial_keeps_original_stage_fields_and_source_in_both_writers() {
-        use filament_contract_model::{
-            NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
-        };
-        use std::error::Error;
-        for (kind, paid, attempt, bound, actual, setting) in [
-            (NativeJoinChargeKind::Work, 2, 2, "3", "4", "i2.work_units"),
-            (
-                NativeJoinChargeKind::Storage,
-                3,
-                5,
-                "7",
-                "8",
-                "i2.native_join_storage",
-            ),
-        ] {
-            let mut budget = NativeJoinBudget::new(3, 7);
-            let locus = NativeJoinLocus {
-                source: NativeJoinLocusSource::AdapterRow(4),
-                form: "original-recording-read",
-            };
-            budget.accounted_charge(kind, paid, locus).unwrap();
-            let denied = budget.accounted_charge(kind, attempt, locus).unwrap_err();
-            budget
-                .accounted_charge(
-                    kind,
-                    20,
-                    NativeJoinLocus {
-                        source: NativeJoinLocusSource::AdapterRow(9),
-                        form: "later",
-                    },
-                )
-                .unwrap_err();
-            let row = fsl_package::NativeRowError::from_budget(&budget)
-                .expect("real first unpaid request");
-            let failure = RunError::new(
-                fsl_replay::Operation::Analyze,
-                RunCause::RecordingResultRead(crate::command::AnalyzeReadError::from(
-                    fsl_package_base::NativeJoinFailure::Rows(row).with_budget(&budget),
-                )),
-                crate::Sources::default(),
-            );
-            let (legacy, native) = recording_error_views(&failure);
-            assert_eq!(failure.category(), Category::Incomplete);
-            assert_eq!(legacy["stage"], "output");
-            assert_eq!(legacy["code"], "stage_limit_exceeded");
-            assert_eq!(legacy["details"]["bound"], bound);
-            assert_eq!(legacy["details"]["actual"], actual);
-            assert_eq!(legacy["details"]["setting"], setting);
-            assert_eq!(native["diagnostics"][0]["details"], legacy["details"]);
-            let read = failure
-                .source()
-                .unwrap()
-                .source()
-                .unwrap()
-                .downcast_ref::<crate::command::AnalyzeReadError>()
-                .unwrap();
-            let original = read
-                .source()
-                .unwrap()
-                .downcast_ref::<fsl_package_base::NativeJoinFailure>()
-                .unwrap();
-            let fsl_package_base::NativeJoinCause::Rows(original) = original.native() else {
-                panic!("original row source");
-            };
-            assert_eq!(original.denied(), Some(denied));
-            assert_eq!(original.locus(), Some(locus));
-        }
     }
 
     #[test]

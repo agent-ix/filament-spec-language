@@ -386,22 +386,16 @@ fn a_timestamped_trace_runs_from_a_request_file_and_returns_the_ledger() {
         };
         let stamped: Vec<(u64, i64)> = [0_u64, 2, 5].into_iter().zip(levels).collect();
         typed.selection = typed_timestamped(&stamped, &missing);
-        let selection = typed.selection.clone();
-        let projected_nodes = fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES;
-        let report = fsl_replay::spine::run_clause(*typed.into_request()).expect("a report");
-        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: projected_nodes,
-                output_bytes: fsl_replay::spine::PackageEmissionLimits::default().output_bytes,
-            },
-        );
-        let typed_bytes = fsl_replay::spine::write_clause_run_result_for_with_admission(
+        let request = *typed.into_request();
+        let cancel = request.cancel.clone();
+        let (report, selection) =
+            fsl_replay_clause::spine::clause::run_clause_retaining_selection(request, &cancel)
+                .expect("a report with its original selection");
+        let typed_bytes = fsl_replay::spine::write_clause_run_result_for(
             &report,
             Some(&selection),
-            None,
-            &mut output_owner,
         )
-        .expect("the report writes under its funded owner");
+        .expect("the report writes");
         let typed_document: Value = serde_json::from_slice(&typed_bytes).unwrap();
         assert_eq!(typed_document, document, "run {index}");
         assert_eq!(
@@ -2421,7 +2415,7 @@ fn equivalent_package_analyze(items: Value, providers: Vec<fsl_analyze::analyze:
     let compile = json!({"format": "native-compile/1", "request": {
         "models": [], "program": program(), "clocks": trace_clocks(),
         "handoff": {"directory": "handoff", "package_name": "test:run-wire",
-            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}}});
+            "native_join": {"storage": 1_u64 << 24}}}});
     let compile_path = directory.path().join("compile.json");
     std::fs::write(&compile_path, serde_json::to_vec(&compile).unwrap()).unwrap();
     fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&compile_path))

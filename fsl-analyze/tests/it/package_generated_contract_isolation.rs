@@ -11,6 +11,7 @@ use std::sync::{
 use fsl_analyze::analyze::{BackendTool, Engine};
 use fsl_analyze::provider::{ExternalProvider, ProviderRequest, ProviderVerdict};
 use fsl_foundation::BackendId;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -292,7 +293,7 @@ fn missing_relation_owner_fact_is_a_typed_refusal_before_contract_checker() {
 
     let model = config_version().document();
     let packages =
-        fsl_model_intake::package_input([model.as_slice()]).expect("the selected model admits");
+        fsl_model_intake::package_input([model.as_slice()], fixture_bounds(), fixture_storage()).expect("the selected model admits");
     let admitted = fsl_package::admit_checked_package(
         &malformed,
         &packages,
@@ -301,7 +302,7 @@ fn missing_relation_owner_fact_is_a_typed_refusal_before_contract_checker() {
     .expect("legacy omission is admitted before typed form selection");
     let bare = BarePackage::new(&admitted);
     let form_refusal = bare
-        .model_relation_form(&bare.claim_name("Det").expect("relation claim row"))
+        .model_relation_form(&bare.claim_name("Det").expect("relation claim row"), fixture_bounds(), fixture_storage())
         .expect_err("the missing owner fact gets a typed form refusal");
     assert!(matches!(
         form_refusal,

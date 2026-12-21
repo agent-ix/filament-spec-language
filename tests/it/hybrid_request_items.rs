@@ -39,7 +39,12 @@ const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
 
 fn graph() -> SourceCheckedGraph {
     let document = crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes();
-    let packages = fsl_model_intake::package_input([document]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [document],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .unwrap();
     let text = SOURCE.to_owned();
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
@@ -60,14 +65,22 @@ fn graph() -> SourceCheckedGraph {
         fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the model is admitted");
-    PackageDeclarations::assemble(raw, "fixture".to_string(), unit, models, Vec::new())
-        .expect("the unit assembles")
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_eval::value::S6aRewardEvaluator,
-        )
-        .expect("the unit checks")
+    PackageDeclarations::assemble(
+        raw,
+        "fixture".to_string(),
+        unit,
+        models,
+        Vec::new(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the unit assembles")
+    .check(
+        CheckMode::Linked,
+        CheckingLimits::default(),
+        &fsl_eval::value::S6aRewardEvaluator,
+    )
+    .expect("the unit checks")
 }
 
 fn discrete() -> BackendDescriptor {

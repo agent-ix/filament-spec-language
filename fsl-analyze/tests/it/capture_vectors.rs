@@ -5,7 +5,6 @@
 //! observation", FR-338 "Capture vectors and bound instances"; FSpec FR-828
 //! "Instance scope of an obligation").
 
-use filament_exact::Cancel;
 use fsl_analyze::model_check::{check_protocol, ModelCheckRefusal, ProtocolCheckRequest};
 use crate::route::TestRoot;
 use fsl_eval::simulation::model::ModelSystem;
@@ -88,10 +87,12 @@ fn run_case_spilling(
     max_live_instances: Option<u64>,
     ceiling: Option<u64>,
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let model =
-        ModelSystem::new(case.subject(name).model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
+        ModelSystem::new(case.subject(name).model.simulation, &mut exec).expect("the subject admits");
     let letters = model
-        .clause_letters(&case.checked.checked().temporal_clauses()[0], &crate::route::TestRoot::new().exec())
+        .clause_letters(&case.checked.checked().temporal_clauses()[0], &exec)
         .expect("the clause has letters");
     let mut limits = ModelCheckLimits::default();
     limits.limits.max_states = 5000;
@@ -114,8 +115,7 @@ fn run_case_spilling(
             limits,
             ignore_memory_constraints: false,
         },
-        &Cancel::new(),
-        &mut TestRoot::new().exec(),
+        &mut exec,
     )
 }
 
@@ -163,7 +163,7 @@ fn a_paid_occurrence_is_established_at_most_once_over_charge() {
         },
     );
     let record = case.record("Charge", &letters, outcome, &mut output_owner);
-    let value = record.value();
+    let value = record.value().native_value();
     assert!(
         matches!(
             &value,
@@ -460,9 +460,11 @@ fn fr_338_ac_27_once_removed_lifetimes_have_identical_obligation_keys() {
             + &claim),
     );
     let subject = case.subject("Once");
-    let model = ModelSystem::new(subject.model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("model");
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let model = ModelSystem::new(subject.model.simulation.clone(), &mut exec).expect("model");
     let letters = model
-        .clause_letters(&case.checked.checked().temporal_clauses()[0], &crate::route::TestRoot::new().exec())
+        .clause_letters(&case.checked.checked().temporal_clauses()[0], &exec)
         .expect("letters");
     let identity = fsl_replay::ClauseIdentity::resolve(
         fsl_package::provide_package,
@@ -470,7 +472,7 @@ fn fr_338_ac_27_once_removed_lifetimes_have_identical_obligation_keys() {
         &case.documents.packages,
         case.clause(),
         &case.temporal_clock_selections,
-        &Cancel::new(),
+        (exec.bounds(), exec.builder()),
         fsl_package::EmitLimits::fixture(),
     )
     .expect("identity");
@@ -492,7 +494,7 @@ fn fr_338_ac_27_once_removed_lifetimes_have_identical_obligation_keys() {
     let system = crate::fill::concrete_sc_system(&subject).with_max_live_instances(1);
     let mut state = system
         .initial_iter()
-        .next_with(&mut TestRoot::new().exec())
+        .next_with(&mut exec)
         .expect("initial")
         .expect("state");
     let mut removed_keys = Vec::new();
@@ -504,7 +506,7 @@ fn fr_338_ac_27_once_removed_lifetimes_have_identical_obligation_keys() {
             StepKind::Receive,
             StepKind::Finish,
         ] {
-            let expansion = system.successors(&state, &mut crate::route::TestRoot::new().exec()).expect("successors");
+            let expansion = system.successors(&state, &mut exec).expect("successors");
             let (step, next) = expansion
                 .successors
                 .into_iter()
@@ -517,7 +519,7 @@ fn fr_338_ac_27_once_removed_lifetimes_have_identical_obligation_keys() {
                     .capture_values(
                         &subject.over,
                         &system.atom_state(&next),
-                        &mut TestRoot::new().exec(),
+                        &mut exec,
                     )
                     .expect("capture seam");
                 assert!(matches!(reading, fsl_eval::temporal::CaptureReading::Fixed));

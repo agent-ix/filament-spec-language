@@ -294,15 +294,20 @@ pub(super) fn execute(
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     model
         .prepare_model_based_target(&request, ctx.bounds(), ctx.builder())
-        .map_err(super::super::model_based_test::model_input_error)?;
+        .map_err(|failure| super::super::model_based_test::model_input_error(failure, &ctx))?;
     let record = fsl_eval::simulation::model::run_model_based_test(
         ModelBasedTestInput::Package(&model),
         &request,
         &fsl_eval::simulation::model::NativeAdmission,
         &mut ctx,
     )
-    .map_err(super::super::model_based_test::model_input_error)?;
-    let result = super::super::model_based_test::result_record(&record, bare.package().name())?;
+    .map_err(|failure| super::super::model_based_test::model_input_error(failure, &ctx))?;
+    let result = super::super::model_based_test::result_record(
+        &record,
+        bare.package().name(),
+        ctx.bounds(),
+        ctx.builder(),
+    )?;
     Ok(RunResult {
         exit_code: record.exit_code(),
         value: super::super::NativeResult::model_based_test_document(

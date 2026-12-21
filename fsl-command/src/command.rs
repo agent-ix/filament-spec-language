@@ -124,7 +124,9 @@ fn request_integer_division(
 fn request_call_site(
     value: Option<&serde_json::Value>,
     program_sources: usize,
-    ctx: &fsl_eval::context::EvalContext<'_>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+    stop_cause: impl FnOnce(filament_exact::Stop) -> RunCause,
 ) -> Result<Option<fsl_replay::ImportedFunctionName>> {
     let Some(value) = value else {
         return Ok(None);
@@ -157,8 +159,8 @@ fn request_call_site(
         .then(|| fsl_semantics::library::LibraryName::new(library).ok())
         .flatten()
         .ok_or_else(|| refuse("library must be a library identity"))?;
-    let function = crate::bounded::identifier(function.to_owned(), ctx.bounds(), ctx.builder())
-        .map_err(|stop| ctx_stop(ctx, stop))?;
+    let function = crate::bounded::identifier(function.to_owned(), bounds, storage)
+        .map_err(stop_cause)?;
     if program_sources > 1 {
         return Err(refuse("is not supported for an array of program units"));
     }
@@ -3010,6 +3012,18 @@ pub(super) fn ctx_stop(
     stop_cause(stop, |stop| ctx.portable_stop(stop, None))
 }
 
+/// Record a stop produced by a reader whose API does not carry its route
+/// context alongside the refusal. The read has already stopped, so this
+/// creates a bounded route root solely to preserve the portable stop shape.
+pub(super) fn bare_stop(stop: filament_exact::Stop) -> RunCause {
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        &filament_exact::Cancel::new(),
+    );
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    stop_cause(stop, |stop| exec.stop_record(stop))
+}
+
 fn poll_cancel(cancel: &filament_exact::Cancel) -> Result<()> {
     if let Some(cause) = cancel.cause() {
         return Err(RunCause::SpineRun(Box::new(
@@ -5059,7 +5073,9 @@ fn compile_outcome_inner(
             && request_call_site(
                 request.call_site.as_ref(),
                 request.program.sources.len(),
-                &route_ctx,
+                route_ctx.bounds(),
+                route_ctx.builder(),
+                |stop| ctx_stop(&route_ctx, stop),
             )?
                 .is_some()
             && fsl_semantics::library::LibraryName::new(
@@ -5131,7 +5147,9 @@ fn compile_outcome_inner(
         if request_call_site(
             request.call_site.as_ref(),
             request.program.sources.len(),
-            &intake,
+            intake.bounds(),
+            intake.storage(),
+            |stop| intake.stop(stop),
         )?
         .is_some()
             && fsl_semantics::library::LibraryName::new(
@@ -5902,7 +5920,13 @@ fn complete_sources(
             let document = fsl_replay::OutcomeDocument::from_package(&result);
             let emitted = result.map_err(failure)?.into_value();
             if let Some(selection) =
-                request_call_site(request.call_site.as_ref(), sources.len(), route_ctx)?
+                request_call_site(
+                    request.call_site.as_ref(),
+                    sources.len(),
+                    route_ctx.bounds(),
+                    route_ctx.builder(),
+                    |stop| ctx_stop(route_ctx, stop),
+                )?
             {
                 let program_identity = package_name(sources[0].source().identity());
                 fsl_replay::locate_in_checked(
@@ -7572,6 +7596,8 @@ fn execute_lowering(
         emit_output_bytes,
     } = prepared;
     let accounting = request.accounting;
+    let bounds = fsl_replay_spine::route::route_bounds(accounting, cancel);
+    let exec = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let (report, selection) = match &behaviours {
         Some((initial, max_steps)) => fsl_replay::spine::run_temporal_behaviours_with_cancel_and_selection(
             request, initial, *max_steps, cancel,
@@ -7614,7 +7640,7 @@ fn execute_lowering(
             );
         }
     };
-    let record = tl::lower(valuation, &source, &lowering)?;
+    let record = tl::lower(valuation, &source, &lowering, &exec)?;
     poll_cancel(cancel)?;
     Ok(RunResult {
         exit_code: record.exit_code,

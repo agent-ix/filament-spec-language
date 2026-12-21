@@ -88,7 +88,7 @@ pub(super) fn compile_named(directory: &Path, unit: &str, package_name: &str) {
     let request = json!({"models": [], "program": {"source": source("unit.native")},
         "output": {"package": "package.json"},
         "handoff": {"directory": "handoff", "package_name": package_name,
-            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}});
+            "native_join": {"storage": 1_u64 << 24}}});
     let path = directory.join("compile.json");
     std::fs::write(
         &path,
@@ -122,7 +122,7 @@ fn compile_temporal_package(directory: &Path) -> Value {
         "program": {"source": source("unit.native")},
         "output": {"package": "package.json"},
         "handoff": {"directory": "handoff", "package_name": "test:package-run-unit",
-            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}
+            "native_join": {"storage": 1_u64 << 24}}
     }});
     let path = directory.join("compile.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
@@ -1106,7 +1106,7 @@ fn a_package_call_refuses_a_record_argument_beyond_its_unit_bound() {
             "models": models, "program": {"source": source("unit.native")},
             "output": {"package": "package.json"},
             "handoff": {"directory": "handoff", "package_name": "package-run-unit",
-                "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}}}))
+                "native_join": {"storage": 1_u64 << 24}}}}))
         .unwrap(),
     )
     .unwrap();
@@ -1228,7 +1228,7 @@ pub(super) fn compile_graph(directory: &Path) -> Value {
         "models": models, "program": {"source": source("program.fsl")},
         "output": {"package": "package.json"},
         "handoff": {"directory": "handoff", "package_name": "test:package-run:program.fsl",
-            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}}});
+            "native_join": {"storage": 1_u64 << 24}}}});
     let path = directory.join("compile.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
     fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
@@ -1382,7 +1382,7 @@ fn compile_retention(directory: &Path) {
         "extensions": retention_entry(),
         "output": {"package": "package.json"},
         "handoff": {"directory": "handoff", "package_name": "package-run-retention",
-            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}});
+            "native_join": {"storage": 1_u64 << 24}}});
     let path = directory.join("compile.json");
     std::fs::write(
         &path,
@@ -1553,7 +1553,7 @@ fn an_empty_trace_over_a_package_refuses_as_the_source_does() {
             "models": models, "program": {"source": source("program.fsl")},
             "output": {"package": "package.json"},
             "handoff": {"directory": "handoff", "package_name": "test:package-run:program.fsl",
-                "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}}});
+                "native_join": {"storage": 1_u64 << 24}}}});
         let path = directory.path().join("compile.json");
         std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
         fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
@@ -1840,7 +1840,7 @@ fn compile_config_version_with_model(
         "models": models, "program": {"source": source("program.fsl")},
         "output": {"package": "package.json"},
         "handoff": {"directory": "handoff", "package_name": "test:package-run:program.fsl",
-            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}}});
+            "native_join": {"storage": 1_u64 << 24}}}});
     let path = directory.join("compile.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
     fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))

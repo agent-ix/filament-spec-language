@@ -99,7 +99,6 @@ pub(super) fn encode(
 
 #[cfg(test)]
 mod tests {
-    use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
     use filament_exact::{Cancel, CancelCause, PhysicalStop, Stop, StorageBudget, StorageClass};
     use ix_trace_rs::trace;
 
@@ -121,15 +120,8 @@ mod tests {
         }
     }
 
-    fn locus() -> NativeJoinLocus {
-        NativeJoinLocus {
-            source: NativeJoinLocusSource::ReachedRow(37),
-            form: "fsl_authority_selection",
-        }
-    }
-
-    /// Encode the value under a budget bound to a route observing `cancel`
-    /// and a workspace owner of `storage` bytes; the owner is returned so a
+    /// Encode the value under bounds observing `cancel` and a workspace owner
+    /// of `storage` bytes; the owner is returned so a
     /// test can read what stays reserved.
     fn materialize(
         storage: u64,
@@ -138,12 +130,10 @@ mod tests {
         let root = crate::test_context::TestRoot::with_cancel(cancel);
         let exec = root.exec();
         let owner = StorageBudget::new(StorageClass::Workspace, storage);
-        let mut budget =
-            NativeJoinBudget::new(u64::MAX, storage).with_execution(exec.bounds(), &owner);
         let result = encode(
             &Value,
             Limits::new(1 << 16),
-            &mut Charge::new(&mut budget, locus()),
+            &mut Charge::new(exec.bounds(), &owner),
         );
         (result, owner)
     }
@@ -162,25 +152,21 @@ mod tests {
     #[trace("TC-1081", "FR-251-AC-49")]
     fn a_short_owner_or_a_cancelled_route_retains_the_stop() {
         let (short, _) = materialize(8, &Cancel::new());
-        let Err(PlanAuthorityRefusal::Stopped { stop, locus: at }) = short else {
+        let Err(PlanAuthorityRefusal::Stopped(stop)) = short else {
             panic!("writer returned an encoder surrogate instead of the owner's stop");
         };
         assert!(matches!(
             stop,
             Stop::Physical(PhysicalStop::WorkspaceLimit { .. })
         ));
-        assert_eq!(at, locus());
         let cancel = Cancel::new();
         cancel.cancel(CancelCause::Requested);
         let (cancelled, _) = materialize(1 << 20, &cancel);
         assert!(matches!(
             cancelled,
-            Err(PlanAuthorityRefusal::Stopped {
-                stop: Stop::Cancelled {
+            Err(PlanAuthorityRefusal::Stopped(Stop::Cancelled {
                     cause: CancelCause::Requested
-                },
-                ..
-            })
+                }))
         ));
     }
 }

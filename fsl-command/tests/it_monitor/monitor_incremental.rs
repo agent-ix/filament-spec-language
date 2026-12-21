@@ -1048,7 +1048,6 @@ fn batch_and_carried_aggregates_preserve_the_callers_window_limit() {
             );
             let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
                 fsl_foundation::budget::OutputAdmissionLimits {
-                    work_units: 10_000_000,
                     output_bytes: 16_777_216,
                 },
             );
@@ -2277,7 +2276,6 @@ fn members(report: &ClauseRunReport) -> String {
 fn published_members(report: &ClauseRunReport) -> serde_json::Value {
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
             output_bytes: 16_777_216,
         },
     );

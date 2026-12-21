@@ -3,19 +3,19 @@
 //! before each step and a lease of the bytes a selection keeps.
 
 use filament_contract_model::{
-    CheckedNodeId, CheckedNodePathSegment, NativeJoinBudget, NativeJoinLocus,
+    CheckedNodeId, CheckedNodePathSegment,
 };
-use filament_exact::{NodeKey, PathSegmentView, StorageLease, Stop};
-use fsl_package_base::wire_id::{try_structural_id, StructuralIdMaterializationError};
+use filament_exact::{Bounds, NodeKey, PathSegmentView, StorageBudget, StorageLease, Stop};
+use fsl_package_base::wire_id::{try_structural_id_bounded, BoundedStructuralIdError};
 use fsl_replay::MonitorSubject;
 
 use super::PlanAuthorityRefusal;
 
-/// Borrows the original budget, whose bounds and storage owner are the
-/// caller's route; holds the lease of the bytes this selection reserved.
-pub(in crate::monitor_root) struct Charge<'budget> {
-    pub(in crate::monitor_root) budget: &'budget mut NativeJoinBudget,
-    pub(in crate::monitor_root) locus: NativeJoinLocus,
+/// Borrows the route's bounds and live storage owner; holds the lease of the
+/// bytes this selection reserved.
+pub(in crate::monitor_root) struct Charge<'route> {
+    pub(in crate::monitor_root) bounds: &'route Bounds,
+    pub(in crate::monitor_root) storage: &'route StorageBudget,
     held: Option<StorageLease>,
 }
 
@@ -25,22 +25,15 @@ fn unrepresentable() -> Stop {
     })
 }
 
-impl<'budget> Charge<'budget> {
+impl<'route> Charge<'route> {
     pub(in crate::monitor_root) fn new(
-        budget: &'budget mut NativeJoinBudget,
-        locus: NativeJoinLocus,
+        bounds: &'route Bounds,
+        storage: &'route StorageBudget,
     ) -> Self {
         Self {
-            budget,
-            locus,
+            bounds,
+            storage,
             held: None,
-        }
-    }
-
-    fn stopped(&self, stop: Stop) -> PlanAuthorityRefusal {
-        PlanAuthorityRefusal::Stopped {
-            stop,
-            locus: self.locus,
         }
     }
 
@@ -48,23 +41,18 @@ impl<'budget> Charge<'budget> {
         &mut self,
         key: &NodeKey,
     ) -> Result<CheckedNodeId, PlanAuthorityRefusal> {
-        match try_structural_id(key, self.budget, self.locus) {
+        match try_structural_id_bounded(key, self.bounds, self.storage) {
             Ok(id) => Ok(id),
-            Err(StructuralIdMaterializationError::Stopped { stop, locus }) => {
-                Err(PlanAuthorityRefusal::Stopped { stop, locus })
+            Err(BoundedStructuralIdError::Stopped(stop)) => {
+                Err(PlanAuthorityRefusal::Stopped(stop))
             }
-            Err(StructuralIdMaterializationError::Allocation(error)) => {
-                Err(PlanAuthorityRefusal::Allocation(error))
-            }
+            Err(BoundedStructuralIdError::Allocation(error)) => Err(PlanAuthorityRefusal::Allocation(error)),
         }
     }
 
     /// Observe the route's stop before the next step.
     pub(in crate::monitor_root) fn poll(&mut self) -> Result<(), PlanAuthorityRefusal> {
-        self.budget
-            .bounds()
-            .poll()
-            .map_err(|stop| self.stopped(stop))
+        self.bounds.poll().map_err(PlanAuthorityRefusal::Stopped)
     }
 
     /// Reserve `bytes` more from the route's storage owner before they are
@@ -74,19 +62,17 @@ impl<'budget> Charge<'budget> {
         bytes: usize,
     ) -> Result<(), PlanAuthorityRefusal> {
         self.poll()?;
-        let locus = self.locus;
-        let stopped = |stop| PlanAuthorityRefusal::Stopped { stop, locus };
-        let more = u64::try_from(bytes).map_err(|_| stopped(unrepresentable()))?;
+        let more = u64::try_from(bytes).map_err(|_| PlanAuthorityRefusal::Stopped(unrepresentable()))?;
         match self.held.as_mut() {
             Some(lease) => {
                 let total = lease
                     .bytes()
                     .checked_add(more)
-                    .ok_or_else(|| stopped(unrepresentable()))?;
-                lease.resize(total).map_err(stopped)
+                    .ok_or_else(|| PlanAuthorityRefusal::Stopped(unrepresentable()))?;
+                lease.resize(total).map_err(PlanAuthorityRefusal::Stopped)
             }
             None => {
-                self.held = Some(self.budget.storage().reserve(more).map_err(stopped)?);
+                self.held = Some(self.storage.reserve(more).map_err(PlanAuthorityRefusal::Stopped)?);
                 Ok(())
             }
         }

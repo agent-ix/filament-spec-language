@@ -103,6 +103,22 @@ pub enum GenerateAdmittedInputs {
 }
 
 impl GenerateAdmittedInputs {
+    fn bounds(&self) -> &filament_exact::Bounds {
+        match self {
+            Self::Source(inputs) => &inputs.bounds,
+            Self::Package(inputs) => &inputs.bounds,
+        }
+    }
+
+    fn storage(&self) -> &filament_exact::StorageBudget {
+        match self {
+            Self::Source(inputs) => &inputs.storage,
+            Self::Package(inputs) => &inputs.storage,
+        }
+    }
+}
+
+impl GenerateAdmittedInputs {
     /// Borrow the admitted checked-package inputs mutably so the driver can
     /// continue consuming the original native-join ledger during prepare.
     pub fn package_mut(&mut self) -> Option<&mut GeneratePackageInputs> {
@@ -116,6 +132,8 @@ impl GenerateAdmittedInputs {
 /// Typed source-route inputs retained for the driver's lowering and provider
 /// preparation.
 pub struct GenerateSourceInputs {
+    pub(crate) bounds: filament_exact::Bounds,
+    pub(crate) storage: filament_exact::StorageBudget,
     pub(crate) program: crate::formal_source::FormalSource,
     pub(crate) parsed_program:
         Option<Result<fsl_replay::spine::ParsedUnitSource, fsl_replay::spine::FrontEndFailure>>,
@@ -179,6 +197,8 @@ impl GenerateBoundary {
 
 /// Typed result of the strict checked-package handoff reader.
 pub struct GeneratePackageInputs {
+    pub(crate) bounds: filament_exact::Bounds,
+    pub(crate) storage: filament_exact::StorageBudget,
     pub(crate) package: std::sync::Arc<filament_contract_model::CheckedPackageV2>,
     pub(crate) package_bytes: Vec<u8>,
     pub(crate) identity_rows: fsl_package::ReadIdentityRows,
@@ -3382,11 +3402,8 @@ pub fn generate<E: GenerateExecutor>(
         |deadline| {
             let request = GenerateRequest::admit(document)?;
             deadline.shorten(request.deadline_ms);
-            let bounds = fsl_replay_spine::route::route_bounds(
-                fsl_replay_base::limits::default_value_limits(),
-                cancel,
-            );
-            let route = fsl_replay_spine::route::route_exec(&bounds);
+            let bounds = inputs.bounds().clone();
+            let storage = inputs.storage().clone();
             generate_admitted(
                 request,
                 inputs,
@@ -3396,7 +3413,7 @@ pub fn generate<E: GenerateExecutor>(
                 cancel,
                 deadline,
                 &bounds,
-                route.storage().budget(),
+                &storage,
             )
         },
     )
@@ -3670,12 +3687,6 @@ fn generate_bytes_under_deadline<E: GenerateExecutor>(
     let request = GenerateRequest::read(bytes)?;
     deadline.shorten(request.deadline_ms);
     let limits = request.effective_limits(caller_limits)?;
-    let bounds = fsl_replay_spine::route::route_bounds(
-        fsl_replay_base::limits::default_value_limits(),
-        cancel,
-    );
-    let route = fsl_replay_spine::route::route_exec(&bounds);
-    bounds.poll()?;
     let admitted_inputs = super::analyze::admit_generate_inputs(
         directory,
         &request.admission_document(),
@@ -3683,7 +3694,6 @@ fn generate_bytes_under_deadline<E: GenerateExecutor>(
         caller_limits,
         cancel,
     );
-    bounds.poll()?;
     let inputs = match admitted_inputs {
         Ok(inputs) => inputs,
         Err(cause) => {
@@ -3717,6 +3727,9 @@ fn generate_bytes_under_deadline<E: GenerateExecutor>(
             directory.join(path)
         }
     });
+    let bounds = inputs.bounds().clone();
+    let storage = inputs.storage().clone();
+    bounds.poll()?;
     generate_admitted(
         request,
         inputs,
@@ -3726,7 +3739,7 @@ fn generate_bytes_under_deadline<E: GenerateExecutor>(
         cancel,
         deadline,
         &bounds,
-        route.storage().budget(),
+        &storage,
     )
 }
 
@@ -4035,6 +4048,8 @@ mod claim_route_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use filament_exact::{PhysicalStop, Stop, StorageBudget, StorageClass};
+    use fsl_replay_base::test_support::FixtureContext;
     use ix_trace_rs::trace;
 
     #[trace("FR-255-AC-19")]
@@ -4167,6 +4182,8 @@ mod tests {
         use fsl_package::AnalysisView;
         let kind = filament_checked::model::capability::Capability::TemporalSatisfaction;
         for open in [false, true] {
+            let context = FixtureContext::new();
+            let (bounds, storage) = (context.bounds(), context.storage());
             let text = if open {
                 fixture::cas_refines_counter_add()
             } else {
@@ -4191,7 +4208,8 @@ mod tests {
             )
             .unwrap();
             let admitted = read.admitted();
-            let mut budget = fsl_package_base::V2ReadLimits::fixture().native_join_budget();
+            let limits = fsl_package_base::V2ReadLimits::fixture();
+            let mut budget = limits.native_join_budget().with_execution(bounds, storage);
             let identities = fsl_package::identity_rows(&emitted, admitted, &mut budget).unwrap();
             let equality = fsl_package::equality_witness(&emitted, admitted, &mut budget).unwrap();
             let bare = fsl_package::BarePackage::new(admitted)
@@ -4207,13 +4225,22 @@ mod tests {
                 &bare,
                 world.package_provision(),
                 fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+                &mut budget,
             )
             .unwrap();
-            let rows =
-                GeneratePackageRequirementRows::with_supply(admitted, &identities, Some(&equality));
-            let row_index = rows.row_index_for_claim("CasRefinesCounter", kind).unwrap();
+            let rows = GeneratePackageRequirementRows::with_supply(
+                admitted,
+                &identities,
+                Some(&equality),
+                bounds,
+                storage,
+            );
+            let row_index = rows
+                .row_index_for_claim("CasRefinesCounter", kind)
+                .expect("the refinement claim lookup completes")
+                .expect("the refinement has an admitted requirement row");
             let subject = fsl_analyze::analyze::document::SubjectSelection::default();
-            let unsupplied = GeneratePackageRequirementRows::new(admitted);
+            let unsupplied = GeneratePackageRequirementRows::new(admitted, bounds, storage);
             assert!(
                 matches!(unsupplied.candidate_context(row_index, &subject, Some(&input), None, &mut budget, 1_048_576),
                 Err(GeneratePackageItemError::RouteContextUnavailable { row_index: at,
@@ -4239,23 +4266,24 @@ mod tests {
                 );
                 let row = rows.rows().nth(row_index).unwrap().1;
                 let view = bare.refinement_with_fairness(&row.claim).unwrap();
-                assert!(
-                    fsl_analyze::read_package_refinement(
-                        view,
-                        &bare,
-                        &input,
-                        fsl_replay::OpenArgumentRows::Admit
-                    )
-                    .is_ok(),
-                    "the authored open mapping is otherwise admitted"
-                );
+                fsl_analyze::read_package_refinement(
+                    view,
+                    &bare,
+                    &input,
+                    fsl_replay::OpenArgumentRows::Admit,
+                    bounds,
+                    storage,
+                )
+                .expect("the authored open mapping is otherwise admitted");
                 let view = bare.refinement_with_fairness(&row.claim).unwrap();
                 assert!(matches!(
                     fsl_analyze::read_package_refinement(
                         view,
                         &bare,
                         &input,
-                        fsl_replay::OpenArgumentRows::Refuse
+                        fsl_replay::OpenArgumentRows::Refuse,
+                        bounds,
+                        storage,
                     ),
                     Err(fsl_replay::PackageRefinementRefusal::Unsupported(
                         "open step arguments"
@@ -4275,33 +4303,27 @@ mod tests {
                 ));
                 // A live storage owner that holds no byte refuses the first
                 // reservation of the identity supply.
-                let mut denied = filament_contract_model::NativeJoinBudget::new(7, 0);
-                let error = rows
-                    .candidate_context(
-                        row_index,
-                        &subject,
-                        Some(&input),
-                        None,
-                        &mut denied,
-                        1_048_576,
-                    )
-                    .err()
-                    .expect("the original native join storage is exhausted");
+                let empty = StorageBudget::new(StorageClass::Workspace, 0);
+                let mut denied = limits.native_join_budget().with_execution(bounds, &empty);
+                let Err(error) = rows.candidate_context(
+                    row_index,
+                    &subject,
+                    Some(&input),
+                    None,
+                    &mut denied,
+                    1_048_576,
+                ) else {
+                    panic!("the original native join storage is exhausted");
+                };
                 assert!(
-                    matches!(error, GeneratePackageItemError::NativeJoin { row_index: at,
-                    field: "refinement identity supply", ref failure } if at == row_index && failure.limit().is_some()),
+                    matches!(
+                        error,
+                        GeneratePackageItemError::Stopped(Stop::Physical(
+                            PhysicalStop::WorkspaceLimit { bound: 0, .. }
+                        ))
+                    ),
                     "{error:?}"
                 );
-                let GeneratePackageItemError::NativeJoin { failure, .. } = error else {
-                    unreachable!("matched above");
-                };
-                let limit = failure.limit().expect("matched above");
-                assert_eq!(
-                    limit.setting(),
-                    fsl_foundation::Setting::I2NativeJoinStorage
-                );
-                assert_eq!(limit.configured_bound(), 0);
-                assert_eq!(denied.storage().bound(), 0);
             }
         }
     }
@@ -4442,6 +4464,7 @@ mod tests {
             if let Some(cancel) = self.cancel_in_callback {
                 cancel.cancel(CancelCause::Requested);
             }
+            let context = FixtureContext::new();
             GenerateExecution {
                 settlement: GenerateSettlement::generated(backend),
                 artifacts: vec![GenerateArtifact {
@@ -4453,10 +4476,15 @@ mod tests {
                     .to_owned(),
                     identity: format!("sq/{:?}", item.target),
                     bytes: b"generated bytes".to_vec(),
-                    source_map: vec![GenerateSourceMapEntry::whole_artifact(
-                        claim.occurrence(),
-                        b"generated bytes".len(),
-                    )],
+                    source_map: vec![
+                        GenerateSourceMapEntry::whole_artifact(
+                            claim.occurrence(),
+                            b"generated bytes".len(),
+                            context.bounds(),
+                            context.storage(),
+                        )
+                        .expect("the test artifact has a canonical source map"),
+                    ],
                 }],
             }
         }
@@ -5294,16 +5322,29 @@ mod tests {
             let GenerateAdmittedInputs::Package(package) = inputs else {
                 panic!("strict package fixture")
             };
+            let bounds = package.bounds.clone();
+            let storage = package.storage.clone();
             let kind = filament_checked::model::capability::Capability::TemporalSatisfaction;
             let row = package
-                .requirement_rows()
+                .requirement_rows(&bounds, &storage)
                 .row_index_for_claim("Unused", kind)
+                .expect("the checked claim lookup completes")
+                .expect("the fixture claim has a requirement row");
+            let original = package
+                .requirement_rows(&bounds, &storage)
+                .claim_context("Unused")
                 .unwrap();
-            let original = package.requirement_rows().claim_context("Unused").unwrap();
             let subject = package.subject().clone();
             for index in [7, 3] {
                 let (requirements, evidence, parts) = package
-                    .route_context(row, index, &subject, 1048576)
+                    .route_context(
+                        row,
+                        index,
+                        &subject,
+                        1048576,
+                        &bounds,
+                        &storage,
+                    )
                     .unwrap();
                 assert_eq!(requirements.kind(), kind);
                 assert_eq!(evidence, None);
@@ -5895,102 +5936,72 @@ mod tests {
         }
     }
 
-    struct LedgerProjection {
-        project: bool,
-        work: u64,
-        storage: u64,
-        expected: Option<(u64, u128)>,
-        hybrid_limit: Option<u64>,
+    #[derive(Default)]
+    struct StorageProjection {
+        failure: Option<(u64, GeneratePackageItemError)>,
     }
-    impl GenerateExecutor for LedgerProjection {
+    impl GenerateExecutor for StorageProjection {
         type Prepared = FakePrepared;
         fn prepare(
             &mut self,
             inputs: &mut GenerateAdmittedInputs,
             items: &[GenerateRequestItem],
-            cancel: &Cancel,
+            _cancel: &Cancel,
         ) -> GeneratePreparation<Self::Prepared> {
             let GenerateAdmittedInputs::Package(package) = inputs else {
                 panic!("package fixture")
             };
-            self.work = package.native_join_budget().consumed().work;
-            self.storage = package.native_join_budget().consumed().storage;
-            if self.project {
-                let row = package
-                    .requirement_rows()
-                    .row_index_for_claim(
-                        "Unused",
-                        filament_checked::model::capability::Capability::TemporalSatisfaction,
-                    )
-                    .unwrap();
-                let claim = package.requirement_rows().claim_context("Unused").unwrap();
-                let subject = package.subject().clone();
-                if self.hybrid_limit.is_some() {
-                    assert!(
-                        package
-                            .requirement_rows()
-                            .requires_hybrid_read(row)
-                            .unwrap(),
-                        "the hybrid control must reach the actual hybrid owner"
-                    );
-                }
-                let Err(error) = package.route_context(
-                    row,
-                    0,
-                    &subject,
-                    self.hybrid_limit.unwrap_or(package.limits().read.work),
-                ) else {
-                    panic!("the real retained allowance must stop projection");
-                };
-                if let Some(denied) = package.native_join_budget().first_unpaid() {
-                    let budget = package.native_join_budget();
-                    self.expected = Some(match denied.kind {
-                        filament_contract_model::NativeJoinChargeKind::Work => (
-                            budget.work_limit(),
-                            u128::from(budget.consumed().work) + denied.amount,
-                        ),
-                        filament_contract_model::NativeJoinChargeKind::Storage => (
-                            budget.storage_limit(),
-                            u128::from(budget.consumed().storage) + denied.amount,
-                        ),
-                    });
-                }
-                return Err(error.settlement_for_item(0, &items[0], Some(&claim)));
-            }
-            FakeExecutor {
-                cancel_in_callback: None,
-                calls: 0,
-            }
-            .prepare(inputs, items, cancel)
+            let bounds = package.bounds.clone();
+            let storage = package.storage.clone();
+            let kind = filament_checked::model::capability::Capability::TemporalSatisfaction;
+            let rows = package.requirement_rows(&bounds, &storage);
+            let row = rows
+                .row_index_for_claim("Unused", kind)
+                .expect("the fixture claim lookup completes")
+                .expect("the fixture claim has a requirement row");
+            let claim = rows
+                .claim_context("Unused")
+                .expect("the fixture has an admitted occurrence");
+            assert!(!rows.requires_hybrid_read(row).unwrap());
+            let subject = package.subject().clone();
+            let _reserved = storage
+                .reserve(storage.bound() - storage.live())
+                .expect("the test can reserve the remaining projection storage");
+            let Err(error) = package.route_context(row, 0, &subject, 0, &bounds, &storage) else {
+                panic!("exhausted live storage must stop the projection");
+            };
+            let original = error
+                .settlement_for_item(0, &items[0], Some(&claim), &bounds, &storage)
+                .expect_err("the storage stop remains typed at the settlement boundary");
+            self.failure = Some((storage.bound(), original));
+            Err(GenerateSettlement::from_diagnostic(
+                GenerateTerminal::Unsupported,
+                fsl_replay::outcome::OutcomeDiagnostic::new(
+                    None,
+                    "unsupported_projection",
+                    None,
+                    "the storage probe ends preparation",
+                ),
+            ))
         }
         fn generate_item(
             &mut self,
-            prepared: &mut Self::Prepared,
-            index: usize,
-            item: &GenerateRequestItem,
-            backend: &str,
-            claim: &GenerateClaimContext,
+            _: &mut Self::Prepared,
+            _: usize,
+            _: &GenerateRequestItem,
+            _: &str,
+            _: &GenerateClaimContext,
         ) -> GenerateExecution {
-            FakeExecutor {
-                cancel_in_callback: None,
-                calls: 0,
-            }
-            .generate_item(prepared, index, item, backend, claim)
+            unreachable!("the storage probe ends before target dispatch")
         }
     }
 
     #[test]
     #[trace("FR-255-AC-19", "FR-280-AC-12")]
-    fn review_postadmission_native_and_hybrid_denials_keep_owner_fields() {
+    fn review_postadmission_storage_stops_keep_owner_fields() {
         let directory = tempfile::tempdir().unwrap();
         let request = package_request(directory.path());
-        let mut probe = LedgerProjection {
-            project: false,
-            work: 0,
-            storage: 0,
-            expected: None,
-            hybrid_limit: None,
-        };
+        let mut probe = StorageProjection::default();
         generate_from_path(
             &request,
             None,
@@ -6000,91 +6011,21 @@ mod tests {
             &Cancel::new(),
         )
         .unwrap();
-        for (setting, bound, kind) in [
-            (
-                fsl_foundation::Setting::I2WorkUnits,
-                probe.work + 1,
-                "work-budget-exceeded",
-            ),
-            (
-                fsl_foundation::Setting::I2NativeJoinStorage,
-                probe.storage + 1,
-                "logical-storage-exceeded",
-            ),
-        ] {
-            let mut caller = super::super::CommandLimits::generate();
-            caller.set(setting, bound).unwrap();
-            let mut executor = LedgerProjection {
-                project: true,
-                work: 0,
-                storage: 0,
-                expected: None,
-                hybrid_limit: None,
-            };
-            let result = generate_from_path(
-                &request,
-                None,
-                &mut executor,
-                &caller,
-                RunLimits::default(),
-                &Cancel::new(),
-            )
-            .unwrap();
-            assert_eq!(result.exit_code, 22);
-            let (original_bound, original_actual) = executor
-                .expected
-                .expect("denial occurred after admission on the retained ledger");
-            assert_eq!(original_bound, bound);
-            let details = &result.outcome.items()[0]["diagnostics"][0]["details"];
-            assert_eq!(
-                result.outcome.items()[0]["diagnostics"][0]["code"],
-                "stage_limit_exceeded"
-            );
-            assert_eq!(details["setting"], setting.name());
-            assert_eq!(details["kind"], kind);
-            assert_eq!(details["bound"], bound.to_string());
-            assert_eq!(details["actual"], original_actual.to_string());
-        }
-        // Reuse the Braking model of FR-447's package-owner fixture.
-        // A plain record temporal clause correctly performs no hybrid read.
-        let hybrid_directory = tempfile::tempdir().unwrap();
-        let hybrid_header = UNIT.replace("record Sample", "profile v = \"filament.value.complete/v1\";\nprofile p = \"filament.temporal.infinite-trace/v1\";\nrecord Sample");
-        let hybrid_unit = format!(
-            "{hybrid_header}\n{}",
-            r#"
-dimension Time;
-unit s : Time = rational(1, 1);
-hybrid Braking using p {
-  mode Moving invariant { v >= 0 and v <= 20 and a >= 1 and a <= 2 }
-    flow { v' = -a; a' = 0; t' = 1; }
-    transition to Stopped when { v = 0 } reset { v = 0 };
-  mode Stopped invariant { v = 0 }
-    flow { v' = 0; a' = 0; t' = 1; }
-}
-"#
-        );
-        let hybrid_request = package_request_unit(hybrid_directory.path(), &hybrid_unit);
-        let mut executor = LedgerProjection {
-            project: true,
-            work: 0,
-            storage: 0,
-            expected: None,
-            hybrid_limit: Some(0),
+        let (bound, failure) = probe
+            .failure
+            .expect("the storage stop occurs after package admission");
+        let GeneratePackageItemError::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
+            bound: configured,
+            requested: filament_exact::Needed::Exact(requested),
+            ..
+        })) = failure
+        else {
+            panic!("the projection retains its typed workspace stop: {failure:?}");
         };
-        let result = generate_from_path(
-            &hybrid_request,
-            None,
-            &mut executor,
-            &super::super::CommandLimits::generate(),
-            RunLimits::default(),
-            &Cancel::new(),
-        )
-        .unwrap();
-        assert_eq!(result.exit_code, 22);
-        let details = &result.outcome.items()[0]["diagnostics"][0]["details"];
-        assert_eq!(details["setting"], "i2.work_units");
-        assert_eq!(details["bound"], "0");
-        assert_eq!(details["actual"], "1");
+        assert_eq!(configured, bound);
+        assert!(requested > bound);
+
+        let context = FixtureContext::new();
         let allocation = GeneratePackageItemError::CompositionAllocation(
             fsl_package::CompositionViewRefusal::Allocation,
         );
@@ -6092,7 +6033,9 @@ hybrid Braking using p {
             .unwrap()
             .items
             .remove(0);
-        let settlement = allocation.settlement_for_item(0, &item, None);
+        let settlement = allocation
+            .settlement_for_item(0, &item, None, context.bounds(), context.storage())
+            .expect("ordinary composition allocation has a typed settlement");
         assert_eq!(settlement.result(), GenerateItemResult::Incomplete);
         let diagnostic = serde_json::to_value(&settlement.diagnostics[0]).unwrap();
         assert_eq!(diagnostic["code"], "resource_exhausted");

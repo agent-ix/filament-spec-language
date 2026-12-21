@@ -21,7 +21,7 @@ use fsl_route::deadlock::ItemObligation;
 use ix_trace_rs::trace;
 
 use crate::timed_refinement::{
-    certificate_request, obligation, refinement, replay, safety_request,
+    certificate_request, obligation, refinement, refinement_provisions, replay, safety_request,
 };
 use crate::timed_world::{document, refining, renamed_package, wire_field, Refining, DENSE};
 
@@ -94,8 +94,9 @@ fn certified(world: &Refining) -> Certificate {
 fn checked(world: &Refining, certificate: &Certificate) -> ZoneCertificateVerdict {
     let root = crate::route::TestRoot::new();
     let mut exec = root.exec();
+    let (provision, abstract_package) = refinement_provisions(world);
     check_zone_certificate(
-        certificate_request(world),
+        certificate_request(world, &provision, abstract_package),
         &obligation(world),
         &fsl_replay::read_stored_certificate(certificate, &exec).expect("a matrix"),
         CertificateCheckLimits::default(),

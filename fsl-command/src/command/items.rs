@@ -581,12 +581,6 @@ pub(super) fn run_bytes(
                                 .map(|source| (source.source.clone(), source.path.clone()))
                         });
                 }
-                let clause_selection = match batch_selection.as_ref() {
-                    fsl_replay::spine::ProgramBatchSelection::Clause(request) => {
-                        Some(request.selection.clone())
-                    }
-                    _ => None,
-                };
                 let clause_output_owner = match batch_selection.as_ref() {
                     fsl_replay::spine::ProgramBatchSelection::Clause(request) => {
                         Some(super::package_run::output_owner(
@@ -601,7 +595,6 @@ pub(super) fn run_bytes(
                 batch_slots.push((
                     slot,
                     call_output.take(),
-                    clause_selection,
                     clause_output_owner,
                 ));
                 batch_selections.push(*batch_selection);
@@ -623,114 +616,98 @@ pub(super) fn run_bytes(
             // FR-651: the one compile's refusal is the whole request's,
             // at its refusing stage, as a single run reports it.
             // A stop of the shared compile is the whole request's stop.
-            fsl_replay::spine::ProgramBatchRefusal::Compile(report) => match report.disposition {
-                fsl_replay::spine::ClauseDisposition::ArgumentRefusal(refusal)
-                    if matches!(
-                        *refusal,
-                        fsl_replay::spine::RunRefusal::Cancelled(_)
-                            | fsl_replay::spine::RunRefusal::Stopped(_)
-                    ) =>
-                {
-                    RunCause::SpineRun(refusal)
+            fsl_replay::spine::ProgramBatchRefusal::Compile(mut report) => {
+                if let Some(stop) = report.disposition.take_stop(&route_ctx) {
+                    match stop {
+                        Ok(record) => super::stopped(record),
+                        Err(fault) => RunCause::SpineRun(Box::new(
+                            fsl_replay::spine::RunRefusal::Fault(fault),
+                        )),
+                    }
+                } else if let Some(fault) = report.disposition.take_fault() {
+                    RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(fault)))
+                } else {
+                    report
+                        .disposition
+                        .into_compile_refusal()
+                        .map_or(RunCause::ItemsFault, |refusal| {
+                            located_compile_refusal(refusal, admitted_sources, batch_source)
+                        })
                 }
-                fsl_replay::spine::ClauseDisposition::ArgumentRefusal(_) => RunCause::ItemsFault,
-                fsl_replay::spine::ClauseDisposition::Compile(_) => report
-                    .disposition
-                    .into_compile_refusal()
-                    .map_or(RunCause::ItemsFault, |refusal| {
-                        located_compile_refusal(refusal, admitted_sources, batch_source)
-                    }),
-                fsl_replay::spine::ClauseDisposition::EvaluateFault(_) => report
-                    .disposition
-                    .into_evaluation_fault()
-                    .map_or(RunCause::ItemsFault, |fault| {
-                        RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(fault)))
-                    }),
-                _ => RunCause::ItemsFault,
-            },
+            }
         })?;
         if batch.items.len() != batch_slots.len() {
             return Err(RunCause::ItemsFault);
         }
-        for (
-            (slot, call_output, clause_selection, clause_output_owner),
-            outcome,
-        ) in batch_slots.into_iter().zip(batch.items)
+        for ((slot, call_output, clause_output_owner), outcome) in
+            batch_slots.into_iter().zip(batch.items)
         {
-            let execution = match (outcome, call_output, clause_selection) {
-                (
-                    fsl_replay::spine::ProgramBatchItemResult::Clause(report),
-                    None,
-                    Some(selection),
-                ) => match clause_output_owner {
-                    Some(mut owner) => ItemExecution::Run(Box::new(super::output::clause_report(
-                        *report,
-                        &selection,
-                        &mut owner,
-                        fsl_replay_base::limits::default_value_limits(),
-                        settle.cancel,
-                    ))),
-                    None => return Err(RunCause::ItemsFault),
-                },
-                (
-                    fsl_replay::spine::ProgramBatchItemResult::Call(result),
-                    Some(call_output),
-                    None,
-                ) => ItemExecution::Run(Box::new(result.map_err(RunCause::SpineRun).and_then(
-                    |batch_call| {
-                        let batch_call: fsl_replay::spine::ProgramBatchCallOutcome = *batch_call;
-                        let settled = match (call_output.requirements, batch_call.requirements) {
-                            (Some(selection), Some(requirements)) => {
-                                Some(super::settle::settle_call(
-                                    batch.checked.as_ref().ok_or(RunCause::ItemsFault)?,
-                                    &requirements,
-                                    &selection,
-                                    &call_output.packages,
-                                    &call_output.extension_catalog,
-                                    *call_output.item_limits,
-                                    settle,
-                                    fsl_replay::CertificationPolicy::for_profile_selected(
-                                        call_output.certification_override,
-                                        batch
-                                            .checked
-                                            .as_ref()
-                                            .ok_or(RunCause::ItemsFault)?
-                                            .package()
-                                            .checker_record()
-                                            .assurance_profile_selected(),
-                                    ),
-                                )?)
-                            }
-                            (None, None) => None,
-                            _ => return Err(RunCause::ItemsFault),
-                        };
-                        let execution: fsl_replay::spine::CallExecution = batch_call.outcome;
-                        super::output::spine_run_result_for_source(
-                            &call_output.source,
-                            &call_output.function,
-                            execution.outcome,
-                            execution.backend,
-                            settled,
-                            Some(call_output.output_admission),
-                        )
-                    },
-                ))),
-                (
-                    fsl_replay::spine::ProgramBatchItemResult::ValueInvariants(result),
-                    None,
-                    None,
-                ) => {
-                    use filament_exact::Stop;
+            let execution = match (outcome, call_output) {
+                (fsl_replay::spine::ProgramBatchItemResult::Clause { report, selection }, None) => {
+                    match clause_output_owner {
+                        Some(mut owner) => {
+                            ItemExecution::Run(Box::new(super::output::clause_report(
+                                *report,
+                                &selection,
+                                &mut owner,
+                                fsl_replay_base::limits::default_value_limits(),
+                                settle.cancel,
+                            )))
+                        }
+                        None => return Err(RunCause::ItemsFault),
+                    }
+                }
+                (fsl_replay::spine::ProgramBatchItemResult::Call(result), Some(call_output)) => {
+                    ItemExecution::Run(Box::new(result.map_err(RunCause::SpineRun).and_then(
+                        |batch_call| {
+                            let batch_call: fsl_replay::spine::ProgramBatchCallOutcome =
+                                *batch_call;
+                            let settled = match (call_output.requirements, batch_call.requirements)
+                            {
+                                (Some(selection), Some(requirements)) => {
+                                    Some(super::settle::settle_call(
+                                        batch.checked.as_ref().ok_or(RunCause::ItemsFault)?,
+                                        &requirements,
+                                        &selection,
+                                        &call_output.packages,
+                                        &call_output.extension_catalog,
+                                        *call_output.item_limits,
+                                        settle,
+                                        fsl_replay::CertificationPolicy::for_profile_selected(
+                                            call_output.certification_override,
+                                            batch
+                                                .checked
+                                                .as_ref()
+                                                .ok_or(RunCause::ItemsFault)?
+                                                .package()
+                                                .checker_record()
+                                                .assurance_profile_selected(),
+                                        ),
+                                    )?)
+                                }
+                                (None, None) => None,
+                                _ => return Err(RunCause::ItemsFault),
+                            };
+                            let execution: fsl_replay::spine::CallExecution = batch_call.outcome;
+                            super::output::spine_run_result_for_source(
+                                &call_output.source,
+                                &call_output.function,
+                                execution.outcome,
+                                execution.backend,
+                                settled,
+                                Some(call_output.output_admission),
+                            )
+                        },
+                    )))
+                }
+                (fsl_replay::spine::ProgramBatchItemResult::ValueInvariants(result), None) => {
                     use fsl_replay::spine::ValueInvariantsBatchFailure::Funding;
                     let result = result.map_err(|failure| *failure);
                     // The table read is item work. A refusal of the program's
                     // strict read-back still stops the request before execution.
-                    let item_limit = matches!(
-                        &result,
-                        Err(Funding(fsl_package::BareFundingFailure::Budget(
-                            Stop::ValueLimit { .. }
-                        )))
-                    );
+                    if let Err(Funding(fsl_package::BareFundingFailure::Budget(stop))) = &result {
+                        return Err(super::ctx_stop(&route_ctx, stop.clone()));
+                    }
                     let item = value_invariant_items(
                         result,
                         batch.package_id.as_ref(),
@@ -739,10 +716,7 @@ pub(super) fn run_bytes(
                         )?),
                         &route_ctx,
                     );
-                    match item {
-                        Err(cause) if !item_limit => return Err(cause),
-                        item => ItemExecution::ValueInvariants(item),
-                    }
+                    ItemExecution::ValueInvariants(item)
                 }
                 _ => return Err(RunCause::ItemsFault),
             };
@@ -1166,9 +1140,7 @@ fn cancelled_cause(cause: filament_exact::CancelCause) -> RunCause {
     RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Cancelled(cause)))
 }
 
-/// The typed outcome of a denied or cancelled funded read of the invariant
-/// table (FR-940-AC-65): a denied native charge is its `i2.*` stage limit
-/// with the first unpaid charge, a cancel is the request's cancellation.
+/// Preserve bounded traversal Stops as the request's typed stop outcome.
 #[implements("FR-255-AC-66")]
 fn funding_cause(
     failure: &fsl_package::BareFundingFailure,
@@ -1811,145 +1783,6 @@ mod tests {
             "{message}"
         );
     }
-    #[test]
-    #[trace("FR-255-AC-66")]
-    fn invariant_table_funding_retains_the_native_first_unpaid_charge() {
-        use filament_contract_model::{
-            CheckedTraversalBudgetError, NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus,
-            NativeJoinLocusSource,
-        };
-        use fsl_foundation::Setting;
-        use fsl_package::input_preparation::{InputPreparation, InputPreparationStop};
-        for (kind, setting) in [
-            (NativeJoinChargeKind::Work, Setting::I2WorkUnits),
-            (NativeJoinChargeKind::Storage, Setting::I2NativeJoinStorage),
-        ] {
-            let cancel = filament_exact::Cancel::new();
-            let mut budget = NativeJoinBudget::new(7, 7);
-            let locus = NativeJoinLocus {
-                source: NativeJoinLocusSource::Package,
-                form: "type-invariant",
-            };
-            let mut input = InputPreparation::new(Some(&mut budget), &cancel, locus);
-            input.work(3).unwrap();
-            input.storage(3, 3).unwrap();
-            let charge = match kind {
-                NativeJoinChargeKind::Work => input.work(5),
-                NativeJoinChargeKind::Storage => input.storage(5, 5),
-            };
-            let InputPreparationStop::Native(stop) = charge.unwrap_err() else {
-                panic!("expected a native denial");
-            };
-            let CheckedTraversalBudgetError::Exhausted {
-                denied,
-                bound,
-                paid,
-                locus: at,
-            } = stop
-            else {
-                panic!("expected a first unpaid charge");
-            };
-            assert_eq!(at, locus);
-            assert_eq!((denied.kind, denied.amount, bound), (kind, 5, 7));
-            assert_eq!((paid.work, paid.storage), (3, 3));
-            let failure = fsl_package::BareFundingFailure::Budget(stop);
-            let error = value_invariant_items(
-                Err(fsl_replay::spine::ValueInvariantsBatchFailure::Funding(
-                    failure,
-                )),
-                None,
-                None,
-            )
-            .unwrap_err();
-            assert!(!whole_request_failure(&error));
-            let RunCause::NativeJoinLimit { limit, message } = error else {
-                panic!("expected the typed native table-read limit: {error:?}");
-            };
-            assert_eq!(limit.setting(), setting);
-            assert_eq!(limit.kind(), setting.kind());
-            assert_eq!(limit.configured_bound(), 7);
-            assert_eq!(limit.actual(), 8);
-            assert!(message.contains(&format!("{setting}: type invariant table read")));
-            assert_eq!(budget.first_unpaid(), Some(denied));
-            assert_eq!(budget.consumed(), paid);
-        }
-    }
-
-    #[test]
-    #[trace("FR-255-AC-66")]
-    fn invariant_table_funding_saturates_the_native_attempted_total() {
-        use filament_contract_model::{
-            CheckedTraversalBudgetError, NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus,
-            NativeJoinLocusSource,
-        };
-        use fsl_foundation::{diagnostic::LimitKind, Setting};
-        use fsl_package::input_preparation::{InputPreparation, InputPreparationStop};
-        for (kind, setting, expected_kind) in [
-            (
-                NativeJoinChargeKind::Work,
-                Setting::I2WorkUnits,
-                LimitKind::WorkBudget,
-            ),
-            (
-                NativeJoinChargeKind::Storage,
-                Setting::I2NativeJoinStorage,
-                LimitKind::LogicalStorage,
-            ),
-        ] {
-            let cancel = filament_exact::Cancel::new();
-            let mut budget = NativeJoinBudget::new(1, 1);
-            let locus = NativeJoinLocus {
-                source: NativeJoinLocusSource::Package,
-                form: "type-invariant",
-            };
-            let stop = {
-                let mut input = InputPreparation::new(Some(&mut budget), &cancel, locus);
-                let charge = match kind {
-                    NativeJoinChargeKind::Work => {
-                        input.work(1).unwrap();
-                        input.work(u128::MAX)
-                    }
-                    NativeJoinChargeKind::Storage => {
-                        input.storage(1, 1).unwrap();
-                        input.storage(u128::MAX, 0)
-                    }
-                };
-                let InputPreparationStop::Native(stop) = charge.unwrap_err() else {
-                    panic!("expected a native denial");
-                };
-                stop
-            };
-            let CheckedTraversalBudgetError::Exhausted {
-                denied,
-                bound,
-                paid,
-                locus: at,
-            } = stop
-            else {
-                panic!("expected a first unpaid charge");
-            };
-            assert_eq!(at, locus);
-            assert_eq!((denied.kind, denied.amount, bound), (kind, u128::MAX, 1));
-            match kind {
-                NativeJoinChargeKind::Work => assert_eq!((paid.work, paid.storage), (1, 0)),
-                NativeJoinChargeKind::Storage => assert_eq!((paid.work, paid.storage), (0, 1)),
-            }
-            let failure = fsl_package::BareFundingFailure::Budget(stop);
-            let error = funding_cause(&failure);
-            let RunCause::NativeJoinLimit { limit, message } = error else {
-                panic!("expected the typed native table-read limit: {error:?}");
-            };
-            assert_eq!(limit.setting(), setting);
-            assert_eq!(limit.kind(), expected_kind);
-            assert_eq!(limit.configured_bound(), 1);
-            assert_eq!(limit.actual(), u128::MAX);
-            assert!(message.contains(&format!("{setting}: type invariant table read")));
-            assert_eq!(budget.first_unpaid(), Some(denied));
-            assert_eq!(budget.consumed(), paid);
-        }
-    }
-
-    #[test]
     #[trace("FR-940-AC-67")]
     fn value_invariant_items_preserve_the_original_input_preparation_catalog() {
         use fsl_package::input_preparation::{

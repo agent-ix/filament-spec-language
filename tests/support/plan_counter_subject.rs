@@ -253,8 +253,8 @@ pub(crate) fn one_steps(
                             invocation: transition.clone(),
                             outcome_ordinal: outcome,
                             delay: Rational::from_parts(
-                                &filament_exact::Integer::zero(),
-                                &filament_exact::Integer::one(),
+                                &fixture_integer_value(0),
+                                &fixture_integer_value(1),
                                 bounds,
                                 &storage,
                             )

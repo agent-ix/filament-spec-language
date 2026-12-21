@@ -252,15 +252,17 @@ impl Fixture {
         let mut result = None;
         self.with_routes(true, |source, native| {
             let source = fill::concrete_sc_system(source);
+            let root = crate::route::TestRoot::new();
+            let mut exec = root.exec();
             let native = ProtocolSystem::new_package(
                 ModelSystem::new(
                     native.model.simulation.clone(),
-                    &mut crate::route::TestRoot::new().exec(),
+                    &mut exec,
                 )
                 .expect("native model"),
                 native,
                 Sc,
-                &mut crate::route::TestRoot::new().exec(),
+                &mut exec,
             )
             .expect("native correlation");
             let protocol_por = fsl_eval::simulation::OfferedReductions {
@@ -462,7 +464,12 @@ fn weak_correlation_routes<M: fill::Explored + Clone>(
                 .expect("package expansion");
             assert!(source
                 .model()
-                .findings_equal(&source_expansion.findings, &package_expansion.findings)
+                .findings_equal(
+                    &source_expansion.findings,
+                    &package_expansion.findings,
+                    source_exec.bounds(),
+                    source_exec.builder(),
+                )
                 .expect("the source request funds full ordered native finding comparison"));
             undefined |= source_expansion.findings.iter().any(|finding| {
                 matches!(
@@ -481,10 +488,10 @@ fn weak_correlation_routes<M: fill::Explored + Clone>(
                 assert_eq!(source_states[*next].key, package_states[*actual_next].key);
                 assert_eq!(
                     source
-                        .footprints(&state.state, &[step])
+                        .footprints(&state.state, &[step], &mut source_exec)
                         .expect("source footprint"),
                     package
-                        .footprints(&counterpart.state, &[step])
+                        .footprints(&counterpart.state, &[step], &mut package_exec)
                         .expect("package footprint"),
                 );
             }
@@ -751,15 +758,17 @@ fn sc_attempt_correlation_preserves_candidate_results_poststates_and_both_end_re
     }
     fixture.with_routes(true, |source, native| {
         let source = fill::concrete_sc_system(source);
+        let root = crate::route::TestRoot::new();
+        let mut exec = root.exec();
         let native = ProtocolSystem::new_package(
             ModelSystem::new(
                 native.model.simulation.clone(),
-                &mut crate::route::TestRoot::new().exec(),
+                &mut exec,
             )
             .expect("model"),
             native,
             Sc,
-            &mut crate::route::TestRoot::new().exec(),
+            &mut exec,
         )
         .expect("native");
         for system in [&source, &native] {
@@ -983,7 +992,8 @@ fn correlation_only_capture_and_prior_binder_reads_remain_live_after_an_earlier_
             let (tx, at, _) = reached.iter().enumerate().flat_map(|(at, state)| state.steps.iter().map(move |(step, next)| (step, at, next)))
                 .find(|(step, _, _)| step.node() == Some("Main/Tx")).expect("Tx");
             assert!(system.binders(&reached[at].state).expect("live binders").iter().any(|(node, _)| node == "Main/First"));
-            let footprint = system.footprint(tx, &exec).expect("offered footprint").expect("footprint");
+            let footprints = system.footprints(&reached[at].state, &[tx], &mut exec).expect("footprint");
+            let footprint = &footprints[0];
             assert!(footprint.reads.iter().any(|location| matches!(location,
                 fsl_eval::simulation::Location::Protocol(fsl_eval::simulation::protocol::ProtocolLocation::Binder { node, .. }) if node == "Main/First"
             )), "correlation-only prior binder is an enabling read: {footprint:?}");
@@ -1000,15 +1010,17 @@ fn missing_authored_carrier_is_typed_unavailable_but_empty_legacy_group_executes
         assert!(matches!(PackageProtocolProgram::new(&native.model.simulation.input, "P", &[], &crate::route::TestRoot::new().exec()), Err(PackageProgramRefusal::CorrelationProvenance(cause)) if cause.as_str() == "unavailable_correlation_provenance"));
     });
     attempt_fixture("", &attempt("", "true"), true).with_routes(false, |_, native| {
+        let root = crate::route::TestRoot::new();
+        let mut exec = root.exec();
         let system = ProtocolSystem::new_package(
             ModelSystem::new(
                 native.model.simulation.clone(),
-                &mut crate::route::TestRoot::new().exec(),
+                &mut exec,
             )
             .expect("model"),
             native,
             Sc,
-            &mut crate::route::TestRoot::new().exec(),
+            &mut exec,
         )
         .expect("empty legacy attempt");
         assert!(has_step(&fill::reachable(&system), StepKind::Attempt));
@@ -1024,15 +1036,17 @@ fn missing_authored_carrier_is_typed_unavailable_but_empty_legacy_group_executes
     });
     let free = Fixture::new("", &controls("", ""), true);
     free.with_routes(false, |_, native| {
+        let root = crate::route::TestRoot::new();
+        let mut exec = root.exec();
         let system = ProtocolSystem::new_package(
             ModelSystem::new(
                 native.model.simulation.clone(),
-                &mut crate::route::TestRoot::new().exec(),
+                &mut exec,
             )
             .expect("model"),
             native,
             Sc,
-            &mut crate::route::TestRoot::new().exec(),
+            &mut exec,
         )
         .expect("empty legacy group");
         assert!(has_step(&fill::reachable(&system), StepKind::Receive));
@@ -1633,15 +1647,17 @@ fn the_effect_read_map_narrows_only_an_exact_set_of_effect_nodes() {
         assert!(program.is_effect(applied.id));
         assert!(!program.is_effect(tx.id));
 
+        let root = crate::route::TestRoot::new();
+        let mut exec = root.exec();
         let package = ProtocolSystem::new_package(
             ModelSystem::new(
                 native.model.simulation.clone(),
-                &mut crate::route::TestRoot::new().exec(),
+                &mut exec,
             )
             .expect("native model"),
             native,
             Sc,
-            &mut crate::route::TestRoot::new().exec(),
+            &mut exec,
         )
         .expect("the package system builds");
         let only_applied = EffectReads::Nodes(BTreeSet::from([applied.id]));

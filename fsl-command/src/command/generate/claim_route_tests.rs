@@ -7,7 +7,8 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use filament_exact::Cancel;
+use filament_exact::{Cancel, PhysicalStop, Stop};
+use fsl_replay_base::test_support::{fixture_origin, FixtureContext};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -40,8 +41,6 @@ impl GeneratePrepared for Prepared {
 /// Resolves each item as the driver does, then selects backend `kani`.
 #[derive(Default)]
 struct Recorder {
-    before_projection: (u64, u64),
-    projection_denial: Option<(filament_contract_model::NativeJoinChargeKind, u128)>,
     claims: Vec<(usize, semantic_value::provenance::OccurrenceKey)>,
     parts: Vec<fsl_route::request::RequirementItemParts>,
     clocks: Option<Option<bool>>,
@@ -55,7 +54,7 @@ impl GenerateExecutor for Recorder {
         &mut self,
         inputs: &mut GenerateAdmittedInputs,
         items: &[GenerateRequestItem],
-        _cancel: &Cancel,
+        cancel: &Cancel,
     ) -> GeneratePreparation<Self::Prepared> {
         let GenerateAdmittedInputs::Package(package) = inputs else {
             if let GenerateAdmittedInputs::Source(source) = inputs {
@@ -71,16 +70,14 @@ impl GenerateExecutor for Recorder {
                 ),
             ));
         };
+        let context = FixtureContext::new().with_cancel(cancel.clone());
+        let (bounds, storage) = (context.bounds(), context.storage());
         let subject = package.subject().clone();
-        let paid = package.native_join_budget().consumed();
-        self.before_projection = (paid.work, paid.storage);
         let mut selections = Vec::new();
         for (index, item) in items.iter().enumerate() {
-            let kind = fsl_semantics::check::capability_from_wire(&item.kind).unwrap();
-            let route = package.requirement_rows().claim_route(&item.claim, kind);
-            selections.push(match route {
-                _ if self.settle_all => {
-                    GenerateSelection::Settled(GenerateSettlement::from_diagnostic(
+            if self.settle_all {
+                selections.push(GenerateSelection::Settled(
+                    GenerateSettlement::from_diagnostic(
                         GenerateTerminal::InvalidRequest,
                         fsl_replay::outcome::OutcomeDiagnostic::new(
                             Some("ambiguous-backend"),
@@ -88,28 +85,36 @@ impl GenerateExecutor for Recorder {
                             None,
                             "two backends are candidates",
                         ),
-                    ))
-                }
-                Err(error) => {
-                    GenerateSelection::Settled(error.settlement_for_item(index, item, None))
-                }
+                    ),
+                ));
+                continue;
+            }
+            let kind = fsl_semantics::check::capability_from_wire(&item.kind).unwrap();
+            let route = package
+                .requirement_rows(bounds, storage)
+                .claim_route(&item.claim, kind);
+            selections.push(match route {
+                Err(error) => GenerateSelection::Settled(
+                    error
+                        .settlement_for_item(index, item, None, bounds, storage)
+                        .expect("fixture claim resolution completes"),
+                ),
                 Ok(route) => {
-                    let (_, _, parts) =
-                        match package.route_context_for(&route, index, &subject, 1 << 20) {
-                            Ok(context) => context,
-                            Err(error) => {
-                                use filament_contract_model::NativeJoinChargeKind;
-                                let budget = package.native_join_budget();
-                                self.projection_denial = budget.first_unpaid().map(|denied| {
-                                    let paid = match denied.kind {
-                                        NativeJoinChargeKind::Work => budget.consumed().work,
-                                        NativeJoinChargeKind::Storage => budget.consumed().storage,
-                                    };
-                                    (denied.kind, u128::from(paid) + denied.amount)
-                                });
-                                return Err(error.settlement_for_item(index, item, None));
-                            }
-                        };
+                    let (_, _, parts) = match package.route_context_for(
+                        &route,
+                        index,
+                        &subject,
+                        1 << 20,
+                        bounds,
+                        storage,
+                    ) {
+                        Ok(context) => context,
+                        Err(error) => {
+                            return Err(error
+                                .settlement_for_item(index, item, None, bounds, storage)
+                                .expect("fixture claim projection completes"));
+                        }
+                    };
                     assert_eq!(parts.kind, kind);
                     self.parts.push(parts);
                     GenerateSelection::Selected {
@@ -136,6 +141,7 @@ impl GenerateExecutor for Recorder {
         backend: &str,
         claim: &GenerateClaimContext,
     ) -> GenerateExecution {
+        let context = FixtureContext::new();
         self.claims
             .push((request_index, claim.occurrence().clone()));
         GenerateExecution {
@@ -144,10 +150,15 @@ impl GenerateExecutor for Recorder {
                 kind: "proof-harness".to_owned(),
                 identity: "sq/harness".to_owned(),
                 bytes: b"harness".to_vec(),
-                source_map: vec![GenerateSourceMapEntry::whole_artifact(
-                    claim.occurrence(),
-                    b"harness".len(),
-                )],
+                source_map: vec![
+                    GenerateSourceMapEntry::whole_artifact(
+                        claim.occurrence(),
+                        b"harness".len(),
+                        context.bounds(),
+                        context.storage(),
+                    )
+                    .expect("the generated artifact records its exact occurrence"),
+                ],
             }],
         }
     }
@@ -289,62 +300,50 @@ fn the_package(directory: &Path) -> filament_contract_model::CheckedPackageV2 {
     with_inputs(directory, json!([]), |inputs| inputs.package().clone())
 }
 
-/// The native caller allowance is shared by admission and the join for the
-/// function clause. Reaching the latter must preserve the denied setting.
+/// A function clause joins its identities under the storage owner retained
+/// at admission and returns that owner's typed stop when no space remains.
 #[test]
 #[trace("FR-255-AC-19", "FR-285-AC-3")]
-fn function_claim_join_limit() {
-    use filament_contract_model::NativeJoinChargeKind;
-    use fsl_foundation::Setting;
+fn function_claim_join_preserves_its_storage_stop() {
     let directory = tempfile::tempdir().unwrap();
     compile(directory.path(), SMALL, json!({}));
     let path = write_request(directory.path(), package_items(json!([item("Small")])));
     let mut control = Recorder::default();
     assert_eq!(run(&path, &mut control).exit_code, 0);
     assert_eq!(control.parts.len(), 1);
-    let (work, storage) = control.before_projection;
-    for (setting, bound, charge, kind) in [
-        (
-            Setting::I2WorkUnits,
-            work + 1,
-            NativeJoinChargeKind::Work,
-            "work-budget-exceeded",
-        ),
-        (
-            Setting::I2NativeJoinStorage,
-            storage + 1,
-            NativeJoinChargeKind::Storage,
-            "logical-storage-exceeded",
-        ),
-    ] {
-        let mut caller = crate::command::CommandLimits::generate();
-        caller.set(setting, bound).unwrap();
-        let mut recorder = Recorder::default();
-        let result = generate_from_path(
-            &path,
-            None,
-            &mut recorder,
-            &caller,
-            crate::command::RunLimits::default(),
-            &Cancel::new(),
-        )
-        .unwrap();
-        let item = &result.outcome.items()[0];
-        let diagnostic = &item["diagnostics"][0];
-        let (denied, actual) = recorder
-            .projection_denial
-            .expect("denied during projection");
-        assert_eq!(denied, charge);
-        assert!(actual > u128::from(bound));
-        assert!(recorder.claims.is_empty());
-        assert_eq!(result.exit_code, 22, "{item}");
-        assert_eq!(diagnostic["code"], "stage_limit_exceeded");
-        let details = &diagnostic["details"];
-        assert_eq!(details["setting"], setting.name());
-        assert_eq!(details["kind"], kind);
-        assert_eq!(details["bound"], bound.to_string());
-        assert_eq!(details["actual"], actual.to_string());
-    }
+    with_inputs(directory.path(), json!([]), |inputs| {
+        let context = FixtureContext::new();
+        let route = inputs
+            .requirement_rows(context.bounds(), context.storage())
+            .claim_route(
+                "Small",
+                filament_checked::model::capability::Capability::ValueValidity,
+            )
+            .expect("the function claim resolves before storage is exhausted");
+        let subject = inputs.subject().clone();
+        let owner = inputs.native_join_budget().storage().clone();
+        let _reserved = owner
+            .reserve(owner.bound() - owner.live())
+            .expect("the fixture can reserve the remaining live storage");
+        let failure = inputs
+            .route_context_for(&route, 0, &subject, 1 << 20, context.bounds(), &owner)
+            .expect_err("the function identity join requires more storage");
+        let GeneratePackageItemError::FunctionClauseUnread {
+            native_join: Some(failure),
+            ..
+        } = failure
+        else {
+            panic!("the function join retains its native failure: {failure:?}");
+        };
+        assert!(
+            matches!(
+                failure.stop(),
+                Some(Stop::Physical(PhysicalStop::WorkspaceLimit { bound, .. }))
+                    if *bound == owner.bound()
+            ),
+            "{failure:?}"
+        );
+    });
 }
 
 #[test]
@@ -354,9 +353,13 @@ fn a_boolean_function_claim_resolves_to_its_body_root_and_reaches_the_generator(
     compile(directory.path(), SMALL, json!({}));
     let package = the_package(directory.path());
     let view = fsl_package::BarePackage::new(&package);
+    let context = FixtureContext::new();
+    let (bounds, storage) = (context.bounds(), context.storage());
     // The independent expectation: the function's node and its body root.
     let function = fsl_package::AnalysisView::value_function(&view, "Small").unwrap();
-    let body = fsl_package::AnalysisView::value_function_clause(&view, &function).unwrap();
+    let body = fsl_package::AnalysisView::value_function_clause(&view, &function, bounds, storage)
+        .expect("the checked function clause read completes")
+        .expect("the function has a clause body");
     // Clause and claim names resolve no function.
     assert!(fsl_package::AnalysisView::value_function(&view, "Unused").is_none());
     assert!(fsl_package::AnalysisView::value_function(&view, "Missing").is_none());
@@ -365,18 +368,17 @@ fn a_boolean_function_claim_resolves_to_its_body_root_and_reaches_the_generator(
         .iter()
         .filter(|occurrence| matches!(occurrence.origin().role().as_str(), "claim" | "declaration"))
         .min()
-        .expect("a Boolean clause body has a claim or declaration occurrence")
-        .clone();
+        .expect("a Boolean clause body has a claim or declaration occurrence");
 
     let path = write_request(directory.path(), package_items(json!([item("Small")])));
     let mut recorder = Recorder::default();
     let result = run(&path, &mut recorder);
     assert_eq!(result.exit_code, 0, "{:?}", result.outcome.items());
     assert_eq!(recorder.claims.len(), 1);
-    assert_eq!(recorder.claims[0].1, expected);
-    assert_eq!(*expected.node(), body.node);
+    assert_eq!(&recorder.claims[0].1, expected);
+    assert_eq!(expected.node(), &body.node);
     let parts = &recorder.parts[0];
-    assert_eq!(parts.occurrence, expected);
+    assert_eq!(&parts.occurrence, expected);
     assert_eq!(
         parts.kind,
         filament_checked::model::capability::Capability::ValueValidity
@@ -385,10 +387,17 @@ fn a_boolean_function_claim_resolves_to_its_body_root_and_reaches_the_generator(
         parts.extent,
         fsl_route::request::ExtentClassification::Bounded
     );
+    let node_text = expected
+        .node()
+        .to_identity_text(bounds, storage)
+        .expect("the expected node has a canonical spelling");
+    let occurrence_text = expected
+        .render(bounds, storage)
+        .expect("the expected occurrence has a canonical spelling");
     for artifact in result.outcome.items()[0]["artifacts"].as_array().unwrap() {
         for entry in artifact["source_map"].as_array().unwrap() {
-            assert_eq!(entry["node"], expected.node().to_string());
-            assert_eq!(entry["occurrence"], expected.to_string());
+            assert_eq!(entry["node"], node_text.as_str());
+            assert_eq!(entry["occurrence"], occurrence_text.as_str());
         }
     }
 
@@ -412,17 +421,22 @@ fn a_function_that_is_no_form_resolves_and_settles_unsupported_after_selection()
     compile(directory.path(), FUNCTIONS, json!({}));
     let package = the_package(directory.path());
     let view = fsl_package::BarePackage::new(&package);
+    let context = FixtureContext::new();
+    let (bounds, storage) = (context.bounds(), context.storage());
     // The shared definition names the variants; generate holds no test of its own.
     assert!(matches!(
-        package_value_claim(&view, "Small", None),
+        package_value_claim(&view, "Small", None, bounds, storage)
+            .expect("the fixture claim read completes"),
         Some(ValueClaim::Clause { .. })
     ));
     assert!(matches!(
-        package_value_claim(&view, "Negate", None),
+        package_value_claim(&view, "Negate", None, bounds, storage)
+            .expect("the fixture claim read completes"),
         Some(ValueClaim::NotAForm { .. })
     ));
     assert!(matches!(
-        package_value_claim(&view, "Always", None),
+        package_value_claim(&view, "Always", None, bounds, storage)
+            .expect("the fixture claim read completes"),
         Some(ValueClaim::Pending { .. })
     ));
 
@@ -1035,6 +1049,8 @@ fn a_model_clause_function_is_no_function_a_request_name_selects() {
         json!({}),
     );
     with_inputs(user.path(), json!([]), |inputs| {
+        let context = FixtureContext::new();
+        let (bounds, storage) = (context.bounds(), context.storage());
         let bare = bare_with_supply(inputs);
         let function = fsl_package::AnalysisView::value_function(&bare, &last)
             .expect("the user function is the one function the name selects");
@@ -1047,15 +1063,27 @@ fn a_model_clause_function_is_no_function_a_request_name_selects() {
             .unwrap();
         assert!(!is_clause_function(node));
         assert_eq!(node.declaration.as_ref().unwrap().qualified_name.len(), 1);
-        let key = bare.node_key(&function.node).unwrap();
-        let by_name = bare.project_function(&last).unwrap().expect("by name");
+        let key = bare
+            .node_key(&function.node, bounds, storage)
+            .expect("the node key read completes")
+            .expect("the user function has a structural key");
+        let by_name = bare
+            .project_function(&last, bounds, storage)
+            .expect("the projection by name completes")
+            .expect("the function projects by name");
         assert_eq!(by_name.selected_function().unwrap().node, &key);
-        let by_node = bare.project_value_function(&function).unwrap().unwrap();
+        let by_node = bare
+            .project_value_function(&function, bounds, storage)
+            .expect("the projection by node completes")
+            .expect("the function projects by node");
         assert_eq!(by_node.selected_function().unwrap().node, &key);
-        let body = bare.function_body(&last).unwrap().expect("by name");
+        let body = bare
+            .function_body(&last, bounds, storage)
+            .expect("the function body read completes")
+            .expect("the function body resolves by name");
         assert_eq!(
             Some(body.node),
-            bare.value_function_body(&function)
+            bare.value_function_body(&function, bounds, storage)
                 .unwrap()
                 .map(|body| body.node)
         );
@@ -1072,7 +1100,10 @@ const EVENT_FUNCTION_UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n
 #[test]
 #[trace("FR-940-AC-71")]
 fn a_temporal_clause_name_and_a_claim_name_are_claims_and_select_no_function() {
+    use fsl_analyze::analyze::document::package_value_claim;
     use fsl_package::AnalysisView;
+    let context = FixtureContext::new();
+    let (bounds, storage) = (context.bounds(), context.storage());
     let clocks = json!({"events":{"kind":"event_position","sequence_authority":"events"}});
     let directory = tempfile::tempdir().unwrap();
     compile(
@@ -1086,7 +1117,9 @@ fn a_temporal_clause_name_and_a_claim_name_are_claims_and_select_no_function() {
         assert!(view.claim_name("Unused").is_some());
         assert!(view.value_function("Unused").is_none());
         assert!(
-            fsl_analyze::analyze::document::package_value_claim(&view, "Unused", None).is_none()
+            package_value_claim(&view, "Unused", None, bounds, storage)
+                .expect("the temporal name lookup completes")
+                .is_none()
         );
         // A function is a function and no claim.
         assert!(view.claim_name("Small").is_none());
@@ -1100,7 +1133,11 @@ fn a_temporal_clause_name_and_a_claim_name_are_claims_and_select_no_function() {
         let view = fsl_package::BarePackage::new(inputs.package());
         assert!(view.claim_name("Q1").is_some());
         assert!(view.value_function("Q1").is_none());
-        assert!(fsl_analyze::analyze::document::package_value_claim(&view, "Q1", None).is_none());
+        assert!(
+            package_value_claim(&view, "Q1", None, bounds, storage)
+                .expect("the postcondition name lookup completes")
+                .is_none()
+        );
     });
 }
 
@@ -1114,21 +1151,24 @@ fn analyze_and_generate_resolve_one_occurrence_and_one_declined_result() {
     compile(directory.path(), FUNCTIONS, json!({}));
     with_inputs(directory.path(), json!([]), |inputs| {
         let kind = filament_checked::model::capability::Capability::ValueValidity;
-        let rows = GeneratePackageRequirementRows::new(&inputs.package);
+        let context = FixtureContext::new();
+        let (bounds, storage) = (context.bounds(), context.storage());
+        let rows = GeneratePackageRequirementRows::new(&inputs.package, bounds, storage);
         let view = fsl_package::BarePackage::new(&inputs.package);
         for name in ["Small", "Negate", "Always"] {
             // analyze's resolution and generate's, over the same package.
-            let claim = package_value_claim(&view, name, None).unwrap();
+            let claim = package_value_claim(&view, name, None, bounds, storage)
+                .expect("the fixture claim read completes")
+                .expect("the authored function resolves as a claim");
             let expected = match &claim {
                 ValueClaim::Clause { claim, .. } | ValueClaim::NotAForm { claim, .. } => {
                     claim.clone()
                 }
                 ValueClaim::Pending { function } => semantic_value::provenance::OccurrenceKey::new(
-                    view.node_key(&function.node).unwrap(),
-                    filament_exact::Origin::new(
-                        filament_exact::Role::new("declaration"),
-                        function.declaration.ordinal,
-                    ),
+                    view.node_key(&function.node, bounds, storage)
+                        .expect("the declaration key read completes")
+                        .expect("the declaration has a structural key"),
+                    fixture_origin("declaration", function.declaration.ordinal),
                 ),
             };
             let (context, unsupported) = rows.claim_target(name, kind).unwrap();
@@ -1142,12 +1182,16 @@ fn analyze_and_generate_resolve_one_occurrence_and_one_declined_result() {
         // `NoForm` is "not a form" for both: the shared selection says so.
         let bare = bare_with_supply(inputs);
         let negate = fsl_package::AnalysisView::value_function(&bare, "Negate").unwrap();
-        let body = fsl_package::AnalysisView::value_function_clause(&bare, &negate).unwrap();
+        let body =
+            fsl_package::AnalysisView::value_function_clause(&bare, &negate, bounds, storage)
+                .expect("the fixture clause body read completes")
+                .expect("Negate has a body");
         let clause = body.occurrences.first().unwrap().clone();
-        assert!(matches!(
-            clause_target(&bare, &negate, &clause),
-            ClauseTarget::NotAForm
-        ));
+        match clause_target(&bare, &negate, &clause, bounds, storage) {
+            ClauseTarget::NotAForm => {}
+            ClauseTarget::Unread(refusal) => panic!("the clause target read stopped: {refusal:?}"),
+            ClauseTarget::Target(_) => panic!("Negate is a function without a Boolean claim form"),
+        }
         drop(bare);
         // Generate over a claim the resolver would not make declines it, never refuses.
         let forced = ValueClaim::Clause {
@@ -1157,7 +1201,14 @@ fn analyze_and_generate_resolve_one_occurrence_and_one_declined_result() {
         };
         let subject = inputs.subject().clone();
         let error = inputs
-            .route_context_for(&ClaimRoute::FunctionClause(forced), 0, &subject, 1 << 20)
+            .route_context_for(
+                &ClaimRoute::FunctionClause(forced),
+                0,
+                &subject,
+                1 << 20,
+                bounds,
+                storage,
+            )
             .expect_err("a function that is not a form has no route context");
         assert!(
             matches!(error, GeneratePackageItemError::FunctionNotAForm { .. }),

@@ -3,7 +3,6 @@
 //! whose dense-time verdict digitisation does not preserve, naming the rule
 //! and the part, and decides the rest as the zone route does. TC-2290.
 
-use filament_exact::Cancel;
 use fsl_analyze::model_check::digital::{
     check_digital, DigitalLimits, DigitalRefusal, DigitalRequest,
 };
@@ -11,6 +10,7 @@ use fsl_eval::simulation::model::TimedSystem;
 use fsl_foundation::Span;
 use fsl_replay::planner::{read_result_entry, EntryCause, ProviderParty};
 use fsl_replay::{NotDigitisable, NotDigitisableRule};
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -447,8 +447,11 @@ fn the_not_digitisable_member_round_trips_through_the_strict_reader() {
         json!({"result": "declined", "kind": "temporal-satisfaction", "backend": "en-1",
             "request_index": 1, "cause": {"type": "invalid-input"}, "diagnostic": diagnostic})
     };
+    let fixture = FixtureContext::new();
     for origin in [ProviderParty::FirstParty, ProviderParty::ThirdParty] {
-        let read = read_result_entry(&entry(&diagnostic), 0, origin).expect("a declined entry");
+        let read = read_result_entry(&entry(&diagnostic), 0, origin, &fixture.exec())
+            .expect("the bounded entry read completes")
+            .expect("a declined entry");
         assert_eq!(read.not_digitisable, Some(expected));
         assert_eq!(read.diagnostic.as_ref(), Some(&diagnostic));
     }
@@ -477,8 +480,14 @@ fn the_not_digitisable_member_round_trips_through_the_strict_reader() {
         (backwards, EntryCause::InvalidValue),
         (other_cause, EntryCause::UnknownMember),
     ] {
-        let refusal = read_result_entry(&entry(&written), 0, ProviderParty::FirstParty)
-            .expect_err("a departure is refused");
+        let refusal = read_result_entry(
+            &entry(&written),
+            0,
+            ProviderParty::FirstParty,
+            &fixture.exec(),
+        )
+        .expect("the bounded entry read completes")
+        .expect_err("a departure is refused");
         assert_eq!(refusal.pointer, member, "{written}");
         assert_eq!(refusal.cause, cause, "{written}");
     }
@@ -497,8 +506,8 @@ fn the_not_digitisable_member_round_trips_through_the_strict_reader() {
         &["c"],
     );
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
-        .expect("timed model");
+    let timed =
+        TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("timed model");
     let node = &world.package.checked().temporal_clauses()[0];
     let letters = system
         .clause_letters(node, &crate::route::TestRoot::new().exec())
@@ -519,7 +528,7 @@ fn the_not_digitisable_member_round_trips_through_the_strict_reader() {
                 max_automaton_states: u64::MAX,
             },
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect_err("the library entry declines");
     assert!(
@@ -695,8 +704,8 @@ fn a_capture_read_is_refused_by_the_digital_route() {
         &["c"],
     );
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
-        .expect("timed model");
+    let timed =
+        TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("timed model");
     let node = &world.package.checked().temporal_clauses()[0];
     let letters = system
         .clause_letters(node, &crate::route::TestRoot::new().exec())
@@ -717,7 +726,7 @@ fn a_capture_read_is_refused_by_the_digital_route() {
                 max_automaton_states: u64::MAX,
             },
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect_err("a capture read is refused");
     assert!(

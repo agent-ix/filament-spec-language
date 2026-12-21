@@ -481,7 +481,9 @@ pub(super) fn admit(
             ready.insert(identity.clone());
         }
     }
-    let mut budget = limits.native_join_limits().budget();
+    let mut budget = limits
+        .native_join_limits()
+        .budget();
     while !pending.is_empty() {
         let Some(identity) = ready.pop_first() else {
             return Err(refusal(

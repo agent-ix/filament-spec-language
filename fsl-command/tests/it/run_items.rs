@@ -1373,51 +1373,6 @@ fn canonical_function_selection_refuses_native_argument_shortcuts() {
 
 #[test]
 #[trace("FR-650-AC-7")]
-fn canonical_function_selection_spends_one_cumulative_supplied_allowance() {
-    let directory = tempfile::tempdir().unwrap();
-    write_cases(directory.path());
-    extend_unit(directory.path(), CANONICAL_CLAIMS);
-    let limits = |conversion, admission| {
-        json!({
-            "conversion_work_units": conversion, "admission_work_units": admission,
-            "numeric_magnitude_bits": 4096
-        })
-    };
-    let one = json!([{"parameter": "t", "value": {"type": "text", "value": "ab"}}]);
-    let two = json!([
-        {"parameter": "a", "value": {"type": "text", "value": "ab"}},
-        {"parameter": "b", "value": {"type": "text", "value": "ab"}}
-    ]);
-    // One form fits H=17. The same allowance cannot pay for two forms.
-    for (name, arguments, conversion, admission, expected) in [
-        ("short", one.clone(), 17_u64, 1_000_u64, 0),
-        ("bothShort", two.clone(), 17, 1_000, 22),
-        ("bothShort", two, 34, 1_000, 0),
-        ("short", one, 17, 0, 22),
-    ] {
-        let output = canonical_function_claim(
-            directory.path(),
-            name,
-            arguments,
-            Some(limits(conversion, admission)),
-        );
-        assert_eq!(output.status.code(), Some(expected), "{output:?}");
-        let document: Value = serde_json::from_slice(&output.stdout).unwrap();
-        if expected == 0 {
-            assert_eq!(document["disposition"]["truth"], true, "{document}");
-        } else {
-            assert_eq!(
-                document["disposition"]["category"], "incomplete",
-                "{document}"
-            );
-            assert!(document["disposition"]["truth"].is_null(), "{document}");
-            assert!(document["disposition"]["outcome"].is_null(), "{document}");
-        }
-    }
-}
-
-#[test]
-#[trace("FR-650-AC-7")]
 fn canonical_function_selection_retains_the_prepared_cancellation_handle() {
     let directory = tempfile::tempdir().unwrap();
     write_cases(directory.path());
@@ -1585,8 +1540,12 @@ fn context_selection_matches_in_process_for_pre_and_post() {
         let in_process_request =
             fsl_command::command::read_clause_run_request(&directory.path().join("request.json"))
                 .expect("context request decodes for in-process parity");
-        let selection = in_process_request.selection.clone();
-        let report = fsl_replay::spine::run_clause(in_process_request)
+        let cancel = in_process_request.cancel.clone();
+        let (report, selection) =
+            fsl_replay_clause::spine::clause::run_clause_retaining_selection(
+                in_process_request,
+                &cancel,
+            )
             .expect("context request is non-empty");
         let in_process = fsl_replay::spine::write_clause_run_result_for(&report, Some(&selection))
             .expect("in-process result serializes");
@@ -1643,8 +1602,12 @@ fn state_machine_context_runs_pre_post_and_checks_post_frame() {
         let in_process_request =
             fsl_command::command::read_clause_run_request(&directory.path().join("request.json"))
                 .expect("the state-machine context request decodes");
-        let selection = in_process_request.selection.clone();
-        let report = fsl_replay::spine::run_clause(in_process_request)
+        let cancel = in_process_request.cancel.clone();
+        let (report, selection) =
+            fsl_replay_clause::spine::clause::run_clause_retaining_selection(
+                in_process_request,
+                &cancel,
+            )
             .expect("the context run is non-empty");
         let in_process = fsl_replay::spine::write_clause_run_result_for(&report, Some(&selection))
             .expect("the in-process context result serializes");

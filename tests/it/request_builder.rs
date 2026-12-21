@@ -7,7 +7,7 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::capability::Capability;
-use filament_exact::{Integer, IntegerInterval, NodeKey, ValueType};
+use filament_exact::{IntegerInterval, NodeKey, ValueType};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_forms::build_unit;
@@ -15,11 +15,11 @@ use fsl_foundation::bound::DomainKind;
 use fsl_foundation::bound::FiniteBound;
 use fsl_foundation::{BackendId, SourceIdentity};
 use fsl_package::CheckedPackage;
+use fsl_replay_base::test_support::prelude::*;
 use fsl_route::request::{
     items_from_requirements, ExtentClassification, RequestWriter, RequirementItem,
 };
 use fsl_route::{BackendDescriptor, Candidate, CandidateOutcome, Mode, ProviderOrigin, Registry};
-use fsl_replay_base::test_support::prelude::*;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{ApplicationTerm, BodyTerm, LeafTerm, MemberTerm, PackageDeclarations};
 use ix_trace_rs::trace;
@@ -76,6 +76,8 @@ pub(super) fn check(declarations: &str) -> SourceCheckedGraph {
         unit,
         Vec::new(),
         Vec::new(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the unit assembles")
     .check(
@@ -435,6 +437,8 @@ fn division_package(
         unit,
         Vec::new(),
         Vec::new(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the unit assembles");
     declarations.integer_division =

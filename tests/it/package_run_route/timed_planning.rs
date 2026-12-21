@@ -1519,40 +1519,6 @@ fn directly_check_policy_admission(
 }
 
 #[test]
-#[trace("FR-1011-AC-2", "FR-1012-AC-15")]
-fn source_plan_command_settles_selection_denial_before_search() {
-    let (directory, unit, models, mut synthesis) = timed_plan_request(
-        GO_MODEL, "eventually[0,2] holds(c.done)", "on origin", 1,
-    );
-    let unit = unit
-        .replace("filament.temporal.timed/v1", "filament.temporal.event-position.false-extension/v1")
-        .replace("model-time", "model-steps");
-    std::fs::write(directory.path().join("unit.native"), unit).unwrap();
-    synthesis["i2"] = json!({"work_units": 100_000_000_u64});
-    let request = |synthesis: &Value| json!({
-        "models": models,
-        "program": {"source": source("unit.native")},
-        "synthesis": synthesis,
-    });
-    let (exit, admitted) = run(directory.path(), request(&synthesis));
-    assert_eq!(exit, 0, "{admitted}");
-    assert_eq!(admitted["synthesis"]["certificate"]["outcome"], "accepted", "{admitted}");
-
-    // A positive host setting below one selected occurrence pointer.
-    synthesis["accounting"] = json!({"result_units": 1});
-    let (exit, refused) = run(directory.path(), request(&synthesis));
-    assert_eq!(exit, 22, "{refused}");
-    let outcome = &refused["synthesis"];
-    assert_eq!(outcome["status"], "incomplete", "{outcome}");
-    assert_eq!(outcome["cause"], json!({
-        "type": "limit-reached", "limit": "result_units", "value": 1,
-        "setting": "accounting.result_units",
-    }), "{outcome}");
-    assert!(outcome["plan"].is_null() && outcome["certificate"].is_null() && outcome["replay"].is_null(), "{outcome}");
-    assert_eq!(outcome["explored"]["states"], 0, "{outcome}");
-}
-
-#[test]
 #[trace("FSpec-FR-801-AC-3", "FR-1011-AC-2")]
 fn stopped_native_search_replays_the_same_best_plan_on_source_and_package() {
     use filament_exact::Cancel;

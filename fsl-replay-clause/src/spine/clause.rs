@@ -1993,7 +1993,12 @@ pub struct ValueInvariantsBatchRequest {
 /// Successful FR-651 batch item results, retained in request order.
 pub enum ProgramBatchItemResult {
     /// A clause-family result.
-    Clause(Box<ClauseRunReport>),
+    Clause {
+        /// The clause run report.
+        report: Box<ClauseRunReport>,
+        /// The original selection needed to render the run result.
+        selection: ClauseRunSelection,
+    },
     /// A value-call result or its per-item refusal.
     Call(Result<Box<ProgramBatchCallOutcome>, Box<RunRefusal>>),
     /// A value-invariant result or its per-item refusal.
@@ -2331,9 +2336,13 @@ fn run_program_batch_with_compile(
     let items = selections
         .into_iter()
         .map(|selection| match selection {
-            ProgramBatchSelection::Clause(request) => ProgramBatchItemResult::Clause(Box::new(
-                run_compiled_clause_selection(&compiled.program, &request, cancel),
-            )),
+            ProgramBatchSelection::Clause(request) => {
+                let report = Box::new(run_compiled_clause_selection(&compiled.program, &request, cancel));
+                ProgramBatchItemResult::Clause {
+                    report,
+                    selection: request.selection,
+                }
+            }
             ProgramBatchSelection::Call {
                 call,
                 include_requirements,
