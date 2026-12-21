@@ -38,9 +38,9 @@ pub(crate) fn rational(
 
 /// Construct an identifier under the caller's route bounds and storage owner.
 pub(crate) fn identifier(
-    text: &str,
+    text: String,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Identifier, Stop> {
-    Identifier::construct(text.to_owned(), bounds, storage)
+    Identifier::construct(text, bounds, storage)
 }
