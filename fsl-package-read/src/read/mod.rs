@@ -350,6 +350,8 @@ pub enum Read {
     Limit(LimitExceeded),
     /// `StageFailure::Cancelled`.
     Cancelled(filament_exact::CancelCause),
+    /// `StageFailure::Stopped`.
+    Stopped(filament_exact::Stop),
     /// `StageFailure::Fault`.
     Fault(filament_semantic_value::catalog::InternalFault),
 }
@@ -384,6 +386,7 @@ pub fn read_v2(
         Err(StageFailure::Limit(limit)) => Read::Limit(limit),
         Err(StageFailure::LimitWithPayload(limit, _)) => Read::Limit(limit),
         Err(StageFailure::Cancelled(cause)) => Read::Cancelled(cause),
+        Err(StageFailure::Stopped(stop)) => Read::Stopped(stop),
         Err(StageFailure::Fault(fault)) => Read::Fault(fault),
     }
 }
@@ -402,7 +405,7 @@ pub(crate) fn unless_stopped<T, E>(
 }
 
 /// The stage failure of a stopped strict read: a cancellation, the live
-/// storage setting that stopped it, or a fault naming the bounded stop.
+/// storage setting that stopped it, or the original bounded stop.
 pub(crate) fn stopped_stage_failure<P>(
     stop: filament_exact::Stop,
 ) -> StageFailure<fsl_package_base::V2ReadRefusal, P> {
@@ -419,9 +422,9 @@ pub(crate) fn stopped_stage_failure<P>(
                 Needed::Unrepresentable => u128::MAX,
             },
         )),
-        Stop::ValueLimit { .. } | Stop::Physical(_) | Stop::Semantic(_) => StageFailure::Fault(
-            InternalFault::new("I2", "the-bounded-strict-read-stopped"),
-        ),
+        stop @ (Stop::ValueLimit { .. } | Stop::Physical(_) | Stop::Semantic(_)) => {
+            StageFailure::Stopped(stop)
+        }
     }
 }
 
@@ -950,6 +953,7 @@ fn read_message(refusal: &StageFailure<V2ReadRefusal>) -> String {
         StageFailure::Limit(limit) => limit.to_string(),
         StageFailure::LimitWithPayload(limit, _) => limit.to_string(),
         StageFailure::Cancelled(cause) => format!("cancelled ({cause:?})"),
+        StageFailure::Stopped(stop) => format!("stopped ({stop:?})"),
         StageFailure::Fault(fault) => {
             format!("internal fault ({}, {})", fault.stage(), fault.invariant())
         }
