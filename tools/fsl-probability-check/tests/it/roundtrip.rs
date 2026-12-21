@@ -60,7 +60,7 @@ impl Negotiate for SupportedCandidate {
     }
 }
 
-fn proof_request(claim: &str) -> Result<Value, filament_exact::Stop> {
+fn proof_request(claim: &str) -> Value {
     proof_request_with(claim, |_, _, _, _, _| {})
 }
 
@@ -123,12 +123,38 @@ fn proof_request_with(
         &[u8],
         ProbabilityDocumentLimits,
     ),
+) -> Value {
+    try_proof_request_with(claim, inspect).unwrap_or_else(|stop| std::panic::panic_any(stop))
+}
+
+fn try_proof_request_with(
+    claim: &str,
+    inspect: impl FnOnce(
+        &fsl_replay::ProbabilityCheckSubject<'_>,
+        &[filament_checked::model::probabilistic::CheckedProbabilisticClaim],
+        &ObligationIdentity,
+        &[u8],
+        ProbabilityDocumentLimits,
+    ),
 ) -> Result<Value, filament_exact::Stop> {
     let source = format!("{SOURCE}{claim}");
-    proof_source_request(&source, inspect)
+    try_proof_source_request(&source, inspect)
 }
 
 fn proof_source_request(
+    source: &str,
+    inspect: impl FnOnce(
+        &fsl_replay::ProbabilityCheckSubject<'_>,
+        &[filament_checked::model::probabilistic::CheckedProbabilisticClaim],
+        &ObligationIdentity,
+        &[u8],
+        ProbabilityDocumentLimits,
+    ),
+) -> Value {
+    try_proof_source_request(source, inspect).unwrap_or_else(|stop| std::panic::panic_any(stop))
+}
+
+fn try_proof_source_request(
     source: &str,
     inspect: impl FnOnce(
         &fsl_replay::ProbabilityCheckSubject<'_>,
@@ -287,12 +313,20 @@ fn proof_source_request(
         &certificate,
         document_limits,
     );
-    source_request(source, &item, String::from_utf8(certificate).unwrap())
+    try_source_request(source, &item, String::from_utf8(certificate).unwrap())
 }
 
 /// The checker's source request for `certificate` over `source`, naming
 /// `item`.
 fn source_request(
+    source: &str,
+    item: &ObligationIdentity,
+    certificate: String,
+) -> Value {
+    try_source_request(source, item, certificate).unwrap_or_else(|stop| std::panic::panic_any(stop))
+}
+
+fn try_source_request(
     source: &str,
     item: &ObligationIdentity,
     certificate: String,
@@ -428,7 +462,15 @@ fn alter_keys(document: &mut Value, change: impl Fn(&mut Value)) {
 /// `bounded::replace_source` on purpose: this file's requests carry roundtrip
 /// certificates, whose formula and keys the bounded re-binding rewrites in a way
 /// these tests do not accept (routing the calls through it fails three of them).
-fn rebind_identity_to_source(request: &mut Value, source: &str) -> Result<(), filament_exact::Stop> {
+fn rebind_identity_to_source(request: &mut Value, source: &str) {
+    try_rebind_identity_to_source(request, source)
+        .unwrap_or_else(|stop| std::panic::panic_any(stop));
+}
+
+fn try_rebind_identity_to_source(
+    request: &mut Value,
+    source: &str,
+) -> Result<(), filament_exact::Stop> {
     let (checked, _) = compile_source(source);
     let claim = super::bounded::claim_named(checked.package().checker_record(), "Likely");
     let item = claim_identity(claim).unwrap();

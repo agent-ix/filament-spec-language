@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! First-hit cyclic reward documents checked without analyzer linkage.
 use super::bounded::{
-    check_kernel_document, document, key, mutate, replace_kernel_source_and_rebind, request_with,
-    run,
+    check_kernel_document, document, key, mutate, try_replace_kernel_source_and_rebind,
+    try_request_with, try_replace_source, run,
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use filament_exact::Stop;
@@ -16,10 +16,9 @@ fn source(cost: &str, bound: &str, exit: bool, target: &str) -> String {
     format!("language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\nprofile inf = \"filament.temporal.infinite-trace/v1\";\nmodel M = \"test/link\";\npre A using v on M::Msg::send_a {{ self.attempts = 0 }}\npost A_done using v on M::Msg::send_a {{ ((lost and self.attempts = 0) or (not lost and self.attempts = {})) and self.delivered = (not lost and {}) }}\npre B using v on M::Msg::send_b {{ self.attempts = 1 }}\npost B_done using v on M::Msg::send_b {{ self.attempts = 2 and not self.delivered }}\npre C using v on M::Msg::send_c {{ self.attempts = 2 }}\npost C_done using v on M::Msg::send_c {{ self.attempts = 1 and self.delivered }}\nrandom Msg::send_a(lost) ~ {{ true: 1, false: 1 }};\nrandom Msg::send_b(lost) ~ {{ true: 1, false: 1 }};\nrandom Msg::send_c(lost) ~ {{ true: 1, false: 1 }};\nreward cost on Msg::send_a = {cost};\nreward cost on Msg::send_b = 100;\nreward cost on Msg::send_c = 100;\nworkload Even on M {{ weight Msg::send_a = 1; weight Msg::send_b = 1; weight Msg::send_c = 1; }}\nprobabilistic Likely using inf on M over (m: M::Msg) under Even on origin {{ expected accumulate cost until holds({target}) {bound} }}\n",u32::from(exit),if exit {"true"}else{"false"})
 }
 fn proof(source: &str) -> Result<Value, Stop> {
-    let (request, settlement) = request_with(source, SNAPSHOT, ExactProbLimits::default(), DOMAIN)?;
+    let (request, settlement) = try_request_with(source, SNAPSHOT, ExactProbLimits::default(), DOMAIN)?;
     Ok(request.unwrap_or_else(|| panic!("expected cyclic reward proof {settlement:?}\n{source}")))
 }
-use super::bounded::replace_source;
 
 /// A stopped retry chain still certifies a finite lower reward without a
 /// properness ranking or counterpart, and both checker limits reject a false
@@ -105,7 +104,7 @@ fn cyclic_reward_roundtrip_stops_before_post_target_cycles() -> Result<(), Stop>
     assert_eq!(code, 0, "{output}");
     assert_eq!(output["value"], json!({"numerator":"4","denominator":"1"}));
     let mut stricter = request.clone();
-    replace_source(
+    try_replace_source(
         &mut stricter,
         &source("if lost then 1 else 3", "<= 3", true, "m.delivered"),
     )?;
@@ -113,7 +112,7 @@ fn cyclic_reward_roundtrip_stops_before_post_target_cycles() -> Result<(), Stop>
     assert_eq!(code, 1, "{output}");
     assert_eq!(output["rule"], "threshold-missed");
     let mut irrelevant = request.clone();
-    replace_kernel_source_and_rebind(
+    try_replace_kernel_source_and_rebind(
         &mut irrelevant,
         &(source(
             "if lost then 1 else 3",
@@ -156,7 +155,7 @@ fn closed_zero_cost_finite_forgery_rejects_at_actual_key() -> Result<(), Stop> {
             .retain(|r| r["state"] == initial);
         d["ranking"][0]["rank"] = json!(0);
     });
-    replace_source(&mut forged, &source("0", "<= 0", false, "m.delivered"))?;
+    try_replace_source(&mut forged, &source("0", "<= 0", false, "m.delivered"))?;
     let (code, output) = run(&forged);
     assert_eq!(code, 1, "{output}");
     assert_eq!(output["rule"], "rank-broken");

@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Real cyclic proofs cross a fresh qualified-core process boundary.
 
-use super::bounded::{alter_keys, document, key, mutate, request_with, run, run_with};
+use super::bounded::{
+    alter_keys, document, key, mutate, try_request_with, try_replace_source, run,
+    run_with,
+};
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -51,13 +54,12 @@ fn claim(model: &str, scheduler: &str, op: &str, threshold: &str, target: &str) 
 }
 
 fn proof(source: &str) -> Result<Value, filament_exact::Stop> {
-    let (request, settlement) = request_with(
+    let (request, settlement) = try_request_with(
         source,
         SNAPSHOT,
         ExactProbLimits::default(),
         domain().as_bytes(),
-    );
-    let request = request?;
+    )?;
     Ok(request.unwrap_or_else(|| panic!("cyclic proof must retain a document: {settlement:?}\n{source}")))
 }
 
@@ -67,7 +69,6 @@ fn accepted(request: &Value, n: &str, d: &str) {
     assert_eq!(output["value"], json!({"numerator": n, "denominator": d}));
 }
 
-use super::bounded::replace_source;
 
 #[trace("TC-636", "FR-201-AC-23", "FR-201-AC-24", "FR-282-AC-18")]
 #[test]
@@ -118,7 +119,7 @@ fn self_loop_and_transient_scc_accept_exact_values_and_shortest_distances() -> R
                 );
             }
             let mut stronger = request.clone();
-            replace_source(
+            try_replace_source(
                 &mut stronger,
                 &claim(
                     &model(transient),
@@ -193,7 +194,7 @@ fn target_free_recurrence_forces_zero_and_early_target_cannot_hide_scheduler_cho
         "pre B using v on M::Msg::send_b { self.delivered }",
     );
     let mut changed = request.clone();
-    replace_source(
+    try_replace_source(
         &mut changed,
         &claim(
             &choices,
@@ -213,7 +214,7 @@ fn target_free_recurrence_forces_zero_and_early_target_cannot_hide_scheduler_cho
         .replace("pre B using v on M::Msg::send_b { false }", "pre B using v on M::Msg::send_b { self.attempts < 2 or self.delivered }")
         .replace("post B_done using v on M::Msg::send_b { self.attempts = 0 and not self.delivered }", "post B_done using v on M::Msg::send_b { self.attempts - (if lost = 0 then 0 else 2) = 0 and self.delivered = (lost = 1) }");
     let mut equal = request;
-    replace_source(
+    try_replace_source(
         &mut equal,
         &claim(
             &equal_choices,
@@ -230,7 +231,7 @@ fn target_free_recurrence_forces_zero_and_early_target_cannot_hide_scheduler_cho
     );
     assert_eq!(output["status"], "unsupported");
     fsl_analyze::exact_probabilistic::reset_product_construction_counts();
-    let (emitted, settlement) = request_with(
+    let (emitted, settlement) = try_request_with(
         &claim(
             &model(false),
             "every scheduler",
@@ -300,7 +301,7 @@ fn authored_workload_checks_its_resolved_rational_distribution() -> Result<(), f
         accepted(&request, "1", "3");
         assert_eq!(document(&request)["objective"]["optimization"], "workload");
         let mut stronger = request.clone();
-        replace_source(
+        try_replace_source(
             &mut stronger,
             &claim(
                 &base,
@@ -373,7 +374,7 @@ fn cyclic_evidence_mutations_and_caller_controls_prevent_acceptance() -> Result<
         assert_ne!(code, 0, "mutated cyclic evidence must fail: {output}");
     }
     let mut changed_source = request.clone();
-    replace_source(
+    try_replace_source(
         &mut changed_source,
         &claim(
             &base.replace("0: 1, 1: 1, 2: 1", "0: 1, 1: 2, 2: 1"),
@@ -387,7 +388,7 @@ fn cyclic_evidence_mutations_and_caller_controls_prevent_acceptance() -> Result<
     assert_eq!(code, 1, "{output}");
     assert_eq!(output["rule"], "inequality-fails");
     let mut equivalent = request.clone();
-    replace_source(
+    try_replace_source(
         &mut equivalent,
         &claim(
             &base.replace("0: 1, 1: 1, 2: 1", "0: 2, 1: 2, 2: 2"),

@@ -2,7 +2,7 @@
 //! FR-1041-AC-1: the analyzer's fair-MDP W document is accepted by the
 //! independent `fsl-probability-check` process.
 
-use super::bounded::{document, mutate, request_with, requests_with_mode, run};
+use super::bounded::{document, mutate, try_request_with, try_requests_with_mode, run};
 use filament_exact::Stop;
 use fsl_analyze::analyze::AnalysisSettlement;
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
@@ -61,7 +61,7 @@ fn a_partial_fair_lower_is_checked_with_its_source_fairness() -> Result<(), Stop
         );
     let mut limits = ExactProbLimits::default();
     limits.model.limits.max_states = 2;
-    let (requests, settlement) = requests_with_mode(&source, SNAPSHOT, limits, DOMAIN, false)?;
+    let (requests, settlement) = try_requests_with_mode(&source, SNAPSHOT, limits, DOMAIN, false)?;
     let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = &settlement else {
         panic!("a partial fair lower settles terminal: {settlement:?}");
     };
@@ -156,7 +156,7 @@ fn a_partial_fair_lower_cannot_credit_an_omitted_target() -> Result<(), Stop> {
     let source = fair_w_source().replace("rational(1,2)", "rational(2,5)");
     let mut limits = ExactProbLimits::default();
     limits.model.limits.max_states = 2;
-    let (requests, settlement) = requests_with_mode(&source, SNAPSHOT, limits, DOMAIN, false)?;
+    let (requests, settlement) = try_requests_with_mode(&source, SNAPSHOT, limits, DOMAIN, false)?;
     let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = settlement else {
         panic!("the unproved prefix settles terminal: {settlement:?}");
     };
@@ -187,10 +187,10 @@ fn a_partial_fair_lower_cannot_hide_a_fair_zero_component() -> Result<(), Stop> 
             "probability >= rational(1,2)",
             "probability <= rational(3,5)",
         );
-    let (request, settlement) = request_with(&source, SNAPSHOT, ExactProbLimits::default(), DOMAIN)?;
+    let (request, settlement) = try_request_with(&source, SNAPSHOT, ExactProbLimits::default(), DOMAIN)?;
     let mut request =
         request.unwrap_or_else(|| panic!("the fair maximum is one half: {settlement:?}"));
-    super::bounded::replace_source(
+    super::bounded::try_replace_source(
         &mut request,
         &source.replace(
             "probability <= rational(3,5)",
@@ -241,7 +241,7 @@ fn a_partial_fair_lower_cannot_hide_a_fair_zero_component() -> Result<(), Stop> 
 #[test]
 fn the_emitted_fair_w_document_is_accepted_in_a_separate_process() -> Result<(), Stop> {
     let source = fair_w_source();
-    let (request, settlement) = request_with(&source, SNAPSHOT, ExactProbLimits::default(), DOMAIN)?;
+    let (request, settlement) = try_request_with(&source, SNAPSHOT, ExactProbLimits::default(), DOMAIN)?;
     let request =
         request.unwrap_or_else(|| panic!("the analyzer emits AC-1 evidence: {settlement:?}"));
     let document: Value =
@@ -291,7 +291,7 @@ fn fair_eventual_interval_documents_are_accepted_by_separate_checker_processes()
         max_precision_bits: 16,
         ..ExactProbLimits::default()
     };
-    let (requests, settlement) = requests_with_mode(&source, SNAPSHOT, limits, DOMAIN, false)?;
+    let (requests, settlement) = try_requests_with_mode(&source, SNAPSHOT, limits, DOMAIN, false)?;
     let [lower, upper] = requests.as_slice() else {
         panic!("the interval proof carries both documents: {settlement:?}");
     };
