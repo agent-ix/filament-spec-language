@@ -1117,7 +1117,8 @@ predicate Ready using v (ready: Boolean): Boolean { ready }
             fsl_package::SourceWitnessSupplier::new(emission),
         )
         .expect("the same admitted closure supplies the source evaluation view");
-        let view = read.evaluation_view().expect(
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let view = read.evaluation_view(fixture.bounds(), fixture.storage()).expect(
             "imported predicates in event and finish slots project through their own package",
         );
         assert!(view.is_reader_backed());
