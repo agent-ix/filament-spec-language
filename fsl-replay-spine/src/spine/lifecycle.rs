@@ -39,7 +39,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use super::SourceWriter;
-use super::writer::private::WriterBinding as _;
 use filament_checked::model::correspondence::CorrespondenceConflict;
 use filament_exact::{Bounds, Cancel, StorageBudget};
 use filament_semantic_value::catalog::InternalFault;
@@ -4782,8 +4781,13 @@ fn retains_source_owner(
     let Ok(state) = owner.lock() else {
         return false;
     };
+    let graph_limits = filament_contract_model::CheckedPackageReadLimits::bounded();
+    let graph_bytes = usize::try_from(graph_limits.bytes).unwrap_or(usize::MAX);
+    let owner_value_limits = fsl_package_base::V2ReadLimits::bounded(0)
+        .with_artifact_bytes(graph_bytes)
+        .value_limits();
     state.bounds.cancel() == cancel
-        && state.bounds.limits() == &limits.read_limits().value_limits()
+        && state.bounds.limits() == &owner_value_limits
         && state.storage.bound() == limits.use_location_storage
         && state.retention_grant.is_none()
         && state
