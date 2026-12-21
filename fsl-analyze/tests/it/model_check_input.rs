@@ -20,8 +20,7 @@ const DIRECT_DENSE: &str =
 
 fn fixture_output_admission() -> fsl_foundation::budget::OutputAdmission {
     fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: 10_000_000,
-        output_bytes: 16_777_216,
+        projected_nodes: 10_000_000,
     })
 }
 
@@ -112,7 +111,8 @@ fn package_dense_union_clock_matches_source_guard_presence_and_reset() {
         let identities = fsl_package::identity_rows(
             &emission,
             &admitted,
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("identity rows include the model-union join");
         let clock_union = emission
@@ -132,7 +132,8 @@ fn package_dense_union_clock_matches_source_guard_presence_and_reset() {
         let equality = fsl_package::equality_witness(
             &emission,
             &admitted,
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("equality witness");
         let handoff = Handoff {
@@ -320,13 +321,15 @@ fn package_direct_dense_clocks_preserve_initial_and_delay_identity() {
     let identities = fsl_package::identity_rows(
         &emission,
         &admitted,
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("identities");
     let equality = fsl_package::equality_witness(
         &emission,
         &admitted,
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("equality");
     let handoff = Handoff {
@@ -499,13 +502,15 @@ fn direct_handoff(world: &crate::timed_world::World) -> Handoff {
     let identities = fsl_package::identity_rows(
         &emission,
         &admitted,
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("identities");
     let equality = fsl_package::equality_witness(
         &emission,
         &admitted,
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("equality");
     Handoff {
@@ -698,13 +703,15 @@ fn a_clockful_terminal_package_reaches_model_admission() {
     let identities = fsl_package::identity_rows(
         &emission,
         &admitted,
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("authentic identities");
     let equality = fsl_package::equality_witness(
         &emission,
         &admitted,
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("authentic equality");
     let handoff = Handoff {
@@ -914,13 +921,15 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
     let identities = fsl_package::identity_rows(
         &emission,
         &admitted,
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("identities");
     let equality = fsl_package::equality_witness(
         &emission,
         &admitted,
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("equality");
     let handoff = Handoff {
@@ -1334,13 +1343,15 @@ fn handoff(package: &CheckedPackage, documents: &ModelDocuments) -> Handoff {
     let identities = fsl_package::identity_rows(
         &emission,
         &admitted,
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the identity rows");
     let equality = fsl_package::equality_witness(
         &emission,
         &admitted,
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the equality rows");
     Handoff {

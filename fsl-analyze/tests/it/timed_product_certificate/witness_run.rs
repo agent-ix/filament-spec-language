@@ -102,9 +102,7 @@ pub(super) fn copy_witness(
     witness: &ProbabilisticCounterexample,
 ) -> ProbabilisticCounterexample {
     let copy_reference = |reference: &filament_exact::ObjectReference| {
-        reference
-            .checked_copy(fixture_bounds(), fixture_storage())
-            .expect("fixture reference fits")
+        super::copy_object_reference(reference)
     };
     ProbabilisticCounterexample {
         item: witness.item.clone(),
