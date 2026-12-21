@@ -28,7 +28,14 @@ use serde_json::{json, Value as Json};
 pub(crate) const PACKAGE: &str = "test/timed";
 
 fn fixture_context() -> fsl_eval::context::EvalContext<'static> {
-    fsl_replay_spine::route::route_ctx(fixture_bounds(), filament_eval::StorageLimits::default())
+    fsl_eval::context::EvalContext::route_root(
+        fixture_bounds(),
+        filament_eval::StorageLimits::default(),
+        fsl_eval::context::StorageSettings {
+            builder: "storage.builder_bytes",
+            pending: "storage.pending_bytes",
+        },
+    )
 }
 
 fn package_input_or_stop(
