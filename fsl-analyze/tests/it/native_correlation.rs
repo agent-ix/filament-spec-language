@@ -1221,7 +1221,7 @@ fn replay_both(
         (_, other) => panic!("replay result: {other:?}"),
     };
     check(crate::model_intake_support::replay_protocol_trace(
-        wire.clone(),
+        wire.fixture_copy(),
         &trace,
         &envelope,
         None,
