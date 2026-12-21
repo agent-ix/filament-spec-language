@@ -61,14 +61,15 @@ pub(crate) fn positions(
     counterexample: &HyperCounterexample,
     trace: usize,
 ) -> Vec<(i64, i64)> {
+    let mut exec = crate::route::TestRoot::new().exec();
     let system = ModelSystem::new(
         world.subject().simulation,
-        &mut crate::route::TestRoot::new().exec(),
+        &mut exec,
     )
     .expect("the subject admits");
     let trace = &counterexample.traces[trace];
     let mut state = system
-        .try_initial()
+        .try_initial(&mut exec)
         .expect("the fixture native initial domain constructs")[trace.initial as usize]
         .clone();
     let mut seen = vec![(high(&state), low(&state))];
@@ -77,7 +78,7 @@ pub(crate) fn positions(
             panic!("the vault has no terminal state");
         };
         state = system
-            .successors(&state)
+            .successors(&state, &mut exec)
             .expect("the vault expands")
             .successors
             .into_iter()
@@ -87,6 +88,7 @@ pub(crate) fn positions(
                         .state_key(
                             next,
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            &exec,
                         )
                         .expect("a key")
                         .0

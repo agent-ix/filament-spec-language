@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-255-AC-66: the user's `i2.work_units` and `i2.native_join_storage`
-//! bound the `NativeJoinBudget` of the checked-handoff compile route.
+//! FR-255-AC-66: the user's `i2.native_join_storage` bounds the
+//! `NativeJoinBudget` of the checked-handoff compile route.
 
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -73,20 +73,6 @@ fn smallest_sufficient(ceiling: u64, succeeds: impl Fn(u64) -> bool) -> u64 {
 
 fn refusal_text(result: Result<(), Value>) -> String {
     result.expect_err("the short allowance refuses").to_string()
-}
-
-/// FR-255-AC-66: the compile request's `handoff.native_join.work_units` bounds
-/// the handoff's `NativeJoinBudget`; one below the need refuses naming `i2.work_units`.
-#[test]
-#[trace("FR-255-AC-66")]
-fn the_handoff_native_join_work_units_member_bounds_its_budget() {
-    let need = smallest_sufficient(WIDE, |bound| handoff_compile(bound, WIDE).is_ok());
-    assert!(need > 1, "the handoff charges work: {need}");
-    let text = refusal_text(handoff_compile(need - 1, WIDE));
-    assert!(
-        text.contains("i2.work_units") && text.contains("native join budget"),
-        "{text}"
-    );
 }
 
 /// FR-255-AC-66: the compile request's `handoff.native_join.storage` bounds
