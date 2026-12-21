@@ -2392,7 +2392,7 @@ fn checked_query_failures(catalog: &ProfileCatalog) {
         );
     }
 
-    for (setting, expected_cause) in [("emit.output_bytes", "output-bytes-exceeded")] {
+    for (setting, expected_cause) in [("output.projected_nodes", "node-count-exceeded")] {
         let limits = StageLimits::default().with_named(setting, 0).unwrap();
         let denied = position_inputs(&owner, limits, &cancel);
         for (requested, failure) in [
@@ -2412,7 +2412,7 @@ fn checked_query_failures(catalog: &ProfileCatalog) {
                 panic!("the authoring output owner must retain the original denial for {setting}");
             };
             let attempted = match &cause {
-                OutputAdmissionFailure::OutputBytes {
+                OutputAdmissionFailure::ProjectedNodes {
                     limit: 0,
                     consumed: 0,
                     requested,
