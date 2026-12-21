@@ -2,10 +2,11 @@
 
 use super::check;
 use filament_eval::FamilyOutcome;
-use filament_exact::{Integer, Outcome, Value, ValueType};
+use filament_exact::{Outcome, Value, ValueType};
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_replay::spine::DependencyInput;
+use fsl_replay_base::test_support::prelude::fixture_integer_value;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -87,13 +88,13 @@ fn recursive_evaluation_completes_with_the_expected_value() {
         let checked = check(COUNTER, &DependencyInput::default()).expect("decreasing recursion checks");
         let function = QualifiedName::unqualified("unpack").unwrap();
         let objects = ObjectEnvironment::default();
-        let evaluation = fsl_eval::simulation::test_route::with_ctx(|ctx| checked.package().call(&function, vec![Value::Integer(Integer::from(100_000_i64))], &objects, ctx)).expect("public invocation admits");
-        assert!(matches!(evaluation.outcome, FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(ref n))) if *n == Integer::from(100_007_i64)), "{evaluation:?}");
+        let evaluation = fsl_eval::simulation::test_route::with_ctx(|ctx| checked.package().call(&function, vec![Value::Integer(fixture_integer_value(100_000))], &objects, ctx)).expect("public invocation admits");
+        assert!(matches!(evaluation.outcome, FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(ref n))) if *n == fixture_integer_value(100_007)), "{evaluation:?}");
     }).unwrap().join().unwrap();
 }
 
 #[test]
-fn nested_value_type_clone_compare_hash_debug_and_drop_use_bounded_stack() {
+fn nested_value_type_copy_compare_hash_debug_and_drop_use_bounded_stack() {
     std::thread::Builder::new()
         .stack_size(512 * 1024)
         .spawn(|| {
@@ -101,18 +102,28 @@ fn nested_value_type_clone_compare_hash_debug_and_drop_use_bounded_stack() {
             for _ in 0..100_000 {
                 value_type = ValueType::Option(Arc::new(value_type));
             }
-            let cloned = value_type.clone();
-            assert_eq!(value_type, cloned);
+            let mut depth = 0;
+            let mut cursor = &value_type;
+            while let ValueType::Option(inner) = cursor {
+                depth += 1;
+                cursor = inner;
+            }
+            assert!(matches!(cursor, ValueType::Integer));
+            let mut copied = ValueType::Integer;
+            for _ in 0..depth {
+                copied = ValueType::Option(Arc::new(copied));
+            }
+            assert_eq!(value_type, copied);
             let mut left = DefaultHasher::new();
             let mut right = DefaultHasher::new();
             value_type.hash(&mut left);
-            cloned.hash(&mut right);
+            copied.hash(&mut right);
             assert_eq!(left.finish(), right.finish());
             let debug = format!("{value_type:?}");
             assert!(debug.starts_with("Option("));
             assert!(debug.contains("Integer"));
             assert_eq!(debug.matches("Option(").count(), 100_000);
-            drop(cloned);
+            drop(copied);
             drop(value_type);
         })
         .unwrap()
@@ -126,7 +137,7 @@ fn recursively_built_record_values_compare_clone_and_drop_at_real_depth() {
         let source = "record Link { head: Int[0,9]; tail: Option<Link>; } function chain using v(n: Int[0,100000]): Option<Link> pure decreases(n) { if n = 0 then none else Some(Link { head: 7, tail: chain(n - 1) }) }";
         let checked = check(source,&DependencyInput::default()).expect("guarded recursive record type checks");
         let depth = 100_000_u64;
-        let evaluation = fsl_eval::simulation::test_route::with_ctx(|ctx| checked.package().call(&QualifiedName::unqualified("chain").unwrap(),vec![Value::Integer(Integer::from(depth))],&ObjectEnvironment::default(),ctx)).expect("call admits");
+        let evaluation = fsl_eval::simulation::test_route::with_ctx(|ctx| checked.package().call(&QualifiedName::unqualified("chain").unwrap(),vec![Value::Integer(fixture_integer_value(i128::from(depth)))],&ObjectEnvironment::default(),ctx)).expect("call admits");
         let FamilyOutcome::Evaluated(Outcome::Completed(value)) = evaluation.outcome else {panic!("recursive construction must complete: {evaluation:?}")};
         let mut cursor = &value;
         let mut length = 0;
@@ -134,7 +145,7 @@ fn recursively_built_record_values_compare_clone_and_drop_at_real_depth() {
             let Value::Option(option) = cursor else {panic!("chain is an option")};
             let Some(payload) = option.payload() else {break};
             let Value::Composite(link) = payload else {panic!("present chain is a record")};
-            assert!(matches!(&link.slots()[0],filament_exact::FieldValue::Present(Value::Integer(head)) if *head == Integer::from(7_i64)));
+            assert!(matches!(&link.slots()[0],filament_exact::FieldValue::Present(Value::Integer(head)) if *head == fixture_integer_value(7)));
             let filament_exact::FieldValue::Present(tail) = &link.slots()[1] else {panic!("required optional-valued tail has a value")};
             cursor = tail;
             length += 1;

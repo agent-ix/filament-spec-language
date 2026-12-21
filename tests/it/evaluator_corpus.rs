@@ -44,7 +44,7 @@ fn a_missing_corpus_fails_the_test() {
 /// corpus reads no object field, so they must agree) equals the std
 /// reference's record and equals the `no_std` Value entry's record.
 #[test]
-#[ignore = "QSL-4939: filament-eval-corpus compared records still require Meter telemetry"]
+#[ignore = "QSL-4939: filament-eval-corpus has no bounded ComparedRecord API"]
 // QSL-4939: no bounded compared-record API is available for this differential entry test.
 #[trace("FR-406-AC-2")]
 fn clause_entry_matches_the_reference_evaluator() {

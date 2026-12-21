@@ -12,6 +12,7 @@ use fsl_replay::{
     compile_package, CompileUnit, OutcomeDiagnostic, OutcomeDocument, OutcomeLocus, ReplayLimits,
     ReplayRefusal, StageLimits,
 };
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -45,6 +46,7 @@ fn checked_document(text: &str) -> (OutcomeDocument, String) {
     let identity = SourceIdentity::new("agent-ix", "test:diagnostic-golden-check");
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let fault = |failure| refusal_or_fault(failure).unwrap_or_else(|fault| panic!("{fault:?}"));
     let parsed = parse(
         &ParseRequest {
@@ -62,7 +64,8 @@ fn checked_document(text: &str) -> (OutcomeDocument, String) {
         &parsed,
         &fsl_semantics::model::intake::ModelPackageInput::default(),
         limits.model,
-        &cancel,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .map_err(fault)
     .expect("the unit has no model requirements")
@@ -74,7 +77,8 @@ fn checked_document(text: &str) -> (OutcomeDocument, String) {
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     );
     let document = OutcomeDocument::from_check(&result);

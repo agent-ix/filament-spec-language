@@ -131,7 +131,7 @@ pub(in crate::analyze::exact) fn run<'item>(
     let simulation = request.subject.simulation.clone();
     let subject = SubjectLimits {
         expansion: simulation.limits.expansion,
-        meter: route.ctx().bounds().limits(),
+        meter: route.bounds().limits(),
     };
     let unavailable = || {
         settled(

@@ -69,6 +69,8 @@ pub(crate) fn compile_with(unit: &str, documents: &[Value]) -> Result<CheckedPac
         &built.selections().models,
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the models are admitted");
     let assembled =

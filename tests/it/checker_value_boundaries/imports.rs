@@ -77,7 +77,8 @@ fn imported_parameter_boundary_matches_local_discharge() {
 #[test]
 #[trace("TC-020", "TC-022")]
 fn qualified_same_named_exports_keep_their_distinct_function_bodies() {
-    use filament_exact::{Integer, Value};
+    use filament_exact::Value;
+    use fsl_replay_base::test_support::prelude::fixture_integer_value;
     let dependencies = DependencyInput::new([
         library(
             "original:harbor",
@@ -94,10 +95,10 @@ fn qualified_same_named_exports_keep_their_distinct_function_bodies() {
         let result = super::evaluation::call(
             &checked,
             "margin",
-            vec![Value::Integer(Integer::from(value))],
+            vec![Value::Integer(fixture_integer_value(i128::from(value)))],
         );
         assert!(
-            matches!(result,Value::Integer(ref n) if *n == Integer::from(14_i64)),
+            matches!(result,Value::Integer(ref n) if *n == fixture_integer_value(14)),
             "{result:?}"
         );
     }

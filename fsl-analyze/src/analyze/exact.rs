@@ -780,7 +780,6 @@ fn try_early_bounded_always_refutation(
                 subject,
                 claim,
                 exec,
-                exec,
             ))
         }
     };
@@ -851,7 +850,6 @@ fn try_early_bounded_always_refutation(
                     subject,
                     claim,
                     exec,
-                    exec,
                 ));
             }
             Err(crate::exact_probabilistic::FhError::RationalBits { bound, actual }) => {
@@ -863,7 +861,6 @@ fn try_early_bounded_always_refutation(
                     },
                     subject,
                     claim,
-                    exec,
                     exec,
                 ));
             }
@@ -903,14 +900,14 @@ fn try_early_bounded_always_refutation(
     };
 
     let mut rejecting = vec![false; product.states.len()];
-    let mut stopped = vec![false; product.states.len()];
+    let mut is_stopped = vec![false; product.states.len()];
     for (state, verdict) in &product.decided {
         if let Err(issue) = witness_charge(&mut budget.retained, 0, limits, cancel) {
             return Some(settled(*issue, subject, exec));
         }
         let (Some(reject), Some(stop)) = (
             rejecting.get_mut(state.index()),
-            stopped.get_mut(state.index()),
+            is_stopped.get_mut(state.index()),
         ) else {
             return Some(broken());
         };
@@ -950,7 +947,7 @@ fn try_early_bounded_always_refutation(
                 },
                 initial: *initial,
                 rejecting: &rejecting,
-                stopped: &stopped,
+                stopped: &is_stopped,
                 past: &past,
                 limits,
             },
@@ -963,6 +960,7 @@ fn try_early_bounded_always_refutation(
                 return Some(settled(
                     ExactProbBuildIssue::Limit { limit, value },
                     subject,
+                    exec,
                 ));
             }
             Err(_) => return None,
@@ -1477,11 +1475,12 @@ fn run_timed(
     } else {
         TimedProbabilityRoute::Digital
     };
-    let certificate_scale =
-        match crate::exact_probabilistic::timed_certificate_scale(&system, &timed, claim, region) {
-            Ok(scale) => scale,
-            Err(refusal) => return build_refusal(refusal, subject, exec),
-        };
+    let certificate_scale = match crate::exact_probabilistic::timed_certificate_scale(
+        &system, &timed, claim, region, exec,
+    ) {
+        Ok(scale) => scale,
+        Err(refusal) => return build_refusal(refusal, subject, exec),
+    };
     let product_request = ProductRequest {
         subject: request.subject,
         claim,
@@ -1584,7 +1583,7 @@ fn run_timed(
                 .collect::<Result<Vec<_>, _>>()
             {
                 Ok(values) => values,
-                Err(error) => return bounded_solve_failure(error, &limits, subject),
+                Err(error) => return bounded_solve_failure(error, &limits, subject, exec),
             };
             interval = Some(Interval {
                 lower,
@@ -1608,7 +1607,7 @@ fn run_timed(
         {
             return not_yet(NOT_YET);
         }
-        Err(error) => return bounded_solve_failure(error, &limits, subject),
+        Err(error) => return bounded_solve_failure(error, &limits, subject, exec),
     };
     let each = claim.activation().is_each();
     let start_values = starts
@@ -1646,7 +1645,7 @@ fn run_timed(
     for start in &starts {
         match holds_at(*start) {
             Ok(holds) => holds_by_start.push(holds),
-            Err(error) => return bounded_solve_failure(error, &limits, subject),
+            Err(error) => return bounded_solve_failure(error, &limits, subject, exec),
         }
     }
     let holds_at = |start: crate::exact_probabilistic::ProbStateId| {
@@ -1710,6 +1709,7 @@ fn run_timed(
                 reward_admission::claim_subject_error(error),
                 subject,
                 claim,
+                exec,
             )
         }
     };
@@ -1858,7 +1858,7 @@ fn run_timed(
                     },
                     chain: None,
                 }),
-                values: certificate.values.clone(),
+                values: copy_exact_probability_values(exec, &certificate.values)?,
                 ranking: Vec::new(),
                 policy: None,
             };
@@ -1922,10 +1922,16 @@ fn run_timed(
                     (fsl_replay::SubsystemBoundKind::Lower, &interval.lower),
                     (fsl_replay::SubsystemBoundKind::Upper, &interval.upper),
                 ] {
-                    let ends = ends
+                    let ends = match ends
                         .iter()
-                        .map(|end| ExtRational::Finite(end.rational()))
-                        .collect::<Vec<_>>();
+                        .map(|end| end.rational(exec).map(ExtRational::Finite))
+                        .collect::<Result<Vec<_>, _>>()
+                    {
+                        Ok(ends) => ends,
+                        Err(error) => {
+                            return Ok(bounded_solve_failure(error, &limits, subject, exec))
+                        }
+                    };
                     let mut certificate = match certificate_of(
                         &product,
                         None,
@@ -1938,6 +1944,7 @@ fn run_timed(
                             },
                         ),
                         cancel,
+                        exec,
                     ) {
                         Ok(certificate) => certificate,
                         Err(error) => {
@@ -1993,6 +2000,7 @@ fn run_timed(
             },
         ),
         cancel,
+        exec,
     ) {
         Ok(certificate) => certificate,
         Err(error) => return document_failure_at_claim(error, subject, claim, exec),
@@ -2013,6 +2021,7 @@ fn run_timed(
             extremum_of(optimization),
             subject,
             claim,
+            exec,
         ),
         &system,
         cancel,
@@ -2048,8 +2057,9 @@ pub(super) fn on_each_window_document<'item>(
         _ => ProbabilityDocumentError::Unsupported,
     };
     let unit = timed.source().unit_node().clone();
-    let scale = crate::exact_probabilistic::timed_certificate_scale(system, &timed, claim, false)
-        .map_err(build_failure)?;
+    let scale =
+        crate::exact_probabilistic::timed_certificate_scale(system, &timed, claim, false, exec)
+            .map_err(build_failure)?;
     let built = crate::exact_probabilistic::build_digital_from_timed_roots(
         system,
         timed,
@@ -2414,6 +2424,7 @@ fn refute_window_subsystem(
             },
         ),
         cancel,
+        exec,
     ) {
         Ok(certificate) => certificate,
         Err(error) => return document_failure_at_claim(error, subject, claim, exec),
@@ -2434,28 +2445,32 @@ fn refute_window_subsystem(
         Bound::AtLeast(_) => ProbabilityObjective::WorkloadMinimum,
         Bound::AtMost(_) => ProbabilityObjective::WorkloadMaximum,
     };
-    let (candidates, scheduler) = match claim.scheduler() {
+    let candidates = match claim.scheduler() {
         ProbScheduler::Every => {
             let extremum = match bound {
                 Bound::AtLeast(_) => ProbabilityObjective::Minimum,
                 Bound::AtMost(_) => ProbabilityObjective::Maximum,
             };
-            let rows = match window_witness_rows(system, product, policy, start, cancel) {
-                Ok(rows) => rows,
-                Err(error) => return document_failure_at_claim(error, subject, claim, exec),
-            };
-            (vec![extremum], rows)
+            vec![extremum]
         }
         ProbScheduler::Workload(_)
             if product.kind == crate::exact_probabilistic::ProductKind::Dtmc =>
         {
-            (vec![ProbabilityObjective::Workload, residual], Vec::new())
+            vec![ProbabilityObjective::Workload, residual]
         }
-        ProbScheduler::Workload(_) => (vec![residual, ProbabilityObjective::Workload], Vec::new()),
+        ProbScheduler::Workload(_) => vec![residual, ProbabilityObjective::Workload],
     };
     let mut replayed = Err(ProbabilityWitnessError::Refused);
     let mut witness = None;
     for optimization in candidates {
+        let scheduler = if matches!(claim.scheduler(), ProbScheduler::Every) {
+            match window_witness_rows(system, product, policy, start, cancel) {
+                Ok(rows) => rows,
+                Err(error) => return document_failure_at_claim(error, subject, claim, exec),
+            }
+        } else {
+            Vec::new()
+        };
         let document = ProbabilityCertificateDocument {
             cyclic_dtmc: false,
             identity: identity.clone(),
@@ -2464,8 +2479,17 @@ fn refute_window_subsystem(
             failures: Vec::new(),
             reward: None,
             optimization,
-            timed: Some(objective.clone()),
-            values: certificate.values.clone(),
+            timed: Some(TimedProbabilityObjective {
+                route: objective.route,
+                unit: objective.unit.clone(),
+                scale: objective.scale,
+                form: objective.form,
+                chain: None,
+            }),
+            values: match copy_exact_probability_values(exec, &certificate.values) {
+                Ok(values) => values,
+                Err(error) => return document_failure_at_claim(error, subject, claim, exec),
+            },
             ranking: Vec::new(),
             policy: None,
         };
@@ -2490,7 +2514,7 @@ fn refute_window_subsystem(
             instance: None,
             initial: initial_model.clone(),
             initial_key: initial_key.clone(),
-            scheduler: scheduler.clone(),
+            scheduler,
             paths: Vec::new(),
             subsystem: Some(Box::new(subsystem)),
         };
@@ -2823,16 +2847,31 @@ fn run_timed_mean(
     if workload && !(infinite && matches!(bound, Bound::AtLeast(_))) {
         return not_yet(NOT_YET);
     }
-    let holds_for = |start: &crate::exact_probabilistic::ProbStateId| match (
-        solved.values.get(start.index()),
-        bound,
-    ) {
-        (Some(ExtRational::PlusInfinity), Bound::AtLeast(_)) => true,
-        (Some(ExtRational::Finite(value)), Bound::AtLeast(threshold)) => *value >= *threshold,
-        (Some(ExtRational::Finite(value)), Bound::AtMost(threshold)) => *value <= *threshold,
-        _ => false,
-    };
-    let holds = starts.iter().all(|start| holds_for(start));
+    let mut holds = true;
+    for start in &starts {
+        let Some(value) = solved.values.get(start.index()) else {
+            return broken();
+        };
+        let holds_at_start = match (value, bound) {
+            (ExtRational::PlusInfinity, Bound::AtLeast(_)) => true,
+            (ExtRational::Finite(value), Bound::AtLeast(threshold)) => {
+                match arithmetic::compare(exec, value, threshold) {
+                    Ok(ordering) => ordering != std::cmp::Ordering::Less,
+                    Err(Fail::Stopped(record)) => return stopped(&record),
+                    Err(Fail::Kernel(_)) => return broken(),
+                }
+            }
+            (ExtRational::Finite(value), Bound::AtMost(threshold)) => {
+                match arithmetic::compare(exec, value, threshold) {
+                    Ok(ordering) => ordering != std::cmp::Ordering::Greater,
+                    Err(Fail::Stopped(record)) => return stopped(&record),
+                    Err(Fail::Kernel(_)) => return broken(),
+                }
+            }
+            _ => false,
+        };
+        holds &= holds_at_start;
+    }
     // FR-198: a fairness set builds no refuting chain. A bound that fails, or one
     // the fairness-free twin would search a chain for (every region route that
     // is not an infinite minimum), stays the typed fairness stop.
@@ -2864,6 +2903,7 @@ fn run_timed_mean(
                     },
                 ),
                 cancel,
+                exec,
             )?;
             if let Some(tamper) = tamper {
                 tamper(&mut certificate);
@@ -2893,7 +2933,12 @@ fn run_timed_mean(
                         form: TimedProbabilityForm::ExpectedElapsed,
                         chain: None,
                     }),
-                    values: certificate.values.clone(),
+                    values: match copy_exact_probability_values(exec, &certificate.values) {
+                        Ok(values) => values,
+                        Err(error) => {
+                            return document_failure_at_claim(error, subject, claim, exec)
+                        }
+                    },
                     ranking: Vec::new(),
                     policy: None,
                 },
@@ -2953,7 +2998,12 @@ fn run_timed_mean(
         };
         let evidence = Box::new(ExactProbabilityEvidence {
             certificate,
-            value: accepted.value().clone(),
+            value: match arithmetic::owned_copy(exec, accepted.value()) {
+                Ok(value) => value,
+                Err(error) => {
+                    return document_failure(candidate::arithmetic_error(error), subject, exec)
+                }
+            },
             side: accepted.side(),
         });
         return proof_output(
@@ -3040,6 +3090,7 @@ fn run_timed_mean(
                 },
             ),
             cancel,
+            exec,
         ) {
             Ok(certificate) => certificate,
             Err(error) => {
@@ -3080,6 +3131,10 @@ fn run_timed_mean(
         UnboundedObjective::Min => ProbabilityObjective::Minimum,
         UnboundedObjective::Max => ProbabilityObjective::Maximum,
     };
+    let values = match copy_exact_probability_values(exec, &certificate.values) {
+        Ok(values) => values,
+        Err(error) => return document_failure_at_claim(error, subject, claim, exec),
+    };
     let document = ProbabilityCertificateDocument {
         cyclic_dtmc: false,
         identity: identity.clone(),
@@ -3095,7 +3150,7 @@ fn run_timed_mean(
             form: TimedProbabilityForm::ExpectedElapsed,
             chain: None,
         }),
-        values: certificate.values.clone(),
+        values,
         ranking,
         policy: None,
     };
@@ -3106,7 +3161,6 @@ fn run_timed_mean(
                 claim,
                 &document,
                 accounting::document(accounting, document_limits),
-                cancel,
                 exec,
             )?
         } else {
@@ -3127,7 +3181,14 @@ fn run_timed_mean(
     })();
     let binding = match binding {
         Ok(binding) => binding,
-        Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim), exec),
+        Err(error) => {
+            return document_failure_at_claim(
+                reward_admission::claim_subject_error(error),
+                subject,
+                claim,
+                exec,
+            )
+        }
     };
     proof_output(
         checked_report_at_claim(
@@ -3137,6 +3198,7 @@ fn run_timed_mean(
             extremum.filter(|_| !workload),
             subject,
             claim,
+            exec,
         ),
         &system,
         cancel,
@@ -3179,8 +3241,9 @@ fn timed_mean_configuration(
                 Err(record) => stopped(&record),
             }
         })?;
-    let scale = crate::exact_probabilistic::timed_certificate_scale(system, timed, claim, region)
-        .map_err(|refusal| build_refusal(refusal, subject, exec))?;
+    let scale =
+        crate::exact_probabilistic::timed_certificate_scale(system, timed, claim, region, exec)
+            .map_err(|refusal| build_refusal(refusal, subject, exec))?;
     Ok((region, scale))
 }
 
@@ -3462,10 +3525,29 @@ fn run<'item>(
             if let Some(report) = instancing_stop(&request, exec) {
                 return report;
             }
+            let subject = SubjectLimits {
+                expansion: request.subject.simulation.limits.expansion,
+                meter: exec.ctx().bounds().limits(),
+            };
             let retry = ProductRequest {
                 subject: fsl_eval::model_subject::ModelSubject {
                     simulation: request.subject.simulation.clone(),
-                    proof_bounds: request.subject.proof_bounds.clone(),
+                    proof_bounds: match request
+                        .subject
+                        .proof_bounds
+                        .iter()
+                        .map(|bound| bound.checked_copy(exec.bounds(), exec.storage()))
+                        .collect::<Result<Vec<_>, _>>()
+                    {
+                        Ok(bounds) => bounds,
+                        Err(stop) => {
+                            return document_failure(
+                                candidate::stop_error(&exec.ctx(), stop),
+                                subject,
+                                exec,
+                            )
+                        }
+                    },
                 },
                 claim: request.claim,
                 limits: request.limits,
@@ -4289,7 +4371,7 @@ fn solve_fair(
     ) {
         Ok(fair) => fair,
         Err(crate::exact_probabilistic::FairProductError::Product(error)) => {
-            return stop(unbounded_failure(error, &limits, subject));
+            return stop(unbounded_failure(error, &limits, subject, exec));
         }
         Err(_) => return stop(broken()),
     };
@@ -4303,11 +4385,13 @@ fn solve_fair(
             let ExtRational::Finite(value) = value else {
                 return stop(broken());
             };
-            let Ok(down) = crate::exact_probabilistic::round_probability(value, precision, false)
+            let Ok(down) =
+                crate::exact_probabilistic::round_probability(value, precision, false, exec)
             else {
                 return stop(broken());
             };
-            let Ok(up) = crate::exact_probabilistic::round_probability(value, precision, true)
+            let Ok(up) =
+                crate::exact_probabilistic::round_probability(value, precision, true, exec)
             else {
                 return stop(broken());
             };
@@ -4374,10 +4458,14 @@ fn solve_bounded(
             precision_bits,
             policy,
         }) if !bounded_fair => {
-            let values = lower
+            let values = match lower
                 .iter()
-                .map(|end| ExtRational::Finite(end.rational()))
-                .collect();
+                .map(|end| end.rational(cx.exec).map(ExtRational::Finite))
+                .collect::<Result<Vec<_>, _>>()
+            {
+                Ok(values) => values,
+                Err(error) => return stop(bounded_solve_failure(error, &limits, subject, cx.exec)),
+            };
             interval = Some(Interval {
                 lower,
                 upper,
@@ -4491,7 +4579,7 @@ fn solve_unbounded(
                 accounting,
             )?
         }
-        Err(error) => return stop(unbounded_failure(error, &limits, subject)),
+        Err(error) => return stop(unbounded_failure(error, &limits, subject, cx.exec)),
     };
     Ok(Solution {
         values: solved.values,
@@ -4616,6 +4704,7 @@ fn solve_cyclic_interval(
                                 UnboundedError::InvalidState,
                                 &limits,
                                 subject,
+                                cx.exec,
                             ));
                         };
                         let one = match cx.exec.one() {
@@ -4701,10 +4790,14 @@ fn solve_cyclic_interval(
             policy,
             sweeps,
         }) => {
-            let values = lower
+            let values = match lower
                 .iter()
-                .map(|end| ExtRational::Finite(end.rational()))
-                .collect();
+                .map(|end| end.rational(cx.exec).map(ExtRational::Finite))
+                .collect::<Result<Vec<_>, _>>()
+            {
+                Ok(values) => values,
+                Err(error) => return stop(bounded_solve_failure(error, &limits, subject, cx.exec)),
+            };
             *interval = Some(Interval {
                 lower,
                 upper,
@@ -4721,8 +4814,11 @@ fn solve_cyclic_interval(
             }
         }
         Ok(crate::exact_probabilistic::UnboundedOutcome::PrecisionBudget { lower, upper }) => {
-            let Some((lower, upper)) = claim_ends(bound, &prep.starts, &lower, &upper) else {
-                return stop(broken());
+            let (lower, upper) = match claim_ends(bound, &prep.starts, &lower, &upper, cx.exec) {
+                Ok(Some(ends)) => ends,
+                Ok(None) => return stop(broken()),
+                Err(Fail::Stopped(record)) => return stop(stopped(&record)),
+                Err(Fail::Kernel(_)) => return stop(broken()),
             };
             return stop(precision_budget(lower, upper, subject, cx.exec));
         }
@@ -4745,15 +4841,17 @@ fn solve_cyclic_interval(
                         UnboundedError::MaxRationalBits,
                         &limits,
                         subject,
+                        cx.exec,
                     ));
                 }
             };
             return stop(settled(
                 ExactProbBuildIssue::Limit { limit, value },
                 subject,
+                exec,
             ));
         }
-        Err(error) => return stop(unbounded_failure(error, &limits, subject)),
+        Err(error) => return stop(unbounded_failure(error, &limits, subject, cx.exec)),
     };
     Ok(solved)
 }
@@ -4769,9 +4867,11 @@ fn finite_horizon_budget(
     subject: SubjectLimits<'_>,
     exec: &ItemExec<'_>,
 ) -> EngineReport {
-    match claim_ends(bound, starts, lower, upper) {
-        Some((lower, upper)) => precision_budget(lower, upper, subject, exec),
-        None => broken(),
+    match claim_ends(bound, starts, lower, upper, exec) {
+        Ok(Some((lower, upper))) => precision_budget(lower, upper, subject, exec),
+        Ok(None) => broken(),
+        Err(Fail::Stopped(record)) => stopped(&record),
+        Err(Fail::Kernel(_)) => broken(),
     }
 }
 
@@ -4784,19 +4884,42 @@ fn claim_ends(
     starts: &[crate::exact_probabilistic::ProbStateId],
     lower: &[crate::exact_probabilistic::Dyadic],
     upper: &[crate::exact_probabilistic::Dyadic],
-) -> Option<(Rational, Rational)> {
+    exec: &ItemExec<'_>,
+) -> Result<Option<(Rational, Rational)>, Fail> {
     let extremum = |ends: &[crate::exact_probabilistic::Dyadic]| {
-        starts
-            .iter()
-            .map(|start| ends.get(start.index()).map(|end| end.rational()))
-            .collect::<Option<Vec<_>>>()?
-            .into_iter()
-            .reduce(|left, right| match bound {
-                Bound::AtLeast(_) => left.min(right),
-                Bound::AtMost(_) => left.max(right),
-            })
+        let mut selected: Option<Rational> = None;
+        for start in starts {
+            let Some(end) = ends.get(start.index()) else {
+                return Ok(None);
+            };
+            let boxed = end.rational(exec)?;
+            let value = arithmetic::copy_boxed(exec, &boxed)?;
+            let replace = match selected.as_ref() {
+                None => true,
+                Some(previous) => {
+                    let ordering = arithmetic::compare(exec, &value, previous)?;
+                    match bound {
+                        Bound::AtLeast(_) => ordering == std::cmp::Ordering::Less,
+                        Bound::AtMost(_) => ordering == std::cmp::Ordering::Greater,
+                    }
+                }
+            };
+            if replace {
+                selected = Some(value);
+            }
+        }
+        Ok(selected)
     };
-    Some((extremum(lower)?, extremum(upper)?))
+    Ok(Some((
+        match extremum(lower)? {
+            Some(value) => value,
+            None => return Ok(None),
+        },
+        match extremum(upper)? {
+            Some(value) => value,
+            None => return Ok(None),
+        },
+    )))
 }
 
 /// The root the verdict is read at and whether the claim's bound holds there.
@@ -4822,41 +4945,72 @@ fn verdict(
     let mut start = prep.first_start;
     // A positive-infinite expectation fails a finite `<=` bound (FR-203-AC-15);
     // it is refuted only through a replayed finite lower certificate.
-    let starts_values = starts
-        .iter()
-        .filter_map(|start| values.get(start.index()))
-        .collect::<Vec<_>>();
-    if starts_values.len() != starts.len() {
+    let mut selected = None;
+    for start_state in starts {
+        let Some(value) = values.get(start_state.index()) else {
+            return stop(broken());
+        };
+        let replace = match selected {
+            None => true,
+            Some((_, previous)) => {
+                let ordering = match compare_ext_rational(value, previous, cx.exec) {
+                    Ok(ordering) => ordering,
+                    Err(Fail::Stopped(record)) => return stop(stopped(&record)),
+                    Err(Fail::Kernel(_)) => return stop(broken()),
+                };
+                match bound {
+                    Bound::AtLeast(_) => ordering == std::cmp::Ordering::Less,
+                    Bound::AtMost(_) => ordering == std::cmp::Ordering::Greater,
+                }
+            }
+        };
+        if replace {
+            selected = Some((*start_state, value));
+        }
+    }
+    let Some((start_value, aggregate)) = selected else {
         return stop(broken());
-    }
-    let (aggregate, start_value) = match bound {
-        Bound::AtLeast(_) => starts
-            .iter()
-            .zip(&starts_values)
-            .min_by(|(_, left), (_, right)| compare_ext_rational(left, right)),
-        Bound::AtMost(_) => starts
-            .iter()
-            .zip(&starts_values)
-            .max_by(|(_, left), (_, right)| compare_ext_rational(left, right)),
-    }
-    .map(|(start, value)| ((*value).clone(), *start))
-    .unwrap_or((ExtRational::PlusInfinity, start));
+    };
     start = start_value;
-    let holds = match (&aggregate, bound) {
+    let holds = match (aggregate, bound) {
         _ if interval.is_some() => {
-            let ends = interval
-                .as_ref()
-                .and_then(|interval| claim_ends(bound, starts, &interval.lower, &interval.upper));
-            let Some((lower, upper)) = ends else {
-                return stop(broken());
+            let (lower, upper) = match interval.as_ref().map(|interval| {
+                claim_ends(bound, starts, &interval.lower, &interval.upper, cx.exec)
+            }) {
+                Some(Ok(Some(ends))) => ends,
+                Some(Ok(None)) | None => return stop(broken()),
+                Some(Err(Fail::Stopped(record))) => return stop(stopped(&record)),
+                Some(Err(Fail::Kernel(_))) => return stop(broken()),
             };
             match bound {
-                Bound::AtLeast(threshold) => lower >= *threshold,
-                Bound::AtMost(threshold) => upper <= *threshold,
+                Bound::AtLeast(threshold) => {
+                    match arithmetic::compare(cx.exec, &lower, threshold) {
+                        Ok(ordering) => ordering != std::cmp::Ordering::Less,
+                        Err(Fail::Stopped(record)) => return stop(stopped(&record)),
+                        Err(Fail::Kernel(_)) => return stop(broken()),
+                    }
+                }
+                Bound::AtMost(threshold) => match arithmetic::compare(cx.exec, &upper, threshold) {
+                    Ok(ordering) => ordering != std::cmp::Ordering::Greater,
+                    Err(Fail::Stopped(record)) => return stop(stopped(&record)),
+                    Err(Fail::Kernel(_)) => return stop(broken()),
+                },
             }
         }
-        (ExtRational::Finite(value), Bound::AtLeast(threshold)) => value >= threshold,
-        (ExtRational::Finite(value), Bound::AtMost(threshold)) => value <= threshold,
+        (ExtRational::Finite(value), Bound::AtLeast(threshold)) => {
+            match arithmetic::compare(cx.exec, value, threshold) {
+                Ok(ordering) => ordering != std::cmp::Ordering::Less,
+                Err(Fail::Stopped(record)) => return stop(stopped(&record)),
+                Err(Fail::Kernel(_)) => return stop(broken()),
+            }
+        }
+        (ExtRational::Finite(value), Bound::AtMost(threshold)) => {
+            match arithmetic::compare(cx.exec, value, threshold) {
+                Ok(ordering) => ordering != std::cmp::Ordering::Greater,
+                Err(Fail::Stopped(record)) => return stop(stopped(&record)),
+                Err(Fail::Kernel(_)) => return stop(broken()),
+            }
+        }
         (ExtRational::PlusInfinity, Bound::AtMost(_)) if expected_reward => false,
         (ExtRational::PlusInfinity, _) if expected_reward => {
             return stop(document_failure(
@@ -4935,7 +5089,7 @@ fn qualified_monitor(
         cx.limits.model.max_automaton_states,
     ) {
         Ok(monitor) => Ok(monitor),
-        Err(error) => stop(bounded_monitor_failure(error, subject, claim)),
+        Err(error) => stop(bounded_monitor_failure(error, subject, claim, cx.exec)),
     }
 }
 
@@ -5325,7 +5479,7 @@ fn settle_partial_lower(
                 accounting::document(accounting, document_limits),
                 exec,
             )?;
-            certificate.values = copy_probability_values(exec, &document.document().values)?;
+            certificate.values = copy_exact_probability_values(exec, &document.document().values)?;
             let bytes = fsl_replay::write_value_bounds_proof_document(
                 &document,
                 fsl_replay::SubsystemBoundKind::Lower,
@@ -5787,7 +5941,7 @@ fn settle_certificate(
             }
         };
         let document = document.with_positive_infinity_values(positive_infinity_values);
-        certificate.values = copy_probability_values(exec, &document.document().values)?;
+        certificate.values = copy_exact_probability_values(exec, &document.document().values)?;
         let bytes = write_probability_proof_document(
             &document,
             accounting::document(accounting, document_limits),
@@ -6247,6 +6401,24 @@ fn document_failure(
         }
         ProbabilityDocumentError::Graph(_) => broken(),
     }
+}
+
+/// Copy owned probability wire rows through the item's bounded arithmetic
+/// context. The wire types intentionally do not implement `Clone`.
+fn copy_exact_probability_values(
+    exec: &ItemExec<'_>,
+    values: &[ExactProbabilityValue],
+) -> Result<Vec<ExactProbabilityValue>, ProbabilityDocumentError> {
+    values
+        .iter()
+        .map(|row| {
+            Ok(ExactProbabilityValue {
+                state: row.state.clone(),
+                value: arithmetic::owned_copy(exec, &row.value)
+                    .map_err(candidate::arithmetic_error)?,
+            })
+        })
+        .collect()
 }
 
 /// Preserve the selected claim's typed refusal when a checker reports an
@@ -6742,10 +6914,7 @@ fn bounded_certificate_of(
         }
         entries.push(ExactProbabilityValue {
             state: key,
-            value: arithmetic::owned_copy(exec, value).map_err(|fail| match fail {
-                Fail::Stopped(record) => ProbabilityDocumentError::Stopped(record),
-                Fail::Kernel(stop) => ProbabilityDocumentError::Kernel(stop),
-            })?,
+            value: arithmetic::copy_boxed(exec, value).map_err(candidate::arithmetic_error)?,
         });
     }
     if budget.is_some() {
@@ -6924,10 +7093,7 @@ fn certificate_of(
         reserve_certificate_storage(&mut storage, io.storage_bytes, key.as_bytes().len() as u64)?;
         entries.push(ExactProbabilityValue {
             state: key,
-            value: arithmetic::owned_copy(exec, value).map_err(|fail| match fail {
-                Fail::Stopped(record) => ProbabilityDocumentError::Stopped(record),
-                Fail::Kernel(stop) => ProbabilityDocumentError::Kernel(stop),
-            })?,
+            value: arithmetic::copy_boxed(exec, value).map_err(candidate::arithmetic_error)?,
         });
     }
     entries.sort_unstable_by(|a, b| a.state.cmp(&b.state));

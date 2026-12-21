@@ -156,7 +156,7 @@ fn fair_forms_still_refuse_bounded_aligned_and_existential_tail_cases() {
     let clause = &handoff.compiled.checked().checked().hyper_clauses()[0];
     let claim = clause.occurrence().expect("claim occurrence");
     let form = || bare.hyper_clause_form(claim, fixture_bounds(), fixture_storage()).expect("universal fair form");
-    let world = bare.world().expect("world");
+    let world = bare.world(fixture_bounds(), fixture_storage()).expect("world");
     package_hyper_clause(form(), world.types(), 10_000, fixture_bounds(), fixture_storage()).expect("supported control");
     let mut bounded = form();
     bounded.profile = TemporalProfile::EventPositionFalseExtension;

@@ -1178,8 +1178,7 @@ fn restate<F: CompositionFront>(
     caller: &Value,
 ) -> Result<Value, Box<ResolvedItem>> {
     use fsl_package_base::wire_id::{
-        check_component_key_package, component_key_structural, key_holds_index_segment,
-        ComponentKeyRefusal,
+        check_component_key_package, key_holds_index_segment,
     };
     let Value::Array(entries) = caller else {
         return Ok(caller.clone());
@@ -1237,17 +1236,22 @@ fn restate<F: CompositionFront>(
         let Some(graph) = graph_of(package)? else {
             return Err(invalid());
         };
-        match component_key_structural(graph, Some(package), key, assumed) {
-            Ok(structural) => *key = structural,
-            Err(ComponentKeyRefusal::IndexOutOfRange { pointer, .. }) => {
-                // FSpec FR-272: `malformed_wire` carries no cause.
-                return Err(refuse(
-                    without_cause("malformed_wire"),
-                    format!("{key_pointer}{pointer}"),
-                ));
-            }
-            Err(_) => return Err(invalid()),
+        let expected: Vec<Value> = assumed.iter().map(|slot| (*slot).into()).collect();
+        if key.pointer("/assumptions") != Some(&Value::Array(expected)) {
+            return Err(invalid());
         }
+        *key = super::held_identity::structuralize(
+            key,
+            graph,
+            front.exec().bounds(),
+            front.exec().builder(),
+        )
+        .map_err(|error| match error {
+            super::held_identity::HeldIdentityError::Stopped(stop) => {
+                unavailable(index, &facts.name, &Unavailable::Stopped(stop))
+            }
+            _ => invalid(),
+        })?;
     }
     Ok(Value::Array(restated))
 }

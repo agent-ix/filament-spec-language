@@ -13,7 +13,7 @@ use filament_eval_corpus::{
     AdmissionCode, AdmissionRefusal, CaseAdmission, CaseRecord, Dependency, PackageId, Source,
     SourceLabels, SourceRef,
 };
-use filament_exact::{Cancel, Integer, LimitKind, NodeKey, Value, ValueLimits};
+use filament_exact::{Cancel, LimitKind, NodeKey, Value, ValueLimits};
 use fsl_foundation::Setting;
 use fsl_replay::spine::{
     self, CheckedUnit, DependencyInput, ParseRequest, SpineLimits, SuppliedLibrary,
@@ -21,6 +21,7 @@ use fsl_replay::spine::{
 use fsl_replay::WitnessValue;
 use fsl_replay::{compile_package, CompileUnit, ReplayLimits, SourceIdentity, StageLimits};
 use fsl_replay_base::limits::ValueLimitsExt;
+use fsl_replay_base::test_support::prelude::{fixture_integer_value, FixtureCheckedCopy};
 
 /// The manifest name every corpus unit compiles under.
 const PACKAGE_NAME: &str = "evaluator-corpus";
@@ -146,11 +147,13 @@ fn check(source: &Source, dependencies: &[Dependency]) -> Result<CheckedUnit, St
     )
     .map_err(|_| "parse refused".to_owned())?
     .into_value();
+    let fixture = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
     let models = spine::select(
         &parsed,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         limits.model,
-        &cancel,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .map_err(|_| "select refused".to_owned())?
     .into_value();
@@ -175,8 +178,8 @@ fn argument(wire: &serde_json::Value) -> Option<Value> {
     let decoded = WitnessValue::from_wire_bytes(&bytes).ok()?;
     match &decoded {
         WitnessValue::Boolean(value) => Some(Value::Boolean(*value)),
-        WitnessValue::Integer(value) => Some(Value::Integer(Integer::from(*value))),
-        WitnessValue::ExactInteger(value) => Some(Value::Integer(value.clone())),
+        WitnessValue::Integer(value) => Some(Value::Integer(fixture_integer_value(*value))),
+        WitnessValue::ExactInteger(value) => Some(Value::Integer(value.fixture_copy())),
         _ => None,
     }
 }

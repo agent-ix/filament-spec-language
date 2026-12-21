@@ -57,7 +57,11 @@ fn in_horizon_undefined_preserves_the_actual_owner_predicate_cause() {
     document.document_mut().identity = item.clone();
     let bytes =
         fsl_replay::write_probability_proof_document(&document, limits(), &mut exec).unwrap();
-    let binding = claim_binding(&system, claim).unwrap().unwrap();
+    let item_exec = fsl_analyze::exact_probabilistic::ItemExec::new(
+        root.exec(),
+        limits().state_edge_visits,
+    );
+    let binding = claim_binding(&system, claim, &item_exec).unwrap().unwrap();
     let ProbForm::Probability {
         event: Event::Formula { formula, .. },
         ..
@@ -71,12 +75,14 @@ fn in_horizon_undefined_preserves_the_actual_owner_predicate_cause() {
         fsl_eval::automaton::QualifiedBoundedMonitor::new(evaluator_formula, &context, u64::MAX)
             .unwrap();
     let predicate = formula.condition(monitor.atom().index()).unwrap();
+    let initial = system
+        .try_initial(&mut exec)
+        .expect("the fixture native initial domain constructs");
     let reading = system
         .state_predicates(
-            &system
-                .try_initial()
-                .expect("the fixture native initial domain constructs")[0],
+            &initial[0],
             &[(predicate, Some(&binding.reference))],
+            &mut exec,
         )
         .unwrap()
         .remove(0);
@@ -246,12 +252,13 @@ fn multiple_receivers_require_actual_markov_draws_and_keep_each_identity() {
     let invalid = World::with_objects(&prob_world::link(&global), &["a", "b"]);
     let invalid_system =
         ModelSystem::new(invalid.subject().simulation, &mut TestRoot::new().exec()).unwrap();
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let initial = invalid_system
+        .try_initial(&mut exec)
+        .expect("the fixture native initial domain constructs");
     let actions = invalid_system
-        .actions(
-            &invalid_system
-                .try_initial()
-                .expect("the fixture native initial domain constructs")[0],
-        )
+        .actions(&initial[0], &mut exec)
         .unwrap()
         .unwrap();
     assert!(
@@ -321,12 +328,13 @@ fn multiple_receivers_require_actual_markov_draws_and_keep_each_identity() {
     let bytes = terminal.exact_certificate_document().unwrap().to_vec();
     let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
     let subject = world.checker();
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let initial = system
+        .try_initial(&mut exec)
+        .expect("the fixture native initial domain constructs");
     let actions = system
-        .actions(
-            &system
-                .try_initial()
-                .expect("the fixture native initial domain constructs")[0],
-        )
+        .actions(&initial[0], &mut exec)
         .unwrap()
         .unwrap();
     assert_eq!(actions.len(), 4);

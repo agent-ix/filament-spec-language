@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Producer-owned exact enclosure arithmetic for FR-1019's Picard steps.
 
-use filament_exact::{Integer, OrderingOperator, Rational, RationalArithmetic};
+use filament_exact::{Integer, OrderingOperator, Rational};
 use fsl_replay::{HybridBox, HybridInterval};
 use ix_trace_rs::implements;
 use crate::model_kernel::{Resources, Stop};
@@ -12,7 +12,7 @@ pub(crate) fn box_tube(bx: &HybridBox, h: &Rational, rates: &[HybridInterval], r
     let numbers = resources.numbers();
     let elapsed = HybridInterval {
         lower: Some(numbers.from_integer(&Integer::zero())?),
-        upper: Some(numbers.copy_rational(h)?),
+        upper: Some(numbers.copy(h)?),
     };
     bx.iter()
         .zip(rates)
@@ -25,8 +25,8 @@ pub(crate) fn box_tube(bx: &HybridBox, h: &Rational, rates: &[HybridInterval], r
 pub(crate) fn box_advance(bx: &HybridBox, h: &Rational, rates: &[HybridInterval], resources: &Resources<'_>) -> Result<HybridBox, Stop> {
     let numbers = resources.numbers();
     let elapsed = HybridInterval {
-        lower: Some(numbers.copy_rational(h)?),
-        upper: Some(numbers.copy_rational(h)?),
+        lower: Some(numbers.copy(h)?),
+        upper: Some(numbers.copy(h)?),
     };
     bx.iter()
         .zip(rates)
@@ -47,9 +47,9 @@ pub(crate) fn box_hull(a: &[HybridInterval], b: &[HybridInterval], resources: &R
                 .zip(right.lower.as_ref())
                 .map(|(left, right)| -> Result<Rational, Stop> {
                     if numbers.compare(left, right, OrderingOperator::LessOrEqual)? {
-                        Ok(numbers.copy_rational(left)?)
+                        Ok(numbers.copy(left)?)
                     } else {
-                        Ok(numbers.copy_rational(right)?)
+                        Ok(numbers.copy(right)?)
                     }
                 }).transpose()?,
             upper: left
@@ -58,9 +58,9 @@ pub(crate) fn box_hull(a: &[HybridInterval], b: &[HybridInterval], resources: &R
                 .zip(right.upper.as_ref())
                 .map(|(left, right)| -> Result<Rational, Stop> {
                     if numbers.compare(left, right, OrderingOperator::GreaterOrEqual)? {
-                        Ok(numbers.copy_rational(left)?)
+                        Ok(numbers.copy(left)?)
                     } else {
-                        Ok(numbers.copy_rational(right)?)
+                        Ok(numbers.copy(right)?)
                     }
                 }).transpose()?,
         }) })
@@ -99,12 +99,12 @@ pub(crate) fn add(left: &HybridInterval, right: &HybridInterval, resources: &Res
             .lower
             .as_ref()
             .zip(right.lower.as_ref())
-            .map(|(left, right)| numbers.rational_arithmetic(RationalArithmetic::Add(left, right))).transpose()?,
+            .map(|(left, right)| numbers.add(left, right)).transpose()?,
         upper: left
             .upper
             .as_ref()
             .zip(right.upper.as_ref())
-            .map(|(left, right)| numbers.rational_arithmetic(RationalArithmetic::Add(left, right))).transpose()?,
+            .map(|(left, right)| numbers.add(left, right)).transpose()?,
     })
 }
 
@@ -121,7 +121,7 @@ pub(crate) fn multiply(left: &HybridInterval, right: &HybridInterval, resources:
     for (a, a_negative) in [(&left.lower, true), (&left.upper, false)] {
         for (b, b_negative) in [(&right.lower, true), (&right.upper, false)] {
             let finite = match (a, b) {
-                (Some(a), Some(b)) => Some(numbers.rational_arithmetic(RationalArithmetic::Multiply(a, b))?),
+                (Some(a), Some(b)) => Some(numbers.mul(a, b)?),
                 (Some(value), None) | (None, Some(value)) if value.is_zero() => {
                     Some(numbers.from_integer(&Integer::zero())?)
                 }
@@ -132,13 +132,13 @@ pub(crate) fn multiply(left: &HybridInterval, right: &HybridInterval, resources:
                     Some(minimum) => numbers.compare(&value, minimum, OrderingOperator::Less)?,
                     None => true,
                 } {
-                    minimum = Some(numbers.copy_rational(&value)?);
+                    minimum = Some(numbers.copy(&value)?);
                 }
                 if match maximum.as_ref() {
                     Some(maximum) => numbers.compare(&value, maximum, OrderingOperator::Greater)?,
                     None => true,
                 } {
-                    maximum = Some(numbers.copy_rational(&value)?);
+                    maximum = Some(numbers.copy(&value)?);
                 }
             } else {
                 let negative_a = a

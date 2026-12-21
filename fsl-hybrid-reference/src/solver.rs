@@ -17,7 +17,7 @@ use ix_trace_rs::implements;
 use std::collections::{BTreeSet, VecDeque};
 use std::time::{Duration, Instant};
 
-use filament_exact::{Cancel, CancelCause, Integer, Rational, RationalArithmetic};
+use filament_exact::{Cancel, CancelCause, Integer, Rational};
 use fsl_foundation::timeout::{ClippedTimeout, Timeout};
 use fsl_foundation::Setting;
 use fsl_replay::{
@@ -143,7 +143,7 @@ pub(crate) struct Run<'a, 'w> {
 pub(crate) fn half(value: &Rational, resources: &crate::model_kernel::Resources<'_>) -> Result<Rational, Stop> {
     let numbers = resources.numbers();
     let half = numbers.ratio(&Integer::one(), &Integer::from(2_i64))?;
-    Ok(numbers.rational_arithmetic(RationalArithmetic::Multiply(value, &half))?)
+    Ok(numbers.mul(value, &half)?)
 }
 
 fn zero(resources: &crate::model_kernel::Resources<'_>) -> Result<Rational, Stop> {
@@ -155,8 +155,8 @@ fn copy_pair(
     resources: &crate::model_kernel::Resources<'_>,
 ) -> Result<(Rational, Rational), Stop> {
     Ok((
-        resources.numbers().copy_rational(&pair.0)?,
-        resources.numbers().copy_rational(&pair.1)?,
+        resources.numbers().copy(&pair.0)?,
+        resources.numbers().copy(&pair.1)?,
     ))
 }
 
@@ -337,7 +337,7 @@ impl<'a> Run<'a, '_> {
         mode: usize,
         bx: &HybridBox,
     ) -> Result<Option<(Rational, HybridBox)>, Halt> {
-        let mut h = self.reader.resources().numbers().copy_rational(&self.set.step)?;
+        let mut h = self.reader.resources().numbers().copy(&self.set.step)?;
         for _ in 0..=self.set.refine_depth {
             if let Some(ap) = self.picard(mode, bx, &h, false, false)? {
                 return Ok(Some((h, ap)));
@@ -382,7 +382,7 @@ impl<'a> Run<'a, '_> {
         match (&claim.activation, claim.clock, &claim.horizon) {
             (HybridActivation::Each { .. }, _, _) | (_, _, None) => self.inductive(&starts),
             (HybridActivation::Origin, HybridClock::ModelTime, Some(HybridHorizon::Seconds(h))) => {
-                self.bounded(&starts, Cap::Time(self.reader.resources().numbers().copy_rational(h)?))
+                self.bounded(&starts, Cap::Time(self.reader.resources().numbers().copy(h)?))
             }
             (
                 HybridActivation::Origin,
@@ -449,13 +449,13 @@ impl<'a> Run<'a, '_> {
         let mut starts_of: Vec<(Rational, Rational)> = Vec::new();
         let mut dwells: Vec<Dwell> = Vec::new();
         let mut horizon: Option<Rational> = match cap {
-            Cap::Time(h) => Some(self.reader.resources().numbers().copy_rational(h)?),
+            Cap::Time(h) => Some(self.reader.resources().numbers().copy(h)?),
             Cap::Steps(_) => None,
         };
         let mut fire_upper: Option<Rational> = None;
         let mut reached = zero(self.reader.resources())?;
         let window = match cap {
-            Cap::Time(h) => self.reader.resources().numbers().copy_rational(h)?,
+            Cap::Time(h) => self.reader.resources().numbers().copy(h)?,
             Cap::Steps(_) => self.reader.resources().numbers().from_integer(&self.reader.resources().numbers().power_of_two(62)?)?,
         };
         let mut pending = VecDeque::new();
@@ -464,7 +464,7 @@ impl<'a> Run<'a, '_> {
             pending.push_back(Pending {
                 mode: start.mode,
                 bx: self.reader.resources().numbers().copy_box(&start.bx)?,
-                starts: (self.reader.resources().numbers().copy_rational(&zero)?, zero),
+                starts: (self.reader.resources().numbers().copy(&zero)?, zero),
                 stored: None,
                 from: None,
                 depth: 0,
@@ -477,8 +477,8 @@ impl<'a> Run<'a, '_> {
             if let Cap::Steps(n) = cap {
                 if p.depth >= *n && horizon.is_none() {
                     horizon = Some(match fire_upper.as_ref() {
-                        Some(value) => self.reader.resources().numbers().copy_rational(value)?,
-                        None => self.reader.resources().numbers().copy_rational(&reached)?,
+                        Some(value) => self.reader.resources().numbers().copy(value)?,
+                        None => self.reader.resources().numbers().copy(&reached)?,
                     });
                 }
             }
@@ -492,8 +492,8 @@ impl<'a> Run<'a, '_> {
                 let time = match stored.take() {
                     Some(time) => time,
                     None => (
-                        self.reader.resources().numbers().copy_rational(&s.0)?,
-                        self.reader.resources().numbers().rational_arithmetic(RationalArithmetic::Add(&s.1, &h))?,
+                        self.reader.resources().numbers().copy(&s.0)?,
+                        self.reader.resources().numbers().add(&s.1, &h)?,
                     ),
                 };
                 let next = self.reader.next_box(p.mode, &bx, &ap, &h)?;
@@ -502,17 +502,17 @@ impl<'a> Run<'a, '_> {
                     time,
                     bx: self.reader.resources().numbers().copy_box(&bx)?,
                     ap,
-                    h: self.reader.resources().numbers().copy_rational(&h)?,
+                    h: self.reader.resources().numbers().copy(&h)?,
                     from: if steps.len() == first { p.from } else { None },
                 });
                 starts_of.push(copy_pair(&s, self.reader.resources())?);
-                let end = self.reader.resources().numbers().rational_arithmetic(RationalArithmetic::Add(&s.1, &h))?;
+                let end = self.reader.resources().numbers().add(&s.1, &h)?;
                 if self.reader.resources().numbers().compare(&end, &reached, filament_exact::OrderingOperator::Greater)? {
                     reached = end;
                 }
                 let reaches = match (&horizon, cap) {
-                    (Some(limit), Cap::Time(_)) => self.reader.resources().numbers().compare(&self.reader.resources().numbers().rational_arithmetic(RationalArithmetic::Add(&s.0, &h))?, limit, filament_exact::OrderingOperator::GreaterOrEqual)?,
-                    (Some(limit), Cap::Steps(n)) => p.depth >= *n && self.reader.resources().numbers().compare(&self.reader.resources().numbers().rational_arithmetic(RationalArithmetic::Add(&s.0, &h))?, limit, filament_exact::OrderingOperator::GreaterOrEqual)?,
+                    (Some(limit), Cap::Time(_)) => self.reader.resources().numbers().compare(&self.reader.resources().numbers().add(&s.0, &h)?, limit, filament_exact::OrderingOperator::GreaterOrEqual)?,
+                    (Some(limit), Cap::Steps(n)) => p.depth >= *n && self.reader.resources().numbers().compare(&self.reader.resources().numbers().add(&s.0, &h)?, limit, filament_exact::OrderingOperator::GreaterOrEqual)?,
                     (None, _) => false,
                 };
                 let (empties, closes) = match &next {
@@ -525,8 +525,8 @@ impl<'a> Run<'a, '_> {
                 let Some(next) = next else { unreachable!("empty next box stops this dwell") };
                 bx = box_round(&next, bits, self.reader.resources())?;
                 s = (
-                    self.reader.resources().numbers().rational_arithmetic(RationalArithmetic::Add(&s.0, &h))?,
-                    self.reader.resources().numbers().rational_arithmetic(RationalArithmetic::Add(&s.1, &h))?,
+                    self.reader.resources().numbers().add(&s.0, &h)?,
+                    self.reader.resources().numbers().add(&s.1, &h)?,
                 );
             };
             let last = steps.len() - 1;
@@ -556,18 +556,18 @@ impl<'a> Run<'a, '_> {
                         continue;
                     };
                     posts.push(fired.post);
-                    let lo = self.reader.resources().numbers().copy_rational(&starts_of[k].0)?;
+                    let lo = self.reader.resources().numbers().copy(&starts_of[k].0)?;
                     low = Some(match low.as_ref() {
-                        Some(current) if self.reader.resources().numbers().compare(current, &lo, filament_exact::OrderingOperator::LessOrEqual)? => self.reader.resources().numbers().copy_rational(current)?,
+                        Some(current) if self.reader.resources().numbers().compare(current, &lo, filament_exact::OrderingOperator::LessOrEqual)? => self.reader.resources().numbers().copy(current)?,
                         _ => lo,
                     });
-                    let covered_end = self.reader.resources().numbers().rational_arithmetic(RationalArithmetic::Add(&starts_of[k].1, &steps[k].h))?;
+                let covered_end = self.reader.resources().numbers().add(&starts_of[k].1, &steps[k].h)?;
                     if closes && k == last {
                         high = None;
                     } else {
                         high = Some(match high.as_ref() {
-                            Some(current) if self.reader.resources().numbers().compare(current, &covered_end, filament_exact::OrderingOperator::GreaterOrEqual)? => self.reader.resources().numbers().copy_rational(current)?,
-                            _ => self.reader.resources().numbers().copy_rational(&covered_end)?,
+                            Some(current) if self.reader.resources().numbers().compare(current, &covered_end, filament_exact::OrderingOperator::GreaterOrEqual)? => self.reader.resources().numbers().copy(current)?,
+                            _ => self.reader.resources().numbers().copy(&covered_end)?,
                         });
                         if matches!(cap, Cap::Steps(_))
                             && match fire_upper.as_ref() {
@@ -597,12 +597,12 @@ impl<'a> Run<'a, '_> {
                     .narrowed_time(p.mode, t, &p.bx, &p.starts, &window)?;
                 let fallback = (
                     match low.as_ref() {
-                        Some(low) => self.reader.resources().numbers().copy_rational(low)?,
+                        Some(low) => self.reader.resources().numbers().copy(low)?,
                         None => zero(self.reader.resources())?,
                     },
                     match high.as_ref() {
-                        Some(high) if self.reader.resources().numbers().compare(high, &window, filament_exact::OrderingOperator::LessOrEqual)? => self.reader.resources().numbers().copy_rational(high)?,
-                        _ => self.reader.resources().numbers().copy_rational(&window)?,
+                        Some(high) if self.reader.resources().numbers().compare(high, &window, filament_exact::OrderingOperator::LessOrEqual)? => self.reader.resources().numbers().copy(high)?,
+                        _ => self.reader.resources().numbers().copy(&window)?,
                     },
                 );
                 let time = match narrowed {
@@ -647,7 +647,7 @@ impl<'a> Run<'a, '_> {
     /// The proof coverage a pipe reports.
     pub(crate) fn coverage(pipe: &Pipe, cap: &Cap, resources: &crate::model_kernel::Resources<'_>) -> Result<HybridProofCoverage, Stop> {
         Ok(HybridProofCoverage {
-            horizon: resources.numbers().copy_rational(&pipe.horizon)?,
+            horizon: resources.numbers().copy(&pipe.horizon)?,
             jumps: pipe.jumps as u64,
             exhaustive: match cap {
                 Cap::Time(_) => BTreeSet::from([BoundDimension::Time]),
@@ -667,7 +667,7 @@ impl<'a> Run<'a, '_> {
         };
         match outcome {
             HybridCertificateOutcome::Accepted(_) => {
-                let horizon = self.reader.resources().numbers().copy_rational(&coverage.horizon)?;
+                let horizon = self.reader.resources().numbers().copy(&coverage.horizon)?;
                 let horizon = match SolverHorizon::new(horizon, self.reader.resources().bounds(), self.reader.resources().storage()) {
                     Ok(horizon) => horizon,
                     Err(fsl_replay::NegativeHorizon::Stopped(stop)) => return Err(Halt::from(stop)),

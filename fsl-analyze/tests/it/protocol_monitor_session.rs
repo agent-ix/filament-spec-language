@@ -8,9 +8,9 @@ use fsl_analyze::protocol_analysis::monitor_session::{
     ProtocolEvent, ProtocolMonitor, ProtocolMonitorLimits, ProtocolMonitorOpen, ProtocolRecord,
 };
 use fsl_analyze::protocol_analysis::recording::{
-    recording_assessment_package, recording_assessment_package_cancellable,
-    recording_prefixes_package, RecordingAssessment, RecordingCause, RecordingVerdict,
+    recording_assessment_package, recording_prefixes_package, RecordingAssessment, RecordingCause, RecordingVerdict,
 };
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::ModelCheckInput;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -21,6 +21,7 @@ use crate::protocol_recording::{
     workflow_key,
 };
 use crate::protocol_system::Case;
+use crate::route::TestRoot;
 
 fn local_order() -> Value {
     json!({"Buyer": [0], "Seller": [1, 2, 3]})
@@ -29,7 +30,7 @@ fn local_order() -> Value {
 fn open<'s, 'a>(
     input: &'s ModelCheckInput<'a>,
     name: &'s str,
-    cancel: &'s Cancel,
+    exec: &mut EvalContext<'_>,
     limits: ProtocolMonitorLimits,
 ) -> ProtocolMonitor<'s, 'a> {
     ProtocolMonitor::open(
@@ -39,7 +40,7 @@ fn open<'s, 'a>(
             execution_instance: Some(workflow_key()),
             limits,
         },
-        cancel,
+        exec,
     )
     .expect("the session opens over the package route")
 }
@@ -48,21 +49,23 @@ fn observation(
     monitor: &mut ProtocolMonitor<'_, '_>,
     observation: &Value,
     correlates: Option<usize>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<Vec<ProtocolEvent>, fsl_analyze::protocol_analysis::recording::RecordingRefusal> {
     monitor.step(ProtocolRecord::Observation {
         observation: observation.clone(),
         correlates,
-    })
+    }, exec)
 }
 
 fn close(
     monitor: &mut ProtocolMonitor<'_, '_>,
     run: &Value,
+    exec: &mut EvalContext<'_>,
 ) -> Result<Vec<ProtocolEvent>, fsl_analyze::protocol_analysis::recording::RecordingRefusal> {
     monitor.step(ProtocolRecord::Closure {
         closure: run["closure"].clone(),
         lifecycle: None,
-    })
+    }, exec)
 }
 
 fn rows(assessment: &RecordingAssessment) -> Value {
@@ -155,12 +158,15 @@ fn a_causal_order_stream_agrees_with_the_finite_prefixes_and_terminal() {
             bytes.as_bytes(),
             Some(&workflow_key()),
             &Default::default(),
+            &mut TestRoot::new().exec(),
         )
         .expect("the finite prefixes");
         let cancel = Cancel::new();
-        let mut monitor = open(input, "Flow", &cancel, ProtocolMonitorLimits::default());
+        let root = TestRoot::with_cancel(&cancel);
+        let mut exec = root.exec();
+        let mut monitor = open(input, "Flow", &mut exec, ProtocolMonitorLimits::default());
         for (index, (value, correlates)) in the_flow_stream().iter().enumerate() {
-            observation(&mut monitor, value, *correlates).expect("admitted");
+            observation(&mut monitor, value, *correlates, &mut exec).expect("admitted");
             if index + 1 < prefixes.len() {
                 assert_eq!(
                     rows(&monitor.summary().assessment),
@@ -169,7 +175,7 @@ fn a_causal_order_stream_agrees_with_the_finite_prefixes_and_terminal() {
                 );
             }
         }
-        close(&mut monitor, &run).expect("closure admitted");
+        close(&mut monitor, &run, &mut exec).expect("closure admitted");
         let batch = recording_assessment_package(
             input,
             "Flow",
@@ -177,6 +183,7 @@ fn a_causal_order_stream_agrees_with_the_finite_prefixes_and_terminal() {
             Some(&workflow_key()),
             None,
             &Default::default(),
+            &mut TestRoot::new().exec(),
         )
         .expect("the batch assessment");
         let summary = monitor.summary();
@@ -204,7 +211,7 @@ fn a_generic_session_with_a_supplied_requirement_monitor_never_issues_native_com
     use std::sync::atomic::{AtomicUsize, Ordering};
     static CALLS: AtomicUsize = AtomicUsize::new(0);
     fn supplied(
-        _: RequirementRun<'_, '_>,
+        _: RequirementRun<'_, '_, '_>,
     ) -> Result<RequirementVerdict, fsl_analyze::protocol_analysis::recording::RecordingRefusal>
     {
         CALLS.fetch_add(1, Ordering::Relaxed);
@@ -217,16 +224,17 @@ fn a_generic_session_with_a_supplied_requirement_monitor_never_issues_native_com
     );
     with_package_input(&case, "Flow", |input, _| {
         let cancel = Cancel::new();
+        let root = TestRoot::with_cancel(&cancel);
+        let mut exec = root.exec();
         let selection = || SessionOpen {
             protocol: "Flow",
             execution_instance: Some(workflow_key()),
             workflow_bindings: None,
             compensation_limits: Default::default(),
-            accounting: fsl_analyze::protocol_analysis::recording::published_accounting(),
             retained_positions: 4,
             observation_input_bytes: 1_048_576,
         };
-        let mut generic = ProtocolSession::open(input, selection(), &cancel, supplied).unwrap();
+        let mut generic = ProtocolSession::open(input, selection(), &mut exec, supplied).unwrap();
         assert!(generic.take_native_completion().is_none());
         let before = CALLS.load(Ordering::Relaxed);
         let sample = complete_observations()[0].clone();
@@ -234,7 +242,7 @@ fn a_generic_session_with_a_supplied_requirement_monitor_never_issues_native_com
             .step(SessionRecord::Observation {
                 observation: sample.clone(),
                 correlates: None,
-            })
+            }, &mut exec)
             .unwrap();
         assert!(
             CALLS.load(Ordering::Relaxed) > before,
@@ -246,7 +254,7 @@ fn a_generic_session_with_a_supplied_requirement_monitor_never_issues_native_com
             "observational evaluation grants no native standing"
         );
 
-        let mut native = ProtocolSession::open_native(input, selection(), &cancel).unwrap();
+        let mut native = ProtocolSession::open_native(input, selection(), &mut exec).unwrap();
         let original = native
             .take_native_completion()
             .expect("the fixed native open captures its actual assessment");
@@ -259,7 +267,7 @@ fn a_generic_session_with_a_supplied_requirement_monitor_never_issues_native_com
             .step(SessionRecord::Observation {
                 observation: sample,
                 correlates: None,
-            })
+            }, &mut exec)
             .unwrap();
         assert_ne!(
             native.assessment().global().label,
@@ -306,19 +314,21 @@ fn a_receive_before_its_send_is_refused_for_that_record_and_admitted_after() {
     });
     with_package_input(&case, "Flow", |input, _| {
         let cancel = Cancel::new();
-        let mut monitor = open(input, "Flow", &cancel, ProtocolMonitorLimits::default());
+        let root = TestRoot::with_cancel(&cancel);
+        let mut exec = root.exec();
+        let mut monitor = open(input, "Flow", &mut exec, ProtocolMonitorLimits::default());
         let [receive, send, case_yes, finish] = [0, 1, 2, 3].map(|at| &run["observations"][at]);
         let before = rows(&monitor.summary().assessment);
         let refusal =
-            observation(&mut monitor, receive, Some(0)).expect_err("the send is not admitted yet");
+            observation(&mut monitor, receive, Some(0), &mut exec).expect_err("the send is not admitted yet");
         assert_eq!(refusal.pointer(), Some("/correlates"));
         assert_eq!(refusal.code().cause(), "invalid-value");
         assert_eq!(rows(&monitor.summary().assessment), before);
-        observation(&mut monitor, send, None).expect("the send");
-        observation(&mut monitor, receive, Some(0)).expect("the receive after its send");
-        observation(&mut monitor, case_yes, None).expect("the case");
-        observation(&mut monitor, finish, None).expect("the finish");
-        close(&mut monitor, &run).expect("closure");
+        observation(&mut monitor, send, None, &mut exec).expect("the send");
+        observation(&mut monitor, receive, Some(0), &mut exec).expect("the receive after its send");
+        observation(&mut monitor, case_yes, None, &mut exec).expect("the case");
+        observation(&mut monitor, finish, None, &mut exec).expect("the finish");
+        close(&mut monitor, &run, &mut exec).expect("closure");
         let batch = recording_assessment_package(
             input,
             "Flow",
@@ -326,6 +336,7 @@ fn a_receive_before_its_send_is_refused_for_that_record_and_admitted_after() {
             Some(&workflow_key()),
             None,
             &Default::default(),
+            &mut TestRoot::new().exec(),
         )
         .expect("the batch assessment");
         assert_eq!(
@@ -422,6 +433,7 @@ fn a_finite_recording_refuses_a_timestamped_requirement_on_both_routes() {
         bytes.as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut TestRoot::new().exec(),
     )
     .expect_err("the source monitor rejects the sample profile");
     assert_eq!(source.code().code(), "invalid_runtime_input");
@@ -435,6 +447,7 @@ fn a_finite_recording_refuses_a_timestamped_requirement_on_both_routes() {
             Some(&workflow_key()),
             None,
             &Default::default(),
+            &mut TestRoot::new().exec(),
         )
         .expect_err("the package clause requires timestamps");
         assert_eq!(refusal.code(), source.code());
@@ -461,6 +474,7 @@ fn requirements_assess_equally_on_the_source_and_the_package_route() {
             bytes.as_bytes(),
             Some(&workflow_key()),
             None,
+            &mut TestRoot::new().exec(),
         )
         .expect("the source route assesses");
         with_package_input(&case, "Flow", |input, _| {
@@ -471,6 +485,7 @@ fn requirements_assess_equally_on_the_source_and_the_package_route() {
                 Some(&workflow_key()),
                 None,
                 &Default::default(),
+                &mut TestRoot::new().exec(),
             )
             .expect("the package route no longer refuses a protocol with requires");
             let on_package = requirement_verdicts(&package);
@@ -556,6 +571,7 @@ fn required_temporal_shared_node_preserves_the_authored_occurrence() {
                     bytes.as_bytes(),
                     Some(&workflow_key()),
                     None,
+                    &mut TestRoot::new().exec(),
                 )
                 .expect("the source route assesses the authored requirements");
                 let rows = requirement_verdicts(&source);
@@ -580,6 +596,7 @@ fn required_temporal_shared_node_preserves_the_authored_occurrence() {
                     Some(&workflow_key()),
                     None,
                     &Default::default(),
+                    &mut TestRoot::new().exec(),
                 );
                 eprintln!(
                     "{closure}: source {rows:?}; package {:?}",
@@ -609,6 +626,7 @@ fn legacy_required_temporal_provenance_refuses_only_exact_assessment() {
         bytes.as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut TestRoot::new().exec(),
     )
     .unwrap();
     assert_eq!(requirement_verdicts(&source).len(), 2);
@@ -625,6 +643,7 @@ fn legacy_required_temporal_provenance_refuses_only_exact_assessment() {
             Some(&workflow_key()),
             None,
             &Default::default(),
+            &mut TestRoot::new().exec(),
         )
         .expect_err("assessment requires the original authored occurrence");
         assert!(refusal.is_unavailable(), "{refusal:?}");
@@ -666,11 +685,13 @@ fn assert_duplicate_stream([first, second]: [&str; 2], expected: [(usize, [usize
     run["local_order"] = json!({"w":[0,1],"observer":[2]});
     with_package_input(&case, "Pay", |input, _| {
         let cancel = Cancel::new();
-        let mut monitor = open(input, "Pay", &cancel, ProtocolMonitorLimits::default());
+        let root = TestRoot::with_cancel(&cancel);
+        let mut exec = root.exec();
+        let mut monitor = open(input, "Pay", &mut exec, ProtocolMonitorLimits::default());
         let mut subscriber = std::collections::BTreeMap::new();
         let mut updates = Vec::new();
         for value in run["observations"].as_array().unwrap() {
-            for event in observation(&mut monitor, value, None).expect("admitted") {
+            for event in observation(&mut monitor, value, None, &mut exec).expect("admitted") {
                 if let ProtocolEvent::Row {
                     row,
                     settled,
@@ -698,6 +719,7 @@ fn assert_duplicate_stream([first, second]: [&str; 2], expected: [(usize, [usize
             Some(&workflow_key()),
             None,
             &Default::default(),
+            &mut TestRoot::new().exec(),
         )
         .expect("batch");
         let duplicates: Vec<_> = finite
@@ -744,7 +766,9 @@ fn a_satisfied_row_that_becomes_violated_is_provisional_then_settled() {
     later["record"] = json!({"ok": false});
     with_package_input(&case, "Flow", |input, _| {
         let cancel = Cancel::new();
-        let mut monitor = open(input, "Flow", &cancel, ProtocolMonitorLimits::default());
+        let root = TestRoot::with_cancel(&cancel);
+        let mut exec = root.exec();
+        let mut monitor = open(input, "Flow", &mut exec, ProtocolMonitorLimits::default());
         let requirement_events = |events: Vec<ProtocolEvent>| -> Vec<(RecordingVerdict, bool)> {
             events
                 .into_iter()
@@ -758,7 +782,7 @@ fn a_satisfied_row_that_becomes_violated_is_provisional_then_settled() {
                 })
                 .collect()
         };
-        let first = requirement_events(observation(&mut monitor, &observations[0], None).unwrap());
+        let first = requirement_events(observation(&mut monitor, &observations[0], None, &mut exec).unwrap());
         assert!(
             first
                 .iter()
@@ -766,12 +790,12 @@ fn a_satisfied_row_that_becomes_violated_is_provisional_then_settled() {
             "{first:?}"
         );
         let second =
-            requirement_events(observation(&mut monitor, &observations[1], Some(0)).unwrap());
+            requirement_events(observation(&mut monitor, &observations[1], Some(0), &mut exec).unwrap());
         assert!(
             second.is_empty(),
             "an unchanged row is not republished: {second:?}"
         );
-        let third = requirement_events(observation(&mut monitor, &later, Some(0)).unwrap());
+        let third = requirement_events(observation(&mut monitor, &later, Some(0), &mut exec).unwrap());
         assert_eq!(
             third
                 .iter()
@@ -780,14 +804,14 @@ fn a_satisfied_row_that_becomes_violated_is_provisional_then_settled() {
             "{third:?}"
         );
         let run = recording(complete_observations(), local_order(), "closed");
-        let closed = close(&mut monitor, &run).expect("closure");
+        let closed = close(&mut monitor, &run, &mut exec).expect("closure");
         assert!(
             closed
                 .iter()
                 .all(|event| matches!(event, ProtocolEvent::Row { settled: true, .. })),
             "{closed:?}"
         );
-        observation(&mut monitor, &observations[2], None)
+        observation(&mut monitor, &observations[2], None, &mut exec)
             .expect_err("an observation record is refused once the closure is closed");
         assert!(monitor
             .summary()
@@ -807,36 +831,40 @@ fn a_fired_cancel_ends_a_step_and_a_requirement_evaluation_without_a_new_row() {
     let observations = complete_observations();
     with_package_input(&case, "Flow", |input, _| {
         let cancel = Cancel::new();
-        let mut monitor = open(input, "Flow", &cancel, ProtocolMonitorLimits::default());
-        observation(&mut monitor, &observations[0], None).expect("admitted");
+        let root = TestRoot::with_cancel(&cancel);
+        let mut exec = root.exec();
+        let mut monitor = open(input, "Flow", &mut exec, ProtocolMonitorLimits::default());
+        observation(&mut monitor, &observations[0], None, &mut exec).expect("admitted");
         let before = rows(&monitor.summary().assessment);
         cancel.cancel(CancelCause::Requested);
         let refusal: RecordingRefusal =
-            observation(&mut monitor, &observations[1], Some(0)).expect_err("cancelled");
+            observation(&mut monitor, &observations[1], Some(0), &mut exec).expect_err("cancelled");
         assert!(matches!(
             refusal.native_prefix(),
-            Some(fsl_replay::NativeProtocolPrefixRefusal::Cancelled(
-                CancelCause::Requested
-            ))
+            Some(fsl_replay::NativeProtocolPrefixRefusal::Stopped {
+                stop: filament_exact::Stop::Cancelled { cause: CancelCause::Requested },
+                ..
+            })
         ));
         assert_eq!(rows(&monitor.summary().assessment), before);
 
         let run = recording(complete_observations(), local_order(), "closed");
-        let finite = recording_assessment_package_cancellable(
+        let finite = recording_assessment_package(
             input,
             "Flow",
             run.to_string().as_bytes(),
             Some(&workflow_key()),
             None,
             &Default::default(),
-            &cancel,
+            &mut exec,
         )
         .expect_err("finite assessment under a cancelled handle");
         assert!(matches!(
             finite.native_prefix(),
-            Some(fsl_replay::NativeProtocolPrefixRefusal::Cancelled(
-                CancelCause::Requested
-            ))
+            Some(fsl_replay::NativeProtocolPrefixRefusal::Stopped {
+                stop: filament_exact::Stop::Cancelled { cause: CancelCause::Requested },
+                ..
+            })
         ));
     });
 }
@@ -853,11 +881,13 @@ fn the_retained_positions_limit_settles_the_session_incomplete_without_refusing(
             retained_positions: 2,
             ..ProtocolMonitorLimits::default()
         };
-        let mut monitor = open(input, "Flow", &cancel, limits);
-        observation(&mut monitor, &observations[0], None).unwrap();
-        observation(&mut monitor, &observations[1], Some(0)).unwrap();
+        let root = TestRoot::with_cancel(&cancel);
+        let mut exec = root.exec();
+        let mut monitor = open(input, "Flow", &mut exec, limits);
+        observation(&mut monitor, &observations[0], None, &mut exec).unwrap();
+        observation(&mut monitor, &observations[1], Some(0), &mut exec).unwrap();
         let two = rows(&monitor.summary().assessment);
-        let events = observation(&mut monitor, &observations[2], None)
+        let events = observation(&mut monitor, &observations[2], None, &mut exec)
             .expect("a record over the bound is not refused");
         let limit = events
             .iter()
@@ -874,14 +904,14 @@ fn the_retained_positions_limit_settles_the_session_incomplete_without_refusing(
         let summary = monitor.summary();
         assert_eq!(rows(&summary.assessment), two);
         assert_eq!(summary.limit.as_ref().map(|limit| limit.value), Some(2));
-        assert!(observation(&mut monitor, &observations[3], None)
+        assert!(observation(&mut monitor, &observations[3], None, &mut exec)
             .expect("later records change nothing")
             .is_empty());
         assert_eq!(rows(&monitor.summary().assessment), two);
         // SR-002 FND-002: a closure after the limit is absorbed too, and the
         // stream published exactly one limit event.
         let run = recording(complete_observations(), local_order(), "closed");
-        assert!(close(&mut monitor, &run)
+        assert!(close(&mut monitor, &run, &mut exec)
             .expect("a closure is absorbed")
             .is_empty());
         assert_eq!(rows(&monitor.summary().assessment), two);
@@ -892,9 +922,11 @@ fn the_retained_positions_limit_settles_the_session_incomplete_without_refusing(
             observation_input_bytes: 8,
             ..ProtocolMonitorLimits::default()
         };
-        let mut monitor = open(input, "Flow", &cancel, tight);
+        let root = TestRoot::with_cancel(&cancel);
+        let mut exec = root.exec();
+        let mut monitor = open(input, "Flow", &mut exec, tight);
         let empty = rows(&monitor.summary().assessment);
-        let refusal = observation(&mut monitor, &observations[0], None)
+        let refusal = observation(&mut monitor, &observations[0], None, &mut exec)
             .expect_err("an oversized observation record is refused");
         assert_eq!(
             refusal.code(),
@@ -911,9 +943,11 @@ fn the_retained_positions_limit_settles_the_session_incomplete_without_refusing(
                 observation_input_bytes: bound,
                 ..ProtocolMonitorLimits::default()
             };
-            let mut monitor = open(input, "Flow", &cancel, limits);
+            let root = TestRoot::with_cancel(&cancel);
+            let mut exec = root.exec();
+            let mut monitor = open(input, "Flow", &mut exec, limits);
             assert_eq!(
-                observation(&mut monitor, &observations[0], None).is_err(),
+                observation(&mut monitor, &observations[0], None, &mut exec).is_err(),
                 refused,
                 "bound {bound} for a record of {size} bytes"
             );
@@ -930,9 +964,11 @@ fn no_stream_verdict_is_certified() {
     let run = recording(complete_observations(), local_order(), "closed");
     with_package_input(&case, "Flow", |input, _| {
         let cancel = Cancel::new();
-        let mut monitor = open(input, "Flow", &cancel, ProtocolMonitorLimits::default());
+        let root = TestRoot::with_cancel(&cancel);
+        let mut exec = root.exec();
+        let mut monitor = open(input, "Flow", &mut exec, ProtocolMonitorLimits::default());
         for (value, correlates) in the_flow_stream() {
-            observation(&mut monitor, &value, correlates).unwrap();
+            observation(&mut monitor, &value, correlates, &mut exec).unwrap();
             assert!(!matches!(
                 monitor.summary().terminal.value(),
                 TerminalValue::Proved {
@@ -941,7 +977,7 @@ fn no_stream_verdict_is_certified() {
                 }
             ));
         }
-        close(&mut monitor, &run).unwrap();
+        close(&mut monitor, &run, &mut exec).unwrap();
         assert!(matches!(
             monitor.summary().terminal.value(),
             TerminalValue::Declined { .. }
@@ -955,12 +991,14 @@ fn stream_equals_finite(case: &Case, name: &str, run: &Value) -> RecordingAssess
     let bytes = run.to_string();
     with_package_input(case, name, |input, _| {
         let cancel = Cancel::new();
-        let mut monitor = open(input, name, &cancel, ProtocolMonitorLimits::default());
+        let root = TestRoot::with_cancel(&cancel);
+        let mut exec = root.exec();
+        let mut monitor = open(input, name, &mut exec, ProtocolMonitorLimits::default());
         for value in run["observations"].as_array().expect("observations") {
-            observation(&mut monitor, value, None).expect("admitted");
+            observation(&mut monitor, value, None, &mut exec).expect("admitted");
         }
         if run["closure"]["state"] == "closed" {
-            close(&mut monitor, run).expect("closure");
+            close(&mut monitor, run, &mut exec).expect("closure");
         }
         let finite = recording_assessment_package(
             input,
@@ -969,6 +1007,7 @@ fn stream_equals_finite(case: &Case, name: &str, run: &Value) -> RecordingAssess
             Some(&workflow_key()),
             None,
             &Default::default(),
+            &mut TestRoot::new().exec(),
         )
         .expect("the finite assessment");
         let streamed = monitor.summary().assessment;
@@ -1078,7 +1117,7 @@ fn a_window_without_a_reading_is_pending_until_the_closure_makes_it_missing() {
     );
 }
 
-/// A handle that counts every meter charge made under it and cancels itself
+/// A handle that counts every poll made under it and cancels itself
 /// when the count reaches the target `trip` holds.
 fn tripping() -> (
     Cancel,
@@ -1111,38 +1150,43 @@ fn a_cancel_tripped_during_requirement_evaluation_ends_the_step_with_no_row() {
     let case = requirement_case("");
     let observations = complete_observations();
     with_package_input(&case, "Flow", |input, _| {
-        // The handle is live before the step; count the charges the second
+        // The handle is live before the step; count the polls the second
         // observation's evaluation makes.
-        let charges = {
+        let polls_per_step = {
             let (cancel, polls, _) = tripping();
-            let mut monitor = open(input, "Flow", &cancel, ProtocolMonitorLimits::default());
-            observation(&mut monitor, &observations[0], None).expect("admitted");
+            let root = TestRoot::with_cancel(&cancel);
+            let mut exec = root.exec();
+            let mut monitor = open(input, "Flow", &mut exec, ProtocolMonitorLimits::default());
+            observation(&mut monitor, &observations[0], None, &mut exec).expect("admitted");
             let before = polls.load(Ordering::SeqCst);
-            observation(&mut monitor, &observations[1], Some(0)).expect("admitted");
+            observation(&mut monitor, &observations[1], Some(0), &mut exec).expect("admitted");
             polls.load(Ordering::SeqCst) - before
         };
         assert!(
-            charges > 2,
-            "the step evaluates requirements under the handle: {charges}"
+            polls_per_step > 2,
+            "the step evaluates requirements under the handle: {polls_per_step}"
         );
-        for at in [2, charges / 2, charges] {
+        for at in [2, polls_per_step / 2, polls_per_step] {
             let (cancel, polls, trip) = tripping();
-            let mut monitor = open(input, "Flow", &cancel, ProtocolMonitorLimits::default());
-            observation(&mut monitor, &observations[0], None).expect("admitted");
+            let root = TestRoot::with_cancel(&cancel);
+            let mut exec = root.exec();
+            let mut monitor = open(input, "Flow", &mut exec, ProtocolMonitorLimits::default());
+            observation(&mut monitor, &observations[0], None, &mut exec).expect("admitted");
             let before = rows(&monitor.summary().assessment);
             trip.store(polls.load(Ordering::SeqCst) + at, Ordering::SeqCst);
-            let refusal = observation(&mut monitor, &observations[1], Some(0))
+            let refusal = observation(&mut monitor, &observations[1], Some(0), &mut exec)
                 .expect_err("the handle fires inside the step");
             assert!(
                 matches!(
                     refusal.native_prefix(),
-                    Some(fsl_replay::NativeProtocolPrefixRefusal::Cancelled(
-                        CancelCause::Requested
-                    ))
+                    Some(fsl_replay::NativeProtocolPrefixRefusal::Stopped {
+                        stop: filament_exact::Stop::Cancelled { cause: CancelCause::Requested },
+                        ..
+                    })
                 ),
-                "charge {at}: {refusal:?}"
+                "poll {at}: {refusal:?}"
             );
-            assert_eq!(rows(&monitor.summary().assessment), before, "charge {at}");
+            assert_eq!(rows(&monitor.summary().assessment), before, "poll {at}");
         }
     });
 }
@@ -1187,12 +1231,14 @@ fn an_await_stays_pending_through_unrelated_input_and_its_late_reading_settles_i
     run["observations"][2]["clocks"] = json!({"c": 2});
     with_package_input(&case, "P", |input, _| {
         let cancel = Cancel::new();
-        let mut monitor = open(input, "P", &cancel, ProtocolMonitorLimits::default());
+        let root = TestRoot::with_cancel(&cancel);
+        let mut exec = root.exec();
+        let mut monitor = open(input, "P", &mut exec, ProtocolMonitorLimits::default());
         for (at, unrelated) in run["observations"].as_array().unwrap()[..2]
             .iter()
             .enumerate()
         {
-            observation(&mut monitor, unrelated, None).expect("unrelated input");
+            observation(&mut monitor, unrelated, None, &mut exec).expect("unrelated input");
             assert_eq!(
                 w1_windows(&monitor.summary().assessment),
                 [(RecordingVerdict::Pending, None, vec![])],
@@ -1200,7 +1246,7 @@ fn an_await_stays_pending_through_unrelated_input_and_its_late_reading_settles_i
             );
         }
         let events =
-            observation(&mut monitor, &run["observations"][2], None).expect("the late reading");
+            observation(&mut monitor, &run["observations"][2], None, &mut exec).expect("the late reading");
         assert_eq!(
             w1_windows(&monitor.summary().assessment),
             [(
@@ -1278,6 +1324,7 @@ fn a_nested_record_sample_decides_on_the_source_route_and_is_refused_on_the_pack
         bytes.as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut TestRoot::new().exec(),
     )
     .expect("the source route reads the nested samples");
     assert_eq!(
@@ -1298,6 +1345,7 @@ fn a_nested_record_sample_decides_on_the_source_route_and_is_refused_on_the_pack
             Some(&workflow_key()),
             None,
             &Default::default(),
+            &mut TestRoot::new().exec(),
         )
         .expect_err("the package route refuses the nested sample");
         assert!(refusal.is_unavailable(), "{refusal:?}");
@@ -1308,9 +1356,11 @@ fn a_nested_record_sample_decides_on_the_source_route_and_is_refused_on_the_pack
         );
 
         let cancel = Cancel::new();
-        let mut monitor = open(input, "Flow", &cancel, ProtocolMonitorLimits::default());
+        let root = TestRoot::with_cancel(&cancel);
+        let mut exec = root.exec();
+        let mut monitor = open(input, "Flow", &mut exec, ProtocolMonitorLimits::default());
         let before = rows(&monitor.summary().assessment);
-        let refusal = observation(&mut monitor, &nested_observations()[0], None)
+        let refusal = observation(&mut monitor, &nested_observations()[0], None, &mut exec)
             .expect_err("the stream refuses the nested sample");
         assert!(refusal.is_unavailable(), "{refusal:?}");
         assert_eq!(
@@ -1322,23 +1372,24 @@ fn a_nested_record_sample_decides_on_the_source_route_and_is_refused_on_the_pack
     });
 }
 
-fn starved() -> filament_exact::ScalarLimits {
-    filament_exact::ScalarLimits {
-        work_units: 1,
-        ..fsl_analyze::protocol_analysis::recording::published_accounting()
+fn small_value_limit() -> filament_exact::ValueLimits {
+    filament_exact::ValueLimits {
+        // A present sample is a record containing a Boolean field.
+        value_occurrences: 1,
+        ..crate::route::value_limits()
     }
 }
 
-/// The source route's assessment under `accounting`.
+/// The source route's assessment under the supplied value limits.
 fn source_under(
     case: &Case,
     bytes: &[u8],
-    accounting: filament_exact::ScalarLimits,
+    limits: filament_exact::ValueLimits,
 ) -> Result<RecordingAssessment, fsl_analyze::protocol_analysis::recording::RecordingRefusal> {
     use fsl_analyze::protocol_analysis::recording::{
         assess_selected_recording, monitor_requirement, RecordingSelection,
     };
-    let cancel = Cancel::new();
+    let root = TestRoot::with_limits(limits, &Cancel::new());
     assess_selected_recording(
         &fsl_engine_protocol::protocol_analysis::recording_input::Input::Source(&case.checked),
         "Flow",
@@ -1350,35 +1401,39 @@ fn source_under(
             compensation_limits: &Default::default(),
             execution_instance: Some(&workflow_key()),
             workflow_bindings: None,
-            cancel: &cancel,
-            accounting,
         },
+        &mut root.exec(),
     )
 }
 
-/// FR-895-AC-67: a present sample whose evaluation runs out of accounting is
+/// FR-895-AC-67: a present sample that exceeds its value limit is
 /// a typed limit stop on both routes, never a violated `Missing` row; a
 /// requirement with no sample at all is the genuine `Missing` control.
 #[test]
 #[trace("FR-895-AC-67")]
-fn insufficient_accounting_is_a_typed_stop_and_only_an_absent_sample_is_missing() {
+fn a_value_limit_is_a_typed_stop_and_only_an_absent_sample_is_missing() {
     let present = requirement_case("");
     let run = recording(complete_observations(), local_order(), "closed");
     let bytes = run.to_string();
-    let refusal = source_under(&present, bytes.as_bytes(), starved())
-        .expect_err("the source route stops at the accounting limit");
-    assert!(refusal.is_limit(), "{refusal:?}");
+    let assert_value_stop = |refusal: &fsl_analyze::protocol_analysis::recording::RecordingRefusal| {
+        assert!(matches!(refusal.native_prefix(), Some(fsl_replay::NativeProtocolPrefixRefusal::Stopped {
+            stop: filament_exact::Stop::ValueLimit { limit: filament_exact::LimitKind::ValueOccurrences, bound: 1, .. },
+            ..
+        })), "{refusal:?}");
+    };
+    let refusal = source_under(&present, bytes.as_bytes(), small_value_limit())
+        .expect_err("the source route stops at the value limit");
+    assert_value_stop(&refusal);
     with_package_input(&present, "Flow", |input, _| {
         let cancel = Cancel::new();
-        let limits = ProtocolMonitorLimits {
-            accounting: starved(),
-            ..ProtocolMonitorLimits::default()
-        };
-        let mut monitor = open(input, "Flow", &cancel, limits);
+        let limits = ProtocolMonitorLimits::default();
+        let root = TestRoot::with_limits(small_value_limit(), &cancel);
+        let mut exec = root.exec();
+        let mut monitor = open(input, "Flow", &mut exec, limits);
         let before = rows(&monitor.summary().assessment);
-        let refusal = observation(&mut monitor, &complete_observations()[0], None)
-            .expect_err("the package route stops at the accounting limit");
-        assert!(refusal.is_limit(), "{refusal:?}");
+        let refusal = observation(&mut monitor, &complete_observations()[0], None, &mut exec)
+            .expect_err("the package route stops at the value limit");
+        assert_value_stop(&refusal);
         assert_eq!(rows(&monitor.summary().assessment), before);
         assert!(monitor
             .summary()
@@ -1405,7 +1460,7 @@ fn insufficient_accounting_is_a_typed_stop_and_only_an_absent_sample_is_missing(
             .collect()
     };
     let source =
-        source_under(&absent, bytes.as_bytes(), starved()).expect("no sample runs no evaluation");
+        source_under(&absent, bytes.as_bytes(), small_value_limit()).expect("no sample runs no evaluation");
     assert_eq!(requirement_rows(&source), missing);
     with_package_input(&absent, "Flow", |input, _| {
         let finite = recording_assessment_package(
@@ -1415,19 +1470,19 @@ fn insufficient_accounting_is_a_typed_stop_and_only_an_absent_sample_is_missing(
             Some(&workflow_key()),
             None,
             &Default::default(),
+            &mut TestRoot::new().exec(),
         )
         .expect("the package route assesses");
         assert_eq!(requirement_rows(&finite), missing);
         let cancel = Cancel::new();
-        let limits = ProtocolMonitorLimits {
-            accounting: starved(),
-            ..ProtocolMonitorLimits::default()
-        };
-        let mut monitor = open(input, "Flow", &cancel, limits);
+        let limits = ProtocolMonitorLimits::default();
+        let root = TestRoot::with_limits(small_value_limit(), &cancel);
+        let mut exec = root.exec();
+        let mut monitor = open(input, "Flow", &mut exec, limits);
         for (value, correlates) in the_flow_stream() {
-            observation(&mut monitor, &value, correlates).expect("admitted");
+            observation(&mut monitor, &value, correlates, &mut exec).expect("admitted");
         }
-        close(&mut monitor, &run).expect("closure");
+        close(&mut monitor, &run, &mut exec).expect("closure");
         assert_eq!(requirement_rows(&monitor.summary().assessment), missing);
     });
 }
@@ -1444,8 +1499,10 @@ fn the_prefix_summary_decides_from_the_typed_assessment_result() {
     let observations = complete_observations();
     with_package_input(&case, "Flow", |input, _| {
         let cancel = Cancel::new();
-        let mut monitor = open(input, "Flow", &cancel, ProtocolMonitorLimits::default());
-        observation(&mut monitor, &observations[0], None).expect("admitted");
+        let root = TestRoot::with_cancel(&cancel);
+        let mut exec = root.exec();
+        let mut monitor = open(input, "Flow", &mut exec, ProtocolMonitorLimits::default());
+        observation(&mut monitor, &observations[0], None, &mut exec).expect("admitted");
         let summary = monitor.summary();
         assert!(!summary.assessment.global().complete);
         assert!(
@@ -1455,10 +1512,10 @@ fn the_prefix_summary_decides_from_the_typed_assessment_result() {
         );
 
         for (value, correlates) in the_flow_stream().into_iter().skip(1) {
-            observation(&mut monitor, &value, correlates).expect("admitted");
+            observation(&mut monitor, &value, correlates, &mut exec).expect("admitted");
         }
         let run = recording(complete_observations(), local_order(), "closed");
-        close(&mut monitor, &run).expect("closure");
+        close(&mut monitor, &run, &mut exec).expect("closure");
         let summary = monitor.summary();
         assert!(
             summary.assessment.global().complete,
@@ -1471,11 +1528,13 @@ fn the_prefix_summary_decides_from_the_typed_assessment_result() {
             summary.terminal.value()
         );
 
-        let mut monitor = open(input, "Flow", &cancel, ProtocolMonitorLimits::default());
-        observation(&mut monitor, &observations[0], None).expect("admitted");
+        let root = TestRoot::with_cancel(&cancel);
+        let mut exec = root.exec();
+        let mut monitor = open(input, "Flow", &mut exec, ProtocolMonitorLimits::default());
+        observation(&mut monitor, &observations[0], None, &mut exec).expect("admitted");
         let mut again = observations[0].clone();
         again["keys"] = json!({"message": "m-2", "delivery": "d-2"});
-        observation(&mut monitor, &again, None).expect("admitted");
+        observation(&mut monitor, &again, None, &mut exec).expect("admitted");
         let summary = monitor.summary();
         assert!(!summary.assessment.global().complete);
         assert!(
@@ -1488,9 +1547,11 @@ fn the_prefix_summary_decides_from_the_typed_assessment_result() {
             retained_positions: 1,
             ..ProtocolMonitorLimits::default()
         };
-        let mut monitor = open(input, "Flow", &cancel, limits);
-        observation(&mut monitor, &observations[0], None).expect("admitted");
-        observation(&mut monitor, &observations[1], Some(0)).expect("absorbed");
+        let root = TestRoot::with_cancel(&cancel);
+        let mut exec = root.exec();
+        let mut monitor = open(input, "Flow", &mut exec, limits);
+        observation(&mut monitor, &observations[0], None, &mut exec).expect("admitted");
+        observation(&mut monitor, &observations[1], Some(0), &mut exec).expect("absorbed");
         let summary = monitor.summary();
         assert!(summary.limit.is_some());
         assert!(
@@ -1528,6 +1589,7 @@ fn an_unsampled_requirement_is_pending_while_open_and_missing_once_closed() {
             bytes.as_bytes(),
             Some(&workflow_key()),
             None,
+            &mut TestRoot::new().exec(),
         )
         .expect("the source route assesses");
         let rows = |assessment: &RecordingAssessment| -> Vec<_> {
@@ -1547,6 +1609,7 @@ fn an_unsampled_requirement_is_pending_while_open_and_missing_once_closed() {
                 Some(&workflow_key()),
                 None,
                 &Default::default(),
+                &mut TestRoot::new().exec(),
             )
             .expect("the package route assesses");
             assert_eq!(rows(&package), [wanted], "{closure}");

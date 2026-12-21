@@ -956,10 +956,11 @@ fn every_scheduler(
         let Ok(schedule) = fsl_replay::Schedule::of(system, identity) else {
             return not_yet(NOT_YET);
         };
-        let owned_identity = match system.clone_scheduled_identity_with_budget(
+        let owned_identity = match system.clone_scheduled_identity_within(
             identity,
-            candidate.identity,
-            &exec.ctx(),
+            system.identity_limits(),
+            exec.bounds(),
+            exec.storage(),
         ) {
             Ok(identity) => identity,
             Err(error) => {
@@ -1084,16 +1085,22 @@ fn worst_initial_value<'a>(
             continue;
         };
         let ordering = match (previous, candidate.1) {
-            (crate::exact_probabilistic::ExtRational::Finite(left),
-             crate::exact_probabilistic::ExtRational::Finite(right)) => {
-                super::arithmetic::compare(exec, left, right)?
-            }
-            (crate::exact_probabilistic::ExtRational::Finite(_),
-             crate::exact_probabilistic::ExtRational::PlusInfinity) => std::cmp::Ordering::Less,
-            (crate::exact_probabilistic::ExtRational::PlusInfinity,
-             crate::exact_probabilistic::ExtRational::Finite(_)) => std::cmp::Ordering::Greater,
-            (crate::exact_probabilistic::ExtRational::PlusInfinity,
-             crate::exact_probabilistic::ExtRational::PlusInfinity) => std::cmp::Ordering::Equal,
+            (
+                crate::exact_probabilistic::ExtRational::Finite(left),
+                crate::exact_probabilistic::ExtRational::Finite(right),
+            ) => super::arithmetic::compare(exec, left, right)?,
+            (
+                crate::exact_probabilistic::ExtRational::Finite(_),
+                crate::exact_probabilistic::ExtRational::PlusInfinity,
+            ) => std::cmp::Ordering::Less,
+            (
+                crate::exact_probabilistic::ExtRational::PlusInfinity,
+                crate::exact_probabilistic::ExtRational::Finite(_),
+            ) => std::cmp::Ordering::Greater,
+            (
+                crate::exact_probabilistic::ExtRational::PlusInfinity,
+                crate::exact_probabilistic::ExtRational::PlusInfinity,
+            ) => std::cmp::Ordering::Equal,
         };
         let replace = match bound {
             filament_checked::model::probabilistic::Bound::AtLeast(_) => {
@@ -1296,14 +1303,19 @@ fn fair_randomized_refutation(
                 Ok(schedule) => schedule,
                 Err(_) => return super::broken(),
             };
-            let identity = match system.clone_scheduled_identity_with_budget(
+            let identity = match system.clone_scheduled_identity_within(
                 &identity,
-                budget.identity,
-                &exec.ctx(),
+                system.identity_limits(),
+                exec.bounds(),
+                exec.storage(),
             ) {
                 Ok(identity) => identity,
                 Err(error) => {
-                    return document_failure(candidate::key_refusal(&exec.ctx(), error), subject, exec)
+                    return document_failure(
+                        candidate::key_refusal(&exec.ctx(), error),
+                        subject,
+                        exec,
+                    )
                 }
             };
             spelled.push((spelled_key.clone(), identity));
@@ -1322,7 +1334,7 @@ fn fair_randomized_refutation(
         scheduler.push((state_key, choice));
     }
     scheduler.sort_by(|left, right| left.0.cmp(&right.0));
-    let initial_model = match system.try_initial(&mut *exec.ctx_mut()) {
+    let initial_model = match system.try_initial(&mut exec.ctx_mut()) {
         Ok(initials) => initials,
         Err(stop) => {
             return EngineReport::Refused(crate::analyze::items::native_construction(stop))

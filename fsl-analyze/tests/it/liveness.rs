@@ -655,13 +655,16 @@ fn is_at_most_three(value: i64) -> Option<bool> {
 fn behaviour_values(fixture: &Fixture) -> Vec<i64> {
     let system = fixture.system();
     let mut initial = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs");
     assert_eq!(initial.len(), 1, "one initial state");
     let mut current = initial.remove(0);
     let mut values = vec![value(&current, "c")];
     loop {
-        let mut successors = system.successors(&current).expect("expands").successors;
+        let mut successors = system
+            .successors(&current, &mut crate::route::TestRoot::new().exec())
+            .expect("expands")
+            .successors;
         match successors.len() {
             0 => return values,
             1 => current = successors.remove(0).1,
@@ -822,7 +825,7 @@ fn the_counter_behaviour_is_positions_anchored_by_initialization_then_each_inc_a
     let product = Product::infinite(&model, &property);
 
     let mut initial = product
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs");
     assert_eq!(initial.len(), 1, "one initial state");
     let mut state = initial.remove(0);
@@ -834,7 +837,10 @@ fn the_counter_behaviour_is_positions_anchored_by_initialization_then_each_inc_a
         .clone()];
     let mut incs = Vec::new();
     for _ in 0..3 {
-        let mut steps = product.successors(&state).expect("expands").successors;
+        let mut steps = product
+            .successors(&state, &mut crate::route::TestRoot::new().exec())
+            .expect("expands")
+            .successors;
         assert_eq!(steps.len(), 1, "one behaviour: {steps:?}");
         let (transition, next) = steps.remove(0);
         let ProductTransition::Model(identity) = transition else {
@@ -860,11 +866,14 @@ fn the_counter_behaviour_is_positions_anchored_by_initialization_then_each_inc_a
     assert_eq!(anchors[1..].iter().collect::<Vec<_>>(), [&anchors[1]; 3]);
 
     assert!(model
-        .successors(&state.model)
+        .successors(&state.model, &mut crate::route::TestRoot::new().exec())
         .expect("expands")
         .successors
         .is_empty());
-    let mut steps = product.successors(&state).expect("expands").successors;
+    let mut steps = product
+        .successors(&state, &mut crate::route::TestRoot::new().exec())
+        .expect("expands")
+        .successors;
     assert_eq!(steps.len(), 1, "the stutter is the only step: {steps:?}");
     let (stutter, again) = steps.remove(0);
     assert_eq!(stutter, ProductTransition::TerminalStutter);
@@ -873,7 +882,8 @@ fn the_counter_behaviour_is_positions_anchored_by_initialization_then_each_inc_a
         model
             .state_key(
                 &again.model,
-                filament_semantic_value::identity_limits::IdentityLimits::default()
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &crate::route::TestRoot::new().exec(),
             )
             .expect("encodes")
             .1,

@@ -38,6 +38,11 @@ impl<'a> Numbers<'a> {
         value.checked_copy(self.bounds, self.storage)
     }
 
+    /// A checked copy of a rational.
+    pub(crate) fn copy(self, value: &Rational) -> Result<Rational, Stop> {
+        self.copy_rational(value)
+    }
+
     /// A checked copy of a native interval.
     pub(crate) fn copy_interval(self, value: &HybridInterval) -> Result<HybridInterval, Stop> {
         Ok(HybridInterval {
@@ -76,6 +81,26 @@ impl<'a> Numbers<'a> {
             self.bounds,
             self.storage,
         ))
+    }
+
+    /// Bounded rational addition.
+    pub(crate) fn add(self, left: &Rational, right: &Rational) -> Result<Rational, Stop> {
+        self.rational_arithmetic(RationalArithmetic::Add(left, right))
+    }
+
+    /// Bounded rational subtraction.
+    pub(crate) fn sub(self, left: &Rational, right: &Rational) -> Result<Rational, Stop> {
+        self.rational_arithmetic(RationalArithmetic::Subtract(left, right))
+    }
+
+    /// Bounded rational multiplication.
+    pub(crate) fn mul(self, left: &Rational, right: &Rational) -> Result<Rational, Stop> {
+        self.rational_arithmetic(RationalArithmetic::Multiply(left, right))
+    }
+
+    /// Bounded rational negation.
+    pub(crate) fn neg(self, value: &Rational) -> Result<Rational, Stop> {
+        self.rational_arithmetic(RationalArithmetic::Negate(value))
     }
 
     /// Rational ordering.

@@ -13,6 +13,7 @@ use fsl_package::{
     BarePackage, BareSelectionFailure, BareSupply, EqualityFileRefusal, EqualityWitnessRefusal,
     ProtocolSlotDescriptor, ReadEqualityRows, ReadIdentityRows,
 };
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 use serde_json::Value;
 
@@ -828,9 +829,10 @@ fn tied_case_guards_take_their_own_origin_in_either_label_order() {
             "Flag",
             vec![
                 ("ready", filament_exact::Value::Boolean(true)),
-                ("count", filament_exact::Value::Integer(0_i64.into())),
+                ("count", filament_exact::Value::Integer(fixture_integer_value(0))),
             ],
         );
+        let fixture = FixtureContext::new();
         let expected = if labels_follow_source {
             ["a", "b"]
         } else {
@@ -854,7 +856,14 @@ fn tied_case_guards_take_their_own_origin_in_either_label_order() {
                 selected.origin(),
                 Some(format!("{CASE}{label} guard").as_str())
             );
-            let supply = supply_of(&selected, vec![("got", got.clone())]);
+            let supply = supply_of(
+                &selected,
+                vec![(
+                    "got",
+                    got.checked_copy(fixture.bounds(), fixture.storage())
+                        .expect("fixture value copies within bounds"),
+                )],
+            );
             let result = fsl_eval::simulation::test_route::with_ctx(|ctx| {
                 bare.evaluate_protocol_slot(&slot, &supply, ctx)
             });
@@ -1292,7 +1301,10 @@ fn the_retry_relation_evaluates_from_the_handoff_files_alone() {
             record(
                 types,
                 "Attempt",
-                vec![("tally", filament_exact::Value::Integer(tally.into()))],
+                vec![(
+                    "tally",
+                    filament_exact::Value::Integer(fixture_integer_value(i128::from(tally))),
+                )],
             )
         };
         let given = supply_of(
@@ -1300,7 +1312,7 @@ fn the_retry_relation_evaluates_from_the_handoff_files_alone() {
             vec![
                 ("earlier", attempt(earlier)),
                 ("later", attempt(later)),
-                ("target", filament_exact::Value::Integer(5_i64.into())),
+                ("target", filament_exact::Value::Integer(fixture_integer_value(5))),
                 ("activated", filament_exact::Value::Boolean(false)),
             ],
         );
@@ -1351,14 +1363,14 @@ fn the_retry_relation_evaluates_from_the_handoff_files_alone() {
         "Flag",
         vec![
             ("ready", filament_exact::Value::Boolean(false)),
-            ("count", filament_exact::Value::Integer(0_i64.into())),
+            ("count", filament_exact::Value::Integer(fixture_integer_value(0))),
         ],
     );
     let given = supply_of(
         &selected,
         vec![
             ("trigger", flag),
-            ("target", filament_exact::Value::Integer(5_i64.into())),
+            ("target", filament_exact::Value::Integer(fixture_integer_value(5))),
         ],
     );
     let result = fsl_eval::simulation::test_route::with_ctx(|ctx| {
@@ -1583,7 +1595,7 @@ fn equality_slots_reuse_the_decisions_retained_by_exact_budget_admission() {
                     record(
                         world.types(),
                         "Attempt",
-                        vec![("tally", filament_exact::Value::Integer(1_i64.into()))],
+                        vec![("tally", filament_exact::Value::Integer(fixture_integer_value(1)))],
                     ),
                 ),
                 (
@@ -1591,10 +1603,13 @@ fn equality_slots_reuse_the_decisions_retained_by_exact_budget_admission() {
                     record(
                         world.types(),
                         "Attempt",
-                        vec![("tally", filament_exact::Value::Integer(later.into()))],
+                        vec![(
+                            "tally",
+                            filament_exact::Value::Integer(fixture_integer_value(i128::from(later))),
+                        )],
                     ),
                 ),
-                ("target", filament_exact::Value::Integer(5_i64.into())),
+                ("target", filament_exact::Value::Integer(fixture_integer_value(5))),
                 ("activated", filament_exact::Value::Boolean(false)),
             ],
         );
