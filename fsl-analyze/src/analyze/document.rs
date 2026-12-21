@@ -5971,9 +5971,10 @@ fn with_settlement<'a, R>(
             checkpoint,
         },
         |emission, source_input, analyze| {
+            let failure_exec = &exec;
             let execute = Box::new(move || {
                 let mut outcome = analyze()
-                    .map_err(|failure| analysis_failure(&exec, failure))?
+                    .map_err(|failure| analysis_failure(failure_exec, failure))?
                     .into_value();
                 let mut output_admission = outcome.output_admission.into_inner();
                 // The evidence slice names exactly the cvc5 temporal SMT outcomes. Validate
