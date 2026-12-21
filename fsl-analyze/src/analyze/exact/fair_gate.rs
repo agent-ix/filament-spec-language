@@ -109,7 +109,11 @@ pub(super) fn admit(
         let mut roots = Vec::with_capacity(source.states.len());
         for state in &source.states {
             let readings = system
-                .state_predicates(&state.model, &[(until, reference.as_ref())], &exec.ctx())
+                .state_predicates(
+                    &state.model,
+                    &[(until, reference.as_ref())],
+                    &mut exec.ctx_mut(),
+                )
                 .map_err(|error| {
                     Box::new(build_refusal(ProductRefusal::Expansion(error), subject))
                 })?;

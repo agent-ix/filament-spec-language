@@ -103,15 +103,25 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
     // FR-940 "Claim occurrence ordinals": an authored temporal clause is its
     // own `claim` occurrence of a node structurally equal clauses share, so
     // the name keys the whole occurrence, never the node's first.
-    let Some(claim) = occurrence.or_else(|| {
-        package
+    let claim = match occurrence {
+        Some(occurrence) => Some(occurrence),
+        None => match package
             .checked()
             .temporal_clauses()
             .iter()
             .find(|clause| clause.clause().name() == name)
-            .map(|clause| OccurrenceKey::new(clause.identity().clone(), clause.claim().clone()))
-            .or_else(|| claim_occurrence(package, &records, &node, Some(name)))
-    }) else {
+        {
+            Some(clause) => Some(OccurrenceKey::new(
+                clause.identity().clone(),
+                clause.claim().clone(),
+            )),
+            None => match claim_occurrence(package, &records, &node, Some(name), exec) {
+                Ok(occurrence) => occurrence,
+                Err(stop) => return ResolvedItem::SelectionStopped(stop.into(), None),
+            },
+        },
+    };
+    let Some(claim) = claim else {
         return selection.early_settlement(unknown_claim(index, name));
     };
     // A record keys the declaration, or the value clause a `Boolean`
@@ -543,7 +553,9 @@ impl RouteState<'_, '_> {
             named.as_ref(),
             model_subject,
             candidates,
-        );
+            exec.route(),
+        )
+        .map_err(|stop| ResolvedItem::SelectionStopped(stop.into(), None))?;
         // FR-173: no provider advertises an HP-4 form, so its item reaches the
         // negotiator with no candidate.
         let candidates = match package
@@ -725,6 +737,22 @@ impl FinishState<'_, '_> {
             },
             None => fsl_replay::SolverBudget::default(),
         };
+        let finite_hyper = if kind == Capability::TemporalSatisfaction {
+            match package
+                .checker_record()
+                .finite_hyper_clauses()
+                .iter()
+                .find(|clause| clause.identity() == Some(claim.node()))
+            {
+                Some(clause) => match clause.checked_copy(exec.bounds(), exec.builder()) {
+                    Ok(clause) => Some(clause),
+                    Err(stop) => return ResolvedItem::SelectionStopped(stop.into(), None),
+                },
+                None => None,
+            }
+        } else {
+            None
+        };
         let form = if hybrid_claim {
             Some(ItemForm::Hybrid(super::super::HybridItem {
                 proof_bounds: Vec::new(),
@@ -733,17 +761,7 @@ impl FinishState<'_, '_> {
             }))
         } else if let Some(probabilistic) = probabilistic {
             Some(ItemForm::Probabilistic(probabilistic))
-        } else if let Some(clause) = (kind == Capability::TemporalSatisfaction)
-            .then(|| {
-                package
-                    .checker_record()
-                    .finite_hyper_clauses()
-                    .iter()
-                    .find(|clause| clause.identity() == Some(claim.node()))
-                    .cloned()
-            })
-            .flatten()
-        {
+        } else if let Some(clause) = finite_hyper {
             Some(ItemForm::FiniteHyper(clause.into()))
         } else if kind == Capability::TemporalSatisfaction
             || kind == Capability::GlobalConformance

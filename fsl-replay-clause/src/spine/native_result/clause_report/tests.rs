@@ -11,7 +11,6 @@ mod family_incomplete_call_wire_tests {
     use fsl_replay_spine::spine::{
         CallIncomplete, CallOutcome, CallRefusal,
     };
-    use filament_exact::{ChargePoint, Incomplete, LimitKind};
     use filament_semantic_value::catalog::CatalogCode;
     use fsl_foundation::semantic_incomplete::SemanticIncomplete;
     use ix_trace_rs::trace;
@@ -143,7 +142,6 @@ mod family_incomplete_call_wire_tests {
         let before = refused(9, 10);
         let mut usage_only = refused(9, 10);
         usage_only.usage.trace_positions = 3;
-        usage_only.usage.evaluation_admissions = 7;
         assert!(
             fsl_replay_spine::spine::same_clause_run_disposition(&before, &usage_only, None)
                 .expect("valid public reports")
@@ -252,12 +250,18 @@ mod family_incomplete_call_wire_tests {
     #[trace("FR-090-AC-27")]
     fn family_incomplete_keeps_meter_incomplete_and_refusal_siblings_distinct() {
         let incomplete = CallOutcome::Incomplete(CallIncomplete {
-            record: Incomplete {
-                limit_kind: LimitKind::WorkUnits,
-                limit: 1,
-                consumed: 1,
-                next_charge: filament_exact::Integer::from(1_u64),
-                charge_point: ChargePoint::FunctionCall,
+            stop: fsl_foundation::stop_record::StopRecord {
+                cause: fsl_foundation::stop_record::StopCause::SearchLimit,
+                setting: Some("monitor.max_window_values"),
+                bound: Some(1),
+                needed: Some(fsl_foundation::stop_record::StopNeeded {
+                    amount: filament_exact::Needed::Exact(2),
+                    unit: fsl_foundation::stop_record::StopUnit::Count,
+                }),
+                location: None,
+                call_stack: Vec::new(),
+                position: None,
+                steps: None,
             },
             location: None,
         });
@@ -269,9 +273,9 @@ mod family_incomplete_call_wire_tests {
         assert!(matches!(
             record.outcome(),
             Some(NativeRunOutcome::Incomplete {
-                limit: "work_units",
-                value: Some("1"),
-                setting: Some("accounting.work_units"),
+                limit: "monitor.max_window_values",
+                value: Some("2"),
+                setting: Some("monitor.max_window_values"),
             })
         ));
 

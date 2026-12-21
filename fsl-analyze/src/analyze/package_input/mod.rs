@@ -61,13 +61,13 @@ impl<'r, 'p> PackageSimulationInput<'r, 'p> {
         storage: &StorageBudget,
     ) -> Result<Self, PackageInputError> {
         if occurrence.origin().role().as_str() != CheckedOccurrenceRole::Generated.as_wire() {
-            return Err(OperationContractFact::GeneratedRefinementOccurrenceIdentity);
+            return Err(OperationContractFact::GeneratedRefinementOccurrenceIdentity.into());
         }
         let family = package
             .node_key(declaration, bounds, storage)?
             .ok_or(OperationContractFact::GeneratedRefinementOccurrenceIdentity)?;
         if &family != occurrence.node() {
-            return Err(OperationContractFact::GeneratedRefinementOccurrenceIdentity);
+            return Err(OperationContractFact::GeneratedRefinementOccurrenceIdentity.into());
         }
         if !package.package().requirement_items().iter().any(|row| {
             row.kind == CapabilityKind::OperationContract
@@ -75,10 +75,10 @@ impl<'r, 'p> PackageSimulationInput<'r, 'p> {
                 && row.occurrence.role == CheckedOccurrenceRole::Generated
                 && row.occurrence.ordinal == occurrence.origin().ordinal()
         }) {
-            return Err(OperationContractFact::GeneratedRefinementOccurrenceIdentity);
+            return Err(OperationContractFact::GeneratedRefinementOccurrenceIdentity.into());
         }
         if !std::ptr::eq(input.package(), package) {
-            return Err(OperationContractFact::RefinementModelInputOwner);
+            return Err(OperationContractFact::RefinementModelInputOwner.into());
         }
         let view = package
             .operation_contract_refinement_view(declaration)
@@ -103,16 +103,16 @@ impl<'r, 'p> PackageSimulationInput<'r, 'p> {
                 )
             })
         {
-            return Err(OperationContractFact::GeneratedRefinementOccurrenceIdentity);
+            return Err(OperationContractFact::GeneratedRefinementOccurrenceIdentity.into());
         }
         let facts = simulation_facts(view, input, &refinement, position_limit, bounds, storage)?;
         let ordinal = usize::try_from(occurrence.origin().ordinal())
             .map_err(|_| OperationContractFact::GeneratedRefinementOrdinal)?;
         if ordinal > step_mappings(&refinement).count() {
-            return Err(OperationContractFact::GeneratedRefinementOrdinalIsOutsideItsStepFamily);
+            return Err(OperationContractFact::GeneratedRefinementOrdinalIsOutsideItsStepFamily.into());
         }
         if facts.extents.get(ordinal).is_none() {
-            return Err(OperationContractFact::GeneratedRefinementExtent);
+            return Err(OperationContractFact::GeneratedRefinementExtent.into());
         }
         Ok(Self {
             family,

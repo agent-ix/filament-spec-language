@@ -2463,6 +2463,7 @@ enum ProviderSelection<'a> {
             fsl_replay::contract_check::ContractSelection,
         >,
         &'a [fsl_semantics::model::observation::DocumentRef],
+        filament_exact::ValueLimits,
     ),
 }
 
@@ -2640,6 +2641,7 @@ pub(crate) fn contract_provider_item_over<'a>(
     shared: Option<Shared<'a>>,
     claim: &OccurrenceKey,
     universe_selectors: &'a [fsl_semantics::model::observation::DocumentRef],
+    value: filament_exact::ValueLimits,
 ) -> AnalyzeItem<'a> {
     let family = claim_family(package, ItemKind::Formula, claim);
     AnalyzeItem::new_with_provider(
@@ -2654,7 +2656,7 @@ pub(crate) fn contract_provider_item_over<'a>(
             routed,
             emit,
             read,
-            selection: ProviderSelection::Contract(selection.map(Box::new), universe_selectors),
+            selection: ProviderSelection::Contract(selection.map(Box::new), universe_selectors, value),
         },
     )
 }
@@ -3135,6 +3137,7 @@ pub(crate) fn finish(
         | ProviderSelection::Contract(
             Err(fsl_replay::contract_check::ContractSelection::NoForm),
             _,
+            _,
         ) => {
             return Ok(EngineReport::Refused(crate::analyze::invalid_input()));
         }
@@ -3145,10 +3148,12 @@ pub(crate) fn finish(
                 | fsl_replay::contract_check::ContractSelection::Unbound(_),
             ),
             _,
+            _,
         ) => return Ok(EngineReport::Refused(crate::analyze::incomplete_input())),
         ProviderSelection::Value(Err(ValueCheckSelection::Fault(fault)), _)
         | ProviderSelection::Contract(
             Err(fsl_replay::contract_check::ContractSelection::Fault(fault)),
+            _,
             _,
         ) => return Ok(EngineReport::Refused(Refusal::Failed(fault.catalog_code()))),
         ProviderSelection::Value(Err(ValueCheckSelection::Stopped(stop)), _) => {
@@ -3158,8 +3163,8 @@ pub(crate) fn finish(
         }
         // A contract and a composition have no value target to replay a
         // counterexample at: a `refuted` verdict is never accepted for them.
-        ProviderSelection::Contract(Ok(request), selectors) => {
-            contract = Some(*request);
+        ProviderSelection::Contract(Ok(request), selectors, value) => {
+            contract = Some((*request, value));
             universe_selectors = selectors;
             None
         }
@@ -3465,7 +3470,7 @@ fn finish_supported(
     cancel: &Cancel,
     engine: &Engine,
     target: Option<(ValueTarget, filament_exact::ValueLimits)>,
-    contract: Option<crate::contract_check::ContractRequest<'_>>,
+    contract: Option<(crate::contract_check::ContractRequest<'_>, filament_exact::ValueLimits)>,
     composition_scope: Option<CompositionScope<'_>>,
     composition: bool,
     index: RequestIndex,
@@ -3585,20 +3590,24 @@ fn finish_supported(
                 EngineReport::Provider(Box::new(ProviderReport::ReplayParity))
             }
             ProviderVerdict::RefutedContract { counterexample } => match contract {
-                Some(request) => match crate::analyze::read_contract_item(
-                    index,
-                    engine.id().clone(),
-                    request,
-                    universe_selectors,
-                    &counterexample,
-                    cancel,
-                    output,
-                )? {
-                    EngineReport::Contract(report) => {
-                        EngineReport::Provider(Box::new(ProviderReport::Contract(report)))
+                Some((request, value)) => {
+                    let root = crate::analyze::RouteRoot::new(value, cancel);
+                    let mut exec = root.exec();
+                    match crate::analyze::read_contract_item(
+                        index,
+                        engine.id().clone(),
+                        request,
+                        universe_selectors,
+                        &counterexample,
+                        &mut exec,
+                        output,
+                    )? {
+                        EngineReport::Contract(report) => {
+                            EngineReport::Provider(Box::new(ProviderReport::Contract(report)))
+                        }
+                        report => report,
                     }
-                    report => report,
-                },
+                }
                 // A `contract-counterexample` belongs to an `operation-contract`
                 // item only (FR-968 "Verdicts").
                 None => EngineReport::Provider(Box::new(ProviderReport::ReplayParity)),

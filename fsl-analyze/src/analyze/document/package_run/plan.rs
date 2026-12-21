@@ -169,6 +169,7 @@ pub(crate) fn settle_plan_step(
     let operation_contract_type_aliases = BTreeMap::new();
     let work = WorkInputs {
         engines,
+        exec: &exec,
         admitted: Some(std::sync::Arc::new(
             crate::provider::AdmittedProviderPackage {
                 name: input.package().package().name().to_owned(),

@@ -27,7 +27,6 @@ use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, ObjectReference};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::probabilistic::key::{MeasureProductKey, RewardKey};
-use fsl_eval::context::EvalContext;
 use fsl_eval::probabilistic::ProbabilisticKeyBudget as _;
 use fsl_eval::probabilistic::{Accumulator, MeasureComparison, MeasurePayoff, MonitorState};
 use fsl_eval::simulation::model::{ModelSystem, ProbabilisticKeyBudgetAdapter};
@@ -43,7 +42,7 @@ use ix_trace_rs::implements;
 
 use super::candidate::NativeProbabilityAdmission;
 use super::model_graph::poll;
-use crate::exact_probabilistic::ProbProduct;
+use crate::exact_probabilistic::{ItemExec, ProbProduct};
 
 test_support_public!(pub(super),
 /// The producer's reading of a measure claim: the terminal payoff it solves
@@ -71,7 +70,7 @@ fn measure_objective(
     payoff: MeasurePayoffKind,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &EvalContext<'_>,
+    exec: &ItemExec<'_>,
     storage: &mut u64,
 ) -> Result<MeasureSelection, ProbabilityDocumentError> {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
@@ -82,7 +81,7 @@ fn measure_objective(
     let event_position_profile =
         fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
             == Some(TemporalProfile::EventPositionFalseExtension);
-    let timed_subject = TimedSystem::for_subject(system, claim.subject(), exec);
+    let timed_subject = TimedSystem::for_subject(system, claim.subject(), &exec.ctx());
     if !(timed_profile && timed_subject.is_ok())
         && !(event_position_profile
             && matches!(timed_subject, Err(TimedSubjectRefusal::NoTimedModel { .. })))
@@ -145,7 +144,7 @@ fn measure_objective(
     };
     let timed = if timed_profile {
         let (objective, horizon) =
-            crate::exact_probabilistic::timed_measure_objective(system, claim)
+            crate::exact_probabilistic::timed_measure_objective(system, claim, exec)
                 .map_err(|_| ProbabilityDocumentError::Unsupported)?;
         window = horizon;
         Some(objective)
@@ -172,10 +171,13 @@ fn measure_objective(
         Vec::new()
     } else {
         super::fairness_records::admit_fair_profile(claim)?;
-        super::fairness_records::fair_records(system, claim, limits, cancel, exec, storage)?
+        super::fairness_records::fair_records(system, claim, limits, cancel, &exec.ctx(), storage)?
     };
     let compared = || match (comparison, threshold.clone()) {
-        (Some(op), Some(value)) => Ok((op, value)),
+        (Some(op), Some(value)) => Ok((op, exec.copy(value).map_err(|fail| match fail {
+            crate::exact_probabilistic::Fail::Stopped(record) => ProbabilityDocumentError::Stopped(record),
+            crate::exact_probabilistic::Fail::Kernel(_) => ProbabilityDocumentError::Malformed,
+        })?)),
         _ => Err(ProbabilityDocumentError::Malformed),
     };
     let terminal = match payoff {
@@ -193,7 +195,10 @@ fn measure_objective(
             MeasurePayoff::Shifted(
                 op,
                 value,
-                level.cloned().ok_or(ProbabilityDocumentError::Malformed)?,
+                level
+                    .ok_or(ProbabilityDocumentError::Malformed)?
+                    .checked_copy(exec.bounds(), exec.storage())
+                    .map_err(ProbabilityDocumentError::from)?,
             )
         }
         MeasurePayoffKind::Fraction => MeasurePayoff::Fraction,
@@ -211,10 +216,16 @@ fn measure_objective(
             window,
             reward,
             comparison: comparison.filter(|_| written),
-            threshold: threshold.filter(|_| written),
+            threshold: threshold
+                .filter(|_| written)
+                .map(|value| value.checked_copy(exec.bounds(), exec.storage()))
+                .transpose()
+                .map_err(ProbabilityDocumentError::from)?,
             level: level
                 .filter(|_| payoff == MeasurePayoffKind::Shifted)
-                .cloned(),
+                .map(|value| value.checked_copy(exec.bounds(), exec.storage()))
+                .transpose()
+                .map_err(ProbabilityDocumentError::from)?,
             optimization,
             fairness,
             timed,
@@ -262,12 +273,13 @@ fn measure_product_key(
     reward: Option<&ProbabilityRewardObjective>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &EvalContext<'_>,
+    exec: &ItemExec<'_>,
     storage: &mut u64,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
     poll(cancel)?;
-    let mut admission = NativeProbabilityAdmission::new(exec, storage, limits.storage_bytes);
-    let mut key_budget_adapter = ProbabilisticKeyBudgetAdapter::new(exec);
+    let context = exec.ctx();
+    let mut admission = NativeProbabilityAdmission::new(&context, storage, limits.storage_bytes);
+    let mut key_budget_adapter = ProbabilisticKeyBudgetAdapter::new(&context);
     let result = {
         let budget = RefCell::new(&mut admission);
         let identity = IdentityLimits::default();
@@ -302,7 +314,7 @@ fn measure_product_key(
     // An integer the key writer could not render under the route's bounds
     // reaches the encoder as a denied reservation; its stop is the refusal.
     result.map_err(|error| match key_budget_adapter.take_stop() {
-        Some(stop) => super::candidate::stop_error(exec, stop),
+        Some(stop) => super::candidate::stop_error(&context, stop),
         None => error,
     })
 }
@@ -324,9 +336,7 @@ fn parse(
 ) -> Result<filament_canonical::Document, ProbabilityDocumentError> {
     filament_canonical::read_with_reservation(bytes, identity.input_bytes, &mut Charged(budget))
         .map_err(|error| match error {
-            filament_canonical::ReadError::ReservationDenied { .. } => {
-                budget.borrow_mut().denied()
-            }
+            filament_canonical::ReadError::ReservationDenied { .. } => budget.borrow_mut().denied(),
             filament_canonical::ReadError::Allocation { requested } => {
                 ProbabilityDocumentError::KeyEncoding(EncodingRefusal::Allocation { requested })
             }
@@ -417,14 +427,17 @@ pub(super) fn measure_document(
     payoff: MeasurePayoffKind,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &EvalContext<'_>,
+    exec: &ItemExec<'_>,
 ) -> Result<MeasureProbabilityDocument, ProbabilityDocumentError> {
     let mut storage = 0;
     let selected = measure_objective(system, claim, payoff, limits, cancel, exec, &mut storage)?;
     Ok(assemble_measure_probability_document(
         item.clone(),
         payoff,
-        certificate.values.clone(),
+        certificate
+            .checked_copy(exec.bounds(), exec.storage())
+            .map_err(ProbabilityDocumentError::from)?
+            .values,
         ranking(product, certificate, cancel)?,
         selected.objective,
         false,
@@ -444,7 +457,7 @@ pub(super) fn vacuous_measure_document(
     item: &ObligationIdentity,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &EvalContext<'_>,
+    exec: &ItemExec<'_>,
 ) -> Result<MeasureProbabilityDocument, ProbabilityDocumentError> {
     if !matches!(claim.form(), ProbForm::Quantile { .. }) {
         return Err(ProbabilityDocumentError::MalformedMember("mode"));

@@ -235,6 +235,9 @@ fn expansion_stop_cause(limit: Option<ExpansionLimit>, limits: &AnalyzeLimits) -
             Some(json!({"kind": "limit-reached", "limit": "max_candidates",
             "setting": "expansion.max_candidates", "value": limits.subject.expansion.max_candidates}))
         }
+        ExpansionLimit::ValueLimit(_) | ExpansionLimit::Storage(_) => {
+            Some(json!({"kind": "resource-exhausted"}))
+        }
     }
 }
 
@@ -655,56 +658,33 @@ fn clause_cause(
         }
         ClauseOutcome::KernelStopped(stop) => stop_value(stop, exec)?,
         ClauseOutcome::FamilyIncomplete(cause) => {
-            use fsl_foundation::semantic_incomplete::IncompleteFields;
-            let projected;
-            let fields = match &cause.fields {
-                IncompleteFields::Projected(fields) => fields.as_ref(),
-                IncompleteFields::Unavailable => {
-                    return Err(SimulationFault::IncompleteProjection(
-                        fsl_foundation::semantic_incomplete::IncompleteProjectionState::Unavailable,
-                    ));
+            let fields = fsl_replay::incomplete_fields_json(
+                &cause,
+                output_owner,
+                exec.bounds(),
+                exec.builder(),
+            )
+            .map_err(|error| match error {
+                fsl_replay::CauseCodecError::OutputAdmission(failure) => {
+                    SimulationFault::OutputAdmission(failure)
                 }
-                IncompleteFields::Unprojected => {
-                    let source =
-                        cause
-                            .source
-                            .as_deref()
-                            .ok_or(SimulationFault::IncompleteProjection(
-                            fsl_foundation::semantic_incomplete::IncompleteProjectionState::Pending,
-                        ))?;
-                    projected = filament_semantic_value::catalog::projection::incomplete_fields_with_funding(
-                        source,
-                        &mut |request| output_owner.admit_value_funding(request),
-                    )
-                    .map_err(|failure| match failure {
-                        filament_exact::ValueFundingError::Policy(failure) => {
-                            SimulationFault::OutputAdmission(failure)
-                        }
-                        filament_exact::ValueFundingError::Allocation { requested } => {
-                            SimulationFault::IncompleteProjectionAllocation { requested }
-                        }
-                        filament_exact::ValueFundingError::Capacity { requested } => {
-                            SimulationFault::IncompleteProjectionCapacity { requested }
-                        }
-                    })?
-                    .map_err(|_| SimulationFault::IncompleteProjection(
-                        fsl_foundation::semantic_incomplete::IncompleteProjectionState::Unavailable,
-                    ))?;
-                    projected.as_ref()
+                fsl_replay::CauseCodecError::IncompleteProjection(state) => {
+                    SimulationFault::IncompleteProjection(state)
                 }
-            };
-            let fields = fields
-                .map(|fields| fsl_replay::projected_fields_json(fields, output_owner))
-                .transpose()
-                .map_err(|error| match error {
-                    fsl_replay::CauseCodecError::OutputAdmission(failure) => {
-                        SimulationFault::OutputAdmission(failure)
-                    }
-                    other => SimulationFault::CauseCodec(other),
-                })?;
+                other => SimulationFault::CauseCodec(other),
+            })?;
             let value_path = cause
                 .source_value_path()
-                .map(|path| fsl_replay::runtime_value_path_json(path, Some(output_owner)))
+                .map(|path| {
+                    fsl_replay::runtime_value_path_json(
+                        path,
+                        Some(output_owner),
+                        &fsl_foundation::identity_text::WireLimits::new(
+                            exec.bounds(),
+                            exec.builder(),
+                        ),
+                    )
+                })
                 .transpose()
                 .map_err(SimulationFault::CauseCodec)?;
             json!({

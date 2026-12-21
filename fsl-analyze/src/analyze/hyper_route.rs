@@ -109,7 +109,7 @@ pub(super) fn hyper_item<'a>(
                     let mut owned = Vec::with_capacity(clause.identity().aliases().len());
                     for (index, alias) in clause.identity().aliases().iter().enumerate() {
                         let provision = provisions.get(index).and_then(Option::as_ref);
-                        match alias_system(&simulation, provision, alias.as_str()) {
+                        match alias_system(&simulation, provision, alias.as_str(), &mut exec) {
                             Ok(system) => owned.push(system),
                             Err(failure) => return Ok(EngineReport::Refused(admission(&failure))),
                         }
@@ -207,7 +207,6 @@ pub(super) fn hyper_item<'a>(
                             retained: Some(&retained),
                         },
                         cancel,
-                        &mut exec,
                         &used_reductions,
                         &mut accounting,
                     ) {
@@ -263,6 +262,7 @@ pub(super) fn hyper_item<'a>(
                             },
                         },
                         output_admission,
+                        &mut exec,
                     );
                     Ok(match settled {
                         Ok(record) => {
@@ -387,9 +387,8 @@ fn single(
             seed: form.seed,
         },
         output_owner,
-        cancel,
-        &mut *exec,
         Some(accounting),
+        &mut *exec,
     ) {
         Ok(run) => run,
         Err(refusal) => return Ok(EngineReport::Refused(model_refusal(refusal))),
@@ -436,7 +435,13 @@ fn single(
             None
         };
         let settled =
-            match fsl_replay::settle_existential(&request, instance, &method, output_owner, cancel)
+            match fsl_replay::settle_existential(
+                &request,
+                instance,
+                &method,
+                output_owner,
+                &mut exec,
+            )
             {
                 Ok(settled) => settled,
                 Err(refusal) => {
@@ -582,7 +587,7 @@ fn single(
     }
     Ok(super::reference_output::graph(
         system,
-        single_existential_item(reports),
+        single_existential_item(reports, exec.bounds(), exec.builder()),
         exec,
     ))
 }
@@ -827,9 +832,8 @@ fn run_relation(
                     limits: form.limits,
                     max_depth: form.max_depth,
                 },
-                cancel,
-                &mut exec,
                 Some(&mut accounting),
+                &mut exec,
             ) {
                 Ok(outcome) => outcome,
                 Err(ModelRelationRefusal::Model(refusal)) => {
@@ -925,6 +929,7 @@ fn run_relation(
                     limit,
                     count,
                     stats,
+                    stop: _,
                 } => HyperOutcome::Stopped {
                     cause: match cancel.cause() {
                         Some(source) if limit.is_none() => IncompleteCause::Cancelled { source },
@@ -976,6 +981,7 @@ fn run_relation(
                 },
             },
             output_admission,
+            &mut exec,
         );
         Ok(match settled {
             Ok(record) => {
@@ -1174,10 +1180,12 @@ impl ReplayEnvelope<'_, '_> {
             .inspect_err(|error| capture_replay_stop(accounting, error))
             .map_err(Box::new)?;
         let obligation = fsl_package::ObligationIdentity::new(node.clone(), None, 0);
-        let identity = SubjectIdentity::of(&ModelSubject {
+        let identity_subject = ModelSubject {
             simulation: self.simulation.clone(),
             proof_bounds: self.form.proof_bounds.clone(),
-        });
+        };
+        let identity = SubjectIdentity::of(&identity_subject, exec.bounds(), exec.builder())
+            .map_err(|stop| Box::new(fsl_replay::ReplayRefusal::ValueMaterialization(stop)))?;
         // The one definition of a hyper item's obligation.
         let item = fsl_route::deadlock::ModelTemporalItem {
             occurrence: &occurrence,

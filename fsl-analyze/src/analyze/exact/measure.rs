@@ -5,7 +5,7 @@ use super::measure_document::{
 };
 use super::*;
 use crate::exact_probabilistic::{
-    backward_induction, decide_measure_exact, Dyadic, FhObjective, QualifiedFhError,
+    backward_induction, decide_measure_exact, Dyadic, FhError, FhObjective,
 };
 use fsl_replay::{
     conditional_measure_probability_certificate, write_measure_probability_certificate,
@@ -113,7 +113,7 @@ pub(super) fn run(
         kind,
         document_limits,
         cancel,
-        &exec.ctx(),
+        exec,
         &mut storage,
     ) {
         Ok(selected) => (
@@ -204,7 +204,7 @@ pub(super) fn run(
                 &item,
                 accounting::document(accounting, document_limits),
                 cancel,
-                &exec.ctx(),
+                exec,
             )?;
             let bytes = write_measure_probability_certificate(
                 &document,
@@ -232,7 +232,7 @@ pub(super) fn run(
                 .as_ref()
                 .ok_or(ProbabilityDocumentError::Malformed)?;
             payoff
-                .terminal(control, sums, exec.bounds(), exec.builder())
+                .terminal(control, sums, exec.bounds(), exec.storage())
                 .map_err(ProbabilityDocumentError::from)
         })
         .collect::<Result<Vec<_>, _>>()
@@ -248,11 +248,31 @@ pub(super) fn run(
     if lower_product.is_some() {
         let least = if kind == MeasurePayoffKind::Shifted {
             match &claim.form() {
-                ProbForm::Quantile { q, .. } => q.neg(),
+                ProbForm::Quantile { q, .. } => match arithmetic::neg(exec, q) {
+                    Ok(value) => value,
+                    Err(crate::exact_probabilistic::Fail::Stopped(record)) => {
+                        return document_failure_at_claim(
+                            ProbabilityDocumentError::Stopped(record),
+                            subject,
+                            claim,
+                        )
+                    }
+                    Err(crate::exact_probabilistic::Fail::Kernel(_)) => return broken(),
+                },
                 _ => return not_yet(NOT_YET),
             }
         } else {
-            Rational::from_integer(0_i64.into())
+            match arithmetic::from_integer(exec, &filament_exact::Integer::zero()) {
+                Ok(value) => value,
+                Err(crate::exact_probabilistic::Fail::Stopped(record)) => {
+                    return document_failure_at_claim(
+                        ProbabilityDocumentError::Stopped(record),
+                        subject,
+                        claim,
+                    )
+                }
+                Err(crate::exact_probabilistic::Fail::Kernel(_)) => return broken(),
+            }
         };
         lower_terminal.push(Some(least));
     }
@@ -263,9 +283,7 @@ pub(super) fn run(
         &lower_terminal,
         objective,
         accounting::rational_bits(accounting, limits.max_rational_bits),
-        &mut *exec,
-        &mut storage,
-        document_limits.storage_bytes,
+        exec,
     );
     let (values, policy) = match result {
         Ok(FhResult::Exact { values, policy }) => (values, policy),
@@ -280,11 +298,24 @@ pub(super) fn run(
                 MeasurePayoffKind::Fraction | MeasurePayoffKind::Shifted
             ) =>
         {
-            let values = lower.iter().map(Dyadic::rational).collect();
+            let values = match lower
+                .iter()
+                .map(|end| end.rational(exec))
+                .collect::<Result<Vec<_>, _>>()
+            {
+                Ok(values) => values,
+                Err(error) => {
+                    return document_failure_at_claim(
+                        induction_failure(error, cancel),
+                        subject,
+                        claim,
+                    )
+                }
+            };
             interval = Some((lower, upper, precision_bits));
             (values, policy)
         }
-        Err(QualifiedFhError::RationalBits { .. })
+        Err(FhError::RationalBits { .. })
             if lower_product.is_none()
                 && matches!(
                     kind,
@@ -298,9 +329,29 @@ pub(super) fn run(
                         ..
                     },
                     MeasurePayoffKind::Fraction,
-                ) => value.clone(),
+                ) => match exec.copy(value) {
+                    Ok(value) => value,
+                    Err(crate::exact_probabilistic::Fail::Stopped(record)) => {
+                        return document_failure_at_claim(
+                            ProbabilityDocumentError::Stopped(record),
+                            subject,
+                            claim,
+                        )
+                    }
+                    Err(crate::exact_probabilistic::Fail::Kernel(_)) => return broken(),
+                },
                 (ProbForm::Quantile { .. }, MeasurePayoffKind::Shifted) => {
-                    Rational::from_integer(0_i64.into())
+                    match arithmetic::from_integer(exec, &filament_exact::Integer::zero()) {
+                        Ok(value) => value,
+                        Err(crate::exact_probabilistic::Fail::Stopped(record)) => {
+                            return document_failure_at_claim(
+                                ProbabilityDocumentError::Stopped(record),
+                                subject,
+                                claim,
+                            )
+                        }
+                        Err(crate::exact_probabilistic::Fail::Kernel(_)) => return broken(),
+                    }
                 }
                 _ => return not_yet(NOT_YET),
             };
@@ -312,6 +363,7 @@ pub(super) fn run(
                 limits.max_rational_bits,
                 limits.precision_bits,
                 accounting::precision_bits(accounting, limits.max_precision_bits),
+                exec,
             ) {
                 Ok(FhResult::Bounds {
                     lower,
@@ -319,7 +371,20 @@ pub(super) fn run(
                     precision_bits,
                     policy,
                 }) => {
-                    let values = lower.iter().map(Dyadic::rational).collect();
+                    let values = match lower
+                        .iter()
+                        .map(|end| end.rational(exec))
+                        .collect::<Result<Vec<_>, _>>()
+                    {
+                        Ok(values) => values,
+                        Err(error) => {
+                            return document_failure_at_claim(
+                                induction_failure(error, cancel),
+                                subject,
+                                claim,
+                            )
+                        }
+                    };
                     interval = Some((lower, upper, precision_bits));
                     (values, policy)
                 }
@@ -335,7 +400,7 @@ pub(super) fn run(
                 }
                 Err(error) => {
                     return document_failure_at_claim(
-                        induction_failure(QualifiedFhError::Graph(error), cancel),
+                        induction_failure(error, cancel),
                         subject,
                         claim,
                     );
@@ -405,7 +470,7 @@ pub(super) fn run(
             reward.as_ref(),
             document_limits,
             cancel,
-            &exec.ctx(),
+            exec,
             &mut storage,
         ) {
             Ok(key) => key,
@@ -485,7 +550,7 @@ pub(super) fn run(
                 kind,
                 accounting::document(accounting, document_limits),
                 cancel,
-                &exec.ctx(),
+                exec,
             )?;
             let (document, members) = super::bound_members::measure_side(
                 &document,
@@ -579,7 +644,7 @@ pub(super) fn run(
             kind,
             accounting::document(accounting, document_limits),
             cancel,
-            &exec.ctx(),
+            exec,
         )?;
         let document = if kind == MeasurePayoffKind::Satisfied {
             let activated = measure_objective(
@@ -588,7 +653,7 @@ pub(super) fn run(
                 MeasurePayoffKind::Activated,
                 document_limits,
                 cancel,
-                &exec.ctx(),
+                exec,
                 &mut storage,
             )?
             .payoff;
@@ -1093,31 +1158,26 @@ fn refute(
     )
 }
 
-fn induction_failure(error: QualifiedFhError, cancel: &Cancel) -> ProbabilityDocumentError {
+fn induction_failure(error: FhError, cancel: &Cancel) -> ProbabilityDocumentError {
     if let Some(cause) = cancel.tripped() {
         return ProbabilityDocumentError::Cancelled(cause);
     }
     match error {
-        QualifiedFhError::Stopped(record) => ProbabilityDocumentError::Stopped(record),
-        QualifiedFhError::Storage { bound, actual } => ProbabilityDocumentError::Limit {
-            limit: fsl_replay::ProbabilityDocumentLimit::StorageBytes,
-            bound,
-            actual,
-        },
-        QualifiedFhError::RationalBits { bound, actual } => ProbabilityDocumentError::Limit {
+        FhError::Stopped(record) => ProbabilityDocumentError::Stopped(record.0),
+        FhError::RationalBits { bound, actual } => ProbabilityDocumentError::Limit {
             limit: fsl_replay::ProbabilityDocumentLimit::RationalBits,
             bound,
             actual,
         },
-        QualifiedFhError::Graph(error) => match error {
+        error => match error {
             FhError::Cycle => ProbabilityDocumentError::Graph(ExactProbabilityGraphError::Cycle),
             FhError::InvalidState
             | FhError::MissingAction
             | FhError::InvalidProbability
             | FhError::InvalidPrecision
             | FhError::PolicyIterationLimit
-            | FhError::MaxWorkingBytes
-            | FhError::Cancelled(_) => ProbabilityDocumentError::Malformed,
+            | FhError::MaxWorkingBytes => ProbabilityDocumentError::Malformed,
+            FhError::RationalBits { .. } | FhError::Stopped(_) => unreachable!(),
         },
     }
 }

@@ -1000,6 +1000,8 @@ impl Execution<'_> {
         if let Some(ItemForm::Temporal(temporal)) = &mut form {
             temporal.fairness = fairness.clone();
         }
+        let root = limits.route_root(cancel);
+        let exec = root.exec();
         let item = ClaimItem::new(
             package,
             RequestIndex::new(index),
@@ -1012,6 +1014,8 @@ impl Execution<'_> {
                     finite_bound_available: false,
                 }
             },
+            exec.bounds(),
+            exec.builder(),
         );
         // A method whose kind does not apply to the claim settles that step
         // `unsupported`; its siblings still run (FSpec FR-824).

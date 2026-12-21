@@ -152,7 +152,8 @@ fn project(
     candidate: &mut CandidateBudget<'_>,
     exec: &mut EvalContext<'_>,
 ) -> Result<Projection, ProbabilityDocumentError> {
-    candidate.reserve(exec,
+    candidate.reserve(
+        exec,
         source
             .states
             .len()
@@ -192,7 +193,8 @@ fn project(
         let (Some(from), Some(to)) = (mapped[edge.from.index()], mapped[edge.to.index()]) else {
             continue;
         };
-        candidate.reserve(exec,
+        candidate.reserve(
+            exec,
             std::mem::size_of::<ProbEdge>()
                 + source.states[edge.from.index()].model.len()
                 + source.states[edge.to.index()].model.len().saturating_mul(3),
@@ -266,7 +268,8 @@ fn reset(
     let (mut process, original, mapped) = project(product, &reachable, candidate, exec)?;
     process.decided.clear();
     let initial = mapped[root.index()].ok_or(ProbabilityDocumentError::Malformed)?;
-    candidate.reserve(exec,
+    candidate.reserve(
+        exec,
         process
             .states
             .len()
@@ -303,7 +306,8 @@ fn reset(
     }
     // Native product rows are contiguous by their source. Keep that owner
     // invariant while adding the reset choice beside each original row.
-    candidate.reserve(exec,
+    candidate.reserve(
+        exec,
         process
             .edges
             .len()
@@ -325,7 +329,7 @@ fn reset(
         if !waiting[state] || (can_activate[source] && !resettable[source]) {
             continue;
         }
-        candidate.reserve(exec,std::mem::size_of::<ProbEdge>())?;
+        candidate.reserve(exec, std::mem::size_of::<ProbEdge>())?;
         if process.edges.len() >= limits.model.limits.max_transitions {
             return Err(ProbabilityDocumentError::Limit {
                 limit: fsl_replay::ProbabilityDocumentLimit::Edges,
@@ -372,7 +376,8 @@ fn reset(
     for value in &terminal {
         committed.push(value.is_some());
     }
-    candidate.reserve(exec,
+    candidate.reserve(
+        exec,
         process.states.len().saturating_mul(96) + process.edges.len().saturating_mul(16),
     )?;
     let ranking = ranks(&process, &solution.policy, &committed, candidate, exec)?;
@@ -388,7 +393,7 @@ fn reset(
         let ExtRational::Finite(value) = &solution.values[state] else {
             return Err(ProbabilityDocumentError::Malformed.into());
         };
-        candidate.reserve(exec,3 * key.as_bytes().len() + 256)?;
+        candidate.reserve(exec, 3 * key.as_bytes().len() + 256)?;
         output.certificate.values.push(ExactProbabilityValue {
             state: key.clone(),
             value: value.clone(),
@@ -457,7 +462,8 @@ fn prepare(
         .claim_bindings(value_type)
         .map_err(ProductRefusal::NotSimulated)?
         .into_instances();
-    candidate.reserve(exec,
+    candidate.reserve(
+        exec,
         instances
             .len()
             .saturating_mul(std::mem::size_of::<ObjectReference>()),
@@ -539,11 +545,10 @@ fn prepare(
                     }
                 }
             }
-            candidate.reserve(exec,std::mem::size_of::<(
-                kernel::Source,
-                Option<ObjectReference>,
-                ObjectReference,
-            )>())?;
+            candidate.reserve(
+                exec,
+                std::mem::size_of::<(kernel::Source, Option<ObjectReference>, ObjectReference)>(),
+            )?;
             originals.push((source, reference.clone(), activation.clone()));
         }
     }
@@ -589,14 +594,15 @@ fn prepare(
                 return Err(Failure::Unavailable);
             }
         }
-        let components = source
-            .accepting_components(&*exec, cancel)
-            .map_err(|error| match error {
-                crate::exact_probabilistic::FairProductError::Product(error) => {
-                    Failure::Numerical(error)
-                }
-                _ => Failure::Unavailable,
-            })?;
+        let components =
+            source
+                .accepting_components(&*exec, cancel)
+                .map_err(|error| match error {
+                    crate::exact_probabilistic::FairProductError::Product(error) => {
+                        Failure::Numerical(error)
+                    }
+                    _ => Failure::Unavailable,
+                })?;
         super::complete_source_locks(
             &mut source,
             &components,
@@ -724,18 +730,12 @@ fn prepare(
                 predicate.push(labels[0]);
             }
             Some(decide_general_delay_long_run_mdp(
-                &post,
-                &predicate,
-                &accepting,
-                objective,
-                limits,
-                cancel,
-                &*exec,
+                &post, &predicate, &accepting, objective, limits, cancel, &*exec,
             )?)
         } else {
             None
         };
-        candidate.reserve(exec,std::mem::size_of::<ConditionalPart>() + 256)?;
+        candidate.reserve(exec, std::mem::size_of::<ConditionalPart>() + 256)?;
         parts.push(ConditionalPart {
             source,
             reference,
@@ -820,7 +820,7 @@ fn prepare(
                     .certificate_state
                     .as_ref()
                     .ok_or(ProbabilityDocumentError::Malformed)?;
-                candidate.reserve(exec,key.as_bytes().len())?;
+                candidate.reserve(exec, key.as_bytes().len())?;
                 outer.certificate.predicate_states.push(key.clone());
             }
         }
@@ -851,7 +851,8 @@ fn prepare(
         if data.solution.is_none() {
             continue;
         }
-        candidate.reserve(exec,
+        candidate.reserve(
+            exec,
             data.source
                 .product
                 .initial
@@ -894,7 +895,7 @@ fn prepare(
                 .certificate_state
                 .as_ref()
                 .ok_or(ProbabilityDocumentError::Malformed)?;
-            candidate.reserve(exec,key.as_bytes().len() + 256)?;
+            candidate.reserve(exec, key.as_bytes().len() + 256)?;
             outer.certificate.values.push(ExactProbabilityValue {
                 state: key.clone(),
                 value: value.clone(),
@@ -1265,7 +1266,8 @@ mod mask_retention_tests {
                     "the original timed cycle has a real accepting component"
                 );
                 let mask = phase_mask(source, candidate, exec).unwrap();
-                let (_, original, mut mapped) = project(&source.product, &mask, candidate, exec).unwrap();
+                let (_, original, mut mapped) =
+                    project(&source.product, &mask, candidate, exec).unwrap();
                 let component = &components[0];
                 assert!(!component.is_empty());
                 assert!(component.iter().all(|state| mask[*state]));
@@ -1306,7 +1308,9 @@ mod mask_retention_tests {
                     .unwrap()
                     .checked_sub(available)
                     .unwrap();
-                candidate.reserve(exec,usize::try_from(fill).unwrap()).unwrap();
+                candidate
+                    .reserve(exec, usize::try_from(fill).unwrap())
+                    .unwrap();
                 let paid = candidate.retained;
                 if case == 3 {
                     cancel.cancel(CancelCause::Deadline);
@@ -1348,9 +1352,11 @@ mod mask_retention_tests {
             assert!(post.states.is_empty());
             assert!(mapped.iter().all(Option::is_none));
             let paid = candidate.retained;
-            assert!(accepting_indices(&components, &mask, &mapped, candidate, exec)
-                .unwrap()
-                .is_empty());
+            assert!(
+                accepting_indices(&components, &mask, &mapped, candidate, exec)
+                    .unwrap()
+                    .is_empty()
+            );
             assert_eq!(
                 candidate.retained, paid,
                 "an inactive original component neither maps a child nor allocates a parent row"

@@ -87,6 +87,9 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
             fsl_package::ProbabilityReadFailure::Form(
                 fsl_package::BareClauseRefusal::Selection(_),
             ) => fault(),
+            fsl_package::ProbabilityReadFailure::Form(
+                fsl_package::BareClauseRefusal::Stopped(stop),
+            ) => self.stopped(stop),
             fsl_package::ProbabilityReadFailure::Preparation(original) => super::input_refusal(
                 fsl_eval::simulation::model::PendingPackageForm::Preparation(Box::new(original)),
             ),
@@ -192,13 +195,14 @@ fn package_probabilistic_input<'a>(
 }
 
 #[implements("FR-940-AC-39", "FR-940-AC-67")]
-pub(super) fn item<'a>(
+pub(super) fn item<'a: 'e, 'e>(
     input: &'a fsl_eval::simulation::model::PackageModelInput<'a>,
     binding: &super::SubjectBinding<'a>,
     limits: &super::AnalyzeLimits,
     item: &super::ClaimItem,
     form: &super::super::super::ProbabilisticItem,
-) -> super::AnalyzeItem<'a> {
+    exec: &'e fsl_eval::context::EvalContext<'e>,
+) -> super::AnalyzeItem<'e> {
     let (EvidenceKind::Exact, super::super::super::ProbabilisticLimits::Exact(exact)) =
         (form.evidence, form.limits.under(&limits.engines))
     else {
@@ -212,6 +216,8 @@ pub(super) fn item<'a>(
     let limits = *limits;
     let occurrence = item.claim.clone();
     let index = item.request_index;
+    let bounds = exec.bounds();
+    let storage = exec.builder();
     super::AnalyzeItem::new(
         item.request_index,
         Capability::ProbabilisticSatisfaction,
@@ -222,7 +228,7 @@ pub(super) fn item<'a>(
             let model = input.input();
             // Borrow the original claim and the checker facts prepared beside
             // it, without repeating the admitted-form projection.
-            let claim = match input.prepared_probability_claim(&occurrence) {
+            let claim = match input.prepared_probability_claim(&occurrence, bounds, storage) {
                 Ok(claim) => claim,
                 Err(original) => {
                     return super::super::super::EngineReport::Refused(
