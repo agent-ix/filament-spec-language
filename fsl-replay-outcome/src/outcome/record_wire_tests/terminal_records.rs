@@ -83,6 +83,45 @@ fn temporal_shared_family_cause_keeps_original_arc_through_terminal_wire() {
 }
 
 #[test]
+#[ix_trace_rs::trace("FR-069-AC-4", "FR-277-AC-4")]
+fn raw_kernel_stop_remains_incomplete_and_writes_no_limit_row() {
+    use filament_exact::{Needed, PhysicalStop};
+    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+
+    let stop = Stop::Physical(PhysicalStop::Capacity {
+        requested: Needed::Exact(59),
+    });
+    let terminal = TerminalRecord::incomplete(
+        RequestIndex::new(0),
+        BackendId::new("kernel"),
+        IncompleteCause::KernelStopped(stop.clone()),
+    );
+    let fsl_replay_base::proof_result::TerminalValue::Incomplete(
+        IncompleteCause::KernelStopped(actual),
+    ) = terminal.value()
+    else {
+        panic!("the kernel stop remains an incomplete terminal");
+    };
+    assert_eq!(actual, &stop, "the exact raw Stop is retained");
+
+    let storage = StorageBudget::new(StorageClass::Retained, 4096);
+    let limits = WireLimits::new(fixture_bounds(), &storage);
+    let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+        projected_nodes: 100_000,
+    });
+    let wire = crate::outcome::OutcomeItem::wire_from_terminal_using(
+        &terminal,
+        &mut owner,
+        &limits,
+    )
+    .expect("the incomplete terminal encodes");
+    assert_eq!(wire["result"], "incomplete");
+    assert!(wire.get("limit_reached").is_none(), "no limit row is created");
+    assert!(wire["cause"].get("limit").is_none());
+    assert!(wire["cause"].get("setting").is_none());
+}
+
+#[test]
 #[ix_trace_rs::trace("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15", "FR-069-AC-4")]
 fn existing_shared_semantic_cause_moves_once_and_keeps_all_wire_fields() {
     use filament_semantic_value::catalog::projection::ProjectedFields;
