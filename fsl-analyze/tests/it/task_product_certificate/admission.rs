@@ -166,7 +166,8 @@ fn same_identity_release_and_mode_aliases_are_bound_before_no_release_closure() 
             format_args!("honest release-free source closure: mode={mode}"),
         );
         let system = world.system();
-        let timed = TimedSystem::new(&system, "M").unwrap();
+        let exec = crate::route::TestRoot::new().exec();
+        let timed = TimedSystem::new(&system, "M", &exec).unwrap();
         let product = TaskProductSystem::new(timed, "SFp").unwrap();
         let plan = product.plan();
         assert_eq!(plan.releases.len(), 1);
@@ -215,6 +216,7 @@ fn same_identity_release_and_mode_aliases_are_bound_before_no_release_closure() 
 /// Compare the release-free proof with the full timed source graph explored
 /// independently of the scheduler in the release-backed world.
 fn assert_source_closure(timed: &TimedSystem<'_, '_>, certificate: &Certificate) {
+    let exec = crate::route::TestRoot::new().exec();
     let graph = fsl_analyze::zone_check::explore_timed_state_graph(
         timed,
         fsl_analyze::zone_check::ZoneCheckLimits::default(),
@@ -227,7 +229,7 @@ fn assert_source_closure(timed: &TimedSystem<'_, '_>, certificate: &Certificate)
     for (node, stored) in graph.nodes.iter().zip(&certificate.nodes) {
         let (_, key) = timed
             .system()
-            .state_key(&node.state, timed.system().identity_limits())
+            .state_key(&node.state, timed.system().identity_limits(), &exec)
             .unwrap();
         assert_eq!(key, stored.state_key);
         assert_eq!(producer_zone(&node.zone), stored.zone);
@@ -363,7 +365,9 @@ pub(crate) fn wrong_model_producer_world() -> World {
 
 fn check_wrong_model_producer_certificate(world: &World) {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "N").expect("the selected foreign model has dense time");
+    let exec = crate::route::TestRoot::new().exec();
+    let timed = TimedSystem::new(&system, "N", &exec)
+        .expect("the selected foreign model has dense time");
     let product =
         TaskProductSystem::new(timed, "SFp").expect("the producer accepts its selected model");
     let occurrence =

@@ -20,7 +20,7 @@ use filament_semantic_value::checking::CheckMode;
 use fsl_replay_base::test_support::prelude::*;
 use std::collections::BTreeMap;
 
-use filament_exact::{FieldValue, Integer, UnionMember, UnionValue, Value, ValueType};
+use filament_exact::{FieldValue, UnionMember, UnionValue, Value, ValueType};
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
@@ -1077,7 +1077,7 @@ impl RingWorld {
 }
 
 fn integer(value: i64) -> Value {
-    Value::Integer(Integer::from(value))
+    Value::Integer(fixture_integer_value(i128::from(value)))
 }
 
 /// The concrete state with the ring `r` at `head` holding `size` items and

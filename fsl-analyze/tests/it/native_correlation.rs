@@ -411,24 +411,28 @@ fn weak_correlation_routes<M: fill::Explored + Clone>(
     expected_actions: (bool, bool, bool),
 ) {
     fixture.with_routes(true, |source, package| {
+        let mut source_exec = crate::route::TestRoot::new().exec();
         let source = ProtocolSystem::new(
             ModelSystem::new(
                 source.model.simulation.clone(),
-                &mut crate::route::TestRoot::new().exec(),
+                &mut source_exec,
             )
             .expect("source model"),
             source,
             memory.clone(),
+            &mut source_exec,
         )
         .expect("source correlation supports this resolved memory model");
+        let mut package_exec = crate::route::TestRoot::new().exec();
         let package = ProtocolSystem::new_package(
             ModelSystem::new(
                 package.model.simulation.clone(),
-                &mut crate::route::TestRoot::new().exec(),
+                &mut package_exec,
             )
             .expect("package model"),
             package,
             memory,
+            &mut package_exec,
         )
         .expect("package correlation supports the source form");
         let workers = std::num::NonZeroUsize::new(1).expect("one worker");
@@ -445,10 +449,10 @@ fn weak_correlation_routes<M: fill::Explored + Clone>(
                 .expect("each source state has the same package state, queues and memory");
             assert_eq!(state.steps.len(), counterpart.steps.len());
             let (source_expansion, _) = source
-                .successors_bounded(&state.state)
+                .successors_bounded(&state.state, &mut source_exec)
                 .expect("source expansion");
             let (package_expansion, _) = package
-                .successors_bounded(&counterpart.state)
+                .successors_bounded(&counterpart.state, &mut package_exec)
                 .expect("package expansion");
             assert!(source
                 .model()
@@ -792,16 +796,25 @@ fn sc_attempt_undefined_end_filters_only_its_candidate_and_retains_findings() {
         filament_semantic_value::checking::CheckMode::Kernel,
     );
     fixture.with_routes(true, |source, native| {
+        let mut exec = crate::route::TestRoot::new().exec();
         let source = fill::concrete_sc_system(source);
         let native = ProtocolSystem::new_package(
-            ModelSystem::new(native.model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("model"),
+            ModelSystem::new(native.model.simulation.clone(), &mut exec).expect("model"),
             native,
             Sc,
+            &mut exec,
         )
         .expect("native");
         for system in [&source, &native] {
-            let state = system.try_initial().expect("initial states settle").into_iter().next().expect("initial");
-            let (expansion, _) = system.successors_bounded(&state).expect("expansion");
+            let state = system
+                .try_initial(&mut exec)
+                .expect("initial states settle")
+                .into_iter()
+                .next()
+                .expect("initial");
+            let (expansion, _) = system
+                .successors_bounded(&state, &mut exec)
+                .expect("expansion");
             assert_eq!(expansion.successors.len(), 1);
             assert!(matches!(
                 expansion.successors[0].0.binder_record(),
@@ -891,25 +904,29 @@ fn false_send_and_receive_premises_disable_only_their_candidate() {
         filament_semantic_value::checking::CheckMode::Kernel,
     );
     undefined.with_routes(true, |source, native| {
+        let mut exec = crate::route::TestRoot::new().exec();
         let source = fill::concrete_sc_system(source);
         let native = ProtocolSystem::new_package(
             ModelSystem::new(
                 native.model.simulation.clone(),
-                &mut crate::route::TestRoot::new().exec(),
+                &mut exec,
             )
             .expect("model"),
             native,
             Sc,
+            &mut exec,
         )
         .expect("native undefined end");
         for system in [&source, &native] {
             let state = system
-                .try_initial()
+                .try_initial(&mut exec)
                 .expect("initial states settle")
                 .into_iter()
                 .next()
                 .expect("one initial state");
-            let (expansion, _) = system.successors_bounded(&state).expect("expansion");
+            let (expansion, _) = system
+                .successors_bounded(&state, &mut exec)
+                .expect("expansion");
             assert!(expansion.successors.is_empty());
             assert!(
                 !expansion.findings.is_empty(),

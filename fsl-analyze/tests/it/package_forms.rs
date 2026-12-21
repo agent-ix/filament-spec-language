@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 
 use filament_exact::Value;
 use filament_semantic_value::value_path::ObservationIdentity;
+use fsl_replay_base::test_support::fixture_integer_value;
 use crate::route::TestRoot;
 use fsl_eval::value::{CheckedPackageEvaluation, HoldsAtom, HoldsBinders};
 use fsl_package::{BarePackage, BareSupply, ReadEqualityRows, ReadIdentityRows};
@@ -232,7 +233,7 @@ fn a_model_union_tuple_payload_has_source_invariant_and_state_graph_parity() {
             format!("{:?}", package.outcome)
         );
         assert!(
-            matches!(source.outcome, FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(ref value))) if value == &Integer::from(expected))
+            matches!(source.outcome, FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(ref value))) if value == &fixture_integer_value(i128::from(expected)))
         );
     }
     std::fs::remove_file(ws.path("program.fsl")).unwrap();

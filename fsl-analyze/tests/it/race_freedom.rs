@@ -816,6 +816,7 @@ fn a_closure_certificate_over_a_racy_edge_is_rejected_bad_state() {
     let checked = check_protocol_closure(
         &fsl_analyze::model_check::protocol_certificate_request(
             relaxed.subject(&ra()),
+            &crate::route::TestRoot::new().exec(),
             &[],
             ModelCheckItem::RaceFreedom,
             None,
@@ -823,6 +824,7 @@ fn a_closure_certificate_over_a_racy_edge_is_rejected_bad_state() {
             None,
             None,
         )
+        .expect("the protocol certificate route remains bounded")
         .expect("the protocol item names its package"),
         &forged,
         &ModelCheckLimits::default(),
@@ -1976,6 +1978,7 @@ fn protocol_run<'c>(
         },
         certificate: fsl_analyze::model_check::protocol_certificate_request(
             case.subject(selection),
+            &crate::route::TestRoot::new().exec(),
             case.temporal_clock_selections(),
             certified,
             None,
@@ -1983,6 +1986,7 @@ fn protocol_run<'c>(
             None,
             None,
         )
+        .expect("the protocol certificate route remains bounded")
         .expect("the protocol item names its package"),
         engines: Default::default(),
         replay: Ok(case.replay_data(race)),

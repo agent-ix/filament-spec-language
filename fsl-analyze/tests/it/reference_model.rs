@@ -3,10 +3,11 @@
 //! value for a state-graph claim. The expected values are ADR-022 section 7's
 //! hand-derived verdicts, never the analyzer's.
 
-use filament_exact::{Integer, Value};
+use filament_exact::Value;
 use fsl_definitional_reference::{
     ReferenceFiniteState, ReferenceModel, ReferenceObject, ReferenceOperation,
 };
+use fsl_replay_base::test_support::fixture_integer_value;
 use ix_trace_rs::trace;
 
 use crate::graph_world::World;
@@ -16,7 +17,7 @@ fn state(object: &str, fields: &[(&str, i64)]) -> ReferenceFiniteState {
         (
             object.to_owned(),
             (*field).to_owned(),
-            Value::Integer(Integer::from(*value)),
+            Value::Integer(fixture_integer_value(i128::from(*value))),
         )
     }))
     .expect("the hand-written start is a finite valuation")
@@ -232,8 +233,8 @@ fn framed_successors(
     ));
     let bits = || {
         vec![
-            Value::Integer(Integer::from(0_i64)),
-            Value::Integer(Integer::from(1_i64)),
+            Value::Integer(fixture_integer_value(i128::from(0_i64))),
+            Value::Integer(fixture_integer_value(i128::from(1_i64))),
         ]
     };
     let states = ReferenceFiniteState::enumerate(
@@ -281,7 +282,7 @@ fn reference_reads_the_checked_operation_frame() {
         let successors = framed_successors(&graph).expect("a field-writing frame");
         assert_eq!(successors.len(), accepted, "{successors:#?}");
         // `c.w` is outside the frame, so no accepted post-state sets it.
-        let set = Value::Integer(Integer::from(1_i64));
+        let set = Value::Integer(fixture_integer_value(i128::from(1_i64)));
         let entry = format!("(\"c\", \"w\"): {set:?}");
         assert!(
             successors.iter().all(|state| !state.contains(&entry)),

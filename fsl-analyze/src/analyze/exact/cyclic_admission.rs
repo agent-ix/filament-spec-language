@@ -28,6 +28,8 @@ use filament_exact::{Cancel, ObjectReference};
 #[cfg(feature = "test-support")]
 use filament_semantic_value::identity_limits::IdentityLimits;
 #[cfg(feature = "test-support")]
+use fsl_eval::context::EvalContext;
+#[cfg(feature = "test-support")]
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_replay::{
     ExactProbabilityGraphError, ProbabilityDocumentError, ProbabilityDocumentLimit,
@@ -108,9 +110,11 @@ pub fn admit_cyclic_eventual_subject_with_identity(
         }
         _ => return Err(ProbabilityDocumentError::Unsupported),
     };
-    let binding = super::claim_subject::claim_binding(system, claim)?;
+    let binding = super::claim_subject::claim_binding(system, claim, exec)
+        .map_err(super::reward_admission::claim_subject_error)?;
     let reference = binding.as_ref().map(|bound| &bound.reference);
-    let workload = super::claim_subject::claim_workload(system, claim)?;
+    let workload = super::claim_subject::claim_workload(system, claim)
+        .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     let question = Question {
         target: Some(predicate),
         binding: reference,
@@ -142,7 +146,7 @@ pub fn admit_cyclic_eventual_subject_with_identity(
             scalar(&edge.probability, limits.scalar_bits)?;
         }
     }
-    super::reward_admission::progress_ranks(&graph, limits, cancel, &mut scope).map(drop)
+    super::reward_admission::progress_ranks(&graph, limits, cancel, exec, &mut scope).map(drop)
 }
 
 /// A graph stop: the states or edges ceiling, or the refusal as it is.

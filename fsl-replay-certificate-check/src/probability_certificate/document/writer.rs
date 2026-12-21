@@ -927,7 +927,7 @@ mod tests {
         }
         let cancel = Cancel::new();
         let limits = super::super::tests::limits();
-        let integer = Integer::from(42_u64);
+        let integer = fixture_integer_value(42);
         let fixture = FixtureContext::new();
         let text = Text::new(limits, &cancel, fixture.bounds(), fixture.storage().clone());
         let mut output = Vec::new();

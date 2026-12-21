@@ -9,6 +9,7 @@ use std::num::NonZeroU64;
 
 use filament_exact::{Integer, Rational};
 use fsl_eval::simulation::model::{TaskAutomaton, TaskProductSystem, TimedSystem};
+use fsl_replay_base::test_support::fixture_integer_value;
 use fsl_replay::{
     CertificateMember, CertificateRule, CounterexampleKind, ModelTraceObservation, ModelTraceValue,
     ZoneCertificateVerdict,
@@ -145,8 +146,8 @@ fn bounds_below_a_carried_clock_constant_are_rejected() {
         &temporal("retried"),
     );
     let honest = proved(claim_within(&world, GATE_CLOCKS));
-    let bound = |value: i64| Some(Integer::from(value));
-    assert_eq!(honest.scale, Integer::from(1_i64));
+    let bound = |value: i64| Some(fixture_integer_value(i128::from(value)));
+    assert_eq!(honest.scale, fixture_integer_value(i128::from(1_i64)));
     assert_eq!(honest.lu_bounds.lower, [bound(5), bound(5), bound(5)]);
     assert_eq!(honest.lu_bounds.upper, [bound(7), bound(7), bound(1)]);
     assert!(matches!(
@@ -189,7 +190,7 @@ fn a_clock_carried_twice_keeps_the_last_fields_bound() {
     );
     let max_clocks = NonZeroU64::MIN.saturating_add(3);
     let honest = proved(claim_within(&world, max_clocks));
-    let bound = |value: i64| Some(Integer::from(value));
+    let bound = |value: i64| Some(fixture_integer_value(i128::from(value)));
     assert_eq!(honest.lu_bounds.lower, [bound(5), bound(5), bound(5), None]);
     assert_eq!(honest.lu_bounds.upper, [None, None, None, None]);
     assert!(matches!(
