@@ -100,8 +100,13 @@ fn only_the_evidence_route_lists_the_tool_settings() {
         assert!(command::accepted_settings(route).contains(&export));
     }
     assert!(!command::accepted_settings(Compile).contains(&export));
-    assert!(command::accepted_settings(CheckArgv).is_empty());
-    assert!(command::accepted_settings(ModelUnitCompile).is_empty());
+    for route in [CheckArgv, ModelUnitCompile] {
+        assert_eq!(
+            command::accepted_settings(route),
+            [Setting::EvaluationDeadlineMs],
+            "{route:?}"
+        );
+    }
     assert!(!command::accepted_settings(PackageCall).contains(&tokens));
 }
 

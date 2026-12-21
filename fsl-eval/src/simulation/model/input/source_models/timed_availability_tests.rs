@@ -40,13 +40,14 @@ fn fixture_with_provenance(
     let original =
         fsl_package::admit_checked_package(emission.package().bytes(), &packages, limits).unwrap();
     let mut budget = limits.native_join_budget();
-    let identities = fsl_package::identity_rows(&emission, &original, &mut budget)
+    let (bounds, storage) = kernel();
+    let identities = fsl_package::identity_rows(&emission, &original, &bounds, &storage)
         .unwrap()
-        .to_bytes(&original, &kernel().0, &kernel().1)
+        .to_bytes(&original, &bounds, &storage)
         .unwrap();
-    let equality = fsl_package::equality_witness(&emission, &original, &mut budget)
+    let equality = fsl_package::equality_witness(&emission, &original, &bounds, &storage)
         .unwrap()
-        .to_bytes(&original, &kernel().0, &kernel().1)
+        .to_bytes(&original, &bounds, &storage)
         .unwrap();
     let mut wire: serde_json::Value = serde_json::from_slice(emission.package().bytes()).unwrap();
     if missing_effect {
