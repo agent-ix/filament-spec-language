@@ -1678,9 +1678,9 @@ fn run_timed(
             .iter()
             .copied()
             .find(|start| holds_at(*start) == Some(false))
-            .or_else(|| adverse_start.map(|(start, _)| *start))
+            .or_else(|| adverse_start.map(|(start, _)| start))
     } else {
-        adverse_start.map(|(start, _)| *start)
+        adverse_start.map(|(start, _)| start)
     };
     let Some(start) = selected_start else {
         return broken();
@@ -3434,7 +3434,8 @@ fn instancing_stop(request: &ProductRequest<'_>, exec: &ItemExec<'_>) -> Option<
     let system = ModelSystem::new(request.subject.simulation.clone(), &mut exec.ctx_mut()).ok()?;
     let parameters =
         crate::engine_kernel::on_each_instancing::claim_parameters(&system, request.claim.claim());
-    let failure = parameter_instances(&[&system], &parameters).err()?;
+    let failure =
+        parameter_instances(&[&system], &parameters, exec.bounds(), exec.storage()).err()?;
     Some(match instance_stop(failure) {
         InstanceStop::Inconclusive(InconclusiveCause::NoInstance) => {
             EngineReport::Exact(Box::new(ExactReport::NoInstance))
