@@ -487,14 +487,6 @@ fn incomplete_result(input: IncompleteResultInput<'_>) -> super::Result<super::R
             "value": value,
             "setting": format!("plan_search.{limit}"),
         }),
-        IncompleteCause::Deadline => json!({"type": "cancelled", "source": "deadline"}),
-        IncompleteCause::Cancelled(source) => json!({
-            "type": "cancelled",
-            "source": match source {
-                CancelCause::Requested => "requested",
-                CancelCause::Deadline => "deadline",
-            },
-        }),
         IncompleteCause::GridExhausted(dwell_grid) => {
             let numerator =
                 crate::bounded::integer_text(dwell_grid.numerator(), ctx.bounds(), ctx.builder())
@@ -511,10 +503,6 @@ fn incomplete_result(input: IncompleteResultInput<'_>) -> super::Result<super::R
                 },
             })
         }
-        IncompleteCause::Stopped(stop) => json!({
-            "type": "stopped",
-            "stop": format!("{stop:?}"),
-        }),
     };
     let document = json!({
         "format": "filament.plan-outcome/v1",

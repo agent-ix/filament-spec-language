@@ -4669,6 +4669,7 @@ fn read_clause_run_request_bytes(
     cancel: &filament_exact::Cancel,
 ) -> Result<fsl_replay::spine::ClauseRunRequest> {
     let observation_override = overrides.observation_limits();
+    let value_limits = overrides.value_limits_over(fsl_replay_base::limits::default_value_limits());
     overrides::admit(overrides::RunRoute::Clause, overrides)?;
     let request: wire::Request = request_with_overrides(bytes, overrides)?;
     // FR-1047: of the checks below, only a package's member refusals and the
@@ -4753,6 +4754,7 @@ fn read_clause_run_request_bytes(
             source,
             extracted,
             overrides.spine_limits(),
+            value_limits,
             observation_override,
         );
     } else {
@@ -4766,6 +4768,7 @@ fn read_clause_run_request_bytes(
         clause,
         source,
         overrides.spine_limits(),
+        value_limits,
         observation_override,
     )
 }
@@ -7232,12 +7235,14 @@ fn prepare_lowering(
     let lowering = tl::decode(member)?;
     let mut clause: wire::ClauseRun = serde_json::from_value(tl::selection(&lowering))?;
     let text = source.source().text().to_owned();
+    let value_limits = overrides.value_limits_over(fsl_replay_base::limits::default_value_limits());
     let run = clause::read(
         intake,
         request,
         &clause,
         source,
         stage_limits,
+        value_limits,
         observation_override,
     )?;
     let behaviours = match &lowering.cross {
@@ -7370,12 +7375,15 @@ fn prepare_complete_run(
                 reason: "call and clause are mutually exclusive".to_owned(),
             });
         }
+        let value_limits =
+            overrides.value_limits_over(fsl_replay_base::limits::default_value_limits());
         let request = clause::read(
             intake,
             request,
             clause,
             source,
             stage_limits,
+            value_limits,
             observation_override,
         )?;
         let sources = crate::Sources::from_sources(intake.sources.iter().cloned());
