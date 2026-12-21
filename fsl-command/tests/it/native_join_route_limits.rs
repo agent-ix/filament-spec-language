@@ -305,7 +305,7 @@ fn tuple_and_union_member_types_project_under_the_retained_native_budget() {
     }
 
     let model = model_document();
-    let packages = fsl_model_intake::package_input([model.as_slice()])
+    let packages = crate::fixture_package_input([model.as_slice()])
         .expect("tuple and union domain declarations are admitted");
     const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
         profile v = \"filament.model.complete/v1\";\n\
