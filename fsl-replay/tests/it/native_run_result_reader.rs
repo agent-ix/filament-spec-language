@@ -9,9 +9,7 @@ fn valid_clause_result() -> Value {
         "format": "native-run-result/2",
         "basis": "unavailable",
         "usage": {
-            "admission": {"document_bytes": 0, "objects": 0, "values": 0},
-            "evaluation_admissions": 0,
-            "evaluation_consumed": []
+            "admission": {"document_bytes": 0, "objects": 0, "values": 0}
         },
         "axes": {
             "activation": "unavailable",
