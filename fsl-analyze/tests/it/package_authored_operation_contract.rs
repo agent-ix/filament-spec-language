@@ -522,18 +522,22 @@ fn package_replay_recomputes_a_preserved_invariant_instead_of_trusting_a_forged_
                             transition: execution.transition.clone(),
                             subject: execution.subject.as_ref().map(|subject| {
                                 filament_exact::ObjectReference::construct(
-                                    subject
-                                        .universe()
-                                        .checked_copy(ctx.bounds(), ctx.builder())
-                                        .expect("the fixture universe copies within limits"),
+                                    filament_exact::UniverseId::construct(
+                                        subject.universe().root_type().clone(),
+                                        ctx.bounds(),
+                                        ctx.builder(),
+                                    )
+                                    .expect("the fixture universe copies within limits"),
                                     subject
                                         .object_type()
                                         .checked_copy(ctx.bounds(), ctx.builder())
                                         .expect("the fixture object type copies within limits"),
-                                    subject
-                                        .object()
-                                        .checked_copy(ctx.bounds(), ctx.builder())
-                                        .expect("the fixture object id copies within limits"),
+                                    filament_exact::ObjectId::construct(
+                                        subject.object().as_str().to_owned(),
+                                        ctx.bounds(),
+                                        ctx.builder(),
+                                    )
+                                    .expect("the fixture object id copies within limits"),
                                     ctx.bounds(),
                                     ctx.builder(),
                                 )

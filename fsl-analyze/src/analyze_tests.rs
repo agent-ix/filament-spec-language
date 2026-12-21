@@ -2667,7 +2667,15 @@ mod tests {
         };
         use fsl_semantics::model::intake::admit_unit;
 
-        let packages = package_input(std::iter::empty::<&[u8]>()).expect("empty domain input");
+        let request = Cancel::new();
+        let root = crate::test_context::TestRoot::with_cancel(&request);
+        let mut context = root.exec();
+        let packages = package_input(
+            std::iter::empty::<&[u8]>(),
+            context.bounds(),
+            context.builder(),
+        )
+        .expect("empty domain input");
         let snapshots = fsl_semantics::model::observation::DocumentProvision::new();
         let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let parsed = fsl_cst::parse(
@@ -2745,7 +2753,6 @@ mod tests {
                 output_bytes: limits.subject.emit.output_bytes,
             },
         );
-        let request = Cancel::new();
         let record = fsl_replay::settle_protocol_verdict_before_diagnostics(
             ModelCheckOutcome::Stopped {
                 cause: IncompleteCause::ResourceExhausted,
@@ -2762,9 +2769,9 @@ mod tests {
                         "stopped-verdict-must-not-demand-replay",
                     ),
                 )),
-                cancel: &request,
             },
             &mut output_owner,
+            &mut context,
         )
         .expect("the original verdict settles");
         let snapshot = record
@@ -2782,13 +2789,23 @@ mod tests {
             identity: "recording".to_owned(),
         };
         let report = report.with_recording_identity(Some(&identity));
+        let role = filament_exact::Role::construct(
+            "claim".to_owned(),
+            context.bounds(),
+            context.builder(),
+        )
+        .expect("a bounded claim role");
+        let origin = filament_exact::Origin::construct(
+            role,
+            0,
+            context.bounds(),
+            context.builder(),
+        )
+        .expect("a bounded claim origin");
         let report = reference_output::consuming_use(
             report,
             fsl_package::occurrence_source::UseSourceRefusal::SizeOverflow,
-            &OccurrenceKey::new(
-                crate::test_ids::node_key(b"claim"),
-                filament_exact::Origin::new(filament_exact::Role::new("claim"), 0),
-            ),
+            &OccurrenceKey::new(crate::test_ids::node_key(b"claim"), origin),
         );
         request.cancel(CancelCause::Deadline);
         assert!(request.poll());

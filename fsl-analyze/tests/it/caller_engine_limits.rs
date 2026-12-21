@@ -256,7 +256,7 @@ fn assert_unsupported_spill(path: &Path) {
     };
     let document = error.value().unwrap();
     assert_eq!(error.category().exit_code(), 20, "{document}");
-    assert!(recording.0.into_inner().is_empty(), "{document}");
+    assert_eq!(recording.count.get(), 0, "{document}");
     assert_eq!(document["stage"], "request", "{document}");
     assert_eq!(document["code"], "invalid-request", "{document}");
     assert!(document.get("items").is_none(), "{document}");

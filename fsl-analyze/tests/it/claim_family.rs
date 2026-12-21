@@ -27,7 +27,9 @@ use fsl_analyze::claim_family::claim_family;
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::{DeclineCode, ProofRefusalCause, TerminalValue};
-use fsl_replay_base::test_support::{fixture_origin, prelude::FixtureContext};
+use fsl_replay_base::test_support::{
+    fixture_bounds, fixture_origin, fixture_storage, prelude::FixtureContext,
+};
 use fsl_route::request::{ExtentClassification, ItemKind};
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{Candidate, ManifestMembers, Mode, ProviderOrigin};

@@ -1101,7 +1101,7 @@ fn package_until_footprints_read_the_full_universe_and_captured_population() {
         false,
         |source, package| {
             let root = crate::route::TestRoot::new();
-            let exec = root.exec();
+            let mut exec = root.exec();
             let source_graph = crate::fill::reachable(source);
             let objects: BTreeSet<_> = source_graph
                 .iter()
@@ -1136,7 +1136,7 @@ fn package_until_footprints_read_the_full_universe_and_captured_population() {
                         }
                         retires += 1;
                         let footprint = system
-                            .footprint(&state.state, step, &exec)
+                            .footprint(&state.state, step, &mut exec)
                             .expect("until footprint");
                         assert_eq!(footprint.reads, expected);
                         assert_eq!(footprint.enabling, expected);
@@ -3221,7 +3221,8 @@ fn package_channel_send_parallel_combinations_match_both_routes() {
                 let slot = bare
                     .select_protocol_slot(&ProtocolSlotDescriptor::new(
                         bare.node_key(&sends[0].node.node_id, root.bounds(), exec.builder())
-                            .expect("the native send key"),
+                            .expect("the native send key")
+                            .expect("the admitted send key"),
                         "constraint".to_owned(),
                         None,
                     ), root.bounds(), exec.builder())
