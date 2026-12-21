@@ -3,7 +3,7 @@
 
 use filament_semantic_value::catalog::{CatalogCode, Category};
 #[cfg(any(test, feature = "test-support"))]
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
+use filament_exact::{Bounds, Stop, StorageBudget};
 use fsl_replay_base::proof_result::TerminalValue;
 use fsl_replay_base::statistical::Decision;
 use ix_trace_rs::implements;
@@ -115,9 +115,10 @@ impl StatisticalRecord {
     #[implements("FSpec-FR-331-AC-87")]
     pub fn try_split_for_retention(
         mut self,
-        owner: &mut OutputAdmission,
-    ) -> Result<(Self, TerminalValue), (Self, OutputAdmissionFailure)> {
-        match self.value.try_split_for_retention(owner) {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<(Self, TerminalValue), (Self, Stop)> {
+        match self.value.try_split_for_retention(bounds, storage) {
             Ok((native, observed)) => {
                 self.value = native;
                 Ok((self, observed))

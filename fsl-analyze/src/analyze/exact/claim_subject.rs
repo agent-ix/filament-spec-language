@@ -232,9 +232,15 @@ mod tests {
         )
         .expect("the Link claim parses")
         .into_value();
-        let models = select(&parsed, &packages, spine.model, context.bounds(), context.builder())
-            .expect("the Link model is selected")
-            .into_value();
+        let models = select(
+            &parsed,
+            &packages,
+            spine.model,
+            context.bounds(),
+            context.builder(),
+        )
+        .expect("the Link model is selected")
+        .into_value();
         check(
             &parsed,
             fsl_replay::spine::UnitCheckOptions::new(

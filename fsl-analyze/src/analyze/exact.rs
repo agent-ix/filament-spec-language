@@ -320,12 +320,14 @@ impl ExactReport {
                 None,
             ),
             Self::Rejected { rule, at } => {
-                let at = fsl_replay::SharedCertificateLocus::try_new(at, exec.bounds(), exec.builder()).map_err(
-                    |(at, failure)| super::AnalyzeRefusal::CertificateRetention {
-                        rejection: fsl_replay::CertificateRejection { rule, at },
-                        failure,
-                    },
-                )?;
+                let at =
+                    fsl_replay::SharedCertificateLocus::try_new(at, exec.bounds(), exec.builder())
+                        .map_err(
+                            |(at, failure)| super::AnalyzeRefusal::CertificateRetention {
+                                rejection: fsl_replay::CertificateRejection { rule, at },
+                                failure,
+                            },
+                        )?;
                 (
                     TerminalRecord::inconclusive(
                         index,
@@ -502,6 +504,8 @@ pub fn settle_exact_engine_report(
     let engines = super::Engines::fsl().expect("the linked engines are admitted");
     let backend = BackendId::new(en5::BACKEND_ID);
     let engine = engines.get(&backend).expect("EN-5 is linked");
+    let bounds = fsl_replay_spine::route::route_bounds(value, cancel);
+    let exec = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     super::settle(
         RequestIndex::new(0),
         Capability::ProbabilisticSatisfaction,
@@ -516,6 +520,7 @@ pub fn settle_exact_engine_report(
             None,
         ),
         output_owner,
+        &exec,
     )
 }
 

@@ -10,8 +10,9 @@ use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
 use fsl_eval::execution::{
     self, ExecuteLimits, ExecuteRequest, ExecuteSelection, PrepareLimits, SuppliedBackends,
 };
-use fsl_foundation::QualifiedName;
-use fsl_foundation::SourceIdentity;
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+use fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES;
+use fsl_foundation::{QualifiedName, SourceIdentity};
 use fsl_inspect::query::{query_view, ViewDocument};
 use fsl_inspect::{InspectLimits, RenderSources};
 use fsl_replay::settle::replay_result_function_json;
@@ -259,23 +260,24 @@ fn replay_outcome() -> JsonValue {
         )],
         documents: source_documents(),
     };
-    let mut emission = spine::PackageEmissionLimits::default();
-    if let Some(bound) = wire.stage_limits.get(fsl_foundation::Setting::EmitOutputBytes.name()) {
-        emission = emission.with_output_bytes(*bound);
-    }
-    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_package_base::internal::output_admission_limits(&emission.emit()),
-    );
+    let replay_bounds = fsl_replay_spine::route::route_bounds(wire.value_limits, &cancel);
+    let mut replay_context =
+        fsl_replay_spine::route::route_ctx(&replay_bounds, filament_eval::StorageLimits::default());
+    let replay_storage = replay_context.builder().clone();
+    let mut output_owner = OutputAdmission::new(OutputAdmissionLimits {
+        projected_nodes: DEFAULT_OUTPUT_PROJECTED_NODES,
+    });
     let replayed = fsl_replay::replay(fsl_replay::ReplayJob::new(
         fsl_replay::decode_replay_request(wire, ReplayLimits::default()),
         &ModelPackageInput::new(),
         ReplayLimits::default(),
-        &cancel,
+        &mut replay_context,
         &mut output_owner,
+        &replay_storage,
     ))
     .expect("the fixture counterexample replays");
     let wire_limits =
-        fsl_foundation::identity_text::WireLimits::new(context.bounds(), context.storage());
+        fsl_foundation::identity_text::WireLimits::new(&replay_bounds, &replay_storage);
     serde_json::from_str(
         &replay_result_function_json(&replayed, Some(&mut output_owner), &wire_limits)
             .expect("the replay result serializes"),
