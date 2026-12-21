@@ -3,13 +3,13 @@
 //! operation, transition, draw and post-state) is what the run does, with the
 //! operations of one instant bounded by the choice that takes them.
 
-use filament_exact::Value;
 #[cfg(feature = "test-support")]
 use filament_exact::Cancel;
+use filament_exact::Value;
+use filament_semantic_value::identity_limits::IdentityLimits;
 #[cfg(feature = "test-support")]
-use fsl_analyze::analyze::{
-    analyze_items, exact_probabilistic_item, Engines,
-};
+use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
+use fsl_eval::simulation::model::ModelSystem;
 #[cfg(feature = "test-support")]
 use fsl_foundation::RequestIndex;
 #[cfg(feature = "test-support")]
@@ -17,6 +17,10 @@ use fsl_replay::{IncompleteCause, TerminalValue};
 use fsl_replay::{
     ProbabilisticCounterexample, ProbabilityProductKey, ProbabilityWitnessStep, ProductAction,
 };
+use fsl_replay::{
+    ProbabilisticSchedulerChoice, ProbabilityUndefinedWitness, ProbabilityWitnessPath,
+};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -24,6 +28,124 @@ use serde_json::json;
 use super::request;
 use super::{is_refuted, ratio, settle, settle_witness_tampered, PROFILES};
 use crate::timed_world::{self, World};
+
+pub(super) fn copy_scheduler_choice(
+    choice: &ProbabilisticSchedulerChoice,
+) -> ProbabilisticSchedulerChoice {
+    match choice {
+        ProbabilisticSchedulerChoice::Deterministic(action) => {
+            ProbabilisticSchedulerChoice::Deterministic(action.clone())
+        }
+        ProbabilisticSchedulerChoice::Randomized(distribution) => {
+            ProbabilisticSchedulerChoice::Randomized(
+                distribution
+                    .iter()
+                    .map(|(action, weight)| (action.clone(), weight.fixture_copy()))
+                    .collect(),
+            )
+        }
+    }
+}
+
+pub(super) fn copy_step(
+    system: &ModelSystem<'_>,
+    step: &ProbabilityWitnessStep,
+) -> ProbabilityWitnessStep {
+    let identity = IdentityLimits::default();
+    let bounds = fixture_bounds();
+    let storage = fixture_storage();
+    ProbabilityWitnessStep {
+        choice: step.choice.clone(),
+        action: step.action.as_ref().map(|action| {
+            system
+                .clone_scheduled_identity_within(action, identity, bounds, storage)
+                .expect("fixture scheduled identity fits")
+        }),
+        transition: step.transition.as_ref().map(|transition| {
+            system
+                .clone_transition_within(transition, identity, bounds, storage)
+                .expect("fixture transition fits")
+        }),
+        draw: step.draw.as_ref().map(|draw| {
+            draw.iter()
+                .map(|value| {
+                    value
+                        .checked_copy(bounds, storage)
+                        .expect("fixture draw fits")
+                })
+                .collect()
+        }),
+        post: system
+            .clone_state_within(&step.post, identity, bounds, storage)
+            .expect("fixture state fits"),
+        post_key: step.post_key.clone(),
+        resolved: step.resolved.clone(),
+        elapsed: step.elapsed.fixture_copy(),
+    }
+}
+
+pub(super) fn copy_path(
+    system: &ModelSystem<'_>,
+    path: &ProbabilityWitnessPath,
+) -> ProbabilityWitnessPath {
+    ProbabilityWitnessPath {
+        steps: path
+            .steps
+            .iter()
+            .map(|step| copy_step(system, step))
+            .collect(),
+    }
+}
+
+pub(super) fn copy_witness(
+    system: &ModelSystem<'_>,
+    witness: &ProbabilisticCounterexample,
+) -> ProbabilisticCounterexample {
+    let copy_reference = |reference: &filament_exact::ObjectReference| {
+        reference
+            .checked_copy(fixture_bounds(), fixture_storage())
+            .expect("fixture reference fits")
+    };
+    ProbabilisticCounterexample {
+        item: witness.item.clone(),
+        binding: witness.binding.as_ref().map(copy_reference),
+        instance: witness.instance.as_ref().map(copy_reference),
+        initial: system
+            .clone_state_within(
+                &witness.initial,
+                IdentityLimits::default(),
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .expect("fixture initial state fits"),
+        initial_key: witness.initial_key.clone(),
+        scheduler: witness
+            .scheduler
+            .iter()
+            .map(|(state, choice)| (state.clone(), copy_scheduler_choice(choice)))
+            .collect(),
+        paths: witness
+            .paths
+            .iter()
+            .map(|path| copy_path(system, path))
+            .collect(),
+        subsystem: witness.subsystem.clone(),
+    }
+}
+
+pub(super) fn copy_undefined_witness(
+    system: &ModelSystem<'_>,
+    witness: &ProbabilityUndefinedWitness,
+) -> ProbabilityUndefinedWitness {
+    ProbabilityUndefinedWitness {
+        path: copy_witness(system, &witness.path),
+        evaluation: witness
+            .evaluation
+            .copy_within(fixture_bounds(), fixture_storage())
+            .expect("fixture evaluation fits"),
+        product_state: witness.product_state.clone(),
+    }
+}
 
 /// `first` takes `phase` to 1 and resets `x`; `third` then takes it to 2 and
 /// sets `late`. `Claim` is refuted by one path.
@@ -251,11 +373,13 @@ fn clocked_random() -> World {
 fn witness(world: &World, claim: &str) -> ProbabilisticCounterexample {
     let record = settle(world, claim);
     assert!(is_refuted(&record), "{record:#?}");
-    record
-        .probabilistic_counterexample
-        .expect("the refutation carries its witness")
-        .evidence()
-        .clone()
+    copy_witness(
+        &world.system(),
+        record
+            .probabilistic_counterexample
+            .expect("the refutation carries its witness")
+            .evidence(),
+    )
 }
 
 /// The exact event probability, derived from the independently replayed mass
@@ -273,13 +397,16 @@ fn refuted_probability(
     let mass = witness
         .mass()
         .expect("a path-set refutation has a mass")
-        .clone();
+        .fixture_copy();
     let event_probability = if lower_bound {
-        ratio(1, 1).sub(&mass)
+        fixture_sub(&ratio(1, 1), &mass)
     } else {
         mass
     };
-    (witness.evidence().clone(), event_probability)
+    (
+        copy_witness(&world.system(), witness.evidence()),
+        event_probability,
+    )
 }
 
 fn steps(witness: &ProbabilisticCounterexample) -> impl Iterator<Item = &ProbabilityWitnessStep> {
@@ -384,7 +511,7 @@ fn refused(
     world: &World,
     claim: &str,
     pick: fn(&ProbabilityWitnessStep) -> bool,
-    tamper: impl Fn(&mut ProbabilityWitnessStep) + 'static,
+    tamper: impl Fn(&mut ProbabilityWitnessStep),
 ) {
     let honest = witness(world, claim);
     assert!(
@@ -449,11 +576,11 @@ fn a_step_records_what_the_run_does() {
     let world = closed();
     let honest = witness(&world, "Claim");
     let initial = honest.initial.clone();
+    let system = world.system();
     let last = steps(&honest)
         .filter(|step| operation(step))
         .last()
-        .expect("the path runs operations")
-        .clone();
+        .expect("the path runs operations");
     refused(&world, "Claim", operation, move |step| {
         step.post = initial.clone();
     });
@@ -464,13 +591,29 @@ fn a_step_records_what_the_run_does() {
     refused(&world, "Claim", operation, |step| {
         step.draw = Some(vec![Value::Boolean(true)]);
     });
-    let action = last.action.clone();
-    refused(&world, "Claim", operation, move |step| {
-        step.action = action.clone();
+    refused(&world, "Claim", operation, |step| {
+        step.action = last.action.as_ref().map(|action| {
+            system
+                .clone_scheduled_identity_within(
+                    action,
+                    IdentityLimits::default(),
+                    fixture_bounds(),
+                    fixture_storage(),
+                )
+                .expect("fixture scheduled identity fits")
+        });
     });
-    let transition = last.transition.clone();
-    refused(&world, "Claim", operation, move |step| {
-        step.transition = transition.clone();
+    refused(&world, "Claim", operation, |step| {
+        step.transition = last.transition.as_ref().map(|transition| {
+            system
+                .clone_transition_within(
+                    transition,
+                    IdentityLimits::default(),
+                    fixture_bounds(),
+                    fixture_storage(),
+                )
+                .expect("fixture transition fits")
+        });
     });
     refused(&world, "Claim", wait, |step| {
         step.draw = Some(Vec::new());
@@ -511,7 +654,7 @@ fn at_tail(key: &ProbabilityProductKey, tail: &str) -> ProbabilityProductKey {
 /// The unit delays of `Never`'s witness rewritten as the same instants on the
 /// idle tail: the first delay enters it, each later one is an idle delay, and
 /// an observation follows each, except after the delay that decides the claim.
-fn through_idle_delays(witness: &mut ProbabilisticCounterexample) {
+fn through_idle_delays(system: &ModelSystem<'_>, witness: &mut ProbabilisticCounterexample) {
     for path in &mut witness.paths {
         let delays = std::mem::take(&mut path.steps);
         let count = delays.len();
@@ -523,7 +666,7 @@ fn through_idle_delays(witness: &mut ProbabilisticCounterexample) {
                 ProductAction::IdleDelay
             };
             delay.post_key = at_tail(&running, "idle-delayed");
-            let mut observe = delay.clone();
+            let mut observe = copy_step(system, &delay);
             path.steps.push(delay);
             if index + 1 < count {
                 observe.choice = ProductAction::IdleObserve;
@@ -542,7 +685,10 @@ fn through_idle_delays(witness: &mut ProbabilisticCounterexample) {
 #[test]
 fn an_idle_tail_replays_and_its_delays_are_checked() {
     let world = quiescent();
-    let record = settle_witness_tampered(&world, "Never", through_idle_delays);
+    let system = world.system();
+    let record = settle_witness_tampered(&world, "Never", |witness| {
+        through_idle_delays(&system, witness)
+    });
     assert!(is_refuted(&record), "{record:#?}");
     let idle = record
         .probabilistic_counterexample
@@ -574,8 +720,8 @@ fn an_idle_tail_replays_and_its_delays_are_checked() {
         ),
     ];
     for (pick, broken) in breaks {
-        let record = settle_witness_tampered(&world, "Never", move |witness| {
-            through_idle_delays(witness);
+        let record = settle_witness_tampered(&world, "Never", |witness| {
+            through_idle_delays(&system, witness);
             for path in &mut witness.paths {
                 let step = path.steps.iter_mut().find(|step| pick(&step.choice));
                 broken(step.expect("the idle path has the step"));
@@ -602,7 +748,8 @@ fn the_search_of_a_tie_is_cancellable() {
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
             fsl_analyze::analyze::DeadlineSupply::Unbounded,
         );
-        let item = exact_probabilistic_item(RequestIndex::new(0), analysis_request);
+        let item =
+            exact_probabilistic_item(RequestIndex::new(0), analysis_request, output_limits.value);
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         analyze_items(
@@ -668,7 +815,7 @@ fn a_claim_clock_wrong_on_its_own_is_refused() {
         &quiescent(),
         "Never",
         to_three_with_a_saturated_clock,
-        |step| step.elapsed = step.elapsed.add(&ratio(1, 1)),
+        |step| step.elapsed = fixture_add(&step.elapsed, &ratio(1, 1)),
     );
 }
 
@@ -773,8 +920,8 @@ fn timed_steps_replay_rejects_a_tied_path_whose_concrete_count_is_shorter() {
                 .as_ref()
                 .is_some_and(|action| action.operation.contains("/reply"))
         })
-        .expect("the boundary witness records reply")
-        .clone();
+        .expect("the boundary witness records reply");
+    let system = world.system();
     assert!(has_operation(&forged_from, "retry"));
     assert!(has_operation(&forged_from, "reply"));
 
@@ -800,7 +947,7 @@ fn timed_steps_replay_rejects_a_tied_path_whose_concrete_count_is_shorter() {
                 // its concrete run with the honest one-operation reply while
                 // preserving that edge's three-step product key.
                 let terminal_key = path.steps[retry].post_key.clone();
-                let mut one_operation = reply_step.clone();
+                let mut one_operation = copy_step(&system, reply_step);
                 one_operation.post_key = terminal_key;
                 path.steps[retry] = one_operation;
             }
@@ -858,7 +1005,7 @@ fn clocked_random_replay_rejects_a_draw_from_another_transition() {
                 .as_ref()
                 .is_some_and(|action| action.operation.contains("/send"))
         })
-        .find_map(|step| step.draw.clone())
+        .find_map(|step| step.draw.as_ref())
         .expect("the clocked random send records a draw");
     assert!(matches!(draw.as_slice(), [Value::Boolean(_)]));
     let record = settle_witness_tampered(&world, "Claim", move |witness| {

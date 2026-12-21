@@ -4,14 +4,14 @@ use crate::long_run_certificate::produce;
 use crate::long_run_support::limits;
 use crate::prob_world::{Model, Operation, World};
 use filament_exact::{Cancel, Rational, Value};
-use fsl_analyze::analyze::{claim_binding, claim_identity};
+use fsl_analyze::analyze::claim_identity;
 use fsl_eval::simulation::{model::ModelSystem, TransitionSystem};
 use fsl_replay::{
     CertificateRole, ExactProbabilityCertificateCheck, ExactProbabilityValue, LongRunClassPair,
     LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow, ProbabilityCertificateLocus,
     ProbabilityCertificateRule, ProductAction, Schedule,
 };
-use fsl_replay_base::test_support::{fixture_rational, FixtureCheckedCopy, FixtureContext};
+use fsl_replay_base::test_support::{fixture_rational, FixtureNumberExt};
 use ix_trace_rs::trace;
 use std::collections::BTreeMap;
 
@@ -103,7 +103,7 @@ fn phase(state: &fsl_eval::simulation::model::ModelSimState) -> usize {
     let Value::Integer(value) = &**object.fields.values().next().unwrap() else {
         panic!("phase is integer")
     };
-    usize::try_from(value.to_u64().unwrap()).unwrap()
+    value.fixture_to_string().parse().expect("the fixture phase is a small integer")
 }
 struct Golden<'a> {
     positive: (i64, i64),
@@ -126,8 +126,7 @@ fn check_pair(world: &World, predicate: &[bool], name: &str, golden: Golden<'_>)
         &mut exec.ctx_mut(),
     )
     .unwrap();
-    let binding = claim_binding(&system, world.claim(name), &exec)
-        .unwrap_or_else(|_| panic!("the claim binding admits"))
+    let binding = crate::exact_probabilistic::fixture_claim_binding(&system, world.claim(name))
         .unwrap()
         .reference;
     let mut pending = vec![system.try_initial(&mut exec.ctx_mut()).unwrap().remove(0)];
@@ -699,33 +698,11 @@ fn assert_actual_refutation(world: &World, name: &str, expected: i64) {
         bias: copied.bias,
         policy: copied.policy.unwrap_or_default(),
     });
-    let fixture = FixtureContext::new();
-    let copy_reference = |reference: &filament_exact::ObjectReference| {
-        reference.checked_copy(fixture.bounds(), fixture.storage()).unwrap()
-    };
-    use fsl_replay::ProbabilisticSchedulerChoice;
     assert!(witness.paths.is_empty());
-    let forged = fsl_replay::ProbabilisticCounterexample {
-        item: witness.item.clone(),
-        binding: witness.binding.as_ref().map(copy_reference),
-        instance: witness.instance.as_ref().map(copy_reference),
-        initial: witness.initial.clone(),
-        initial_key: witness.initial_key.clone(),
-        scheduler: witness.scheduler.iter().map(|(state, choice)| {
-            let choice = match choice {
-                ProbabilisticSchedulerChoice::Deterministic(action) =>
-                    ProbabilisticSchedulerChoice::Deterministic(action.clone()),
-                ProbabilisticSchedulerChoice::Randomized(choices) =>
-                    ProbabilisticSchedulerChoice::Randomized(choices.iter().map(|(action, weight)|
-                        (action.clone(), weight.fixture_copy())).collect()),
-            };
-            (state.clone(), choice)
-        }).collect(),
-        paths: Vec::new(),
-        subsystem: Some(Box::new(fsl_replay::subsystem_from_weighted_long_run(
-            &tampered, limits(), &Cancel::new(),
-        ).unwrap())),
-    };
+    let mut forged = crate::state_probabilistic_replay::copy_witness(&world, witness);
+    forged.subsystem = Some(Box::new(fsl_replay::subsystem_from_weighted_long_run(
+        &tampered, limits(), &Cancel::new(),
+    ).unwrap()));
     let refused = world.checker().replay_witness(
         &forged.item,
         &forged,

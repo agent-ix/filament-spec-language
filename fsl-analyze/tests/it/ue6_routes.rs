@@ -20,7 +20,6 @@
 //! row. The source scan (`ue6_routes_scan`) finds a re-derived pair, not an
 //! omitted arm.
 
-use filament_exact::Cancel;
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
 use fsl_eval::temporal::UndefinedCause;
@@ -77,7 +76,7 @@ fn graph_run(
 
     let body = format!("{extra}possible AtThree using v over (c: C::Counter) {{ c.value = 3 }}\n");
     let world = counter_kernel_world("", &body);
-    let mut result = run(
+    let result = run(
         world.request(&["c"], vec![world.item("AtThree")], no_samples()),
         &mut graph_output_owner,
     );
@@ -97,7 +96,7 @@ fn ue6_state_graph_undefined_guard_refutes() {
     };
     assert_eq!(stem.steps.len(), 2);
     assert!(undefined.locus.is_some());
-    assert_eq!(undefined.transition, Some(stem.steps[1].transition.clone()));
+    assert_eq!(undefined.transition.as_ref(), Some(&stem.steps[1].transition));
     assert_eq!(undefined.cause, DIVISION_BY_ZERO);
 }
 
@@ -216,7 +215,6 @@ fn safety_with(contract: &str) -> (World, ModelCheckOutcome) {
             smt_run: Default::default(),
             reductions: Default::default(),
         },
-        &Cancel::new(),
         &mut root.exec(),
     )
     .expect("checked");
@@ -423,7 +421,7 @@ fn undecided_at_two(contract: &str) -> fsl_eval::simulation::model::UndecidedSuc
         .find(|state| world.value(state, "c", "value") == 2)
         .expect("the counter reaches 2");
     let by_actions = system
-        .actions(state)
+        .actions(state, &mut crate::route::TestRoot::new().exec())
         .expect("expands")
         .expect_err("a stopped state");
     let workload = system

@@ -2,7 +2,6 @@
 //! FR-1051 mutation registration for package-byte model-trace replay.
 
 use super::*;
-use filament_exact::Cancel;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_analyze::analyze::{
     deadlock_model_item, AnalyzeLimits, DeadlineSupply, PackageDeadlockSubject, RunInput,
@@ -29,6 +28,8 @@ fn counterexample_replay_from_package_bytes_rejects_single_mutations() {
         ..TemporalItem::default()
     };
     let binding = world.binding(&["c"]);
+    let source_root = crate::route::TestRoot::new();
+    let mut source_context = source_root.exec();
     let source_item = deadlock_model_item(
         &RunInput::source(&world.package),
         &binding,
@@ -36,9 +37,11 @@ fn counterexample_replay_from_package_bytes_rejects_single_mutations() {
         &world.extra.provision,
         occurrence,
         &form,
+        &source_context,
     )
+    .expect("the derived target fits the source bounds")
     .expect("the derived target is formed");
-    let outcome = fsl_analyze::model_check::check_model(source_item.request, &Cancel::new())
+    let outcome = fsl_analyze::model_check::check_model(source_item.request, &mut source_context)
         .expect("the source model check runs");
     let ModelCheckOutcome::Violated { counterexample, .. } = outcome else {
         panic!("the fixture has a deadlock counterexample: {outcome:?}");
@@ -49,7 +52,7 @@ fn counterexample_replay_from_package_bytes_rejects_single_mutations() {
     let handoff = world.handoff();
     let bare = handoff.bare();
     let fixture = fsl_replay_base::test_support::FixtureContext::new();
-    let mut context = fsl_replay_spine::route::route_ctx(
+    let context = fsl_replay_spine::route::route_ctx(
         fixture.bounds(),
         filament_eval::StorageLimits::default(),
     );
@@ -72,7 +75,9 @@ fn counterexample_replay_from_package_bytes_rejects_single_mutations() {
             AnalyzeLimits::published(DeadlineSupply::Unbounded),
             occurrence,
             &form,
+            &context,
         )
+        .expect("the package deadlock subject fits the fixture bounds")
         .model_item()
     };
     let mut parseable_document = document.clone();

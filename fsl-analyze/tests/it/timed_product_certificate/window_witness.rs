@@ -3,6 +3,7 @@
 //! its stated delays reach the product keys that price it.
 
 use fsl_replay::ProbabilisticCounterexample;
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 use super::{is_refuted, ratio, settle, settle_witness_tampered, PROFILES};
@@ -34,7 +35,7 @@ fn lengthen_positive_delays(witness: &mut ProbabilisticCounterexample) {
     for path in &mut witness.paths {
         for step in &mut path.steps {
             if step.elapsed != ratio(0, 1) {
-                step.elapsed = step.elapsed.add(&ratio(1, 1));
+                step.elapsed = fixture_add(&step.elapsed, &ratio(1, 1));
             }
         }
     }
