@@ -796,6 +796,7 @@ fn a_compensation_replay_fault_fails_only_its_item_beside_a_normal_sibling() {
                 .any(|step| step.transition.business_effect().is_some()));
             let certificate = fsl_analyze::model_check::protocol_certificate_request(
                 copied_subject(route),
+                &crate::route::TestRoot::new().exec(),
                 if route.model.simulation.source_package().is_some() {
                     clocks
                 } else {
@@ -807,6 +808,7 @@ fn a_compensation_replay_fault_fails_only_its_item_beside_a_normal_sibling() {
                 None,
                 None,
             )
+            .expect("the bounded certificate request does not stop")
             .expect("the protocol item names its package");
             let failed = settle_protocol_check(
                 outcome,
@@ -1486,6 +1488,7 @@ fn the_closure_checker_admits_capacities_by_one_rule_on_both_routes() {
             for route in [source, package] {
                 let request = fsl_analyze::model_check::protocol_certificate_request(
                     copied_subject(route),
+                    &crate::route::TestRoot::new().exec(),
                     if route.model.simulation.source_package().is_some() {
                         clocks
                     } else {
@@ -1497,6 +1500,7 @@ fn the_closure_checker_admits_capacities_by_one_rule_on_both_routes() {
                     None,
                     None,
                 )
+                .expect("the bounded certificate request does not stop")
                 .expect("the protocol item names its package");
                 let result = check_protocol_closure(
                     &request,

@@ -95,6 +95,7 @@ impl Case {
         use fsl_foundation::budget::DiagnosticGrant;
         let certificate = fsl_analyze::model_check::protocol_certificate_request(
             subject(),
+            &TestRoot::new().exec(),
             &self.temporal_clock_selections,
             ModelCheckItem::DeadlockFreedom,
             None,
@@ -102,6 +103,7 @@ impl Case {
             None,
             None,
         )
+        .expect("the protocol certificate route remains bounded")
         .expect("the original source or strict Bare subject admits its certificate identity");
         let applicable = certificate
             .subject
@@ -527,6 +529,7 @@ impl Case {
                 limits: &ModelCheckLimits::default(),
                 certificate: &fsl_analyze::model_check::protocol_certificate_request(
                     self.subject_within(selection, max_candidates, absent),
+                    &TestRoot::new().exec(),
                     &self.temporal_clock_selections,
                     ModelCheckItem::DeadlockFreedom,
                     None,
@@ -534,6 +537,7 @@ impl Case {
                     None,
                     None,
                 )
+                .expect("the protocol certificate route remains bounded")
                 .expect("the protocol item names its package"),
                 clocks: fsl_replay::SettlementClockSelection::Configured(
                     self.temporal_clock_selections.clone(),
@@ -656,6 +660,7 @@ impl Case {
                 limits: &ModelCheckLimits::default(),
                 certificate: &fsl_analyze::model_check::protocol_certificate_request(
                     self.subject(selection),
+                    &TestRoot::new().exec(),
                     &self.temporal_clock_selections,
                     ModelCheckItem::DeadlockFreedom,
                     max_store_buffer,
@@ -663,6 +668,7 @@ impl Case {
                     None,
                     None,
                 )
+                .expect("the protocol certificate route remains bounded")
                 .expect("the protocol item names its package"),
                 clocks: fsl_replay::SettlementClockSelection::Configured(
                     self.temporal_clock_selections.clone(),
@@ -692,6 +698,7 @@ impl Case {
                 limits: &ModelCheckLimits::default(),
                 certificate: &fsl_analyze::model_check::protocol_certificate_request(
                     subject,
+                    &TestRoot::new().exec(),
                     &self.temporal_clock_selections,
                     ModelCheckItem::DeadlockFreedom,
                     max_store_buffer,
@@ -699,6 +706,7 @@ impl Case {
                     None,
                     None,
                 )
+                .expect("the protocol certificate route remains bounded")
                 .expect("the protocol item names its package"),
                 clocks: fsl_replay::SettlementClockSelection::Configured(
                     self.temporal_clock_selections.clone(),
@@ -755,6 +763,7 @@ impl Case {
                 limits: &ModelCheckLimits::default(),
                 certificate: &fsl_analyze::model_check::protocol_certificate_request(
                     self.subject(selection),
+                    &TestRoot::new().exec(),
                     &self.temporal_clock_selections,
                     item,
                     max_store_buffer,
@@ -762,6 +771,7 @@ impl Case {
                     None,
                     None,
                 )
+                .expect("the protocol certificate route remains bounded")
                 .expect("the protocol item names its package"),
                 clocks: fsl_replay::SettlementClockSelection::Configured(clocks),
                 replay: Ok(self.replay_data(false)),
@@ -786,6 +796,7 @@ impl Case {
                 limits: &ModelCheckLimits::default(),
                 certificate: &fsl_analyze::model_check::protocol_certificate_request(
                     self.subject(selection),
+                    &TestRoot::new().exec(),
                     &self.temporal_clock_selections,
                     ModelCheckItem::RaceFreedom,
                     None,
@@ -793,6 +804,7 @@ impl Case {
                     None,
                     None,
                 )
+                .expect("the protocol certificate route remains bounded")
                 .expect("the protocol item names its package"),
                 clocks: fsl_replay::SettlementClockSelection::Configured(
                     self.temporal_clock_selections.clone(),

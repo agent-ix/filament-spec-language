@@ -3,6 +3,7 @@
 //! model and item data.
 
 use filament_checked::model::temporal::CheckedTemporalClause;
+use filament_exact::Stop;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{ModelSubject, ProtocolSubject};
@@ -32,7 +33,7 @@ pub fn protocol_certificate_request<'a>(
         &EvalContext<'c>,
     ) -> Result<
         Option<fsl_replay_base::certificate::subject::vocabulary::CheckedSubject<'s>>,
-        filament_exact::Stop,
+        Stop,
     >,
     subject: ProtocolSubject<'a>,
     exec: &EvalContext<'_>,
@@ -42,7 +43,7 @@ pub fn protocol_certificate_request<'a>(
     claim: Option<&OccurrenceKey>,
 ) -> Result<
     Option<fsl_replay_base::certificate::closure::vocabulary::ProtocolCertificateRequest<'a>>,
-    filament_exact::Stop,
+    Stop,
 > {
     let ProtocolCertificateBounds {
         max_store_buffer,
@@ -56,7 +57,6 @@ pub fn protocol_certificate_request<'a>(
     let Some(item) = check_item(&item, claim.or(source_claim.as_ref())) else {
         return Ok(None);
     };
-    let item = item.into_owned();
     let Some(model) = subject_builder(&subject.model, exec)? else {
         return Ok(None);
     };
@@ -72,7 +72,7 @@ pub fn protocol_certificate_request<'a>(
             },
             temporal_clock_selections,
             package_provision: Ok(None),
-            item,
+            item: item.into_owned(),
             max_store_buffer,
             max_messages,
             max_live_instances,
