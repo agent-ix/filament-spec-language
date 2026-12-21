@@ -151,19 +151,15 @@ mod tests {
                 .refinement_emitting(refinement.identity().unwrap())
                 .unwrap();
             let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 100_000,
-                output_bytes: 1_000_000,
+                projected_nodes: 100_000,
             });
-            owner.admit_work(7).unwrap();
             let root = crate::exec_fixture::Root::new();
-            let rows = selected(world.package(), declared, &root.ctx(), &mut owner).unwrap();
+            let (rows, _storage) = selected(world.package(), declared, &root.ctx(), &mut owner).unwrap();
             assert_eq!(
                 rows.iter().map(|row| row.name()).collect::<Vec<_>>(),
                 ["Aaa", "Zzz"]
             );
             assert_ne!(rows[0].identity(), rows[1].identity());
-            assert!(owner.work_units() > 7);
-            assert!(owner.output_bytes() > 0);
         }
     }
 

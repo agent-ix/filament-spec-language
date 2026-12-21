@@ -195,16 +195,19 @@ pub(super) fn with_fixture(
         fsl_package::EmitLimits::fixture(),
     )
     .expect("strictly read this source package's actual emission");
+    let (fixture_bounds, fixture_storage) = crate::test_support::context();
     let identities = fsl_package::identity_rows(
         read.emission(),
         read.admitted(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        &fixture_bounds,
+        &fixture_storage,
     )
     .expect("the actual joined identity rows");
     let equality = fsl_package::equality_witness(
         read.emission(),
         read.admitted(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        &fixture_bounds,
+        &fixture_storage,
     )
     .expect("the actual emitted equality witness");
     let bare = BarePackage::new(read.admitted())
