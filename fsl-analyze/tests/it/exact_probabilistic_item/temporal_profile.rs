@@ -103,6 +103,7 @@ fn bounded_nested_eventually_always_uses_the_literal_horizon_110() {
     let request = world.request("Nested", ModelCheckLimits::default());
     let product = match fsl_analyze::exact_probabilistic::build_product(
         request,
+        &crate::exact_probabilistic::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     ) {

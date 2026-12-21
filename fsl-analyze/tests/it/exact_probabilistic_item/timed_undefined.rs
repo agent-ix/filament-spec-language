@@ -123,6 +123,7 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
                     claim,
                     limits: fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
                 },
+                &crate::exact_probabilistic::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
                 &Cancel::new(),
                 crate::prob_world::native_operations::NativeProbabilityOperations,
             );
@@ -147,6 +148,7 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
                     claim,
                     limits: fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
                 },
+                &crate::exact_probabilistic::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
                 &Cancel::new(),
                 crate::prob_world::native_operations::NativeProbabilityOperations,
             );
@@ -168,6 +170,7 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
                     claim,
                     limits: fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
                 },
+                &crate::exact_probabilistic::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
                 &Cancel::new(),
                 crate::prob_world::native_operations::NativeProbabilityOperations,
             );
@@ -182,7 +185,7 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
             fsl_analyze::analyze::DeadlineSupply::Unbounded,
         );
-        let item = exact_probabilistic_item(RequestIndex::new(0), request);
+        let item = exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits());
         records.extend({
             let mut output_admission =
                 crate::analyze_cli_support::output_admission_for_limits(&output_limits);
@@ -346,7 +349,7 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
         .into_iter()
         .find(|action| action.identity.operation.contains("/keep"))
         .expect("keep is enabled beside drop");
-    let mut forged_keep = every_undefined.clone();
+    let mut forged_keep = super::copy_undefined_with_system(&world.system(), every_undefined);
     forged_keep.path.paths[0].steps[0].choice = fsl_replay::ProductAction::Identity(
         fsl_replay::Schedule::of(&system, &keep.identity).unwrap(),
     );
@@ -399,7 +402,7 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
     assert_eq!(key[4][1][4][0][1], "1");
 
     let decided = crate::claims::claim_ref(world.package.checker_record(), "AlreadyDecided");
-    let mut forged = undefined.clone();
+    let mut forged = super::copy_undefined_with_system(&world.system(), undefined);
     forged.path.item = claim_identity(decided).unwrap();
     assert!(matches!(
         subject.replay_undefined(
@@ -438,7 +441,7 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
         ))
     ));
 
-    let mut forged_timed_key = undefined.clone();
+    let mut forged_timed_key = super::copy_undefined_with_system(&world.system(), undefined);
     forged_timed_key.path.paths[0].steps[0].post_key = forged_timed_key.path.initial_key.clone();
     assert!(matches!(
         subject.replay_undefined(
@@ -450,7 +453,7 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
         Ok(fsl_replay::ProbabilityWitnessReplay::Parity)
     ));
 
-    let mut forged_position = undefined.clone();
+    let mut forged_position = super::copy_undefined_with_system(&world.system(), undefined);
     forged_position.evaluation.site.position = 0;
     assert!(matches!(
         subject.replay_undefined(
@@ -498,7 +501,7 @@ fn timed_undefined_unique_winner_differs_from_the_race_representative() {
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         analyze_items(
             &Engines::fsl().unwrap(),
-            vec![exact_probabilistic_item(RequestIndex::new(0), request)],
+            vec![exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits())],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
@@ -543,7 +546,7 @@ fn timed_undefined_unique_winner_differs_from_the_race_representative() {
         .iter()
         .find(|action| action.identity.operation == AA_KEEP_OPERATION)
         .unwrap();
-    let mut forged = undefined.clone();
+    let mut forged = super::copy_undefined_with_system(&world.system(), undefined);
     forged.path.paths[0].steps[0].choice = fsl_replay::ProductAction::Identity(
         fsl_replay::Schedule::of(&system, &keep.identity).unwrap(),
     );
@@ -624,7 +627,7 @@ fn assert_first_tied_undefined_hop(world: &crate::timed_world::World) {
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         analyze_items(
             &engines,
-            vec![exact_probabilistic_item(RequestIndex::new(0), request)],
+            vec![exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits())],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
@@ -809,6 +812,7 @@ fn timed_undefined_tied_chain_stops_at_its_first_undefined_hop() {
             claim,
             limits,
         },
+        &crate::exact_probabilistic::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     )
@@ -845,6 +849,7 @@ fn timed_undefined_tied_chain_stops_at_its_first_undefined_hop() {
                     claim,
                     limits,
                 },
+                crate::route::value_limits(),
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
@@ -965,6 +970,7 @@ fn timed_region_undefined_replays_its_exact_clock_key() {
                     claim,
                     limits: fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
                 },
+                crate::route::value_limits(),
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
@@ -1088,6 +1094,7 @@ fn timed_bounded_undefined_replay_checks_repeated_product_keys() {
                     claim,
                     limits: fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
                 },
+                crate::route::value_limits(),
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
@@ -1103,13 +1110,14 @@ fn timed_bounded_undefined_replay_checks_repeated_product_keys() {
         ),
         "{name} record: {record:#?}"
     );
-    let mut workload = record
+    let workload_witness = record
         .probabilistic_counterexample
         .as_ref()
         .unwrap()
         .undefined()
-        .expect("the deletion read is undefined")
-        .clone();
+        .expect("the deletion read is undefined");
+    let system = world.system();
+    let mut workload = super::copy_undefined_with_system(&system, workload_witness);
     let pre_read: Value = serde_json::from_slice(workload.product_state.as_bytes()).unwrap();
     assert_eq!(pre_read[7][0], "tied");
     assert_eq!(pre_read[7][1].as_array().unwrap().len(), 1);
@@ -1119,7 +1127,6 @@ fn timed_bounded_undefined_replay_checks_repeated_product_keys() {
         serde_json::json!(["deadline", "always", "pending"])
     );
     assert!(pre_read[6].is_null(), "infinite accumulator is null");
-    let system = world.system();
     let initial = system
         .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
@@ -1139,10 +1146,10 @@ fn timed_bounded_undefined_replay_checks_repeated_product_keys() {
     let identity_limits = filament_semantic_value::identity_limits::IdentityLimits::default();
     assert_eq!(
         system
-            .state_key(&returning.post, identity_limits)
+            .state_key(&returning.post, identity_limits, &crate::route::TestRoot::new().exec())
             .unwrap()
             .0,
-        system.state_key(&initial, identity_limits).unwrap().0,
+        system.state_key(&initial, identity_limits, &crate::route::TestRoot::new().exec()).unwrap().0,
         "the step repeats the model state"
     );
     let transition = match returning.transition {
@@ -1175,7 +1182,7 @@ fn timed_bounded_undefined_replay_checks_repeated_product_keys() {
     assert_eq!(token.mass().expect("replayed path-set mass"), &ratio(1, 8));
 
     let every = crate::claims::claim_ref(world.package.checker_record(), "Every");
-    let mut repeated_under_every = workload.clone();
+    let mut repeated_under_every = super::copy_undefined_with_system(&system, &workload);
     repeated_under_every.path.item = claim_identity(every).unwrap();
     repeated_under_every.path.scheduler = vec![(
         repeated_under_every.path.initial_key.clone(),

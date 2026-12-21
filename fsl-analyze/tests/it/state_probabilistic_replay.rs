@@ -19,7 +19,7 @@ fn ratio(a: i64, b: i64) -> Rational {
     fixture_rational(a, b)
 }
 
-fn copy_step(
+pub(crate) fn copy_step(
     system: &ModelSystem<'_>,
     step: &ProbabilityWitnessStep,
     fixture: &FixtureContext,
@@ -53,12 +53,20 @@ pub(crate) fn copy_witness(
     world: &World,
     witness: &ProbabilisticCounterexample,
 ) -> ProbabilisticCounterexample {
+    let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec())
+        .expect("the witness's original subject admits");
+    copy_witness_with_system(&system, witness)
+}
+
+/// Copy evidence using an already admitted model subject.
+pub(crate) fn copy_witness_with_system(
+    system: &ModelSystem<'_>,
+    witness: &ProbabilisticCounterexample,
+) -> ProbabilisticCounterexample {
     use fsl_replay::ProbabilisticSchedulerChoice;
     let fixture = FixtureContext::new();
     let bounds = fixture.bounds();
     let storage = fixture.storage();
-    let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec())
-        .expect("the witness's original subject admits");
     let copy_reference = |reference: &filament_exact::ObjectReference| {
         reference.checked_copy(bounds, storage).expect("the reference copies within fixture limits")
     };
@@ -82,7 +90,7 @@ pub(crate) fn copy_witness(
             (state.clone(), choice)
         }).collect(),
         paths: witness.paths.iter().map(|path| ProbabilityWitnessPath {
-            steps: path.steps.iter().map(|step| copy_step(&system, step, &fixture)).collect(),
+            steps: path.steps.iter().map(|step| copy_step(system, step, &fixture)).collect(),
         }).collect(),
         subsystem: witness.subsystem.clone(),
     }

@@ -142,7 +142,12 @@ fn paired(
 ) {
     let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let cancel = Cancel::new();
-    let plans = emit_verification_plans(package).expect("the checked plan emits");
+    let plans = emit_verification_plans(
+        package,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the checked plan emits");
     let plan = ResolvedPlan::admit(PlanPackage::Source(package), &plans[0], &limits, &cancel)
         .expect("the plan's references are admitted");
     let consumers = plan_consumers(&plan, inputs, &limits).expect("the subject is admitted");
@@ -479,7 +484,12 @@ fn a_supplied_quantity_in_a_rational_interval_consumes_no_value_bound() {
     });
 
     inputs.bindings.get_mut("tested").unwrap().initial = vec![out_of_range];
-    let plans = emit_verification_plans(&package).unwrap();
+    let plans = emit_verification_plans(
+        &package,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .unwrap();
     let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let cancel = Cancel::new();
     let plan = ResolvedPlan::admit(PlanPackage::Source(&package), &plans[0], &limits, &cancel)
@@ -571,7 +581,12 @@ fn assert_unsupported_quantity_root(amount_type: &str) {
         &gauge.node,
     )
     .expect("the source Gauge has a structural model identity");
-    let plans = emit_verification_plans(&package).expect("the checked plan emits");
+    let plans = emit_verification_plans(
+        &package,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the checked plan emits");
     let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let cancel = Cancel::new();
     let mut inputs = gauge_inputs(&documents, Vec::new(), &package, &source);
@@ -722,7 +737,12 @@ fn a_foreign_model_cannot_supply_the_initial_snapshot_or_demand_its_value_bound(
         &format!("model Config = \"{MODEL_ID}\";\nmodel Foreign = \"{FOREIGN_ID}\";"),
     );
     let package = checked(&source, &documents.packages);
-    let plans = emit_verification_plans(&package).expect("the two-model plan emits");
+    let plans = emit_verification_plans(
+        &package,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the two-model plan emits");
     let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let cancel = Cancel::new();
     let plan = ResolvedPlan::admit(PlanPackage::Source(&package), &plans[0], &limits, &cancel)

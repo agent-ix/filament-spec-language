@@ -12,6 +12,7 @@ use fsl_analyze::zone_check::{
     check_timed_model, ZoneCheckItem, ZoneCheckLimit, ZoneCheckLimits, ZoneCheckOutcome,
     ZoneCheckRefusal, ZoneCheckRequest, ZoneStop, ZoneUndecided,
 };
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, TimedBehaviour, TimedSystem};
 use fsl_eval::temporal::{
@@ -22,9 +23,10 @@ use fsl_replay::{
     CertEdge, CertificateCheckLimits, CounterexampleKind, DivergentTarget, TemporalCounterexample,
     TimedPoint, UndefinedLocus, ZoneCertificateRefusal, ZoneCertificateVerdict,
 };
+use fsl_replay_base::test_support::prelude::*;
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::Reductions;
-use fsl_semantics::model::footprint::{FootprintRefusal, SymbolicLocation};
+use fsl_semantics::model::footprint::{FootprintDerivationError, SymbolicLocation};
 
 use ix_trace_rs::trace;
 
@@ -100,7 +102,8 @@ pub(crate) fn time_lock_item_with(
     reductions: &Reductions,
 ) -> Outcome {
     let system: ModelSystem<'_> = world.system();
-    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("a timed subject");
     check_timed_model(
         ZoneCheckRequest {
             subject: &timed,
@@ -122,7 +125,12 @@ pub(crate) fn delays(counterexample: &TemporalCounterexample) -> Vec<Rational> {
     counterexample
         .prefix
         .iter()
-        .map(|step| step.delay.clone().expect("a timed step carries its delay"))
+        .map(|step| {
+            step.delay
+                .as_ref()
+                .expect("a timed step carries its delay")
+                .fixture_copy()
+        })
         .collect()
 }
 
@@ -168,14 +176,16 @@ fn no_late_reply_holds_at_four_and_is_refuted_at_three() {
     // state the subject reaches by taking the same steps after the same
     // delays.
     let system = three.system();
-    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("a timed subject");
     let [initial] = <[_; 1]>::try_from(
         timed
             .initial(&crate::route::TestRoot::new().exec())
             .expect("the fixture native initial domain constructs"),
     )
     .expect("one initial state");
-    let mut behaviour = TimedBehaviour::new(initial);
+    let mut behaviour = TimedBehaviour::new(initial, &crate::route::TestRoot::new().exec())
+        .expect("the initial stamp fits");
     for step in &counterexample.prefix {
         behaviour
             .advance(
@@ -187,7 +197,10 @@ fn no_late_reply_holds_at_four_and_is_refuted_at_three() {
             .expect("the counterexample's step is admitted");
         assert_eq!(
             timed
-                .state_key(behaviour.last().state(), &crate::route::TestRoot::new().exec())
+                .state_key(
+                    behaviour.last().state(),
+                    &crate::route::TestRoot::new().exec()
+                )
                 .expect("a state_key"),
             step.post_state
         );
@@ -236,8 +249,11 @@ fn the_retry_that_integer_time_misses_is_found() {
         panic!("two delays");
     };
     let (zero, one) = (exact(0, 1), exact(1, 1));
-    assert!(d1 > &zero && d1 < &one, "{d1:?}");
-    assert!(d2 < &one && d1.add(d2) > one, "{d2:?}");
+    assert!(fixture_less(&zero, d1) && fixture_less(d1, &one), "{d1:?}");
+    assert!(
+        fixture_less(d2, &one) && fixture_less(&one, &fixture_add(d1, d2)),
+        "{d2:?}"
+    );
     assert_eq!(
         counterexample,
         violated(claim(&world, ZoneCheckLimits::default(), &Cancel::new()))
@@ -883,11 +899,23 @@ fn a_locked_node_is_listed_with_its_edges() {
         panic!("one locked node: {locked:?}");
     };
     // `x <= 1` in scaled units: the upper bound of `x` is the scale.
-    let one = Ok(Some((certificate.scale.clone(), false)));
-    assert_eq!(
-        crate::timed_zone_checker::zone_of(&certificate.nodes[*b].zone).bound(1, 0),
-        one
-    );
+    let one = Ok(Some((certificate.scale.fixture_copy(), false)));
+    let root = crate::route::TestRoot::new();
+    let ctx = root.exec();
+    let bound = |stored: &fsl_replay::StoredZone| {
+        fsl_replay::Zone::from_stored_bounds(
+            stored.dim(),
+            stored.bounds().iter().map(|bound| {
+                bound
+                    .as_ref()
+                    .map(|(value, strict)| (value.fixture_copy(), *strict))
+            }),
+            &ctx,
+        )
+        .expect("the stored matrix fits")
+        .bound(1, 0, &ctx)
+    };
+    assert_eq!(bound(&certificate.nodes[*b].zone), one);
     // Everything `B` reaches.
     let mut reached = vec![*b];
     let mut at = 0;
@@ -906,10 +934,7 @@ fn a_locked_node_is_listed_with_its_edges() {
     for &node in &reached {
         let node = &certificate.nodes[node];
         assert!(node.locked);
-        assert_eq!(
-            crate::timed_zone_checker::zone_of(&node.zone).bound(1, 0),
-            one
-        );
+        assert_eq!(bound(&node.zone), one);
     }
     assert_eq!(
         certificate.admitted.as_ref().unwrap().target,
@@ -1110,9 +1135,12 @@ fn a_tick_source_admits_by_a_tick() {
 fn a_request_obligation_must_be_its_items() {
     let world = rpc(4);
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("a timed subject");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("letters");
+    let letters = system
+        .clause_letters(node, &crate::route::TestRoot::new().exec())
+        .expect("letters");
     let refused = check_timed_model(
         ZoneCheckRequest {
             subject: &timed,
@@ -1284,12 +1312,19 @@ impl ModelLetters for ShortOfData<'_> {
         self.0.activation(instance, state, exec)
     }
 
-    fn activation_reads(&self) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-        self.0.activation_reads()
+    fn activation_reads(
+        &self,
+        ctx: &EvalContext<'_>,
+    ) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
+        self.0.activation_reads(ctx)
     }
 
-    fn reads(&self, atom: FormulaNodeId) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-        self.0.reads(atom)
+    fn reads(
+        &self,
+        atom: FormulaNodeId,
+        ctx: &EvalContext<'_>,
+    ) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
+        self.0.reads(atom, ctx)
     }
 }
 
@@ -1318,7 +1353,15 @@ fn a_window_short_of_data_is_insufficient_data_not_holds() {
     };
     let node = &world.package.checked().temporal_clauses()[0];
     let clause = node.clause();
-    let trace = TimedTrace::new(unrolled.stamps.clone()).expect("a timed trace");
+    let trace = TimedTrace::new(
+        unrolled
+            .stamps
+            .iter()
+            .map(FixtureCheckedCopy::fixture_copy)
+            .collect(),
+        &crate::route::TestRoot::new().exec(),
+    )
+    .expect("a timed trace");
     let root = crate::route::TestRoot::new();
     let mut exec = root.exec();
     let reference = evaluate_timed_at(
@@ -1349,9 +1392,12 @@ fn a_window_short_of_data_is_insufficient_data_not_holds() {
 /// The first clause of `world` put to EN-6 over [`ShortOfData`] letters.
 pub(crate) fn short_of_data_claim(world: &World) -> Outcome {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("a timed subject");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("letters");
+    let letters = system
+        .clause_letters(node, &crate::route::TestRoot::new().exec())
+        .expect("letters");
     check_timed_model(
         ZoneCheckRequest {
             subject: &timed,
@@ -1705,7 +1751,15 @@ fn the_window_automaton_agrees_with_the_evaluator_on_random_lassos() {
                 &mut |atom, at| letters.reading(atom, at),
             )
             .expect("the automaton reads the lasso");
-            let trace = TimedTrace::new(unrolled.stamps.clone()).expect("a timed trace");
+            let trace = TimedTrace::new(
+                unrolled
+                    .stamps
+                    .iter()
+                    .map(FixtureCheckedCopy::fixture_copy)
+                    .collect(),
+                &crate::route::TestRoot::new().exec(),
+            )
+            .expect("a timed trace");
             let root = crate::route::TestRoot::new();
             let mut exec = root.exec();
             let reference = evaluate_timed_at(
@@ -1924,9 +1978,12 @@ fn a_capture_read_is_refused_by_the_zone_route() {
          { capture l: Boolean = c.late; always holds(c.late = l) }\n",
     );
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("a timed subject");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("letters");
+    let letters = system
+        .clause_letters(node, &crate::route::TestRoot::new().exec())
+        .expect("letters");
     let refused = check_timed_model(
         ZoneCheckRequest {
             subject: &timed,

@@ -15,7 +15,7 @@ fn rewarded(name: &'static str, form: &str, payoff: Payoff, bound: Bound, value:
                        reward cost on M::Call::reply = 3;\n",
         ) + &pair("Q", form)
             + &phases()),
-        claim("Q", payoff, bound, value.clone(), value).also_sampled("QS"),
+        claim("Q", payoff, bound, value.fixture_copy(), value).also_sampled("QS"),
     )
 }
 
