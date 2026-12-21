@@ -12,7 +12,7 @@ use ix_trace_rs::implements;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_exact::{Cancel, Integer, Rational, Value};
+use filament_exact::{Integer, Rational, Value};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
@@ -22,7 +22,7 @@ use fsl_eval::simulation::model::{
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 
 use super::item::ItemExec;
-use super::route::{ProbabilityFunding, ProbabilityFundingCore, ProbabilityOperations};
+use super::route::{ProbabilityFundingCore, ProbabilityOperations};
 use super::{ExactProbLimits, ProductRefusal, ProductStop};
 
 mod expand;
@@ -140,12 +140,12 @@ fn stopped(record: Box<fsl_foundation::stop_record::StopRecord>) -> BuildError {
     ProductRefusal::Stopped(ProductStop::Record(record)).into()
 }
 
-impl Admission<'_, '_> {
-    fn item(&self) -> &ItemExec<'_> {
+impl<'borrow, 'ctx> Admission<'borrow, 'ctx> {
+    fn item(&self) -> &ItemExec<'ctx> {
         self.funding.item()
     }
 
-    fn item_mut(&mut self) -> &mut ItemExec<'_> {
+    fn item_mut(&mut self) -> &mut ItemExec<'ctx> {
         self.funding.item_mut()
     }
 
@@ -915,9 +915,7 @@ fn law_at<N: ProbabilityOperations>(
             blocked = Some(draw);
         }
         budget.reserve(std::mem::size_of::<Draw>())?;
-        let random = budget
-            .item
-            .boxed(copy_values(&*budget.item(), &draw.random)?)?;
+        let random = budget.item().boxed(copy_values(budget.item(), &draw.random)?)?;
         result.push(Draw {
             random,
             probability: budget.item().copy(&draw.probability)?,
