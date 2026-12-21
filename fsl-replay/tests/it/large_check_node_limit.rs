@@ -152,7 +152,10 @@ fn a_100000_term_package_and_node_keys_match_on_512kib_and_8mib_stacks() {
 
                 let cancel = Cancel::new();
                 let bounds = route_bounds(default_value_limits(), &cancel);
-                let storage = builder_storage();
+                let storage = filament_exact::StorageBudget::new(
+                    filament_exact::StorageClass::Builder,
+                    1 << 30,
+                );
                 let parsed = spine::parse(
                     &ParseRequest {
                         source: &identity,

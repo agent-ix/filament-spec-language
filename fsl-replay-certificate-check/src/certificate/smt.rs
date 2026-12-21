@@ -340,7 +340,7 @@ impl<'a> RefinementSmtRequest<'a> {
 ///
 /// [`CertificateRejection`] naming the first rule that fails and its part,
 /// or the proof command at which it fails.
-#[implements("FR-314-AC-4", "FR-314-AC-17")]
+#[implements("FR-314-AC-4", "FR-314-AC-5", "FR-314-AC-17")]
 pub fn check_refinement_smt_proof(
     request: &RefinementSmtRequest<'_>,
     certificate: &RefinementSmtCertificate,
@@ -353,7 +353,9 @@ pub fn check_refinement_smt_proof(
         edges: Cell::new(0),
         exec: LentRoute::new(exec),
     };
-    match request.with_certificate_request(|inner| check(inner, certificate, &budget)) {
+    match budget.poll().and_then(|()| {
+        request.with_certificate_request(|inner| check(inner, certificate, &budget))
+    }) {
         Ok(check) => Ok(check),
         Err(Halt::Check(check)) => Ok(check),
         Err(Halt::Rejected(rejection)) => Err(rejection),
@@ -363,7 +365,7 @@ pub fn check_refinement_smt_proof(
 /// Check a temporal model-check certificate against FR-315's rebuilt query.
 /// The request is re-used from FR-338 so the subject, item and encoding
 /// limits have one canonical representation.
-#[implements("FR-314-AC-1")]
+#[implements("FR-314-AC-1", "FR-314-AC-5")]
 #[implements("FR-1051-AC-4")]
 pub fn check_smt_proof(
     request: &CertificateRequest<'_>,
@@ -378,7 +380,10 @@ pub fn check_smt_proof(
         edges: Cell::new(0),
         exec: LentRoute::new(exec),
     };
-    match check_temporal(request, basis, certificate, &budget) {
+    match budget
+        .poll()
+        .and_then(|()| check_temporal(request, basis, certificate, &budget))
+    {
         Ok(check) => Ok(check),
         Err(Halt::Check(check)) => Ok(check),
         Err(Halt::Rejected(rejection)) => Err(rejection),
@@ -528,6 +533,7 @@ fn check_temporal(
     };
     let mut parts = Vec::with_capacity(carried.len());
     for (part, kind, carried) in carried {
+        budget.poll()?;
         let encoded = budget
             .exec
             .eval(|ctx| encode_smt_query(&subject, item, kind, &request.smt_encoding, ctx));
@@ -600,6 +606,7 @@ fn check(
     let carried = std::iter::once(&certificate.base).chain(&certificate.steps);
     let mut parts = Vec::with_capacity(certificate.steps.len() + 1);
     for ((part, kind), carried) in kinds.zip(carried) {
+        budget.poll()?;
         let encoded = budget
             .exec
             .eval(|ctx| encode_refinement_query(request, kind, ctx));

@@ -5,7 +5,6 @@
 
 use std::fmt;
 
-use filament_exact::Cancel;
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{
     check, package_with_temporal_selections, parse, select, CheckedUnit, CompileRefusal,
@@ -340,16 +339,28 @@ fn emitted_once(
     limits: SpineLimits,
     clocks: Clocks,
 ) -> Result<EmittedUnit, Box<CompileRefusal>> {
-    let checked = checked_once(&source, path, bytes, packages, dependencies, limits)?;
+    let fixture = FixtureContext::new();
+    let checked = checked_once(
+        &source,
+        path,
+        bytes,
+        packages,
+        dependencies,
+        limits,
+        &fixture,
+    )?;
     let selections = match clocks {
         Clocks::Unselected => Vec::new(),
         Clocks::ProfileDefault => default_clock_selections(&checked),
     };
-    Ok(
-        package_with_temporal_selections(&checked, &selections, limits.package, &Cancel::new())
-            .map_err(refusal)?
-            .into_value(),
+    Ok(package_with_temporal_selections(
+        &checked,
+        &selections,
+        limits.package,
+        fixture.bounds().cancel(),
     )
+    .map_err(refusal)?
+    .into_value())
 }
 
 /// One default selection per configured temporal clause of `checked`, keyed by
@@ -412,8 +423,8 @@ fn checked_once(
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     dependencies: &DependencyInput,
     limits: SpineLimits,
+    fixture: &FixtureContext,
 ) -> Result<CheckedUnit, Box<CompileRefusal>> {
-    let fixture = FixtureContext::new();
     let parsed = parse(
         &ParseRequest {
             source,
@@ -467,6 +478,7 @@ pub fn checked(
         packages,
         dependencies,
         SpineLimits::default(),
+        &FixtureContext::new(),
     )
 }
 
@@ -531,6 +543,7 @@ pub fn dependency_fixture_identity(
                 &packages,
                 &original_input,
                 limits,
+                &FixtureContext::new(),
             )
             .expect("original fixture and its actual dependency closure check")
         });
@@ -541,6 +554,7 @@ pub fn dependency_fixture_identity(
             &packages,
             &formatted_input,
             limits,
+            &FixtureContext::new(),
         )
         .expect("formatted fixture and its actual dependency closure check");
         (
