@@ -1562,6 +1562,7 @@ fn whole_request_failure(cause: &RunCause) -> bool {
                 | fsl_replay::spine::RunRefusal::Fault(_)
         ),
         RunCause::NativeStop(_)
+        | RunCause::PackageReadStopped { .. }
         | RunCause::MonitorFault
         | RunCause::AnalyzeFault
         | RunCause::ItemsFault => true,
