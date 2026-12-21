@@ -587,6 +587,7 @@ pub(super) fn values(
     sort(&mut rows, |row| &row.state, exec)?;
     let mut unique = Vec::with_capacity(rows.len());
     for row in rows {
+        budget.poll()?;
         if let Some(previous) = unique.last() {
             let previous: &ExactProbabilityValue = previous;
             if previous.state == row.state {
@@ -661,8 +662,14 @@ pub(super) fn positive_infinity_values(
         }
     }
     sort(&mut keys, |key| key, exec)?;
-    keys.dedup();
-    Ok(keys)
+    let mut unique = Vec::with_capacity(keys.len());
+    for key in keys {
+        budget.poll()?;
+        if unique.last() != Some(&key) {
+            unique.push(key);
+        }
+    }
+    Ok(unique)
 }
 
 pub(super) fn values_for_reference(
