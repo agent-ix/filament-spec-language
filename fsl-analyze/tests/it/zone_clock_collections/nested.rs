@@ -50,17 +50,21 @@ fn nested_initial_budget_stops_before_the_first_live_excess() {
         &json!({}),
     );
     let system = world.system();
-    let timed = TimedSystem::with_max_clocks(
-        &system,
-        "M",
-        NonZeroU64::MIN,
-        &crate::route::TestRoot::new().exec(),
-    )
-    .unwrap();
-    for (states, expected) in [
-        (1, ZoneCheckLimit::MaxSymbolicStates(1)),
-        (10, ZoneCheckLimit::MaxClocks(1)),
+    for (states, max_clocks, expected) in [
+        (
+            1,
+            NonZeroU64::new(64).expect("a positive clock capacity"),
+            ZoneCheckLimit::MaxSymbolicStates(1),
+        ),
+        (10, NonZeroU64::MIN, ZoneCheckLimit::MaxClocks(1)),
     ] {
+        let timed = TimedSystem::with_max_clocks(
+            &system,
+            "M",
+            max_clocks,
+            &crate::route::TestRoot::new().exec(),
+        )
+        .unwrap();
         let outcome = check_timed_model(
             ZoneCheckRequest {
                 subject: &timed,

@@ -205,7 +205,17 @@ fn a_holds_read_of_a_capture_is_refused_before_exploration() {
         let outcome =
             run(&world, limits).unwrap_or_else(|refusal| panic!("{refusal:?} for {formula}"));
         assert!(
-            matches!(outcome, ModelCheckOutcome::Stopped { .. }),
+            matches!(
+                outcome,
+                ModelCheckOutcome::Stopped {
+                    cause: fsl_replay::IncompleteCause::ResourceExhausted,
+                    limit: Some(fsl_replay::ReachedLimit {
+                        limit: fsl_replay::ModelCheckLimit::MaxStates,
+                        value: 0,
+                    }),
+                    ..
+                }
+            ),
             "{outcome:?} for {formula}"
         );
     }
@@ -775,10 +785,14 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
         let denied = bytes_letters.captures(&instance, bytes_state, &mut bytes_exec);
         assert!(denied.is_err(), "capture selection must stop when original native storage is full");
         let failure = bytes_letters.take_use_failure().expect("the native consuming-use refusal survives the letter boundary");
-        let diagnostic = format!("{failure:?}");
         assert!(
-            diagnostic.contains("WorkspaceLimit") && diagnostic.contains(&bound.to_string()),
-            "{diagnostic}"
+            matches!(
+                failure.stop(),
+                Some(filament_exact::Stop::Physical(
+                    filament_exact::PhysicalStop::WorkspaceLimit { bound: stopped_bound, .. }
+                )) if *stopped_bound == bound
+            ),
+            "{failure:?}"
         );
         drop(held);
     }

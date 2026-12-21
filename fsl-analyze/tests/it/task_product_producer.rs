@@ -35,12 +35,6 @@ use crate::task_product_certificate::{
 use crate::timed_world::{document, world, World, DENSE};
 use crate::zone_search::TIMED;
 
-/// These EN-6 correctness fixtures exercise quotient/certificate correctness
-/// with an explicit work allowance above the default. FR-239 permits that
-/// positive bound; the published 100000 default remains unchanged and is
-/// tested separately.
-pub(crate) const TASK_PRODUCT_CORRECTNESS_WORK_BOUND: u64 = 1_000_000;
-
 fn assert_search_stop(stop: &SymbolicStop, setting: Setting, bound: u64) {
     assert!(
         matches!(stop,
@@ -512,11 +506,7 @@ fn dbm_cells(zone: &fsl_analyze::zone_check::Dbm) -> Cells {
     cells
 }
 
-fn engine_graph_with_work_bound(
-    world: &World,
-    claim: &str,
-    max_check_work: u64,
-) -> (SymbolicGraph, Stored) {
+fn engine_graph(world: &World, claim: &str) -> (SymbolicGraph, Stored) {
     let model = world.system();
     let root = TestRoot::new();
     let mut exec = root.exec();
@@ -525,7 +515,7 @@ fn engine_graph_with_work_bound(
     let automaton = TaskAutomaton::new(&product, &exec).expect("checked task automaton");
     let graph = explore_task_symbolic(
         &automaton,
-        ZoneCheckLimits { max_check_work: Some(max_check_work), ..ZoneCheckLimits::default() },
+        ZoneCheckLimits::default(),
         &mut exec,
         <fsl_replay::TaskTransitionTemplate as fsl_replay::TaskTransitionTemplateWire>::same_identity,
     )
@@ -540,14 +530,6 @@ fn engine_graph_with_work_bound(
     let certificate =
         task_product_certificate(&automaton, &graph, occurrence, &exec).expect("a certificate");
     (graph, certificate)
-}
-
-fn engine_graph(world: &World, claim: &str) -> (SymbolicGraph, Stored) {
-    engine_graph_with_work_bound(
-        world,
-        claim,
-        Setting::ZoneCheckMaxCheckWork.default_bound().unwrap(),
-    )
 }
 
 /// One vertex: key octets and its zone cells.
@@ -611,10 +593,7 @@ fn checker_shape(world: &World, claim: &str, certificate: &Certificate) -> Shape
         world,
         claim,
         certificate,
-        CertificateCheckLimits {
-            max_check_work: 100_000_000,
-            ..CertificateCheckLimits::default()
-        },
+        CertificateCheckLimits::default(),
         &Cancel::new(),
     )
     .expect("the actual independent check completes");
@@ -681,8 +660,7 @@ fn set(name: &str) -> World {
 fn the_wire_omits_the_admitted_witness_target() {
     for (name, claim) in SETS {
         let world = set(name);
-        let (_, certificate) =
-            engine_graph_with_work_bound(&world, claim, TASK_PRODUCT_CORRECTNESS_WORK_BOUND);
+        let (_, certificate) = engine_graph(&world, claim);
         let occurrence = certificate.obligation.clone();
         let original_wire = checked(&certificate)
             .to_wire(json!({}))
@@ -725,8 +703,7 @@ fn the_wire_omits_the_admitted_witness_target() {
 fn the_engine_quotient_equals_the_checker_quotient() {
     for (name, claim) in SETS {
         let world = set(name);
-        let (graph, certificate) =
-            engine_graph_with_work_bound(&world, claim, TASK_PRODUCT_CORRECTNESS_WORK_BOUND);
+        let (graph, certificate) = engine_graph(&world, claim);
         assert_eq!(
             engine_shape(&graph),
             checker_shape(&world, claim, &checked(&certificate)),
@@ -743,12 +720,8 @@ fn the_engine_quotient_equals_the_checker_quotient() {
 fn the_engine_certificate_is_accepted_by_the_checker_from_its_json() {
     for (name, claim) in SETS {
         let world = set(name);
-        let (_, certificate) =
-            engine_graph_with_work_bound(&world, claim, TASK_PRODUCT_CORRECTNESS_WORK_BOUND);
-        let check_limits = CertificateCheckLimits {
-            max_check_work: TASK_PRODUCT_CORRECTNESS_WORK_BOUND,
-            ..CertificateCheckLimits::default()
-        };
+        let (_, certificate) = engine_graph(&world, claim);
+        let check_limits = CertificateCheckLimits::default();
         crate::zone_certificate::assert_verdict(
             &verdict(&world, claim, &checked(&certificate), check_limits).expect("the check runs"),
             &ZoneCertificateVerdict::Accepted,
@@ -774,8 +747,7 @@ fn the_engine_certificate_wire_bytes_are_pinned() {
         .iter()
         .map(|(name, claim)| {
             let world = set(name);
-            let (_, certificate) =
-                engine_graph_with_work_bound(&world, claim, TASK_PRODUCT_CORRECTNESS_WORK_BOUND);
+            let (_, certificate) = engine_graph(&world, claim);
             let wire = checked(&certificate)
                 .to_wire(json!({}))
                 .expect("a wire")
@@ -917,11 +889,10 @@ fn no_certificate_is_built_for_a_reachable_miss() {
     ));
 }
 
-/// The engine's pass obeys its work limit and the cancel (the analyze-level
-/// FR-418-AC-20 test is `a_small_max_check_work_settles_limit_reached`).
-#[trace("FSpec-TC-371", "FR-239-AC-8", "FR-277-AC-1", "FR-281-AC-12")]
+/// The engine's pass preserves requested and deadline cancellation.
+#[trace("FSpec-TC-371", "FR-277-AC-1", "FR-281-AC-12")]
 #[test]
-fn the_symbolic_pass_stops_at_its_work_limit_and_on_cancel() {
+fn the_symbolic_pass_stops_on_cancellation() {
     let world = preempting();
     let model = world.system();
     let root = TestRoot::new();
@@ -929,16 +900,6 @@ fn the_symbolic_pass_stops_at_its_work_limit_and_on_cancel() {
     let timed = TimedSystem::new(&model, "M", &exec).expect("dense timed model");
     let product = TaskProductSystem::new(timed, "QFp", &exec).expect("checked task product");
     let automaton = TaskAutomaton::new(&product, &exec).expect("checked task automaton");
-    for bound in [0, 1, 10] {
-        let root = TestRoot::new();
-        let stop = explore_task_symbolic(
-                &automaton,
-                ZoneCheckLimits { max_check_work: Some(bound), ..ZoneCheckLimits::default() },
-                &mut root.exec(),
-                <fsl_replay::TaskTransitionTemplate as fsl_replay::TaskTransitionTemplateWire>::same_identity,
-            ).err().expect("the visit ceiling stops");
-        assert_search_stop(&stop, Setting::ZoneCheckMaxCheckWork, bound);
-    }
     for cause in [
         filament_exact::CancelCause::Requested,
         filament_exact::CancelCause::Deadline,
