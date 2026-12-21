@@ -908,7 +908,11 @@ pub(crate) struct NoBothZero;
 impl ModelLetters for NoBothZero {
     crate::units::unguarded!();
 
-    fn reads(&self, _atom: FormulaNodeId) -> crate::units::Reads {
+    fn reads(
+        &self,
+        _atom: FormulaNodeId,
+        _ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> crate::units::Reads {
         crate::units::unread()
     }
 

@@ -1006,18 +1006,27 @@ mod tests {
     #[trace("FR-922-AC-6")]
     #[test]
     fn a_value_crosses_an_upper_bound_only_above_it() {
-        let bound = Bound::AtMost(ratio(39, 10).expect("nonzero"));
-        assert!(crosses(&bound, &ratio(98, 25).expect("nonzero")));
-        assert!(!crosses(&bound, &ratio(39, 10).expect("nonzero")));
-        assert!(!crosses(&bound, &integer(3)));
+        let root = crate::test_context::TestRoot::new();
+        let exec = ItemExec::new(root.exec(), u64::MAX);
+        let bound = Bound::AtMost(ratio(&exec, 39, 10).expect("bounded rational"));
+        assert!(crosses(&bound, &ratio(&exec, 98, 25).expect("bounded rational"), &exec)
+            .expect("comparison stays within bounds"));
+        assert!(!crosses(&bound, &ratio(&exec, 39, 10).expect("bounded rational"), &exec)
+            .expect("comparison stays within bounds"));
+        assert!(!crosses(&bound, &q_integer(&exec, 3).expect("bounded integer"), &exec)
+            .expect("comparison stays within bounds"));
     }
 
     #[trace("FR-922-AC-6")]
     #[test]
     fn a_value_crosses_a_lower_bound_only_below_it() {
-        let bound = Bound::AtLeast(integer(2));
-        assert!(crosses(&bound, &ratio(19, 10).expect("nonzero")));
-        assert!(!crosses(&bound, &integer(2)));
+        let root = crate::test_context::TestRoot::new();
+        let exec = ItemExec::new(root.exec(), u64::MAX);
+        let bound = Bound::AtLeast(q_integer(&exec, 2).expect("bounded integer"));
+        assert!(crosses(&bound, &ratio(&exec, 19, 10).expect("bounded rational"), &exec)
+            .expect("comparison stays within bounds"));
+        assert!(!crosses(&bound, &q_integer(&exec, 2).expect("bounded integer"), &exec)
+            .expect("comparison stays within bounds"));
     }
 
     /// One state looping to itself with half and reaching the goal with half,
@@ -1025,12 +1034,14 @@ mod tests {
     #[trace("FR-922-AC-6")]
     #[test]
     fn a_policy_over_a_retry_loop_solves_to_twice_its_delay() {
+        let root = crate::test_context::TestRoot::new();
+        let exec = ItemExec::new(root.exec(), u64::MAX);
         let loop_move = Move {
-            delay: integer(2),
+            delay: q_integer(&exec, 2).expect("bounded integer"),
             action: "attempt".to_owned(),
             branches: vec![
-                (0, ratio(1, 2).expect("nonzero")),
-                (1, ratio(1, 2).expect("nonzero")),
+                (0, ratio(&exec, 1, 2).expect("bounded rational")),
+                (1, ratio(&exec, 1, 2).expect("bounded rational")),
             ],
         };
         let grid = Grid {
@@ -1047,11 +1058,16 @@ mod tests {
             limit: 100,
             cancel: &cancel,
         };
-        let values = evaluate(&grid, &inside, &policy, &mut work)
-            .ok()
-            .flatten()
-            .expect("proper");
-        assert_eq!(values[0], Some(integer(4)));
+        let values = match evaluate(&grid, &inside, &policy, &mut work, &exec) {
+            Ok(Some(values)) => values,
+            Ok(None) => panic!("the policy is proper"),
+            Err(Stop::NativeConstruction(_)) => panic!("native construction stopped"),
+            Err(Stop::Declined) => panic!("the bounded arithmetic declined"),
+            Err(Stop::Limit(limit, bound)) => panic!("search limit {limit:?} at {bound}"),
+            Err(Stop::Cancelled(cause)) => panic!("evaluation cancelled: {cause:?}"),
+            Err(Stop::Execution(failure)) => panic!("bounded execution stopped: {failure:?}"),
+        };
+        assert_eq!(values[0], Some(q_integer(&exec, 4).expect("bounded integer")));
     }
 
     /// The same loop under an iteration limit of one unit: the elimination needs two
@@ -1059,12 +1075,14 @@ mod tests {
     #[trace("FR-922-AC-6")]
     #[test]
     fn an_elimination_over_its_iteration_limit_stops_naming_the_iteration_limit() {
+        let root = crate::test_context::TestRoot::new();
+        let exec = ItemExec::new(root.exec(), u64::MAX);
         let loop_move = Move {
-            delay: integer(2),
+            delay: q_integer(&exec, 2).expect("bounded integer"),
             action: "attempt".to_owned(),
             branches: vec![
-                (0, ratio(1, 2).expect("nonzero")),
-                (1, ratio(1, 2).expect("nonzero")),
+                (0, ratio(&exec, 1, 2).expect("bounded rational")),
+                (1, ratio(&exec, 1, 2).expect("bounded rational")),
             ],
         };
         let grid = Grid {
@@ -1079,8 +1097,10 @@ mod tests {
             limit: 1,
             cancel: &cancel,
         };
-        let stop = evaluate(&grid, &[true, true], &[Some(0), None], &mut work)
-            .expect_err("over the iteration limit");
+        let stop = match evaluate(&grid, &[true, true], &[Some(0), None], &mut work, &exec) {
+            Err(stop) => stop,
+            Ok(_) => panic!("over the iteration limit"),
+        };
         assert!(matches!(
             stop,
             Stop::Limit(ModelCheckLimit::ExactProbMaxIterations, 1)
@@ -1091,15 +1111,17 @@ mod tests {
     #[trace("FR-922-AC-6")]
     #[test]
     fn a_cancelled_elimination_stops_cancelled() {
+        let root = crate::test_context::TestRoot::new();
+        let exec = ItemExec::new(root.exec(), u64::MAX);
         let grid = Grid {
             states: Vec::new(),
             keys: vec!["a".to_owned(), "b".to_owned()],
             goal: vec![false, true],
             moves: vec![
                 vec![Move {
-                    delay: integer(2),
+                    delay: q_integer(&exec, 2).expect("bounded integer"),
                     action: "attempt".to_owned(),
-                    branches: vec![(1, integer(1))],
+                    branches: vec![(1, q_integer(&exec, 1).expect("bounded integer"))],
                 }],
                 Vec::new(),
             ],
@@ -1112,7 +1134,10 @@ mod tests {
             cancel: &cancel,
         };
         let stop =
-            evaluate(&grid, &[true, true], &[Some(0), None], &mut work).expect_err("cancelled");
+            match evaluate(&grid, &[true, true], &[Some(0), None], &mut work, &exec) {
+                Err(stop) => stop,
+                Ok(_) => panic!("cancelled"),
+            };
         assert!(matches!(stop, Stop::Cancelled(_)));
     }
 }

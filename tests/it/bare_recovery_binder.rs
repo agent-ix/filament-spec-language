@@ -694,8 +694,12 @@ fn assert_case_arm_union(unrelated: &str) {
         .iter()
         .map(|path| std::fs::read(path).expect("the recipe's model"))
         .collect::<Vec<_>>();
-    let packages = fsl_model_intake::package_input(models.iter().map(Vec::as_slice))
-        .expect("the selected model");
+    let packages = fsl_model_intake::package_input(
+        models.iter().map(Vec::as_slice),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the selected model");
     let dependencies = DependencyInput::new(
         request
             .emit

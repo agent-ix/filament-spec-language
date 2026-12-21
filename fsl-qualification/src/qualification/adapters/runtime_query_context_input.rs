@@ -14,7 +14,15 @@ use serde_json::Value;
 
 use super::Failure;
 
-type ContextRecordInput = (Vec<u8>, Vec<u8>, String, String, String, Option<String>, u64);
+type ContextRecordInput = (
+    Vec<u8>,
+    Vec<u8>,
+    String,
+    String,
+    String,
+    Option<String>,
+    u64,
+);
 
 /// Only primitive input coordinates are retained; real native owner types are
 /// constructed after the listed producer bytes have been admitted.

@@ -36,7 +36,12 @@ fn deep_record_state_keys_preserve_each_link_and_the_absent_terminal() {
             "kind":{"module":carrier::BUSINESS,"name":"population"},"members":[carrier::id("Cargo")],
             "extent":"closed","origin":carrier::origin("cargo")}]);
         let bytes = serde_json::to_vec(&document).unwrap();
-        let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
+        let packages = fsl_model_intake::package_input(
+            [bytes.as_slice()],
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .unwrap();
         let source = format!("{HEADER}model M = {:?}; function marker using v(): Boolean pure {{ true }}",carrier::PACKAGE);
         let checked = crate::support::front_end::checked(SourceIdentity::new("boundary-tests","original:deep-state-key"),"key.native",source.as_bytes(),&packages,&DependencyInput::default()).unwrap();
         // This key case stays inside the published default byte budgets.

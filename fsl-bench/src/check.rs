@@ -22,7 +22,7 @@ use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{AssemblyLimits, AssemblyRefusal};
 use fsl_semantics::check::{EnumBinding, PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_units_with_cancel, SelectedModels};
+use fsl_semantics::model::intake::{admit_units, SelectedModels};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::value::enumeration::{
     AdmittedEnumDeclaration, EnumDeclarationPreimage, EnumMemberPreimage,
@@ -47,8 +47,10 @@ pub struct WideningAssemblyFixture {
 /// cannot be parsed and selected.
 pub fn widening_assembly_fixture(types: usize) -> WideningAssemblyFixture {
     let bytes = crate::model::widening_redefinitions_document(types);
-    let packages =
-        fsl_model_intake::package_input([bytes.as_slice()]).expect("the benchmark package reads");
+    let bounds = crate::route::bounds(SCALAR_UNLIMITED);
+    let storage = crate::route::builder();
+    let packages = fsl_model_intake::package_input([bytes.as_slice()], &bounds, &storage)
+        .expect("the benchmark package reads");
     let text = b"language \"ix:native\" edition \"1-draft\";\nmodel Bench = \"bench/model\";\n";
     let parser_context = fsl_cst::ParserContext::new();
     let parsed = parser_context
@@ -63,11 +65,14 @@ pub fn widening_assembly_fixture(types: usize) -> WideningAssemblyFixture {
     let unit = fsl_forms::build_unit(&parsed).expect("the benchmark unit builds");
     let selections = [unit.selections().models.as_slice()];
     let model_limits = ModelNormalizationLimits::default().with_ancestor_steps(u64::MAX);
-    let models = admit_units_with_cancel(
+    let bounds = crate::route::bounds(SCALAR_UNLIMITED);
+    let storage = crate::route::builder();
+    let models = admit_units(
         &selections,
         &packages,
         model_limits,
-        &filament_exact::Cancel::new(),
+        &bounds,
+        &storage,
     )
     .expect("the benchmark model admits");
     WideningAssemblyFixture {
@@ -84,13 +89,16 @@ pub fn assemble_widening_model(
 ) -> Result<PackageDeclarations, AssemblyRefusal> {
     let mut limits = AssemblyLimits::default();
     limits.environment.ancestor_steps = u64::MAX;
+    let bounds = crate::route::bounds(SCALAR_UNLIMITED);
+    let storage = crate::route::builder();
     PackageDeclarations::assemble_units(
         "fsl-bench".to_owned(),
         vec![(fixture.source, fixture.unit)],
         fixture.models,
         Vec::new(),
         limits,
-        &filament_exact::Cancel::new(),
+        &bounds,
+        &storage,
     )
 }
 
@@ -254,6 +262,8 @@ pub fn case_name(index: usize) -> String {
 /// Panics when the generated declaration or a member does not admit: a
 /// harness defect, since both are built from their own structural keys.
 pub fn enum_binding(members: usize) -> EnumBinding {
+    let bounds = crate::route::bounds(SCALAR_UNLIMITED);
+    let storage = crate::route::builder();
     let owner = NodeOwner::Definition(OwnerSubject::new("agent-ix", "fsl-bench", "fsl-bench"));
     let owners = OwnerSelection::new([owner.clone()]);
     let cases: Vec<String> = (0..members).map(case_name).collect();
@@ -262,27 +272,30 @@ pub fn enum_binding(members: usize) -> EnumBinding {
         vec!["Bench".to_owned(), "E".to_owned()],
         true,
         cases.clone(),
+        &bounds,
+        &storage,
     )
     .expect("a well-formed enum declaration preimage");
-    let key = preimage.key().expect("the declaration key builds");
-    let declaration =
-        AdmittedEnumDeclaration::admit(preimage, key, &owners).expect("the declaration admits");
+    let key = preimage
+        .key(&bounds, &storage)
+        .expect("the declaration key builds");
+    let declaration = AdmittedEnumDeclaration::admit(preimage, key, &owners, &bounds, &storage)
+        .expect("the declaration admits");
     let members = cases
         .iter()
         .map(|case| {
-            let member = EnumMemberPreimage::new(declaration.key(), case)
+            let member = EnumMemberPreimage::new(declaration.key(), case, &bounds, &storage)
                 .expect("a well-formed enum member preimage");
-            let key = member.key().expect("the member key builds");
+            let key = member.key(&bounds, &storage).expect("the member key builds");
             declaration
-                .admit_member(&member, key)
+                .admit_member(&member, key, &bounds, &storage)
                 .expect("the member admits")
         })
         .collect();
-    EnumBinding {
-        name: "E".to_owned(),
-        declaration,
-        members,
-    }
+    let bounds = crate::route::bounds(SCALAR_UNLIMITED);
+    let storage = crate::route::builder();
+    EnumBinding::new("E".to_owned(), declaration, members, &bounds, &storage)
+        .expect("the generated enum shape fits the benchmark route")
 }
 
 /// N independent functions in a package declaring `binding`, each comparing

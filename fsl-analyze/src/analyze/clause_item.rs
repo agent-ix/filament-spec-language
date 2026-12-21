@@ -2707,7 +2707,14 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/../tests/fixtures/spine-model.semantic-ir.json"
         ));
-        let packages = fsl_model_intake::package_input([model.as_slice()])
+        let cancel = filament_exact::Cancel::new();
+        let root = crate::test_context::TestRoot::with_cancel(&cancel);
+        let context = root.exec();
+        let packages = fsl_model_intake::package_input(
+            [model.as_slice()],
+            context.bounds(),
+            context.builder(),
+        )
             .expect("the existing Widget model admits");
         let text = r#"language "ix:native" edition "1-draft";
 profile v = "filament.model.complete/v1";
@@ -2722,7 +2729,6 @@ protocol Flow using p over (input: M::Widget) on origin {
 }
 "#;
         let source = fsl_foundation::SourceIdentity::new("agent-ix", "replay-limit");
-        let cancel = filament_exact::Cancel::new();
         let spine = SpineLimits::default();
         let parsed = parse(
             &ParseRequest {
@@ -2735,7 +2741,7 @@ protocol Flow using p over (input: M::Widget) on origin {
         )
         .expect("the source parses")
         .into_value();
-        let models = select(&parsed, &packages, spine.model, &cancel)
+        let models = select(&parsed, &packages, spine.model, context.bounds(), context.builder())
             .expect("the fixture model is selected")
             .into_value();
         let checked = check(
@@ -2745,7 +2751,8 @@ protocol Flow using p over (input: M::Widget) on origin {
                 &models,
                 &DependencyInput::default(),
                 spine,
-                &cancel,
+                context.bounds(),
+                context.builder(),
             ),
         )
         .expect("the real source passes checking")
@@ -2820,7 +2827,14 @@ protocol Flow using p over (input: M::Widget) on origin {
             env!("CARGO_MANIFEST_DIR"),
             "/../tests/fixtures/spine-model.semantic-ir.json"
         ));
-        let packages = fsl_model_intake::package_input([model.as_slice()])
+        let cancel = filament_exact::Cancel::new();
+        let root = crate::test_context::TestRoot::with_cancel(&cancel);
+        let context = root.exec();
+        let packages = fsl_model_intake::package_input(
+            [model.as_slice()],
+            context.bounds(),
+            context.builder(),
+        )
             .expect("the existing Widget model admits");
         let text = r#"language "ix:native" edition "1-draft";
 profile v = "filament.model.complete/v1";
@@ -2839,7 +2853,6 @@ protocol Flow using p over (input: M::Widget) on origin {
 }
 "#;
         let source = fsl_foundation::SourceIdentity::new("agent-ix", "replay-clock-selection");
-        let cancel = filament_exact::Cancel::new();
         let spine = SpineLimits::default();
         let parsed = parse(
             &ParseRequest {
@@ -2852,7 +2865,7 @@ protocol Flow using p over (input: M::Widget) on origin {
         )
         .expect("the configured Await source parses")
         .into_value();
-        let models = select(&parsed, &packages, spine.model, &cancel)
+        let models = select(&parsed, &packages, spine.model, context.bounds(), context.builder())
             .expect("the fixture model is selected")
             .into_value();
         let checked = check(
@@ -2862,7 +2875,8 @@ protocol Flow using p over (input: M::Widget) on origin {
                 &models,
                 &DependencyInput::default(),
                 spine,
-                &cancel,
+                context.bounds(),
+                context.builder(),
             ),
         )
         .expect("the real source passes checking")
@@ -2902,7 +2916,7 @@ protocol Flow using p over (input: M::Widget) on origin {
         let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let mut replay_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
+                work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
                 output_bytes: fsl_package_base::internal::emit_limit_values(&limits.subject.emit).0,
             },
         );

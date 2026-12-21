@@ -4,9 +4,7 @@
 use filament_contract_model::{CheckedOccurrence, CheckedOccurrenceRole};
 use filament_exact::{Bounds, Integer, Origin, Rational, Role, StorageBudget};
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_analyze::monitor_root::{
-    emit_plan_root, PlanRoot, PlanRootRefusal, PlanRootRequest,
-};
+use fsl_analyze::monitor_root::{emit_plan_root, PlanRoot, PlanRootRefusal, PlanRootRequest};
 use fsl_foundation::{node_wire::WireNodeId, SourceIdentity};
 use fsl_package_base::number::ExactRational;
 use fsl_replay::{
@@ -34,6 +32,9 @@ pub(super) enum PlanInputError {
     /// The checked claim's package name is empty.
     #[error(transparent)]
     Library(#[from] fsl_semantics::library::InvalidLibraryName),
+    /// The bounded identity construction stopped before a selection existed.
+    #[error("bounded checked-claim identity construction stopped: {0:?}")]
+    Stopped(filament_exact::Stop),
 }
 
 /// A closed fixture transport. Nested semantic values use their existing owners'
@@ -54,7 +55,7 @@ pub(super) struct PlanInput {
     pub checked_source: (String, String),
     pub package: String,
     pub clause: String,
-    pub checked_claim: (String, WireNodeId, CheckedOccurrence, String),
+    pub checked_claim: CheckedClaimInput,
     pub target: (
         String,
         String,
@@ -65,6 +66,24 @@ pub(super) struct PlanInput {
         u64,
     ),
     pub agreement_horizon: u64,
+}
+
+#[derive(Deserialize)]
+pub(super) struct CheckedClaimInput(
+    pub String,
+    #[serde(deserialize_with = "read_wire_node_id")] pub WireNodeId,
+    pub CheckedOccurrence,
+    pub String,
+);
+
+fn read_wire_node_id<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<WireNodeId, D::Error> {
+    let value = serde_json::Value::deserialize(decoder)?;
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    fsl_foundation::node_wire::node_key_from_json(&value, bounds, storage)
+        .map(WireNodeId)
+        .map_err(|stop| {
+            serde::de::Error::custom(format!("bounded node identity read stopped: {stop:?}"))
+        })
 }
 
 impl PlanInput {
@@ -96,8 +115,10 @@ impl PlanInput {
     #[implements("FR-1062-AC-2")]
     pub(super) fn checked_selection(
         &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<(SourceIdentity, MonitorSubject), PlanInputError> {
-        let (package, node, occurrence, clause) = &self.checked_claim;
+        let CheckedClaimInput(package, node, occurrence, clause) = &self.checked_claim;
         let role = match occurrence.role {
             CheckedOccurrenceRole::Declaration => "declaration",
             CheckedOccurrenceRole::Type => "type",
@@ -107,7 +128,10 @@ impl PlanInput {
             CheckedOccurrenceRole::Generated => "generated",
         };
         let package = LibraryName::new(package.as_str())?;
-        let origin = Origin::new(Role::new(role), occurrence.ordinal);
+        let role =
+            Role::construct(role.to_owned(), bounds, storage).map_err(PlanInputError::Stopped)?;
+        let origin = Origin::construct(role, occurrence.ordinal, bounds, storage)
+            .map_err(PlanInputError::Stopped)?;
         Ok((
             SourceIdentity::new(&self.checked_source.0, &self.checked_source.1),
             MonitorSubject::new(

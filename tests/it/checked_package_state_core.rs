@@ -9,8 +9,12 @@ use ix_trace_rs::trace;
 #[test]
 #[trace("FR-495-AC-4", "FSpec-TC-192", "FSpec-FR-147-AC-11")]
 fn state_core_refuses_each_division_as_one_function_declaration() {
-    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
-        .expect("no selected model is needed");
+    let packages = fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("no selected model is needed");
     for body in [
         "a div 3",
         "a rem 3",
@@ -77,8 +81,12 @@ fn state_core_refuses_each_division_as_one_function_declaration() {
 #[test]
 #[trace("FR-495-AC-4", "FSpec-TC-192", "FSpec-FR-147-AC-11")]
 fn state_core_locates_live_and_dead_division_in_each_state_clause() {
-    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
-        .expect("the object is declared in the unit");
+    let packages = fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the object is declared in the unit");
     for (kind, target) in [
         ("invariant", "Cell at current"),
         ("pre", "Cell::bump"),
@@ -133,8 +141,12 @@ fn complete_value_div17_preserves_results_and_operator_spans() {
     use fsl_eval::value::CheckedPackageEvaluation;
     use fsl_foundation::QualifiedName;
 
-    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
-        .expect("no selected model is needed");
+    let packages = fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("no selected model is needed");
     for law in ["truncating", "floor", "euclidean"] {
         for (body, operator, expected) in [
             ("1 + 7 div 3 * 2", "div", 5_i64),
@@ -230,8 +242,12 @@ fn complete_value_div17_preserves_results_and_operator_spans() {
     "FSpec-FR-044-AC-9"
 )]
 fn clause_slash_refusals_locate_the_operator_under_each_profile() {
-    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
-        .expect("the object is declared in the unit");
+    let packages = fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the object is declared in the unit");
     for (kind, target) in [
         ("invariant", "Cell at current"),
         ("pre", "Cell::bump"),

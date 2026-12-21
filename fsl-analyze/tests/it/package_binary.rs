@@ -3,6 +3,8 @@
 
 #[path = "../support/claims.rs"]
 pub mod claims;
+#[path = "../support/route.rs"]
+pub(crate) mod route;
 #[path = "../support/world.rs"]
 mod shared_world;
 

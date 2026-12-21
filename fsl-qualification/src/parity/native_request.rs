@@ -315,7 +315,7 @@ pub(super) fn build(
         .map_err(|stop| match stop {
             CompileStop::Refused => UnbuildableCause::Uncompilable,
             CompileStop::Fault => UnbuildableCause::Fault,
-            CompileStop::Stopped(stop) => UnbuildableCause::Stopped(stop),
+            CompileStop::Stopped(stop) => UnbuildableCause::Stopped(std::sync::Arc::new(stop)),
         })?;
     let signature = compiled
         .checked
@@ -328,10 +328,8 @@ pub(super) fn build(
         fsl_replay_base::limits::default_value_limits(),
         cancel,
     );
-    let route_ctx = fsl_replay_spine::route::route_ctx(
-        &bounds,
-        filament_eval::StorageLimits::default(),
-    );
+    let route_ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let arguments = request["call"]
         .get("arguments")
         .and_then(Value::as_array)
@@ -381,7 +379,7 @@ pub(super) fn build(
         mapped.push(mapped_value);
     }
     let values = mapped.iter().collect::<Vec<_>>();
-    super::finish_call(compiled, function, &values, &observations)
+    super::finish_call(compiled, function, &values, &observations, cancel)
         .map(|case| NativeCase::Function(Box::new(case)))
 }
 
@@ -455,10 +453,8 @@ fn run_incomplete_outcome(
         fsl_replay_base::limits::default_value_limits(),
         cancel,
     );
-    let route_ctx = fsl_replay_spine::route::route_ctx(
-        &bounds,
-        filament_eval::StorageLimits::default(),
-    );
+    let route_ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let packages = fsl_model_intake::package_input(
         model_bytes.iter().map(Vec::as_slice),
         route_ctx.bounds(),
@@ -468,7 +464,9 @@ fn run_incomplete_outcome(
         fsl_model_intake::ReadFailure::Refused(_) => {
             UnbuildableCause::InvalidCall(request_path.to_owned())
         }
-        fsl_model_intake::ReadFailure::Stopped(stop) => UnbuildableCause::Stopped(stop),
+        fsl_model_intake::ReadFailure::Stopped(stop) => {
+            UnbuildableCause::Stopped(std::sync::Arc::new(stop))
+        }
     })?;
     let identity = fsl_foundation::SourceIdentity::new("agent-ix", source_path);
     let outcome = fsl_replay::spine::run(fsl_replay::RunRequest::new(
@@ -523,7 +521,9 @@ fn hex_decode(text: &str) -> Option<String> {
         return None;
     }
     encoded
-        .as_chunks::<2>().0.iter()
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| Some((nibble(pair[0])? << 4) | nibble(pair[1])?))
         .collect::<Option<Vec<_>>>()
         .and_then(|bytes| String::from_utf8(bytes).ok())
@@ -621,7 +621,7 @@ fn native_reference_value(
         bounds,
         storage,
     )
-    .map_err(UnbuildableCause::Stopped)?;
+    .map_err(|stop| UnbuildableCause::Stopped(std::sync::Arc::new(stop)))?;
     let object_type = compiled
         .wire_graph
         .wire_value(&key)

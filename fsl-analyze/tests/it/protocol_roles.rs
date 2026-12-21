@@ -457,7 +457,9 @@ fn after(
 /// The status of each instance of role `r` in the key of `state`, by the
 /// cell's key.
 pub(crate) fn statuses(system: &System<'_>, state: &Reached) -> BTreeMap<String, String> {
-    let (bytes, _) = SubjectSystem::state_key(system, &state.state).expect("a key");
+    let root_context = TestRoot::new();
+    let exec = root_context.exec();
+    let (bytes, _) = SubjectSystem::state_key(system, &state.state, &exec).expect("a key");
     let key = json_of(&bytes);
     key["roles"]["entries"]
         .as_array()
@@ -713,13 +715,9 @@ fn a_node_owned_by_a_role_with_no_instance_waits_with_no_role_instance() {
     );
 
     // At the initial state `spawn` is enabled: no `NoRoleInstance`.
-    let initial = SubjectSystem::blocked(
-        &system,
-        &reached[0].state,
-        &[],
-        &mut TestRoot::new().exec(),
-    )
-    .expect("blocked");
+    let initial =
+        SubjectSystem::blocked(&system, &reached[0].state, &[], &mut TestRoot::new().exec())
+            .expect("blocked");
     assert!(initial
         .iter()
         .all(|thread| !matches!(thread.cause, WaitCause::NoRoleInstance { .. })));
@@ -936,8 +934,9 @@ fn a_scope_role_stays_live_for_the_compensation_attempt_it_owns() {
         .iter()
         .filter(|state| state.steps.is_empty() && state.state.has_live_instance())
     {
-        let blocked = SubjectSystem::blocked(&system, &state.state, &[], &mut TestRoot::new().exec())
-            .expect("blocked");
+        let blocked =
+            SubjectSystem::blocked(&system, &state.state, &[], &mut TestRoot::new().exec())
+                .expect("blocked");
         assert!(blocked
             .iter()
             .all(|thread| thread.cause != no_role_instance()));
@@ -964,11 +963,15 @@ fn an_on_each_protocol_starts_with_no_instance() {
     let world = World::new(&stuck(), &["c"], &[0, 1]);
     let subject = world.subject();
     let system = sc_system(&subject);
-    let initial = system.try_initial(&mut TestRoot::new().exec()).expect("initial states settle");
+    let initial = system
+        .try_initial(&mut TestRoot::new().exec())
+        .expect("initial states settle");
     assert_eq!(initial.len(), 2);
+    let root_context = TestRoot::new();
+    let exec = root_context.exec();
     for state in &initial {
         assert!(!state.has_live_instance());
-        let (bytes, _) = SubjectSystem::state_key(&system, state).expect("a key");
+        let (bytes, _) = SubjectSystem::state_key(&system, state, &exec).expect("a key");
         let key = json_of(&bytes);
         assert!(key["control"]["entries"]
             .as_array()
@@ -1017,8 +1020,13 @@ fn an_on_each_state_that_can_only_activate_is_a_deadlock() {
         .all(|kind| *kind == StepKind::Activate));
     assert_eq!(class(one), TerminalClass::Deadlocked);
     assert_eq!(
-        SubjectSystem::blocked(&system, &reached[one].state, &[], &mut TestRoot::new().exec())
-            .expect("blocked"),
+        SubjectSystem::blocked(
+            &system,
+            &reached[one].state,
+            &[],
+            &mut TestRoot::new().exec()
+        )
+        .expect("blocked"),
         [BlockedThread {
             path: root(),
             rest_point: RestPoint {
@@ -1220,7 +1228,11 @@ struct CellV {
 impl ModelLetters for CellV {
     crate::units::unguarded!();
 
-    fn reads(&self, _atom: FormulaNodeId) -> crate::units::Reads {
+    fn reads(
+        &self,
+        _atom: FormulaNodeId,
+        _ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> crate::units::Reads {
         crate::units::unread()
     }
 
@@ -1313,7 +1325,8 @@ fn protocol_successor_retained_bytes_include_component_and_instances() {
         &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the model admits");
-    let system = ProtocolSystem::new(model, &subject, Tso::default(), &mut TestRoot::new().exec()).expect("the protocol builds");
+    let system = ProtocolSystem::new(model, &subject, Tso::default(), &mut TestRoot::new().exec())
+        .expect("the protocol builds");
     let state = system
         .try_initial(&mut TestRoot::new().exec())
         .expect("the protocol's initial state builds")
@@ -2283,7 +2296,10 @@ fn a_template_reads_the_protocol_captures_and_the_activation_binder() {
     let system = sc_system(&subject).with_max_live_instances(1);
     let reached = reachable(&system);
     let registration = |at: usize| -> Option<(String, Json)> {
-        let (bytes, _) = SubjectSystem::state_key(&system, &reached[at].state).expect("a key");
+        let root = TestRoot::new();
+        let exec = root.exec();
+        let (bytes, _) =
+            SubjectSystem::state_key(&system, &reached[at].state, &exec).expect("a key");
         let key = json_of(&bytes);
         key["control"]["entries"]
             .as_array()
@@ -2523,7 +2539,12 @@ fn an_undecided_protocol_capture_is_a_finding_on_each() {
     let reached = reachable(&system);
     let findings = reached
         .iter()
-        .flat_map(|state| system.successors(&state.state, &mut TestRoot::new().exec()).expect("expands").findings)
+        .flat_map(|state| {
+            system
+                .successors(&state.state, &mut TestRoot::new().exec())
+                .expect("expands")
+                .findings
+        })
         .collect::<Vec<_>>();
     assert!(
         findings.iter().any(|finding| matches!(
@@ -2635,7 +2656,12 @@ fn an_undecided_initial_choice_guard_is_a_finding_on_origin_and_each() {
     let reached = reachable(&system);
     let findings = reached
         .iter()
-        .flat_map(|state| system.successors(&state.state, &mut TestRoot::new().exec()).expect("expands").findings)
+        .flat_map(|state| {
+            system
+                .successors(&state.state, &mut TestRoot::new().exec())
+                .expect("expands")
+                .findings
+        })
         .collect::<Vec<_>>();
     assert!(
         findings.iter().any(|finding| matches!(
@@ -2755,7 +2781,10 @@ fn a_non_object_over_ranges_over_each_finite_value() {
     let system = ProtocolSystem::new(model, &subject, Sc, &mut TestRoot::new().exec())
         .unwrap_or_else(|refusal| panic!("the system is built: {refusal:?}"));
     assert_eq!(
-        system.try_initial(&mut TestRoot::new().exec()).expect("initial states settle").len(),
+        system
+            .try_initial(&mut TestRoot::new().exec())
+            .expect("initial states settle")
+            .len(),
         4
     );
     let outcomes = system
@@ -2797,7 +2826,10 @@ fn a_non_object_over_ranges_over_each_finite_value() {
     let system = ProtocolSystem::new(model, &subject, Sc, &mut TestRoot::new().exec())
         .unwrap_or_else(|refusal| panic!("the system is built: {refusal:?}"));
     assert_eq!(
-        system.try_initial(&mut TestRoot::new().exec()).expect("initial states settle").len(),
+        system
+            .try_initial(&mut TestRoot::new().exec())
+            .expect("initial states settle")
+            .len(),
         2
     );
     let mut booleans = system
@@ -3026,13 +3058,17 @@ fn a_conformance_counterexample_replays_under_the_runs_instance_budget() {
         .expect("it is built");
     let mut prefix = Vec::new();
     for _ in 0..4 {
-        let (expansion, _) = system.successors_bounded(&state, &mut TestRoot::new().exec()).expect("successors");
+        let (expansion, _) = system
+            .successors_bounded(&state, &mut TestRoot::new().exec())
+            .expect("successors");
         let (transition, next) = expansion
             .successors
             .into_iter()
             .find(|(transition, _)| transition.kind() == StepKind::Activate)
             .expect("an activation");
-        let (_, post_state) = system.state_key(&next, &TestRoot::new().exec()).expect("a key");
+        let (_, post_state) = system
+            .state_key(&next, &TestRoot::new().exec())
+            .expect("a key");
         prefix.push(fsl_replay::ModelStep {
             transition,
             post_state,
