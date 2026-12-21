@@ -527,7 +527,7 @@ impl SourceGraph {
             .map_or(&product, |view| view.product.as_ref());
         let choices = if let Some(admission) = source.caller_admission() {
             let mut poll = || {
-                source.item.poll().map_err(|record| {
+                source.item().poll().map_err(|record| {
                     super::Halt::Refusal(super::ProductRefusal::Stopped(
                         super::super::ProductStop::Record(record),
                     ))
@@ -558,7 +558,7 @@ impl SourceGraph {
                 Some((&mut reserve, &mut refusal)),
             )?
         } else {
-            choices(evaluated, source.item)?
+            choices(evaluated, &source.item())?
         };
         let mut adjacency = source.source_buffer::<Vec<usize>>(choices.len())?;
         for actions in &choices {
