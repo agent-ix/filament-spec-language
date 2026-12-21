@@ -239,6 +239,7 @@ impl RunCause {
                 fsl_analyze::analyze::document::CompositionSettlementRefusal::BudgetPoisoned => {
                     Code::RuntimeInvariant
                 }
+                _ if refusal.cancelled().is_some() => Code::Cancelled,
                 _ => Code::InvalidRuntimeInput,
             },
             Self::PackageReadLimit { .. } => Code::StageLimitExceeded,

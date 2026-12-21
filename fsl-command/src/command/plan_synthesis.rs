@@ -399,6 +399,9 @@ pub(super) fn run(
                 fsl_analyze::plan_adapter::PlanModelError::Admission(
                     fsl_semantics::model::observation::AdmissionFailure::Fault(_),
                 ) => method_failure("initial snapshot admission violated its invariant"),
+                fsl_analyze::plan_adapter::PlanModelError::Admission(
+                    fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
+                ) => super::ctx_stop(&ctx, stop),
             },
             fsl_analyze::plan_adapter::PlanExecutionError::Policy {
                 position,
@@ -418,7 +421,7 @@ pub(super) fn run(
             }
             fsl_analyze::plan_adapter::PlanExecutionError::Search(error) => match error {
                 fsl_analyze::plan_adapter::PlanAdapterError::Source(error) => {
-                    source_failure(error, initial, package, intake)
+                    source_failure(error, initial, package, intake, &ctx)
                 }
                 fsl_analyze::plan_adapter::PlanAdapterError::EvaluationFault(fault) => {
                     RunCause::SynthesisRequest {
@@ -970,6 +973,7 @@ fn source_failure(
     initial: &str,
     package: &CheckedPackage,
     intake: &Intake<'_>,
+    ctx: &EvalContext<'_>,
 ) -> RunCause {
     let error = match error {
         PlanReaderError::Stopped(stop) => return intake.stop(stop),
@@ -986,12 +990,15 @@ fn source_failure(
                 None => method_failure("ordinary native reservation unexpectedly denied"),
             };
         }
+        PlanReaderError::Stopped(stop) => return super::ctx_stop(ctx, stop),
         PlanReaderError::UnsupportedForm { location, .. } => location,
         PlanReaderError::UnsupportedResultDomain { location, .. } => location,
         PlanReaderError::NotAPlan(_)
         | PlanReaderError::UnknownOperation(_)
         | PlanReaderError::PackageInput(_)
-        | PlanReaderError::PackageUnsupported(_) => {
+        | PlanReaderError::PackageUnsupported(_)
+        | PlanReaderError::Policy(_)
+        | PlanReaderError::Stopped(_) => {
             return method_failure(&error.to_string());
         }
         PlanReaderError::ConflictingIdentity(conflict) => {

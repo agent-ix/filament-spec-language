@@ -757,20 +757,13 @@ pub(super) fn run_bytes(
                     None,
                     None,
                 ) => {
-                    use filament_exact::Stop;
                     use fsl_replay::spine::ValueInvariantsBatchFailure::Funding;
                     let result = result.map_err(|failure| *failure);
                     // The table read is item work. A refusal of the program's
                     // strict read-back still stops the request before execution.
-                    let item_limit = matches!(
-                        &result,
-                        Err(Funding(fsl_package::BareFundingFailure::Budget(
-                            Stop::ValueLimit { .. }
-                                | Stop::Physical(
-                                    filament_exact::PhysicalStop::WorkspaceLimit { .. },
-                                )
-                        )))
-                    );
+                    if let Err(Funding(fsl_package::BareFundingFailure::Budget(stop))) = &result {
+                        return Err(super::ctx_stop(&route_ctx, stop.clone()));
+                    }
                     let item = value_invariant_items(
                         result,
                         batch.package_id.as_ref(),
@@ -780,10 +773,7 @@ pub(super) fn run_bytes(
                         )?),
                         &route_ctx,
                     );
-                    match item {
-                        Err(cause) if !item_limit => return Err(cause),
-                        item => ItemExecution::ValueInvariants(item),
-                    }
+                    ItemExecution::ValueInvariants(item)
                 }
                 _ => return Err(RunCause::ItemsFault),
             };
@@ -1102,6 +1092,7 @@ fn value_invariant_items(
                 AdmissionFailure::Refused(record) => (20, record),
                 AdmissionFailure::Incomplete(record) => (22, record),
                 AdmissionFailure::Fault(_) => return Err(RunCause::ItemsFault),
+                AdmissionFailure::Stopped(stop) => return Err(super::ctx_stop(route_ctx, stop)),
             };
             let result = item_document(
                 &fsl_replay::spine::ItemRunOutcome::Unadmitted {
@@ -1167,9 +1158,7 @@ fn value_invariant_items(
         ),
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Preparation(original)) => {
             match original.stop() {
-                Some(filament_exact::Stop::Cancelled { cause }) => {
-                    Err(cancelled_cause(cause))
-                }
+                Some(stop) => Err(super::ctx_stop(route_ctx, stop.clone())),
                 _ => Err(super::analyze::preparation_cause(original)),
             }
         }

@@ -159,6 +159,8 @@ fn settle_generated_claim(
         original.identity().clone(),
     );
     let routed = super::analyze::RoutedItems {
+        bounds: ctx.bounds().clone(),
+        storage: ctx.builder().clone(),
         population_paths: Default::default(),
         documents: DocumentProvision::default(),
         subject: SubjectSelection::default(),
@@ -231,6 +233,7 @@ struct PlanResultInput<'a> {
     disposition: PlanDisposition,
     counts: fsl_analyze::hybrid_plan_adapter::HybridCandidateCounts,
     sources: crate::Sources,
+    ctx: &'a fsl_eval::context::EvalContext<'a>,
 }
 
 struct IncompleteResultInput<'a> {
@@ -240,6 +243,7 @@ struct IncompleteResultInput<'a> {
     sources: crate::Sources,
     counts: fsl_analyze::hybrid_plan_adapter::HybridCandidateCounts,
     cause: IncompleteCause,
+    ctx: &'a fsl_eval::context::EvalContext<'a>,
 }
 
 #[implements("FSpec-FR-819-AC-1", "FSpec-FR-819-AC-2")]
@@ -272,10 +276,7 @@ fn proved_with_sound_method(settled: &SettledRun) -> bool {
 
 #[implements("FSpec-FR-819-AC-1", "FSpec-FR-819-AC-2")]
 #[implements("FR-1021-AC-1")]
-fn proved_result(
-    input: PlanResultInput<'_>,
-    ctx: &fsl_eval::context::EvalContext<'_>,
-) -> super::Result<super::RunResult> {
+fn proved_result(input: PlanResultInput<'_>) -> super::Result<super::RunResult> {
     let PlanResultInput {
         package,
         declaration,
@@ -286,6 +287,7 @@ fn proved_result(
         disposition,
         counts,
         sources,
+        ctx,
     } = input;
     let status = match disposition {
         PlanDisposition::Feasible => "feasible",
@@ -294,7 +296,7 @@ fn proved_result(
     let item = settled.items.first().cloned().unwrap_or(Value::Null);
     let certificate = item.get("certificate").cloned().unwrap_or(Value::Null);
     let objective_value = if let Some(steps) = schedule {
-        let mut elapsed = Rational::from_parts(
+        let mut elapsed = crate::bounded::rational(
             &Integer::zero(),
             &Integer::one(),
             ctx.bounds(),
@@ -328,16 +330,16 @@ fn proved_result(
             .enumerate()
             .map(|(index, step)| {
                 Ok(json!({
-                "index": index,
-                "operation": step.operation(),
-                "arguments": [],
-                "delay": {
-                    "type": "rational",
-                    "numerator": crate::bounded::integer_text(step.dwell().numerator(), ctx.bounds(), ctx.builder())
-                        .map_err(|stop| super::ctx_stop(ctx, stop))?,
-                    "denominator": crate::bounded::integer_text(step.dwell().denominator(), ctx.bounds(), ctx.builder())
-                        .map_err(|stop| super::ctx_stop(ctx, stop))?,
-                }
+                    "index": index,
+                    "operation": step.operation(),
+                    "arguments": [],
+                    "delay": {
+                        "type": "rational",
+                        "numerator": crate::bounded::integer_text(step.dwell().numerator(), ctx.bounds(), ctx.builder())
+                            .map_err(|stop| super::ctx_stop(ctx, stop))?,
+                        "denominator": crate::bounded::integer_text(step.dwell().denominator(), ctx.bounds(), ctx.builder())
+                            .map_err(|stop| super::ctx_stop(ctx, stop))?,
+                    }
                 }))
             })
             .collect::<super::Result<Vec<_>>>()?;
@@ -450,10 +452,7 @@ fn provider_validates_final_mode_candidate(
 }
 
 #[implements("FR-1010-AC-3", "FR-1011-AC-1", "FR-1021-AC-1")]
-fn incomplete_result(
-    input: IncompleteResultInput<'_>,
-    ctx: &fsl_eval::context::EvalContext<'_>,
-) -> super::Result<super::RunResult> {
+fn incomplete_result(input: IncompleteResultInput<'_>) -> super::Result<super::RunResult> {
     let IncompleteResultInput {
         package,
         declaration,
@@ -461,6 +460,7 @@ fn incomplete_result(
         sources,
         counts,
         cause,
+        ctx,
     } = input;
     let states = counts.states();
     let work = counts.work();
@@ -483,9 +483,9 @@ fn incomplete_result(
             "type": "grid-exhausted",
             "dwell_grid": {
                 "type": "rational",
-            "numerator": crate::bounded::integer_text(dwell_grid.numerator(), ctx.bounds(), ctx.builder())
+                "numerator": crate::bounded::integer_text(dwell_grid.numerator(), ctx.bounds(), ctx.builder())
                 .map_err(|stop| super::ctx_stop(ctx, stop))?,
-            "denominator": crate::bounded::integer_text(dwell_grid.denominator(), ctx.bounds(), ctx.builder())
+                "denominator": crate::bounded::integer_text(dwell_grid.denominator(), ctx.bounds(), ctx.builder())
                 .map_err(|stop| super::ctx_stop(ctx, stop))?,
             },
         }),
@@ -538,7 +538,8 @@ fn stopped_result(
         sources,
         counts,
         cause,
-    }, ctx)
+        ctx,
+    })
 }
 
 #[implements("FR-1021-AC-1")]
@@ -718,7 +719,8 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
                 disposition: PlanDisposition::Feasible,
                 counts,
                 sources: make_sources(),
-            }, &ctx);
+                ctx: &ctx,
+            });
         }
         HybridCandidateSearch::Feasible {
             value: Err(cause),
@@ -732,7 +734,8 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
                 sources: make_sources(),
                 counts,
                 cause: IncompleteCause::Cancelled(cause),
-            }, &ctx);
+                ctx: &ctx,
+            });
         }
         HybridCandidateSearch::Stopped { counts, cause } => {
             return stopped_result(
@@ -764,7 +767,8 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
                     .limits
                     .get(fsl_analyze::plan_search::PlanLimit::MaxWork),
             },
-        }, &ctx);
+            ctx: &ctx,
+        });
     }
     let counts = counts.with_work(counts.work() + 1);
     let Some(space) = rendering::infeasibility_source(
@@ -783,7 +787,8 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
                 grid.checked_copy(ctx.bounds(), ctx.builder())
                     .map_err(|stop| super::ctx_stop(&ctx, stop))?,
             ),
-        }, &ctx);
+            ctx: &ctx,
+        });
     };
     if request
         .deadline_ms
@@ -841,7 +846,8 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
                 disposition: PlanDisposition::Infeasible,
                 counts,
                 sources: make_sources(),
-            }, &ctx);
+                ctx: &ctx,
+            });
         }
     }
     incomplete_result(IncompleteResultInput {
@@ -850,11 +856,12 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
         request: &request,
         sources: make_sources(),
         counts,
-            cause: IncompleteCause::GridExhausted(
-                grid.checked_copy(ctx.bounds(), ctx.builder())
-                    .map_err(|stop| super::ctx_stop(&ctx, stop))?,
-            ),
-    }, &ctx)
+        cause: IncompleteCause::GridExhausted(
+            grid.checked_copy(ctx.bounds(), ctx.builder())
+                .map_err(|stop| super::ctx_stop(&ctx, stop))?,
+        ),
+        ctx: &ctx,
+    })
 }
 
 #[implements("FSpec-FR-819-AC-3")]

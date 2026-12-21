@@ -8,9 +8,9 @@ mod synthesis;
 use crate::negotiation::Fr290;
 use crate::package_run::{compile_graph, graph_clause, source};
 use filament_exact::{Cancel, CancelCause};
-use fsl_replay_base::test_support::prelude::FixtureContext;
 use fsl_command::command::{self, CommandLimits, ExportSelection, RequestOverrides, RunRoute};
 use fsl_foundation::{Setting, SettingLimits};
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -195,8 +195,7 @@ fn guard(route: RunRoute, expected_exit: u8, mut execute: impl FnMut(Phase) -> O
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-// The plan checks cancellation during analysis, but need not charge a
-// meter before its first check. Request it at negotiation in that case.
+// Request cancellation at negotiation so the plan reaches its in-run stop.
 struct CancelAtNegotiation<'a>(&'a Cancel);
 
 impl fsl_analyze::analyze::document::Negotiate for CancelAtNegotiation<'_> {
@@ -236,13 +235,7 @@ fn guard_run(route: RunRoute, path: &Path, expected_exit: u8) {
                 ..command::RunRequest::new(path, negotiation)
             };
             // Only a JIT source call consumes prepare limits.
-            let result = if matches!(
-                phase,
-                Phase::Limit(
-                    Setting::PrepareCodeBytes | Setting::PrepareCompileWorkUnits,
-                    _
-                )
-            ) {
+            let result = if matches!(phase, Phase::Limit(Setting::PrepareCodeBytes, _)) {
                 let selected = command::preflight_execution(
                     filament_eval::ExecutionBackendChoice::Jit,
                     path,
@@ -286,7 +279,7 @@ fn compile_package_with_models(dir: &Path, program: Value, models: Value) -> Val
         json!({"format":"native-compile/1","request":{
         "models":models,"program":program, "output":{"package":"package.json"},
         "handoff":{"directory":"handoff","package_name":"limit-guard",
-            "native_join":{"work_units":1_u64 << 40,"storage":1_u64 << 24}}}}),
+            "native_join":{"storage":1_u64 << 24}}}}),
     );
     command::compile(&command::CompileRequest::new(&path)).expect("control package");
     json!({"directory":"handoff"})

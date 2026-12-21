@@ -248,6 +248,7 @@ impl Transfer<'_> {
                                 message: format!("checked transfer binding refused {reason}"), details: Map::new(),
                             },
                             fsl_replay::planner::TransferSettlementRefusal::Key(_) => RunCause::AnalyzeFault,
+                            fsl_replay::planner::TransferSettlementRefusal::Stopped(stop) => super::bare_stop(stop),
                             fsl_replay::planner::TransferSettlementRefusal::Subject(source) => RunCause::Output(source),
                             fsl_replay::planner::TransferSettlementRefusal::Universe(source) => {
                                 let message = source.to_string();
@@ -274,6 +275,9 @@ impl Transfer<'_> {
                     }
                     fsl_analyze::transfer_adapter::TransferExecutionFailure::Fault => {
                         RunCause::AnalyzeFault
+                    }
+                    fsl_analyze::transfer_adapter::TransferExecutionFailure::Stopped(stop) => {
+                        super::bare_stop(stop)
                     }
                     fsl_analyze::transfer_adapter::TransferExecutionFailure::InvalidSelection(
                         reason,

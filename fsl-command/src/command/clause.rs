@@ -111,7 +111,7 @@ pub(super) fn read_observation_inputs(
         .map(|(index, model)| intake.source(&model.source, &format!("models[{index}].source")))
         .collect::<Result<Vec<_>>>()?;
     let packages = super::package_input_from_selected_models(intake, &request.models, &documents)
-    .map_err(|cause| match cause {
+        .map_err(|cause| match cause {
         RunCause::ClauseRequest { member, reason } => invalid(member, reason),
         cause => cause,
     })?;
@@ -227,7 +227,7 @@ fn read_with_source(
             limits,
             observation_limits,
             accounting: super::call_accounting(&clause.accounting),
-            cancel: intake.cancel.clone(),
+            cancel: intake.bounds().cancel().clone(),
             clocks: request.clocks.clone(),
             ledger,
         },

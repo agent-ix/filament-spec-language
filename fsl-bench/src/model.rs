@@ -51,9 +51,11 @@ use fsl_semantics::model::normalize::{
 };
 use fsl_semantics::model::population::PopulationBinding;
 use fsl_semantics::model::population::{
-    admit_binding, admit_invocation, AdmissionMeter, AdmissionOutcome, InvocationContext,
-    InvocationDelta, PopulationAdmissionLimits, PopulationDocument, PopulationMember,
+    admit_binding_bounded, admit_invocation_bounded, BoundedAdmissionOutcome,
+    InvocationBinding, InvocationContext, InvocationDelta, PopulationAdmissionLimits,
+    PopulationDocument, PopulationMember,
 };
+use filament_exact::Stop;
 use serde_json::{json, Value};
 
 /// Package sizes in the widening-redefinition benchmark and probe.
@@ -417,17 +419,20 @@ pub fn population_document(shape: ModelShape, members: usize) -> PopulationDocum
 
 /// FR-153 binding admission of `document` into `Pop`, with a closed
 /// subtype closure and a declared maximum of `document`'s own size.
-pub fn admit_population(view: &EffectiveView, document: &PopulationDocument) -> AdmissionOutcome {
-    let mut meter = AdmissionMeter::new(PopulationAdmissionLimits::default());
+pub fn admit_population(
+    view: &EffectiveView,
+    document: &PopulationDocument,
+) -> Result<BoundedAdmissionOutcome, Stop> {
+    let limits = PopulationAdmissionLimits::default();
     let bounds = crate::route::bounds(crate::check::SCALAR_UNLIMITED);
     let storage = crate::route::builder();
-    admit_binding(
+    admit_binding_bounded(
         view,
         document,
         &key("Pop"),
         GeneralizationClosure::Closed,
         Some(u64::try_from(document.members.len()).unwrap_or(u64::MAX)),
-        &mut meter,
+        &limits,
         &bounds,
         &storage,
     )
@@ -441,14 +446,13 @@ pub fn admit_population(view: &EffectiveView, document: &PopulationDocument) -> 
 pub fn admit_unchanged_invocation(
     view: &EffectiveView,
     document: &PopulationDocument,
-) -> AdmissionOutcome {
+) -> Result<BoundedAdmissionOutcome, Stop> {
     let population = key("Pop");
     let effect = OperationEffect::default();
-    let mut pre_meter = AdmissionMeter::new(PopulationAdmissionLimits::default());
-    let mut post_meter = AdmissionMeter::new(PopulationAdmissionLimits::default());
+    let limits = PopulationAdmissionLimits::default();
     let bounds = crate::route::bounds(crate::check::SCALAR_UNLIMITED);
     let storage = crate::route::builder();
-    admit_invocation(
+    admit_invocation_bounded(
         InvocationContext {
             view,
             population: &population,
@@ -462,8 +466,8 @@ pub fn admit_unchanged_invocation(
             declared_created: &[],
             declared_deleted: &[],
         },
-        &mut pre_meter,
-        &mut post_meter,
+        &InvocationBinding::default(),
+        &limits,
         &bounds,
         &storage,
     )
@@ -475,12 +479,15 @@ pub fn admit_unchanged_invocation(
 /// # Panics
 ///
 /// Panics when intake or admission refuses: every generated shape is valid.
-pub fn admitted(shape: ModelShape, members: usize) -> (Arc<DomainPackage>, PopulationBinding) {
+pub fn admitted(
+    shape: ModelShape,
+    members: usize,
+) -> Result<(Arc<DomainPackage>, PopulationBinding), Stop> {
     let domain_package =
         Arc::new(intake(&offer(document(shape))).expect("the generated document passes intake"));
     let effective = view(&domain_package);
-    match admit_population(&effective, &population_document(shape, members)) {
-        AdmissionOutcome::Admitted(binding) => (domain_package, binding),
+    match admit_population(&effective, &population_document(shape, members))? {
+        BoundedAdmissionOutcome::Admitted(binding) => Ok((domain_package, binding)),
         other => panic!("the generated population admits: {other:?}"),
     }
 }
@@ -539,14 +546,14 @@ mod tests {
     #[test]
     fn smallest_shape_admits_and_queries() {
         let shape = ModelShape { types: 1, depth: 0 };
-        let (domain_package, binding) = admitted(shape, 1);
+        let (domain_package, binding) = admitted(shape, 1).expect("bounded population admission");
         assert_eq!(domain_package.records.len(), 3);
         assert!(query_all_instances_of_root(&binding).is_ok());
         let effective = view(&domain_package);
         assert!(resolve_root_field_redefinition(effective.model_index()).is_ok());
         assert!(matches!(
             admit_unchanged_invocation(&effective, &population_document(shape, 1)),
-            AdmissionOutcome::Admitted(_)
+            Ok(BoundedAdmissionOutcome::Admitted(_))
         ));
     }
 

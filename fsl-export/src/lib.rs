@@ -293,4 +293,4 @@ impl Unlowered {
     }
 }
 pub(crate) use fsl_foundation::identifier_mangling::{mangle, module_name};
-pub use map::{map_package, package_clauses, ClauseFact, MapFailure, MapResult, PopulationBound};
+pub use map::{map_package, package_clauses, ClauseFact, PopulationBound};

@@ -28,7 +28,8 @@ use fsl_foundation::unique_json::Deep;
 #[cfg(test)]
 #[path = "replay_leaf_tests.rs"]
 mod bounded_tests;
-use fsl_replay::{BoundExceeded, Cancel, CancelCause, ReplayLimits};
+use filament_exact::{Cancel, Stop};
+use fsl_replay::{BoundExceeded, ReplayLimits};
 
 /// A corpus leaf refusal retaining its caller's exact outer pointer.
 #[derive(Debug, thiserror::Error)]
@@ -49,14 +50,6 @@ pub enum ReplayLeafReadError {
         /// The original replay byte-bound payload.
         bound: BoundExceeded,
     },
-    /// The supplied operation token was cancelled.
-    #[error("cancelled at {pointer}: {cause:?}")]
-    Cancelled {
-        /// The exact caller-supplied outer pointer.
-        pointer: String,
-        /// The supplied token's original cause.
-        cause: CancelCause,
-    },
     /// A bounded structural or exact-number operation stopped.
     #[error("bounded request read stopped at {pointer}: {stop:?}")]
     Stopped {
@@ -74,7 +67,6 @@ impl ReplayLeafReadError {
         match self {
             Self::Request { pointer, .. }
             | Self::Bound { pointer, .. }
-            | Self::Cancelled { pointer, .. }
             | Self::Stopped { pointer, .. } => pointer,
         }
     }
@@ -84,7 +76,6 @@ impl ReplayLeafReadError {
 enum LeafFailure {
     Request(RequestDefect),
     Bound(BoundExceeded),
-    Cancelled(CancelCause),
     Stopped(filament_exact::Stop),
 }
 impl From<RequestDefect> for LeafFailure {
@@ -97,7 +88,6 @@ impl LeafFailure {
         match self {
             Self::Request(defect) => defect,
             Self::Bound(bound) => RequestDefect::new(pointer, bound.to_string()),
-            Self::Cancelled(cause) => RequestDefect::new(pointer, format!("cancelled: {cause:?}")),
             Self::Stopped(stop) => RequestDefect::new(pointer, format!("stopped: {stop:?}")),
         }
     }
@@ -106,7 +96,6 @@ impl LeafFailure {
         match self {
             Self::Request(defect) => ReplayLeafReadError::Request { pointer, defect },
             Self::Bound(bound) => ReplayLeafReadError::Bound { pointer, bound },
-            Self::Cancelled(cause) => ReplayLeafReadError::Cancelled { pointer, cause },
             Self::Stopped(stop) => ReplayLeafReadError::Stopped { pointer, stop },
         }
     }
@@ -115,9 +104,6 @@ impl LeafFailure {
 fn leaf_request_error<E>(failure: LeafFailure, pointer: &str) -> ReplayRequestReadError<E> {
     match failure {
         LeafFailure::Stopped(stop) => ReplayRequestReadError::Stopped(stop),
-        LeafFailure::Cancelled(cause) => {
-            ReplayRequestReadError::Stopped(filament_exact::Stop::Cancelled { cause })
-        }
         other => ReplayRequestReadError::Request(other.request(pointer)),
     }
 }
@@ -131,10 +117,7 @@ struct LeafRead<'a> {
 impl LeafRead<'_> {
     #[implements("FR-862-AC-12")]
     fn poll(&self) -> Result<(), LeafFailure> {
-        self.cancel.poll();
-        self.cancel
-            .cause()
-            .map_or(Ok(()), |cause| Err(LeafFailure::Cancelled(cause)))
+        self.bounds.poll().map_err(LeafFailure::Stopped)
     }
 }
 
@@ -236,11 +219,12 @@ pub const MEMBERS: [&str; 14] = [
 
 /// A replay request member that does not decode by FSpec FR-336's mapping,
 /// located by its JSON pointer into the request object.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, Eq, PartialEq, thiserror::Error)]
 #[error("{message} at {pointer:?}")]
 pub struct RequestDefect {
     pointer: String,
     message: String,
+    stop: Option<Stop>,
 }
 
 /// A replay request read can refuse a member, stop under its route bounds,
@@ -267,6 +251,15 @@ impl RequestDefect {
         Self {
             pointer: pointer.into(),
             message: message.into(),
+            stop: None,
+        }
+    }
+
+    fn stopped(pointer: impl Into<String>, stop: Stop) -> Self {
+        Self {
+            pointer: pointer.into(),
+            message: "bounded request projection stopped".to_owned(),
+            stop: Some(stop),
         }
     }
 
@@ -278,6 +271,11 @@ impl RequestDefect {
     /// Why the member is refused.
     pub fn message(&self) -> &str {
         &self.message
+    }
+
+    /// The kernel stop that ended a bounded request projection, when present.
+    pub fn stop(&self) -> Option<&Stop> {
+        self.stop.as_ref()
     }
 }
 
@@ -702,7 +700,9 @@ fn decode<E>(
     let mut value_limits = fsl_replay_base::limits::default_value_limits();
     for (counter, bound) in object(&value["accounting_limits"], "/accounting_limits")? {
         let pointer = format!("/accounting_limits/{counter}");
-        let Some(setting) = Setting::from_name(&format!("value.{counter}")) else {
+        let Some(setting) = Setting::from_name(&format!("value.{counter}"))
+            .filter(|setting| fsl_foundation::setting::VALUE_SETTINGS.contains(setting))
+        else {
             return Err(RequestDefect::new(pointer, "unknown counter").into());
         };
         let bound = unsigned(bound, &pointer)?;
@@ -1019,7 +1019,7 @@ fn declared_domain_with(
     value: &Value,
     pointer: &str,
     graph: &fsl_replay::WireGraph,
-    read: &LeafRead<'_>,
+    read: &LeafRead,
 ) -> Result<DeclaredDomain, LeafFailure> {
     read.poll()?;
     let key = &value["domain"];
@@ -1183,12 +1183,7 @@ fn witness(
     .map_err(|error| match error {
         ReplayLeafReadError::Request { defect, .. } => defect,
         ReplayLeafReadError::Bound { bound, .. } => RequestDefect::new(pointer, bound.to_string()),
-        ReplayLeafReadError::Cancelled { cause, .. } => {
-            RequestDefect::new(pointer, format!("cancelled: {cause:?}"))
-        }
-        ReplayLeafReadError::Stopped { stop, .. } => {
-            RequestDefect::new(pointer, format!("stopped: {stop:?}"))
-        }
+        ReplayLeafReadError::Stopped { stop, .. } => RequestDefect::stopped(pointer, stop),
     })
 }
 
@@ -1197,7 +1192,7 @@ fn witness_with(
     value: &Value,
     pointer: &str,
     graph: &fsl_replay::WireGraph,
-    read: &LeafRead<'_>,
+    read: &LeafRead,
 ) -> Result<WitnessValue, LeafFailure> {
     read.poll()?;
     let form = witness_form(value, pointer)?;
@@ -1319,7 +1314,7 @@ fn witness_json(
     pointer: &str,
     graph: &fsl_replay::WireGraph,
     form: WitnessForm,
-    read: &LeafRead<'_>,
+    read: &LeafRead,
 ) -> Result<(Deep, WitnessLocations), LeafFailure> {
     enum Task<'a> {
         Restore(usize, usize),

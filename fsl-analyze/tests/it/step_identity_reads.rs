@@ -17,7 +17,7 @@ use filament_canonical::{Encode, Error, Limits, Sink, Writer};
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::node::StepIdentityField;
-use filament_exact::Cancel;
+use crate::route::TestRoot;
 use fsl_eval::context::EvalContext;
 use fsl_analyze::model_check::{
     check_protocol, every_protocol_step_is_visible_for_test, ModelCheckRefusal,
@@ -102,7 +102,7 @@ fn run_with_depth(case: &Case, letters: &dyn ModelLetters, max_depth: Option<usi
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
 }
 
@@ -166,8 +166,10 @@ fn a_step_reading_claim_sees_every_protocol_step() {
         clause: case.clause(),
         letters,
     };
-    assert!(every_protocol_step_is_visible_for_test(item(&reading)).expect("prepares"));
-    assert!(!every_protocol_step_is_visible_for_test(item(&Plain)).expect("prepares"));
+    let root = TestRoot::new();
+    let exec = root.exec();
+    assert!(every_protocol_step_is_visible_for_test(item(&reading), &exec).expect("prepares"));
+    assert!(!every_protocol_step_is_visible_for_test(item(&Plain), &exec).expect("prepares"));
 }
 
 /// How a read turns a position into the identity bytes of one read. The

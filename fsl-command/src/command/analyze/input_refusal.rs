@@ -12,11 +12,11 @@ use ix_trace_rs::implements;
 pub(in crate::command) fn package_run_cause(
     failure: PackageRunError,
     package: &str,
-    exec: &fsl_eval::context::EvalContext<'_>,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> RunCause {
     match failure {
         PackageRunError::ModelTestPreparation(error) => {
-            crate::command::model_based_test::model_input_error(*error, exec)
+            crate::command::model_based_test::model_input_error(*error, route_ctx)
         }
         PackageRunError::Policy(policy) => RunCause::AnalyzeNotYetImplemented {
             member: "package",
@@ -24,9 +24,9 @@ pub(in crate::command) fn package_run_cause(
             locus: None,
             item: None,
         },
-        PackageRunError::Input(refusal) => package_input_refusal(refusal, package, |stop| {
-            super::super::stop_cause(stop, |stop| exec.route().stop_record(stop))
-        }),
+        PackageRunError::Input(refusal) => {
+            package_input_refusal(refusal, package, |stop| super::super::ctx_stop(route_ctx, stop))
+        }
         PackageRunError::HybridOccurrenceCount(refusal) => RunCause::AnalyzePackage {
             code: fsl_foundation::Code::InvalidPackage,
             cause: Some("invalid-value".to_owned()),
@@ -34,7 +34,7 @@ pub(in crate::command) fn package_run_cause(
             message: refusal.to_string(),
         },
         PackageRunError::ClauseBuild { node, refusal } => {
-            package_clause_refusal(node, *refusal, exec)
+            package_clause_refusal(node, *refusal, route_ctx)
         }
         PackageRunError::SourceOperationEffect(refusal) => RunCause::AnalyzePackage {
             code: fsl_foundation::Code::InvalidPackage,
@@ -99,7 +99,9 @@ pub(in crate::command) fn package_input_refusal(
     let message = refusal.to_string();
     match refusal {
         PendingPackageForm::PlanProjection(original) => {
-            use fsl_package::{BareProtocolPreparationError as Projection, PlanSynthesisReadFailure as Plan};
+            use fsl_package::{
+                BareProtocolPreparationError as Projection, PlanSynthesisReadFailure as Plan,
+            };
             match original {
                 Plan::Input(original) => preparation_cause(original),
                 Plan::Shape(fsl_semantics::check::PackagePlanAdmissionFailure::FieldProduct(original)) => {
@@ -115,9 +117,9 @@ pub(in crate::command) fn package_input_refusal(
                     pointer: Some("/request/synthesis/declaration".to_owned()),
                     message,
                 },
-                Plan::Projection(Projection::Identity(original)) => {
-                    preparation_cause(fsl_package::input_preparation::InputPreparationFailure::Codec(original))
-                }
+                Plan::Projection(Projection::Identity(original)) => preparation_cause(
+                    fsl_package::input_preparation::InputPreparationFailure::Codec(original),
+                ),
                 Plan::Projection(Projection::Selection(original)) => {
                     package_input_refusal(
                         PendingPackageForm::World(Box::new(original)),
@@ -134,14 +136,17 @@ pub(in crate::command) fn package_input_refusal(
                 }
                 Plan::Projection(Projection::Native(original)) => match *original {
                     fsl_foundation::budget::DiagnosticStop::Allocation { requested, .. } => {
-                        RunCause::NativeConstruction { requested, location: None }
+                        RunCause::NativeConstruction {
+                            requested,
+                            location: None,
+                        }
                     }
                     _ => RunCause::AnalyzePackage {
                         code: fsl_foundation::Code::RuntimeInvariant,
                         cause: Some("established-invariant-broken".to_owned()),
                         pointer: None,
                         message,
-                    }
+                    },
                 },
             }
         }
@@ -188,6 +193,9 @@ pub(in crate::command) fn package_input_refusal(
             let failure = match *failure {
                 fsl_package::BareSelectionFailure::NativeJoin(failure) => {
                     return native_join_cause(*failure);
+                }
+                fsl_package::BareSelectionFailure::Stopped(stop) => {
+                    return super::ctx_stop(route_ctx, stop);
                 }
                 failure => failure,
             };
@@ -237,13 +245,14 @@ pub(in crate::command) fn package_input_refusal(
                 message,
             }
         }
-        PendingPackageForm::Form { form, .. } => missing_model_identities(form)
-            .unwrap_or_else(|| RunCause::AnalyzeNotYetImplemented {
+        PendingPackageForm::Form { form, .. } => {
+            missing_model_identities(form).unwrap_or_else(|| RunCause::AnalyzeNotYetImplemented {
                 member: "package",
                 item: None,
                 detail: format!(": the {} form has no package form yet", form.name()),
                 locus: None,
-            }),
+            })
+        }
         PendingPackageForm::MultipleTimedPreconditions { node, count } => {
             RunCause::AnalyzeAmbiguousTimedPrecondition { node, count }
         }
@@ -300,9 +309,9 @@ pub(in crate::command) fn preparation_cause(
         ),
         None => match failure.stop() {
             Some(InputPreparationStop::Cancelled { cause, .. }) => {
-                return RunCause::SpineRun(Box::new(
-                    fsl_replay::spine::RunRefusal::Cancelled(*cause),
-                ));
+                return RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Cancelled(
+                    *cause,
+                )));
             }
             _ => failure.to_string(),
         },

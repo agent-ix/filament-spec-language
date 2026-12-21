@@ -295,9 +295,6 @@ pub(super) fn run_selected(
                 super::package_run::route_stop(&ctx, stop)
             }
             fsl_semantics::model::observation::AdmissionFailure::Fault(_) => RunCause::AnalyzeFault,
-            fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
-                super::stop_cause(stop, |stop| ctx.route().stop_record(stop))
-            }
         })?;
     }
     if let Some(file) = &plan_request.initial {
@@ -704,6 +701,9 @@ pub(super) fn plan_refusal(
                 cause: catalog.cause(),
                 root: None,
             }
+        }
+        PlanRefusal::Initial(fsl_semantics::model::observation::AdmissionFailure::Stopped(stopped)) => {
+            return stop(stopped);
         }
         refusal @ PlanRefusal::Initial(_) => {
             // FSpec FR-824: the snapshot admission's own refusal, at `/initial`.

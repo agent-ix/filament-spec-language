@@ -306,11 +306,13 @@ impl Inventory {
         for item in outcome.items() {
             rows.push(match item.identity() {
                 SourceInventoryIdentity::RequirementRecord(record) => {
-                    let key = wire
-                        .key(&record.node, exec.bounds(), exec.storage().budget())
-                        .ok()
-                        .filter(|key| wire.index_of(key).is_some())
-                        .ok_or_else(|| unnameable("requirement node in the package".to_owned()))?;
+                    let key = match wire.key(&record.node, exec.bounds(), exec.storage().budget()) {
+                        Ok(key) if wire.index_of(&key).is_some() => key,
+                        Err(fsl_package_base::wire_id::WireIdError::Stopped(stop)) => {
+                            return Err(Error::Stopped(stop));
+                        }
+                        _ => return Err(unnameable("requirement node in the package".to_owned())),
+                    };
                     let node = wire
                         .wire_id(&key)
                         .map_err(|_| unnameable("requirement node id".to_owned()))?;

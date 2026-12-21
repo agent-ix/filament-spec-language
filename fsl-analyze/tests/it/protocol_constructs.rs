@@ -6,7 +6,6 @@
 use crate::route::TestRoot;
 use std::collections::BTreeSet;
 
-use filament_exact::Cancel;
 use fsl_analyze::model_check::{check_protocol, ProtocolCheckRequest};
 use fsl_eval::simulation::protocol::{
     ProtocolState, ProtocolSystem, ProtocolTransition, Sc, StepKind, ThreadPath, WaitCause,
@@ -20,6 +19,7 @@ use fsl_replay::{
     IncompleteCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome,
     ReachedLimit,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 
 use crate::fill::{
     attempt, compiled, contracts, json_of, projections, protocol, reachable, sc_system, Reached,
@@ -188,7 +188,9 @@ fn channel_premises_admit_exactly_their_queue_steps() {
     let full = follow(&reached, &[(StepKind::Send, "S1")]);
     assert_eq!(steps_at(&reached, full), []);
     assert_eq!(queues(&system, &reached[full].state)[0].1, [true]);
-    let blocked_threads = system.blocked(&reached[full].state, &[]).expect("blocked");
+    let blocked_threads = system
+        .blocked(&reached[full].state, &[], &mut TestRoot::new().exec())
+        .expect("blocked");
     assert_eq!(
         blocked_threads[0].cause,
         WaitCause::FullQueue {
@@ -374,7 +376,7 @@ fn unknown_delivery_loop_stops_at_the_fr126_state_limit() {
             max_live_instances: None,
             limits,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the bounded protocol request is admitted");
 
@@ -1010,7 +1012,7 @@ fn structural_moves_add_no_step() {
     );
     assert!(reached[last_state].steps.is_empty());
     let blocked = system
-        .blocked(&reached[last_state].state, &[])
+        .blocked(&reached[last_state].state, &[], &mut TestRoot::new().exec())
         .expect("blocked");
     assert!(blocked.iter().any(|thread| thread.path == left
         && thread.cause
@@ -1486,7 +1488,7 @@ fn a_waiting_receive_names_why_it_waits() {
         let waiting = follow(&reached, &[(StepKind::Send, "S1"), (StepKind::Send, "S2")]);
         assert!(reached[waiting].steps.is_empty());
         system
-            .blocked(&reached[waiting].state, &[])
+            .blocked(&reached[waiting].state, &[], &mut TestRoot::new().exec())
             .expect("blocked")[0]
             .cause
             .clone()
@@ -1515,7 +1517,7 @@ fn a_waiting_receive_names_why_it_waits() {
     );
     assert_eq!(
         system
-            .blocked(&reached[waiting].state, &[])
+            .blocked(&reached[waiting].state, &[], &mut TestRoot::new().exec())
             .expect("blocked")[0]
             .cause,
         WaitCause::EmptyQueue {
@@ -1645,13 +1647,16 @@ fn a_send_step_is_written_with_its_send_record() {
         &subject.over,
         &mut TestRoot::new().exec(),
     )
+    .expect("the bounded over reference lookup succeeds")
     .expect("the clause's `over` parameter is bound");
     let wire = |max_live_instances| {
         fsl_replay::protocol_temporal_wire(
             &found,
             &ProtocolWire {
                 protocol: subject.protocol.clone(),
-                over: over.clone(),
+                over: over
+                    .checked_copy(fixture_bounds(), fixture_storage())
+                    .expect("bounded fixture over reference"),
                 roles: Vec::new(),
                 capacities: Vec::new(),
                 max_live_instances,

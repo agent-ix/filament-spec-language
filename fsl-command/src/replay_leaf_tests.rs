@@ -38,7 +38,7 @@ fn corpus_leaf_raw_exact_and_one_short_are_typed_before_parse() {
     token.cancel(CancelCause::Requested);
     assert!(
         matches!(read_corpus_witness_value(raw, "exact/~caller", &graph(), ReplayLimits::default(), &token),
-        Err(ReplayLeafReadError::Cancelled { ref pointer, cause: CancelCause::Requested }) if pointer == "exact/~caller")
+        Err(ReplayLeafReadError::Stopped { ref pointer, stop: filament_exact::Stop::Cancelled { cause: CancelCause::Requested } }) if pointer == "exact/~caller")
     );
 }
 
@@ -89,7 +89,7 @@ fn corpus_nested_task_cancellation_returns_no_partial_value() {
         &cancel,
     );
     assert!(
-        matches!(result, Err(ReplayLeafReadError::Cancelled { cause: CancelCause::Requested, ref pointer }) if pointer == "/nested")
+        matches!(result, Err(ReplayLeafReadError::Stopped { stop: filament_exact::Stop::Cancelled { cause: CancelCause::Requested }, ref pointer }) if pointer == "/nested")
     );
 }
 
@@ -317,8 +317,10 @@ fn corpus_domain_keeps_ordered_keys_bounds_and_row_cancellation() {
     let result = read_corpus_declared_domain(&raw, "/domains/0", &graph, limit, &cancel);
     assert!(matches!(
         result,
-        Err(ReplayLeafReadError::Cancelled {
-            cause: CancelCause::Deadline,
+        Err(ReplayLeafReadError::Stopped {
+            stop: filament_exact::Stop::Cancelled {
+                cause: CancelCause::Deadline,
+            },
             ..
         })
     ));

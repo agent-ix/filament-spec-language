@@ -3,12 +3,14 @@
 
 use super::*;
 use crate::checked_handoff::{self, CheckedHandoffRequest, Corpus};
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 struct Fixture {
     directory: tempfile::TempDir,
     request: CheckedHandoffRequest,
+    context: FixtureContext,
 }
 
 fn awaiting(name: &str) -> String {
@@ -79,14 +81,23 @@ protocol Flow using p over (input: M::Widget) on origin {{
                     .collect(),
             },
             corpus: Corpus::None,
-            native_join: fsl_package_base::NativeJoinLimits::new(1 << 40, 1 << 28),
         };
-        Self { directory, request }
+        Self {
+            directory,
+            request,
+            context: FixtureContext::new(),
+        }
     }
 
     fn write(&self, name: &str) -> (Value, Box<CheckedPackageV2>) {
         let path = self.directory.path().join(name);
-        checked_handoff::write(&self.request, &path).expect("the actual Await acquisition writes");
+        checked_handoff::write(
+            &self.request,
+            &path,
+            self.context.bounds(),
+            self.context.storage(),
+        )
+        .expect("the actual Await acquisition writes");
         let sidecar =
             serde_json::from_slice(&std::fs::read(path.join("selection.json")).unwrap()).unwrap();
         let compiled = checked_handoff::compile(&path).expect("the exact clocks recompile");

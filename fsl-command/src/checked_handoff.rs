@@ -531,14 +531,13 @@ fn stage_compiled(
     let (evidence, dependencies) = acquire_evidence(&compiled, &exec)?;
     poll_cancel(cancel)?;
     let package = admit(environment.read(&bytes, READ_LIMITS, &evidence))?;
-    let selection =
-        CheckedHandoffSelection::derive(
-            &compiled,
-            &request.emit,
-            &bytes,
-            command_source_file,
-            &exec,
-        )?;
+    let selection = CheckedHandoffSelection::derive(
+        &compiled,
+        &request.emit,
+        &bytes,
+        command_source_file,
+        &exec,
+    )?;
     environment
         .check(&selection, &package)
         .map_err(|refusal| Error::ReadBackDiffers {
@@ -817,8 +816,7 @@ fn read_catalog_bound(
     use filament_contract_model::CheckedPackageBudgetedDispatchResult as Read;
     let limits = fsl_package_base::V2ReadLimits::bounded(1 << 24)
         .with_artifact_bytes(usize::try_from(READ_LIMITS.bytes).unwrap_or(usize::MAX));
-    let mut budget = limits
-        .native_join_budget();
+    let mut budget = limits.native_join_budget();
     match fsl_package::read_checked_package_with_extensions(
         bytes,
         evidence,
@@ -892,7 +890,14 @@ fn emission_identity_file(
             other => unnameable(format!("identity file: {other}")),
         })?
         .to_bytes(package, exec.bounds(), exec.storage().budget())
-        .map_err(|refused| unnameable(format!("identity file: {refused}")))
+        .map_err(|refused| match refused {
+            fsl_package::IdentityFileRefusal::Rows(rows) => rows
+                .stop()
+                .cloned()
+                .map(Error::Stopped)
+                .unwrap_or_else(|| unnameable(format!("identity file: {rows}"))),
+            other => unnameable(format!("identity file: {other}")),
+        })
 }
 
 /// `equality.json` (FR-531 "The equality file"): the producer's equality
@@ -923,7 +928,10 @@ fn emission_equality_file(
             None => unnameable("equality adapter refused without a resource denial".to_owned()),
         })?
         .to_bytes(package, exec.bounds(), exec.storage().budget())
-        .map_err(|refused| unnameable(format!("equality file: {refused}")))
+        .map_err(|refused| match refused {
+            fsl_package::EqualityFileRefusal::Stopped(stop) => Error::Stopped(stop),
+            other => unnameable(format!("equality file: {other}")),
+        })
 }
 
 /// The exact input bytes under `sources/` and `models/`.

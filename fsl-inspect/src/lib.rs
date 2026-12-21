@@ -359,11 +359,25 @@ fn take_occurrence<'a>(
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
 ) -> Result<Option<OccurrenceView<'a>>, InspectFailure<InspectCause>> {
-    let key_text = key.render(bounds, storage)?;
+    let node_text = fsl_foundation::node_wire::node_key_to_text(key.node(), bounds, storage)?;
+    let key_text = alloc::format!(
+        "({}, {}, {})",
+        node_text.as_str(),
+        key.origin().role().as_str(),
+        key.origin().ordinal(),
+    );
     let kept = budget.admit(cancel, || OmittedEntry::named("occurrence", key_text))?;
     let mut kept_regions = 0;
     for region in regions {
-        let omitted = OmittedEntry::region(key, region, bounds, storage)?;
+        let omitted = OmittedEntry::region(
+            alloc::format!(
+                "({}, {}, {})",
+                node_text.as_str(),
+                key.origin().role().as_str(),
+                key.origin().ordinal(),
+            ),
+            region,
+        );
         let admitted = budget.admit(cancel, || omitted)?;
         if kept && admitted {
             kept_regions += 1;
@@ -415,7 +429,12 @@ fn node_view_with_source_map<'a>(
         NodeSelector::Occurrence(key) => (key.node(), Some(key)),
     };
     let node_text = node_selector_text(node_key, bounds, storage)?;
-    let Some(node) = graph.semantic_graph().node(node_key.clone()) else {
+    let owned_node = fsl_foundation::node_wire::node_key_from_view(
+        node_key.view(),
+        bounds,
+        storage,
+    )?;
+    let Some(node) = graph.semantic_graph().node(owned_node) else {
         return Err(StageFailure::Refused(InspectCause::UnknownNode {
             selector: node_text,
         }).into());
@@ -601,10 +620,11 @@ fn id_names_key(
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
 ) -> Result<bool, filament_exact::Stop> {
-    Ok(matches!(
-        fsl_package_base::wire_id::structural_key(id, bounds, storage),
-        Ok(named) if named == *key
-    ))
+    match fsl_package_base::wire_id::structural_key(id, bounds, storage) {
+        Ok(named) => Ok(named == *key),
+        Err(fsl_package_base::wire_id::WireIdError::Stopped(stop)) => Err(stop),
+        Err(_) => Ok(false),
+    }
 }
 
 #[cfg(test)]

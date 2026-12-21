@@ -263,7 +263,10 @@ impl<'a, 'owner, 'c> ProjectionFunding<'a, 'owner, 'c> {
     fn hold(&self, bytes: usize) -> Result<(), Prefix> {
         let mut held = self.held.borrow_mut();
         let Some(lease) = held.as_mut() else {
-            *held = Some(self.owner.reserve_recording_read(self.ctx, bytes, self.locus)?);
+            *held = Some(
+                self.owner
+                    .reserve_recording_read(self.ctx, bytes, self.locus)?,
+            );
             return Ok(());
         };
         self.admit()?;

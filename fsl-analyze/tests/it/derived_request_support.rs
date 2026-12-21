@@ -126,7 +126,7 @@ pub(crate) fn derived_items_borrowed<'s, S: Eq>(
         .map(|item| {
             let obligation = written.obligation(item.index()).expect("its obligation");
             (
-                item.clone(),
+                item.checked_copy(fixture_bounds(), fixture_storage()).expect("bounded request item"),
                 ItemObligation {
                     subject: obligation.subject,
                     kind: obligation.kind.clone(),
@@ -177,7 +177,7 @@ pub(crate) fn items_of_kind<S: Clone + Eq>(
         .filter(|item| item.item_kind() == Some(kind))
         .map(|item| {
             let obligation = written.obligation(item.index()).expect("its obligation");
-            (item.clone(), owned_obligation(obligation))
+            (item.checked_copy(fixture_bounds(), fixture_storage()).expect("bounded request item"), owned_obligation(obligation))
         })
         .collect()
 }

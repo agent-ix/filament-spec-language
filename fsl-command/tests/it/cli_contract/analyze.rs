@@ -64,6 +64,30 @@ fn counter(source: &[u8], request: &Value) -> (Case, std::path::PathBuf) {
     (case, path)
 }
 
+fn write_counter_handoff(case: &Case, package_name: &str) {
+    use fsl_command::checked_handoff::{self, CheckedHandoffRequest, Corpus};
+    use fsl_command::package_inputs::Request;
+
+    let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
+    checked_handoff::write(
+        &CheckedHandoffRequest {
+            emit: Request {
+                source: case.path("workflow.fsl"),
+                package_name: package_name.to_owned(),
+                models: vec![case.path("counter.json")],
+                libraries: Vec::new(),
+                execution_points: None,
+                temporal_selections: Vec::new(),
+                out: None,
+            },
+            corpus: Corpus::None,
+            native_join: limits.native_join_limits(),
+        },
+        &case.path("handoff"),
+    )
+    .expect("the counter fixture has a checked handoff");
+}
+
 fn results(document: &Value) -> Vec<String> {
     document["items"]
         .as_array()
@@ -681,64 +705,6 @@ fn analyze_emit_output_bytes_limit_is_incomplete_not_internal_failure() {
             );
         }
     }
-    // `emit.use_location_work_units`: the refused charge lands on the running
-    // total, so the request's whole charge `total` is the smallest bound that
-    // is not refused, and the refusal one below it reports exactly `total`.
-    for (path, claim) in items {
-        let setting = "emit.use_location_work_units";
-        let refused = |bound| analyze_with_limit(path, Setting::EmitUseLocationWorkUnits, bound);
-        let first = refused(1);
-        let document = first.expect("analyze", "incomplete", 22);
-        let diagnostic = limit_diagnostic(document, claim, setting)
-            .unwrap_or_else(|| panic!("{claim}: no work limit item: {document}"));
-        assert_eq!(
-            diagnostic["code"], "stage_limit_exceeded",
-            "{claim}: {document}"
-        );
-        assert_eq!(
-            diagnostic["cause"], "work-budget-exceeded",
-            "{claim}: {diagnostic}"
-        );
-        let detail = &diagnostic["detail"];
-        assert_eq!(detail["kind"], "work-budget-exceeded", "{claim}: {detail}");
-        assert_eq!(detail["bound"], "1", "{claim}: {detail}");
-        let reached = detail_count(detail, "actual");
-        // Measure the total charge: double until a bound is accepted, then
-        // bisect between the last refused and the first accepted bound.
-        let (mut low, mut high) = (1u64, 2u64);
-        while limit_diagnostic(&refused(high).document, claim, setting).is_some() {
-            (low, high) = (high, high * 2);
-            assert!(high < 1 << 40, "{claim}: the work charge never fits");
-        }
-        while high - low > 1 {
-            let middle = low + (high - low) / 2;
-            if limit_diagnostic(&refused(middle).document, claim, setting).is_some() {
-                low = middle;
-            } else {
-                high = middle;
-            }
-        }
-        let total = high;
-        assert!(
-            1 < reached && reached <= total,
-            "{claim}: {reached} of {total}"
-        );
-        let below = refused(total - 1);
-        let document = below.expect("analyze", "incomplete", 22);
-        let diagnostic = limit_diagnostic(document, claim, setting)
-            .unwrap_or_else(|| panic!("{claim}: no work limit item below the total: {document}"));
-        assert_eq!(
-            diagnostic["cause"], "work-budget-exceeded",
-            "{claim}: {diagnostic}"
-        );
-        let detail = &diagnostic["detail"];
-        assert_eq!(
-            detail["bound"],
-            (total - 1).to_string(),
-            "{claim}: {detail}"
-        );
-        assert_eq!(detail["actual"], total.to_string(), "{claim}: {detail}");
-    }
     // `replay.input_bytes`: each refusal's `actual` is the encoded size N the
     // reader measured. One byte below N refuses the same stage with actual
     // exactly N; at N the run progresses, to a later measured stage or to the
@@ -962,16 +928,7 @@ mod persisted_analyze {
         let source = format!("{SOURCE}{FUNCTIONS}");
         let input = request(json!([item]));
         let (case, source_path) = counter(source.as_bytes(), &input);
-        let compile = json!({"format":"native-compile/1","request":{
-            "program":input["request"]["program"], "models":input["request"]["models"],
-            "output":{"package":"package.json"}, "handoff":{"directory":"handoff",
-            "package_name":"persisted-values", "native_join":{"work_units":1099511627776_u64,"storage":16777216_u64}}
-        }});
-        command::compile(&fsl_command::command::CompileRequest::new(
-            &case.json("compile.json", &compile),
-        ))
-        .map(|outcome| outcome.package_bytes().to_vec())
-        .expect("actual checked package handoff");
+        write_counter_handoff(&case, "persisted-values");
         let mut packaged = input;
         packaged["request"]
             .as_object_mut()
@@ -2116,16 +2073,7 @@ fn the_public_request_selects_its_starting_engine_set() {
         let mut input = request(json!([{"claim": "WithinCapacity"}]));
         input["request"]["engine_set"] = json!(selector);
         let (case, path) = counter(SOURCE.as_bytes(), &input);
-        let compile = json!({"format":"native-compile/1","request":{
-            "program":input["request"]["program"], "models":input["request"]["models"],
-            "output":{"package":"package.json"}, "handoff":{"directory":"handoff",
-            "package_name":"registry-controls", "native_join":{"work_units":1099511627776_u64,"storage":16777216_u64}}
-        }});
-        fsl_command::command::compile(&fsl_command::command::CompileRequest::new(
-            &case.json("compile.json", &compile),
-        ))
-        .map(|outcome| outcome.package_bytes().to_vec())
-        .expect("public package handoff");
+        write_counter_handoff(&case, "registry-controls");
         let mut packaged = input;
         packaged["request"]
             .as_object_mut()

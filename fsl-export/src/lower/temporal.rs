@@ -15,9 +15,11 @@ use super::{
 };
 use filament_checked::model::temporal::TemporalProfile;
 use filament_contract_model::{CheckedOperationInterval, CheckedProtocolActivation};
+use filament_exact::{Bounds, StorageBudget};
 use filament_walk::{walk, Arena, Children, Id, Walk};
 use fsl_package::checked_views::{
     temporal_subject, ActivationArgument, FormulaNodeUse, FormulaOperation, OperatorDirection,
+    TemporalSubjectView,
 };
 use fsl_package::{CheckedTimeSourceKind, TimedModelNodes};
 use ix_trace_rs::implements;
@@ -505,28 +507,34 @@ impl Walk for Build<'_, '_> {
 #[implements("FSpec-FR-813-AC-24")]
 pub(super) fn read(
     graph: &Graph<'_>,
-    bounds: &filament_exact::Bounds,
-    storage: &filament_exact::StorageBudget,
     name: &str,
     position: usize,
     timed_models: &[TimedModelNodes],
     target: Target,
-) -> Lower<ClauseRead> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<ClauseRead, super::LowerError> {
     let node = graph.node(position);
     let view = temporal_subject(graph.package, &node.node_id, bounds, storage)
-        .map_err(|stop| Refusal {
-            construct: CONSTRUCT.to_owned(),
-            detail: "temporal subject admission stopped".to_owned(),
-            node: Some(position),
-            obligation: None,
-            stop: Some(stop),
-        })?
+        .map_err(super::LowerError::Stopped)?
         .map_err(|_| {
-            refusal(
+            super::LowerError::Refused(refusal(
                 CONSTRUCT,
                 "a clause the package does not read as a temporal clause",
-            )
+            ))
         })?;
+    read_view(graph, name, position, timed_models, target, view).map_err(Into::into)
+}
+
+fn read_view(
+    graph: &Graph<'_>,
+    name: &str,
+    position: usize,
+    timed_models: &[TimedModelNodes],
+    target: Target,
+    view: TemporalSubjectView<'_>,
+) -> Lower<ClauseRead> {
+    let node = graph.node(position);
     let activation_rows = graph.package.protocol_activation_relation();
     for protocol in view.requirements() {
         if let Some(row) = activation_rows
