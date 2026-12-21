@@ -253,8 +253,12 @@ fn monitor_samples(
     let samples = [filament_exact::from_admitted_slots(
         sample_type.clone(),
         vec![
-            FieldValue::Present(Value::Integer(0_i64.into())),
-            FieldValue::Present(Value::Integer(1_i64.into())),
+            FieldValue::Present(Value::Integer(
+                fsl_replay_base::test_support::fixture_integer_value(0),
+            )),
+            FieldValue::Present(Value::Integer(
+                fsl_replay_base::test_support::fixture_integer_value(1),
+            )),
         ]
         .into_boxed_slice(),
     )];

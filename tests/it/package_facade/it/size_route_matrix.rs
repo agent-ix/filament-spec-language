@@ -107,6 +107,8 @@ fn checked_package(source_text: &str) -> CheckedPackage {
         &unit.selections().models,
         &empty_domain,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("source model selections admit");
     let mut declarations = PackageDeclarations::assemble(

@@ -85,7 +85,7 @@ fn step(
     read: Option<u64>,
 ) -> (ProtocolTransition, RaState) {
     system
-        .successors(state)
+        .successors(state, &mut crate::route::TestRoot::new().exec())
         .expect("expands")
         .successors
         .into_iter()
@@ -102,11 +102,11 @@ fn step(
 /// `state` after the fork.
 fn forked(system: &ProtocolSystem<'_, Ra>) -> RaState {
     let initial = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("initial states settle")
         .remove(0);
     system
-        .successors(&initial)
+        .successors(&initial, &mut crate::route::TestRoot::new().exec())
         .expect("expands")
         .successors
         .into_iter()
@@ -794,7 +794,7 @@ fn seq_cst_store_buffering_prunes_the_old_message_choice() {
         let (_, loaded_y) = step(system, &stored_x, "Both/left/L/Ly", Some(0));
         let (_, stored_y) = step(system, &loaded_y, "Both/right/R/Sy", None);
         system
-            .successors(&stored_y)
+            .successors(&stored_y, &mut crate::route::TestRoot::new().exec())
             .expect("expands")
             .successors
             .into_iter()
@@ -1368,12 +1368,12 @@ fn an_ra_counterexample_replays_by_its_message_depths() {
     // reaches.
     let system = case.system(&ra, Ra::default()).expect("builds");
     let mut state = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("initial states settle")
         .remove(0);
     for step in &counterexample.prefix {
         state = system
-            .successors(&state)
+            .successors(&state, &mut crate::route::TestRoot::new().exec())
             .expect("expands")
             .successors
             .into_iter()
@@ -1589,7 +1589,7 @@ fn a_looping_ra_store_and_load_reuses_collected_message_keys() {
     let (_, after_second_branch_store) = step(&guarded_system, &at_fork, "Both/right/R/S1", None);
     assert_eq!(values(&after_second_branch_store, &x), [0, 1]);
     let successors = guarded_system
-        .successors(&after_second_branch_store)
+        .successors(&after_second_branch_store, &mut crate::route::TestRoot::new().exec())
         .expect("guarded successors expand")
         .successors;
     let (guarded_store, after_guarded_store) = successors
@@ -1609,7 +1609,7 @@ fn a_looping_ra_store_and_load_reuses_collected_message_keys() {
         Some(1)
     );
     let (guarded_load, after_guarded_load) = guarded_system
-        .successors(&after_guarded_store)
+        .successors(&after_guarded_store, &mut crate::route::TestRoot::new().exec())
         .expect("guarded load choices expand")
         .successors
         .into_iter()
@@ -1628,7 +1628,7 @@ fn a_looping_ra_store_and_load_reuses_collected_message_keys() {
     );
     assert_eq!(register(after_guarded_load.model(), "core", "r2"), 1);
     assert!(!guarded_system
-        .successors(&after_guarded_load)
+        .successors(&after_guarded_load, &mut crate::route::TestRoot::new().exec())
         .expect("next guarded iteration expands")
         .successors
         .iter()

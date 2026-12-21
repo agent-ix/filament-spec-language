@@ -619,12 +619,12 @@ fn a_model_letter_is_read_up_to_its_first_undefined_position_or_its_horizon() {
         )
         .expect("the subject admits");
         let mut states = vec![system
-            .initial_states()
+            .initial_states(&crate::route::TestRoot::new().exec())
             .expect("the fixture native initial domain constructs")[0]
             .clone()];
         loop {
             let expansion = system
-                .successors(&states[states.len() - 1])
+                .successors(&states[states.len() - 1], &mut crate::route::TestRoot::new().exec())
                 .expect("the state expands");
             let Some((_, next)) = expansion.successors.into_iter().next() else {
                 break;
@@ -637,7 +637,9 @@ fn a_model_letter_is_read_up_to_its_first_undefined_position_or_its_horizon() {
             .collect();
         assert_eq!(values, [0, 1, 2, 3]);
         let node = &world.package.checked().temporal_clauses()[0];
-        let letters = system.clause_letters(node).expect("the clause has letters");
+        let letters = system
+            .clause_letters(node, &crate::route::TestRoot::new().exec())
+            .expect("the clause has letters");
         let mut recorded = RecordedLetters {
             letters: &letters,
             instance: ModelInstance {
@@ -763,10 +765,10 @@ fn an_operation_created_key_stays_excluded_from_temporal_instances() {
     );
 
     let start = &system
-        .initial_states()
+        .initial_states(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0];
     let reachable_created_value_one = system
-        .successors(start)
+        .successors(start, &mut crate::route::TestRoot::new().exec())
         .expect("the initial state expands")
         .successors
         .iter()
@@ -781,7 +783,7 @@ fn an_operation_created_key_stays_excluded_from_temporal_instances() {
     assert!(reachable_created_value_one, "make reaches z.value = 1");
 
     let letters = system
-        .clause_letters(node)
+        .clause_letters(node, &crate::route::TestRoot::new().exec())
         .expect("the production temporal letters admit");
     let outcome = check_model(
         ModelCheckRequest {
@@ -827,8 +829,9 @@ fn a_lasso_bound_over_an_unadmitted_key_is_refused_before_any_step() {
     let (transition, _) = system
         .successors(
             &system
-                .try_initial()
+                .try_initial(&mut crate::route::TestRoot::new().exec())
                 .expect("the fixture native initial domain constructs")[0],
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the initial state expands")
         .successors
@@ -1265,13 +1268,15 @@ fn the_production_letters_read_the_counter_guard_and_its_footprint() {
         )
         .expect("the subject admits");
         let node = &world.package.checked().temporal_clauses()[0];
-        let letters = system.clause_letters(node).expect("the clause has letters");
+        let letters = system
+            .clause_letters(node, &crate::route::TestRoot::new().exec())
+            .expect("the clause has letters");
         let instance = ModelInstance {
             population: world.extra.domain.key(world.extra.domain.population),
             key: "c".to_owned(),
         };
         let start = system
-            .initial_states()
+            .initial_states(&crate::route::TestRoot::new().exec())
             .expect("the fixture native initial domain constructs")[0]
             .clone();
         let reading = letters
@@ -1353,7 +1358,7 @@ fn production_letters_decide_each_guard_row_and_include_guard_only_por_visibilit
         .expect("the subject admits");
         let node = &world.package.checked().temporal_clauses()[0];
         let letters = system
-            .clause_letters(node)
+            .clause_letters(node, &crate::route::TestRoot::new().exec())
             .expect("the production letters build");
         let outcome = check_model(
             ModelCheckRequest {
@@ -1426,7 +1431,7 @@ fn production_letters_decide_each_guard_row_and_include_guard_only_por_visibilit
     .expect("the subject admits");
     let node = &por_world.package.checked().temporal_clauses()[0];
     let letters = system
-        .clause_letters(node)
+        .clause_letters(node, &crate::route::TestRoot::new().exec())
         .expect("the production letters build");
     let evaluator_clause = node.clause();
     let automaton =
@@ -1458,11 +1463,11 @@ fn production_letters_decide_each_guard_row_and_include_guard_only_por_visibilit
     )
     .expect("the production footprints derive");
     let start = system
-        .initial_states()
+        .initial_states(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let inc = system
-        .successors(&start)
+        .successors(&start, &mut crate::route::TestRoot::new().exec())
         .expect("the initial state expands")
         .successors
         .into_iter()
@@ -1904,7 +1909,9 @@ fn a_hand_built_guards_undefined_activation_replays_for_its_instance() {
         &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the subject admits");
-    let letters = system.clause_letters(node).expect("the clause has letters");
+    let letters = system
+        .clause_letters(node, &crate::route::TestRoot::new().exec())
+        .expect("the clause has letters");
     let selections = crate::fill::tcb_01_event_position_selection(&built.package);
     let outcome = check_model(
         ModelCheckRequest {
@@ -1936,13 +1943,13 @@ fn a_hand_built_guards_undefined_activation_replays_for_its_instance() {
     // The counterexample read from the query's satisfiable model (FR-315 rules
     // 4b and 4c): `inc` on `d` twice, bound over `d`.
     let mut state = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let mut prefix = Vec::new();
     for raised in [1, 2] {
         let (transition, next) = system
-            .successors(&state)
+            .successors(&state, &mut crate::route::TestRoot::new().exec())
             .expect("the state expands")
             .successors
             .into_iter()
@@ -1954,6 +1961,7 @@ fn a_hand_built_guards_undefined_activation_replays_for_its_instance() {
                 .state_key(
                     &next,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &crate::route::TestRoot::new().exec(),
                 )
                 .expect("the state encodes")
                 .1,

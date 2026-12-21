@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The public source-object identity-row API preserves FR-531 member facts.
 
-
 use filament_contract_model::{
     CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
     NativeJoinBudget,
@@ -45,6 +44,8 @@ fn checked_source_object(
         &unit.selections().models,
         &inputs,
         ModelNormalizationLimits::default(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("empty selected models admit");
     let mut declarations = PackageDeclarations::assemble(

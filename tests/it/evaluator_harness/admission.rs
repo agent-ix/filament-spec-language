@@ -147,11 +147,13 @@ fn check(source: &Source, dependencies: &[Dependency]) -> Result<CheckedUnit, St
     )
     .map_err(|_| "parse refused".to_owned())?
     .into_value();
+    let fixture = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
     let models = spine::select(
         &parsed,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         limits.model,
-        &cancel,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .map_err(|_| "select refused".to_owned())?
     .into_value();

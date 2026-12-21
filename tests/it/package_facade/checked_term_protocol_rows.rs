@@ -37,6 +37,8 @@ fn checked(source: &str, package: Option<&[u8]>) -> CheckedPackage {
         &unit.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("model selections admit");
     let declarations = PackageDeclarations::assemble(

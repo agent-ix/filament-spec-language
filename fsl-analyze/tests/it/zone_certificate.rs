@@ -590,7 +590,7 @@ fn a_locked_node_is_checked_for_divergence() {
     };
     let a = key(start.discrete());
     let (_, gone) = timed
-        .steps(&start)
+        .steps(&start, &mut crate::route::TestRoot::new().exec())
         .expect("decided")
         .into_iter()
         .find(|(step, _)| step.operation().contains("Call/go\""))
@@ -1061,7 +1061,7 @@ fn a_zeno_set_is_bounded_by_its_own_invariants() {
             .1
     };
     let (_, gone) = timed
-        .steps(&start)
+        .steps(&start, &mut crate::route::TestRoot::new().exec())
         .expect("decided")
         .into_iter()
         .find(|(step, _)| step.operation().contains("Call/go\""))

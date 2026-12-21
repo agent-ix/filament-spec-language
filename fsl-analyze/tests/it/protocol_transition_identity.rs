@@ -13,10 +13,13 @@ fn choices(members: &str, run: &str, prefix: &[StepKind], kind: StepKind) -> Vec
     let case = Case::new(&(unit + &claim("always[0,1] holds(k.v >= 0)")));
     let subject = case.subject("P");
     let system = concrete_sc_system(&subject);
-    let mut state = system.try_initial().expect("initial").remove(0);
+    let mut state = system
+        .try_initial(&mut crate::route::TestRoot::new().exec())
+        .expect("initial")
+        .remove(0);
     for wanted in prefix {
         state = system
-            .successors(&state)
+            .successors(&state, &mut crate::route::TestRoot::new().exec())
             .expect("prefix")
             .successors
             .into_iter()
@@ -25,7 +28,7 @@ fn choices(members: &str, run: &str, prefix: &[StepKind], kind: StepKind) -> Vec
             .1;
     }
     system
-        .successors(&state)
+        .successors(&state, &mut crate::route::TestRoot::new().exec())
         .expect("choice")
         .successors
         .into_iter()

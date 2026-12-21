@@ -155,9 +155,9 @@ fn compile_with_model(document: Vec<u8>, declarations: &str) -> CheckedUnit {
         fixture.bounds(),
         fixture.storage(),
     )
-        .map_err(failure)
-        .expect("model selected")
-        .into_value();
+    .map_err(failure)
+    .expect("model selected")
+    .into_value();
     spine::check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(

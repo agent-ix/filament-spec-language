@@ -5,7 +5,6 @@
 //! type's source `model`/`object_type` node, and the identity rows carry each
 //! source operation's parameters.
 
-
 use filament_contract_model::{
     CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
     NativeJoinBudget,
@@ -49,6 +48,8 @@ fn check(body: &str) -> Result<CheckedPackage, Vec<SemanticCheckRefusal>> {
         &unit.selections().models,
         &inputs,
         ModelNormalizationLimits::default(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("empty selected models admit");
     let mut declarations = PackageDeclarations::assemble(

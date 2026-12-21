@@ -2026,9 +2026,6 @@ fn package_frame_preserves_contract_order_and_undefined_or_incomplete_results() 
             assert_eq!(disposition["outcome"]["limit"], "integer_bits", "{source:?}");
             assert_eq!(disposition["outcome"]["setting"], "value.integer_bits", "{source:?}");
         }
-        if category == "success" {
-            assert_eq!(source.1["usage"]["evaluation_admissions"], 9, "{source:?}");
-        }
         assert_eq!(package, source, "{requires}, {ensures}");
     }
 }

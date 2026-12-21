@@ -456,7 +456,7 @@ fn position_inputs_with_models<'a>(
     dependencies: &DependencyInput,
     model_packages: &ModelPackageInput,
 ) -> Positions<'a> {
-    let fixture = FixtureContext::new().with_cancel(cancel.clone());
+    let fixture = FixtureContext::new().with_cancel((*cancel).clone());
     let limits =
         CallerLimits::for_request(&limits, default_value_limits(), ReplayLimits::default());
     let source = fsl_cst::diagnostic::read_source(
@@ -1237,7 +1237,7 @@ fn hyper_behaviour_same_spelling_roles(
     let query =
         position_inputs_with_models(&owner, StageLimits::default(), cancel, dependencies, models);
     let limits = SpineLimits::default();
-    let fixture = FixtureContext::new().with_cancel(cancel.clone());
+    let fixture = FixtureContext::new().with_cancel((*cancel).clone());
     let parsed = spine::parse(
         &ParseRequest {
             source: &identity(),
@@ -1256,8 +1256,8 @@ fn hyper_behaviour_same_spelling_roles(
         fixture.bounds(),
         fixture.storage(),
     )
-        .unwrap()
-        .into_value();
+    .unwrap()
+    .into_value();
     let ordinary = spine::check(
         &parsed,
         UnitCheckOptions::new(

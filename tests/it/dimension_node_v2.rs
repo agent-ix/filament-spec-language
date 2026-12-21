@@ -76,8 +76,8 @@ fn an_empty_derived_dimension_stays_derived_through_lowering_and_replay() {
         fixture.bounds(),
         fixture.storage(),
     )
-        .expect("selects")
-        .into_value();
+    .expect("selects")
+    .into_value();
     let checked = spine::check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
