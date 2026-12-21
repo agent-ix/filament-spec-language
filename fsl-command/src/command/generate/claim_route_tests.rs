@@ -170,7 +170,7 @@ fn try_compile(
         "program":{"source":{"file":"unit.native","authority":"agent-ix",
             "identity":"test:claims","document":"Claims","formal_revision":1}},
         "handoff":{"directory":"handoff","package_name":"test:claims",
-            "native_join":{"work_units":1099511627776_u64,"storage":16777216_u64}}
+            "native_join":{"storage":16777216_u64}}
     }});
     for (key, value) in extra.as_object().unwrap() {
         request["request"][key] = value.clone();
@@ -950,7 +950,8 @@ fn bare_with_supply(inputs: &mut GeneratePackageInputs) -> fsl_package::BarePack
                 identities: &inputs.identity_rows,
                 equality: inputs.equality_rows.as_ref(),
             },
-            &mut inputs.native_join_budget,
+            &inputs.bounds,
+            &inputs.storage,
         )
         .expect("the identity supply joins")
 }

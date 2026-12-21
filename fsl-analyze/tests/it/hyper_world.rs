@@ -1204,7 +1204,12 @@ impl HyperLetters for Seams<'_> {
             self.per_trace(),
             ctx,
         )
-        .map_err(|_| AtomStop::Fault(InternalFault::new("hyper-world", "letters-admit")))?
+        .map_err(|refusal| match refusal {
+            fsl_eval::simulation::model::LettersRefusal::Stopped(stop) => {
+                AtomStop::Stopped(stop)
+            }
+            _ => AtomStop::Fault(InternalFault::new("hyper-world", "letters-admit")),
+        })?
         .atom(atom, instance, states, ctx)
     }
 }

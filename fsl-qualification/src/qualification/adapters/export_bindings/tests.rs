@@ -98,7 +98,25 @@ fn occurrence(item: &OccurrenceKey) -> Value {
     let bounds = fsl_replay_spine::route::route_bounds(limits.value, &cancel);
     let exec = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let wire = WireLimits::new(&bounds, exec.builder());
-    serde_json::to_value(OccurrenceWire::of(item, &wire)).unwrap()
+    serde_json::to_value(OccurrenceWire::of(item, &wire).expect("bounded occurrence wire"))
+        .expect("occurrence wire serializes")
+}
+
+fn test_wire() -> (filament_exact::Bounds, filament_exact::StorageBudget) {
+    let bounds = filament_exact::Bounds::new(
+        fsl_replay_base::limits::default_value_limits(),
+        Cancel::new(),
+    );
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        u64::MAX,
+    );
+    (bounds, storage)
+}
+
+fn identifier(text: &str, bounds: &filament_exact::Bounds, storage: &filament_exact::StorageBudget) -> filament_exact::Identifier {
+    filament_exact::Identifier::construct(text.to_owned(), bounds, storage)
+        .expect("bounded test identifier")
 }
 
 fn expected_view(view: &ValueView, wire: &WireLimits<'_>) -> Value {
@@ -262,6 +280,8 @@ fn config_fixture(full: bool) -> Fixture {
         Some(config_version::DOMAIN_PACKAGE.as_bytes().to_vec()),
         |package| vec![validity(package, "bump"), clause(package, "ParentOrder")],
         |package, items| {
+            let (bounds, storage) = test_wire();
+            let wire = WireLimits::new(&bounds, &storage);
             let views = package
                 .abstraction()
                 .expect("the abstraction is checked")
@@ -274,7 +294,7 @@ fn config_fixture(full: bool) -> Fixture {
                 .expect("the complete object view is retained");
             let object = json!({"kind":"object", "key":{"package":"example/config-version","node":"ix://example/config-version/ConfigVersion"},
                 "rust_type":"store::Version", "fields":{"versionNumber":"number"},
-                "value_views":{"versionNumber":expected_view(&views.fields[&filament_exact::Identifier::new("versionNumber").unwrap()])}});
+                "value_views":{"versionNumber":expected_view(&views.fields[&identifier("versionNumber", &bounds, &storage)], &wire)}});
             let parent = if full {
                 json!({"status":"bound", "item":occurrence(&items[1]), "bindings":[object.clone(), {
                     "kind":"population", "key":{"package":"example/config-version","node":"ix://example/config-version/config_history"},
@@ -346,17 +366,22 @@ fn updated_fixture(full: bool) -> Fixture {
         Some(serde_json::to_vec(&model).unwrap()),
         |package| vec![clause(package, "Updated")],
         |package, items| {
+            let (bounds, storage) = test_wire();
+            let wire = WireLimits::new(&bounds, &storage);
             let population =
                 json!({"package":frame_model::PACKAGE,"node":frame_model::id("configs")});
             let declaring =
                 json!({"package":frame_model::PACKAGE,"node":frame_model::id("ConfigVersion")});
             let row = if full {
                 let graph = package.checker_record();
-                let name = |text| filament_exact::Identifier::new(text).unwrap();
+                let name = |text| identifier(text, &bounds, &storage);
                 let selection = graph
                     .resolve_operation(&name("M"), &name("ConfigVersion"), &name("attemptUpdate"))
                     .unwrap();
-                let (_, frame) = graph.operation_frame(&selection).unwrap();
+                let (_, frame) = graph
+                    .operation_frame(&selection, &bounds, &storage)
+                    .expect("operation frame resolution stays bounded")
+                    .expect("the selected operation has a frame");
                 let frame_key = AbstractionKey::Frame(
                     filament_checked::model::operation::OperationKey {
                         declaring: filament_checked::key::DeclarationKey {
@@ -382,14 +407,14 @@ fn updated_fixture(full: bool) -> Fixture {
                     .expect("the complete object views are retained");
                 json!({"status":"bound", "item":occurrence(&items[0]), "bindings":[
                     {"kind":"object","key":declaring,"rust_type":"store::Version","fields":{"version":"number"},
-                     "value_views":{"version":expected_view(&object_views.fields[&filament_exact::Identifier::new("version").unwrap()])}},
+                     "value_views":{"version":expected_view(&object_views.fields[&identifier("version", &bounds, &storage)], &wire)}},
                     {"kind":"population","key":population,"collection":"store::history"},
                     {"kind":"frame","declaring":declaring,"operation":"attemptUpdate","function":"store::Version::update","receiver":"store",
                      "parameters":{"n":"count","m":"limit"},
-                     "parameter_views":{"n":expected_view(&views.parameters[&filament_exact::Identifier::new("n").unwrap()]),"m":expected_view(&views.parameters[&filament_exact::Identifier::new("m").unwrap()])},
-                     "result_view":expected_view(views.result.as_ref().expect("the nested result view is retained")),"frame_nodes":{
-                        "frame":fsl_foundation::identity_text::node_text(&frame.frame()).unwrap(),
-                        "anchor":fsl_foundation::identity_text::node_text(&frame.anchor()).unwrap()}}]})
+                     "parameter_views":{"n":expected_view(&views.parameters[&identifier("n", &bounds, &storage)], &wire),"m":expected_view(&views.parameters[&identifier("m", &bounds, &storage)], &wire)},
+                     "result_view":expected_view(views.result.as_ref().expect("the nested result view is retained"), &wire),"frame_nodes":{
+                        "frame":fsl_foundation::identity_text::node_text(&frame.frame(), &wire).unwrap(),
+                        "anchor":fsl_foundation::identity_text::node_text(&frame.anchor(), &wire).unwrap()}}]})
             } else {
                 json!({"status":"refused", "item":occurrence(&items[0]), "code":"missing_declaration", "cause":"missing-name", "kind":"unbound", "elements":[
                     {"key":{"kind":"population","declaration":population},"model":frame_model::PACKAGE},
@@ -509,14 +534,16 @@ fn repeated_unknown_and_element_free_selectors_keep_ordered_rows() {
         None,
         |package| {
             let item = validity(package, "add");
-            let unknown = OccurrenceKey::declaration(
-                filament_exact::NodeKey::new(
-                    "foreign",
-                    vec![filament_exact::PathSegment::Text("unknown".into())],
-                    0,
-                )
-                .unwrap(),
-            );
+            let (bounds, storage) = test_wire();
+            let wire = WireLimits::new(&bounds, &storage);
+            let unknown_node = fsl_foundation::identity_text::node_from_text(
+                r#"{"package":"foreign","path":["unknown"],"index":0}"#,
+                &wire,
+            )
+            .expect("bounded node text")
+            .expect("valid node text");
+            let unknown = OccurrenceKey::declaration(unknown_node, &bounds, &storage)
+                .unwrap_or_else(|stop| panic!("bounded declaration occurrence: {stop:?}"));
             vec![item.clone(), unknown, item]
         },
         |_, items| {
@@ -639,14 +666,16 @@ fn malformed_ambiguous_and_unsafe_export_inputs_fail_closed() {
 fn invariant_operation_refusals_preserve_the_operation_link_reason() {
     use fsl_package::ExportRefusal;
 
-    let item = OccurrenceKey::declaration(
-        filament_exact::NodeKey::new(
-            "example",
-            vec![filament_exact::PathSegment::Text("invariant".into())],
-            0,
-        )
-        .unwrap(),
-    );
+    let (bounds, storage) = test_wire();
+    let wire = WireLimits::new(&bounds, &storage);
+    let item_node = fsl_foundation::identity_text::node_from_text(
+        r#"{"package":"example","path":["invariant"],"index":0}"#,
+        &wire,
+    )
+    .expect("bounded node text")
+    .expect("valid node text");
+    let item = OccurrenceKey::declaration(item_node, &bounds, &storage)
+        .unwrap_or_else(|stop| panic!("bounded declaration occurrence: {stop:?}"));
     for (refusal, expected_kind, expected_operation) in [
         (
             ExportRefusal::ForeignOperation {
@@ -666,7 +695,8 @@ fn invariant_operation_refusals_preserve_the_operation_link_reason() {
         ),
     ] {
         let result = Err(refusal);
-        let row = super::project(&result).unwrap();
+        let row = super::project(&result, &wire)
+            .unwrap_or_else(|_| panic!("bounded operation refusal projects"));
         let row = serde_json::to_value(row).unwrap();
         assert_eq!(row["status"], "refused");
         assert_eq!(row["item"], occurrence(&item));

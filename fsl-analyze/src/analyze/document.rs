@@ -6456,16 +6456,15 @@ mod composition_gate_tests {
     #[test]
     #[trace("FSpec-FR-331-AC-65", "FR-069-AC-1")]
     fn capped_proof_sources_preserve_composition_guards_and_zero_checks() {
-        use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+        let route = crate::test_context::TestRoot::new();
+        let exec = route.exec();
 
         for checks in [0, 1] {
             let inline = TerminalRecord::proved(index(1), BackendId::new("fixture"), checks);
             assert_eq!(super::is_nonvacuous_proof(inline.value()), checks > 0);
-            let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 1024,
-                output_bytes: 65_536,
-            });
-            let (shared, original) = inline.try_share_value(&mut owner).expect("share proof");
+            let (shared, original) = inline
+                .try_share_value(exec.bounds(), exec.builder())
+                .expect("share proof");
             assert_eq!(super::is_nonvacuous_proof(shared.value()), checks > 0);
             let capped = shared.cap_certification_from_bytes();
             assert_eq!(super::is_nonvacuous_proof(capped.value()), checks > 0);
@@ -6482,7 +6481,7 @@ mod composition_gate_tests {
 
             let composition = TerminalRecord::proved(index(0), BackendId::new("fixture"), 1);
             let (composition, composition_source) = composition
-                .try_share_value(&mut owner)
+                .try_share_value(exec.bounds(), exec.builder())
                 .expect("share composition");
             let composition = composition.cap_certification_from_bytes();
             let mut records = vec![composition, capped];

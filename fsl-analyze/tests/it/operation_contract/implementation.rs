@@ -349,7 +349,8 @@ fn on_both_routes(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut preparation,
+            preparation.bounds(),
+            preparation.storage(),
         )
         .unwrap();
     let owner = fsl_eval::simulation::model::PackageModelInput::of_bounded(

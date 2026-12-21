@@ -1705,7 +1705,8 @@ fn native_protocol_construction_retains_its_model_on_both_routes() {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut admission,
+            admission.bounds(),
+            admission.storage(),
         )
         .expect("the same admitted package owns the supply");
     let input = PackageModelInput::of_bounded(

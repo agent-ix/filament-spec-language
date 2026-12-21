@@ -253,65 +253,31 @@ fn a_supplied_ceiling_in_stage_limits_refuses_before_any_stage() {
 }
 
 /// FSpec FR-323 AC-10 (TC-278 RE-13): a wire `limits.supplied` object is
-/// closed and complete with each ceiling an exact `u64`; anything else
-/// refuses before consumption, never defaulted and never borrowed from
-/// another limit.
+/// closed and its magnitude ceiling must be an exact `u64`.
 #[trace("TC-721", "FR-255-AC-4")]
 #[test]
 fn a_wire_supplied_object_is_closed_complete_and_u64() {
     let read = |text: &str| read_supplied_limits(&serde_json::from_str(text).unwrap());
-    assert_eq!(
-        read(
-            r#"{"admission_work_units":0,"conversion_work_units":18446744073709551615,
-                "numeric_magnitude_bits":0}"#
-        ),
-        Ok(SuppliedLimits::default()
-            .with_admission_work_units(0)
-            .with_conversion_work_units(u64::MAX)
-            .with_numeric_magnitude_bits(0))
-    );
-    for (text, member) in [
-        (
-            r#"{"admission_work_units":5,"numeric_magnitude_bits":5}"#,
-            "conversion_work_units",
-        ),
-        (
-            r#"{"conversion_work_units":5,"numeric_magnitude_bits":5}"#,
-            "admission_work_units",
-        ),
-        (
-            r#"{"admission_work_units":5,"conversion_work_units":5}"#,
-            "numeric_magnitude_bits",
-        ),
-    ] {
+    for bound in [0, u64::MAX] {
+        let wire = format!(r#"{{"numeric_magnitude_bits":{bound}}}"#);
         assert_eq!(
-            read(text),
-            Err(SuppliedLimitsRefusal::Incomplete { member }),
-            "{text}"
+            read(&wire),
+            Ok(SuppliedLimits::default().with_numeric_magnitude_bits(bound))
         );
     }
     assert_eq!(
-        read(
-            r#"{"admission_work_units":1,"conversion_work_units":1,
-                "numeric_magnitude_bits":1,"depth":2}"#
-        ),
-        Err(SuppliedLimitsRefusal::UnknownMember {
-            name: "depth".to_owned()
+        read("{}"),
+        Err(SuppliedLimitsRefusal::Incomplete {
+            member: "numeric_magnitude_bits"
         })
     );
-    for malformed in [
-        r#"{"admission_work_units":18446744073709551616,"conversion_work_units":1,"numeric_magnitude_bits":1}"#,
-        r#"{"admission_work_units":-1,"conversion_work_units":1,"numeric_magnitude_bits":1}"#,
-        r#"{"admission_work_units":1.5,"conversion_work_units":1,"numeric_magnitude_bits":1}"#,
-        r#"{"admission_work_units":"1","conversion_work_units":1,"numeric_magnitude_bits":1}"#,
-        r#"{"admission_work_units":null,"conversion_work_units":1,"numeric_magnitude_bits":1}"#,
-    ] {
+    for name in ["depth", "admission_work_units", "conversion_work_units"] {
+        let wire = format!(r#"{{"numeric_magnitude_bits":1,"{name}":2}}"#);
         assert_eq!(
-            read(malformed),
-            Err(SuppliedLimitsRefusal::NotUnsigned64 {
-                member: "admission_work_units"
-            }),
-            "{malformed}"
+            read(&wire),
+            Err(SuppliedLimitsRefusal::UnknownMember {
+                name: name.to_owned()
+            })
         );
     }
     for malformed in [
@@ -322,9 +288,7 @@ fn a_wire_supplied_object_is_closed_complete_and_u64() {
         "\"64\"",
         "true",
     ] {
-        let text = format!(
-            r#"{{"admission_work_units":1,"conversion_work_units":1,"numeric_magnitude_bits":{malformed}}}"#
-        );
+        let text = format!(r#"{{"numeric_magnitude_bits":{malformed}}}"#);
         assert_eq!(
             read(&text),
             Err(SuppliedLimitsRefusal::NotUnsigned64 {
