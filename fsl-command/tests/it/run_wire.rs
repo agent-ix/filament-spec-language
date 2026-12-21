@@ -2124,7 +2124,7 @@ impl fsl_analyze::provider::ExternalProvider for CountingProvider {
         &self,
         request: &fsl_analyze::provider::ProviderRequest<'_>,
         _cancel: &filament_exact::Cancel,
-        output_admission: &mut fsl_foundation::budget::OutputAdmission,
+        _output_admission: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<
         Vec<fsl_analyze::provider::ProviderAnswer>,
         fsl_foundation::budget::OutputAdmissionFailure,
@@ -2137,33 +2137,26 @@ impl fsl_analyze::provider::ExternalProvider for CountingProvider {
         self.items
             .fetch_add(request.items().len(), Ordering::SeqCst);
         std::thread::sleep(self.delay);
-        provider_answers(request, &self.verdict, output_admission)
+        provider_answers(request, &self.verdict)
     }
 }
 
 fn provider_answers(
     request: &fsl_analyze::provider::ProviderRequest<'_>,
     verdict: &FixtureVerdict,
-    output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<
     Vec<fsl_analyze::provider::ProviderAnswer>,
     fsl_foundation::budget::OutputAdmissionFailure,
 > {
-    request
+    let answers = request
         .items()
         .iter()
         .map(|item| {
-            output_admission.admit_output_materialization(std::mem::size_of::<
-                fsl_analyze::provider::ProviderAnswer,
-            >())?;
-            Ok(fsl_analyze::provider::ProviderAnswer::new(
-                item.index(),
-                item.kind(),
-                verdict.answer(),
-            )
-            .expect("a routed fixture index is an FR-331-safe count"))
+            fsl_analyze::provider::ProviderAnswer::new(item.index(), item.kind(), verdict.answer())
+                .expect("a routed fixture index is an FR-331-safe count")
         })
-        .collect()
+        .collect();
+    Ok(answers)
 }
 
 /// The recording provider FR-644-AC-8 names.
@@ -2327,7 +2320,7 @@ impl fsl_analyze::provider::ExternalProvider for BlockingProvider {
                 .wait(released)
                 .expect("the provider release lock is not poisoned");
         }
-        provider_answers(request, &self.verdict, output_admission)
+        provider_answers(request, &self.verdict)
     }
 }
 
