@@ -42,6 +42,7 @@ pub fn equality_value(
         variable: &str,
         limits: LiteralLimits<'_>,
     ) -> Result<Option<Rational>, Stop> {
+        limits.bounds.poll()?;
         let ExprNode::Binary {
             operator,
             left,
@@ -88,6 +89,7 @@ pub fn invariant_bound(
         upper: bool,
         limits: LiteralLimits<'_>,
     ) -> Result<Option<Rational>, Stop> {
+        limits.bounds.poll()?;
         let ExprNode::Binary {
             operator,
             left,
@@ -146,6 +148,7 @@ fn exact_literal_ref(
     limits: LiteralLimits<'_>,
 ) -> Result<Option<Rational>, Stop> {
     let LiteralLimits { bounds, storage } = limits;
+    bounds.poll()?;
     match expression.node() {
         ExprNode::Integer(value) => {
             let numerator = value.to_integer(bounds, storage)?;

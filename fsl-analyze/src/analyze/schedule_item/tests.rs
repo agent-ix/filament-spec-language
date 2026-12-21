@@ -173,7 +173,7 @@ fn retaining_shares_one_original_cause_and_reuses_owner() {
     with_storage(65_536, |exec| {
         let (terminal, native) = TerminalValue::Incomplete(cause)
             .try_split_for_retention(exec.bounds(), exec.builder())
-            .expect("bounded builder storage admits retention");
+            .unwrap_or_else(std::panic::panic_any);
         let (
             TerminalValue::IncompleteShared(terminal_cause),
             TerminalValue::IncompleteShared(native_cause),
@@ -185,7 +185,7 @@ fn retaining_shares_one_original_cause_and_reuses_owner() {
         assert!(std::ptr::eq(lower(native_cause), identity));
         let second = native
             .try_split_for_retention(exec.bounds(), exec.builder())
-            .expect("sharing the retained cause needs no new storage")
+            .unwrap_or_else(std::panic::panic_any)
             .0;
         assert!(std::ptr::eq(
             second.incomplete_cause().unwrap(),
@@ -205,7 +205,7 @@ fn retaining_fixed_stops_stay_inline_without_storage() {
     with_storage(0, |exec| {
         let (terminal, retained) = TerminalValue::Incomplete(IncompleteCause::TimedOut)
             .try_split_for_retention(exec.bounds(), exec.builder())
-            .expect("an inline stop needs no retained storage");
+            .unwrap_or_else(std::panic::panic_any);
         assert!(matches!(terminal, TerminalValue::Incomplete(IncompleteCause::TimedOut)));
         assert!(matches!(retained, TerminalValue::Incomplete(IncompleteCause::TimedOut)));
     });
@@ -224,7 +224,7 @@ fn agreeing_schedulable_settles_certified_and_keeps_its_evidence() {
     let exec = root.exec();
     let (terminal, native, _) = schedule
         .settle(original, &exec)
-        .expect("the schedule checker agrees")
+        .unwrap_or_else(std::panic::panic_any)
         .into_parts();
     assert!(matches!(
         terminal,
@@ -252,7 +252,7 @@ fn tampered_schedulable_settles_inconclusive_replay_parity() {
     };
     let (terminal, _, _) = schedule
         .settle(evidence(1), &exec)
-        .expect("replay parity settles under the same checked schedule")
+        .unwrap_or_else(std::panic::panic_any)
         .into_parts();
     assert!(matches!(
         terminal.native_value(),

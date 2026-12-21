@@ -262,6 +262,7 @@ pub(crate) fn copy_subject<'a>(
             })
         })?;
     for bound in &subject.proof_bounds {
+        ctx.bounds().poll()?;
         proof_bounds.push(bound.checked_copy(ctx.bounds(), ctx.builder())?);
     }
     Ok(

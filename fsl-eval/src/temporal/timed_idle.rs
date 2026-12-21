@@ -201,7 +201,11 @@ fn piece_stamps(
         }
     }
     cuts.push(to);
-    sort_by(&mut cuts, |left, right| numbers.order(left, right))?;
+    sort_by(
+        &mut cuts,
+        || numbers.bounds().poll(),
+        |left, right| numbers.order(left, right),
+    )?;
     cuts.dedup_by(|right, left| **right == **left);
     if cuts.len().saturating_mul(2) > MAX_PIECES {
         return Ok(None);
