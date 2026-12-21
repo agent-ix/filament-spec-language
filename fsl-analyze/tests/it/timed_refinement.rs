@@ -859,13 +859,21 @@ fn a_timed_refinement_counterexample_with_an_early_step_is_refused() {
         panic!("the half is violated");
     };
     counterexample.prefix[0].delay = Some(fixture_rational(0, 1));
-    assert!(replay_timed_refinement_trace(
+    let refusal = replay_timed_refinement_trace(
         &replay_request(&free, vec![free.abstract_initial.clone()],),
         &counterexample,
         fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
         &mut TestRoot::new().exec(),
     )
-    .is_err());
+    .expect_err("the early delay must break the first step's timed guard");
+    assert!(matches!(
+        refusal,
+        fsl_replay::ReplayRefusal::ModelTrace(refusal)
+            if matches!(
+                refusal.as_ref(),
+                fsl_replay::ModelTraceRefusal::GuardFails { step: 0, .. }
+            )
+    ));
 }
 
 /// FR-430-AC-1: a clock read in a step row is refused at the read.
