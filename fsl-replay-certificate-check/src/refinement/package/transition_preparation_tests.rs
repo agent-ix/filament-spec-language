@@ -144,9 +144,9 @@ fn two_emitted_boolean_transitions_are_covered_and_cancellation_is_preserved() {
     let mut budget = limits.native_join_budget();
     let fixture = crate::exec_fixture::Root::new();
     let exec = fixture.exec();
-    let identities = fsl_package_read::source_read::identity_rows(&emitted, admitted, exec.bounds(), exec.storage())
+    let identities = fsl_package_read::source_read::identity_rows(&emitted, admitted, exec.bounds(), exec.storage().budget())
         .expect("original identities");
-    let equality = fsl_package_read::source_read::equality_witness(&emitted, admitted, exec.bounds(), exec.storage())
+    let equality = fsl_package_read::source_read::equality_witness(&emitted, admitted, exec.bounds(), exec.storage().budget())
         .expect("original equality");
     let bare = BarePackage::new(admitted)
         .with_supply(
@@ -184,7 +184,7 @@ fn two_emitted_boolean_transitions_are_covered_and_cancellation_is_preserved() {
             &[view],
             Some((input.refinement_model(), &world, &graph)),
             exec.bounds(),
-            exec.storage(),
+            exec.storage().budget(),
             false,
         )
         .expect("both transition clauses project")

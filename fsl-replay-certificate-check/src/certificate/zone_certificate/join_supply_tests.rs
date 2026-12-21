@@ -122,14 +122,14 @@ fn fixture() -> Fixture {
         compiled.emission(),
         &package,
         exec.bounds(),
-        exec.storage(),
+        exec.storage().budget(),
     )
     .expect("identity rows");
     let equality = fsl_package_read::source_read::equality_witness(
         compiled.emission(),
         &package,
         exec.bounds(),
-        exec.storage(),
+        exec.storage().budget(),
     )
     .expect("equality rows");
     Fixture {
@@ -185,14 +185,14 @@ fn source_fixture(source: &str) -> (Fixture, Vec<Vec<fsl_package_base::SourceObj
         compiled.emission(),
         &package,
         exec.bounds(),
-        exec.storage(),
+        exec.storage().budget(),
     )
     .expect("identity rows");
     let equality = fsl_package_read::source_read::equality_witness(
         compiled.emission(),
         &package,
         exec.bounds(),
-        exec.storage(),
+        exec.storage().budget(),
     )
     .expect("equality rows");
     let members = compiled.emission().source_object_member_facts().to_vec();
