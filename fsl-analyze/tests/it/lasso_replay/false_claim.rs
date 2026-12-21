@@ -3,6 +3,7 @@
 //! forged for a true claim is not reproduced.
 
 use fsl_replay::{DisagreementCause, ModelCheckOutcome, ModelTraceObservation};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use ix_trace_rs::trace;
 
 use super::{found, is_three, replay_with, FORMULA};
@@ -103,7 +104,7 @@ fn r50_a_lasso_forged_for_a_true_claim_is_not_reproduced_from_the_package_bytes(
         fixture_storage(),
     )
         .expect("identity rows")
-        .to_bytes(&admitted)
+        .to_bytes(&admitted, fixture_bounds(), fixture_storage())
         .expect("identities.json");
     let equality = fsl_package::equality_witness(
         &emission,
@@ -112,7 +113,7 @@ fn r50_a_lasso_forged_for_a_true_claim_is_not_reproduced_from_the_package_bytes(
         fixture_storage(),
     )
         .expect("equality rows")
-        .to_bytes(&admitted)
+        .to_bytes(&admitted, fixture_bounds(), fixture_storage())
         .expect("equality.json");
     let result = crate::model_intake_support::replay_model_trace_from_package(
         wire,

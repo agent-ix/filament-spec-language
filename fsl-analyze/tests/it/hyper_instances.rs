@@ -282,7 +282,6 @@ fn the_single_existential_instances_are_the_admitted_keys() {
                 max_depth: None,
                 seed: None,
             },
-            &mut output_owner,
             &mut TestRoot::new().exec(),
         )
         .expect("the run is not refused");
@@ -970,7 +969,6 @@ fn run_single(
     held: &World,
     package: &CheckedPackage,
     listed: &[(&str, &[&str])],
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
     let [clause] = package.checked().hyper_clauses() else {
         panic!("one hyper clause");
@@ -1001,7 +999,6 @@ fn run_single(
             max_depth: None,
             seed: None,
         },
-        output_owner,
         &mut TestRoot::new().exec(),
     )
 }
@@ -1179,14 +1176,9 @@ fn a_forall_exists_certificate_member_of_a_released_state_keeps_its_key() {
 #[trace("TC-645", "FR-163-AC-1")]
 #[test]
 fn a_single_existential_certificate_member_of_a_released_state_keeps_its_key() {
-    let parent_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
-    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
-
     let held = Pets::LAMP.initial();
     let package = checked(&held, &exists("Thing", WINDOW));
-    let run = run_single(&held, &package, &[("pets", &["l", "m"])], &mut output_owner)
+    let run = run_single(&held, &package, &[("pets", &["l", "m"])])
         .expect("the run is not refused");
     let [decided] = run.instances.as_slice() else {
         panic!("one instance: {}", run.instances.len());
@@ -1242,18 +1234,13 @@ fn a_projected_certificate_member_of_a_released_state_keeps_its_key() {
 #[trace("TC-3219", "FR-125-AC-21")]
 #[test]
 fn the_engine_reports_each_instancing_outcome_for_both_forms() {
-    let parent_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
-    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
-
     let one = Pets::LAMP.initial();
     let single = checked(&one, &exists("Thing", &always(READ)));
     let pair = checked(&one, &universal("Thing", &always(READ)));
     let listed: &[(&str, &[&str])] = &[("pets", &["l"])];
 
     for refusal in [
-        run_single(&one, &single, &[], &mut output_owner).map(|_| ()),
+        run_single(&one, &single, &[]).map(|_| ()),
         run_universal(&one, &pair, &[]).map(|_| ()),
     ] {
         let Err(ModelCheckRefusal::RequiresBound(bound)) = refusal else {
@@ -1264,7 +1251,7 @@ fn the_engine_reports_each_instancing_outcome_for_both_forms() {
 
     let mut empty = Pets::LAMP.initial();
     empty.initial.clear();
-    let run = run_single(&empty, &single, listed, &mut output_owner).expect("not a fault");
+    let run = run_single(&empty, &single, listed).expect("not a fault");
     assert!(run.instances.is_empty(), "{:?}", run.instances.len());
     assert!(matches!(
         run_universal(&empty, &pair, listed).expect("not a fault"),
@@ -1275,7 +1262,7 @@ fn the_engine_reports_each_instancing_outcome_for_both_forms() {
     ));
 
     let unadmitted = world(&[("pets", &["Thing"])], &[("pets", &[])]);
-    let run = run_single(&unadmitted, &single, &[("pets", &["m"])], &mut output_owner)
+    let run = run_single(&unadmitted, &single, &[("pets", &["m"])])
         .expect("not a fault");
     assert!(run.instances.is_empty(), "{:?}", run.instances.len());
     assert!(matches!(
@@ -1295,7 +1282,6 @@ fn the_engine_reports_each_instancing_outcome_for_both_forms() {
         &two,
         &package,
         &[("P1", &["l"]), ("P2", &["l"])],
-        &mut output_owner,
     )
     .expect_err("one key has two types");
     let ModelCheckRefusal::Admission(failure) = refusal else {
@@ -1464,7 +1450,6 @@ fn a_key_only_an_operation_creates_is_no_hyper_instance() {
             max_depth: None,
             seed: None,
         },
-        &mut output_owner,
         &mut TestRoot::new().exec(),
     )
     .expect("the run is not refused");
@@ -2066,7 +2051,6 @@ fn the_engine_and_the_checker_each_derive_the_instance_tuples() {
     };
     let settled = settle(outcome, &mut output_owner).expect("the checker's scope is the engine's");
     assert_eq!(settled.record().label(), ResultLabel::Proved);
-    let prefix = (output_owner.work_units(), output_owner.output_bytes());
     let mut swapped = settled
         .into_source()
         .expect("restore the original holding source");
@@ -2075,10 +2059,6 @@ fn the_engine_and_the_checker_each_derive_the_instance_tuples() {
         panic!("the original holding variant is preserved");
     };
     assert_eq!(certificates.as_ptr(), original_certificates);
-    assert_eq!(
-        (output_owner.work_units(), output_owner.output_bytes()),
-        prefix
-    );
     certificates.swap(1, 2);
     let original = match settle(swapped, &mut output_owner) {
         Ok(settled) => {

@@ -29,6 +29,31 @@ use ix_trace_rs::trace;
 use std::num::NonZeroU64;
 use std::sync::{atomic::Ordering, Arc};
 
+fn bounded_object_reference(
+    reference: &filament_exact::ObjectReference,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> filament_exact::ObjectReference {
+    let universe = filament_exact::UniverseId::construct(
+        reference.universe().root_type().clone(),
+        bounds,
+        storage,
+    )
+    .expect("the fixture universe fits route bounds");
+    let object_type = reference
+        .object_type()
+        .checked_copy(bounds, storage)
+        .expect("the fixture object type fits route bounds");
+    let object = filament_exact::ObjectId::construct(
+        reference.object().as_str().to_owned(),
+        bounds,
+        storage,
+    )
+    .expect("the fixture object identity fits route bounds");
+    filament_exact::ObjectReference::construct(universe, object_type, object, bounds, storage)
+        .expect("the fixture object reference fits route bounds")
+}
+
 use crate::prob_world::{self, World};
 
 mod certificate_boundary_cases;
@@ -1206,15 +1231,16 @@ fn undefined_replay_refuses_a_witness_that_names_an_instance() {
     ));
     let mut named = copy_undefined_witness(&world, &witness);
     let fixture = FixtureContext::new();
-    named.path.instance = Some(
-        named
-            .path
-            .binding
-            .as_ref()
-            .expect("the claim binds `c`")
-            .checked_copy(fixture.bounds(), fixture.storage())
-            .expect("the reference copies"),
-    );
+    let binding = named
+        .path
+        .binding
+        .as_ref()
+        .expect("the claim binds `c`");
+    named.path.instance = Some(bounded_object_reference(
+        binding,
+        fixture.bounds(),
+        fixture.storage(),
+    ));
     assert!(matches!(
         replay(&named),
         Err(ProbabilityWitnessError::Refused)
