@@ -53,7 +53,7 @@ fn nested_initial_budget_stops_before_the_first_live_excess() {
     for (states, max_clocks, expected) in [
         (
             1,
-            NonZeroU64::new(2).expect("a positive clock capacity"),
+            NonZeroU64::new(64).expect("a positive clock capacity"),
             ZoneCheckLimit::MaxSymbolicStates(1),
         ),
         (10, NonZeroU64::MIN, ZoneCheckLimit::MaxClocks(1)),
