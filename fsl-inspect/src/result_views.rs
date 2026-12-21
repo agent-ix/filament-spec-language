@@ -209,9 +209,9 @@ pub(crate) fn counterexample_view<'a>(
 ) -> Result<CounterexampleView<'a>, StageFailure<InspectCause>> {
     check_cancel(cancel)?;
     let mut named = Vec::with_capacity(assignments.len());
-    for assignment in assignments {
+    for (index, assignment) in assignments.iter().enumerate() {
         if !budget.admit(cancel, || {
-            OmittedEntry::named("assignment", assignment.parameter.to_string())
+            OmittedEntry::named("assignment", alloc::format!("assignment {index}"))
         })? {
             continue;
         }
