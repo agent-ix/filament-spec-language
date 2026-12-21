@@ -205,7 +205,17 @@ fn a_holds_read_of_a_capture_is_refused_before_exploration() {
         let outcome =
             run(&world, limits).unwrap_or_else(|refusal| panic!("{refusal:?} for {formula}"));
         assert!(
-            matches!(outcome, ModelCheckOutcome::Stopped { .. }),
+            matches!(
+                outcome,
+                ModelCheckOutcome::Stopped {
+                    cause: fsl_replay::IncompleteCause::ResourceExhausted,
+                    limit: Some(fsl_replay::ReachedLimit {
+                        limit: fsl_replay::ModelCheckLimit::MaxStates,
+                        value: 0,
+                    }),
+                    ..
+                }
+            ),
             "{outcome:?} for {formula}"
         );
     }
