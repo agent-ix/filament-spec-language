@@ -2852,15 +2852,6 @@ pub(super) fn stop_cause(
 /// The run's stop for a kernel `stop` a lower layer returned without its
 /// route's context: the record holds the stop's own cause, setting, bound and
 /// needed, with no location or position.
-pub(super) fn bare_stop(stop: filament_exact::Stop) -> RunCause {
-    let bounds = fsl_replay_spine::route::route_bounds(
-        fsl_replay_base::limits::default_value_limits(),
-        &filament_exact::Cancel::new(),
-    );
-    let exec = fsl_replay_spine::route::route_exec(&bounds);
-    stop_cause(stop, |stop| exec.stop_record(stop))
-}
-
 /// The run's stop for the portable `record` a lower layer already built.
 pub(super) fn stopped(record: Box<fsl_foundation::stop_record::StopRecord>) -> RunCause {
     RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Stopped(record)))
@@ -4896,6 +4887,14 @@ fn compile_outcome_inner(
 ) -> std::result::Result<CompileOutcome, Box<RunError>> {
     let operation = fsl_replay::Operation::Package;
     let maximum = run_limits.request_bytes;
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        cancel,
+    );
+    let route_ctx = fsl_replay_spine::route::route_ctx(
+        &bounds,
+        filament_eval::StorageLimits::default(),
+    );
     let result = with_request_limits(operation, path, maximum, cancel, move |directory, bytes| {
         request_shape::admit(request_shape::Family::Compile, bytes)?;
         overrides::admit(overrides::RunRoute::Compile, overrides)?;
@@ -5077,6 +5076,7 @@ fn compile_outcome_inner(
                     compiled,
                     std::mem::take(&mut outcome.handoff_temporal_selections),
                     cancel,
+                    &route_ctx,
                 )?,
             ))
         } else {
@@ -5102,7 +5102,7 @@ fn compile_outcome_inner(
                 if let Some(package) = &staged_package {
                     package.rollback();
                 }
-                return Err(handoff_write_cause(error));
+                return Err(handoff_write_cause(error, &route_ctx));
             }
         }
         let handoff = request.handoff.as_ref().map(|handoff| {
@@ -5233,6 +5233,7 @@ fn stage_compile_handoff(
     compiled: crate::package_inputs::EmittedPackageInputs,
     temporal_selections: Vec<crate::package_inputs::ClockSelection>,
     cancel: &filament_exact::Cancel,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<crate::checked_handoff::StagedTree> {
     let Some(native_join) = handoff.native_join.as_ref() else {
         return Err(RunCause::ClauseRequest {
@@ -5289,15 +5290,18 @@ fn stage_compile_handoff(
         &request.program.sources[0].file,
         cancel,
     )
-    .map_err(handoff_write_cause)
+    .map_err(|error| handoff_write_cause(error, &route_ctx))
 }
 
-fn handoff_write_cause(error: crate::checked_handoff::Error) -> RunCause {
+fn handoff_write_cause(
+    error: crate::checked_handoff::Error,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
+) -> RunCause {
     match error {
         crate::checked_handoff::Error::Cancelled(cause) => {
             RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Cancelled(cause)))
         }
-        crate::checked_handoff::Error::Stopped(stop) => bare_stop(stop),
+        crate::checked_handoff::Error::Stopped(stop) => ctx_stop(route_ctx, stop),
         error => RunCause::ClauseRequest {
             member: "handoff".to_owned(),
             reason: error.to_string(),

@@ -166,7 +166,7 @@ pub(in crate::command) fn package_input_refusal(
         PendingPackageForm::World(failure) | PendingPackageForm::Reward(failure) => {
             let failure = match *failure {
                 fsl_package::BareSelectionFailure::NativeJoin(failure) => {
-                    return native_join_cause(failure);
+                    return native_join_cause(*failure);
                 }
                 failure => failure,
             };
@@ -266,7 +266,6 @@ fn missing_model_identities(form: UnreadModelForm) -> Option<RunCause> {
 pub(in crate::command) fn preparation_cause(
     failure: fsl_package::input_preparation::InputPreparationFailure,
 ) -> RunCause {
-    use filament_contract_model::CheckedTraversalBudgetError;
     use fsl_package::input_preparation::InputPreparationStop;
 
     let (code, cause) = failure.catalog();
@@ -276,11 +275,11 @@ pub(in crate::command) fn preparation_cause(
             limit.setting()
         ),
         None => match failure.stop() {
-            Some(InputPreparationStop::Native(CheckedTraversalBudgetError::Cancelled {
-                paid,
-                locus,
-                ..
-            })) => format!("{failure}; paid: {paid:?}, locus: {locus:?}"),
+            Some(InputPreparationStop::Cancelled { cause, .. }) => {
+                return RunCause::SpineRun(Box::new(
+                    fsl_replay::spine::RunRefusal::Cancelled(*cause),
+                ));
+            }
             _ => failure.to_string(),
         },
     };
