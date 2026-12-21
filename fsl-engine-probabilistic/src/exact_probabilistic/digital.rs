@@ -536,6 +536,7 @@ where
     'ctx: 'owner,
     'call: 'setup,
     'owner: 'call,
+    N: 'owner,
 {
     let super::ExactProbabilityControls { limits, item } = controls;
     let StartSeed {
