@@ -140,10 +140,7 @@ pub(crate) struct Run<'a, 'w> {
     pub(crate) cancel: &'a Cancel,
 }
 
-pub(crate) fn half(
-    value: &Rational,
-    resources: &crate::model_kernel::Resources<'_>,
-) -> Result<Rational, Stop> {
+pub(crate) fn half(value: &Rational, resources: &crate::model_kernel::Resources<'_>) -> Result<Rational, Stop> {
     let numbers = resources.numbers();
     let half = numbers.ratio(&Integer::one(), &Integer::from(2_i64))?;
     Ok(numbers.mul(value, &half)?)
@@ -311,23 +308,17 @@ impl<'a> Run<'a, '_> {
                     None => return Ok(None),
                 }
             }
-            if !bounded(&cand, self.reader.resources())? {
+            if !bounded(&cand) {
                 return Ok(None);
             }
             let rates = self.reader.rates(mode, &cand)?;
             let region = box_tube(bx, h, &rates, self.reader.resources())?;
             let (fits, next) = if witness {
-                (
-                    box_within(&region, &cand, self.reader.resources())?,
-                    box_hull(&cand, &region, self.reader.resources())?,
-                )
+                (box_within(&region, &cand, self.reader.resources())?, box_hull(&cand, &region, self.reader.resources())?)
             } else {
                 match self.reader.contract_invariant(mode, region)? {
                     None => (true, self.reader.resources().numbers().copy_box(&cand)?),
-                    Some(clipped) => (
-                        box_within(&clipped, &cand, self.reader.resources())?,
-                        box_hull(&cand, &clipped, self.reader.resources())?,
-                    ),
+                    Some(clipped) => (box_within(&clipped, &cand, self.reader.resources())?, box_hull(&cand, &clipped, self.reader.resources())?),
                 }
             };
             if fits {
@@ -360,31 +351,17 @@ impl<'a> Run<'a, '_> {
         let bits = self.set.bits;
         let mut starts: Vec<Start> = Vec::new();
         for entry in 0..self.reader.initial_entries() {
-            self.tick()?;
             let Some(initial) = self.reader.initial_hull(entry)? else {
                 continue;
             };
-            if !initial.defined || !bounded(&initial.hull, self.reader.resources())? {
+            if !initial.defined || !bounded(&initial.hull) {
                 return Err(Halt::Give);
             }
             let hull = box_round(&initial.hull, bits, self.reader.resources())?;
             let mode = self.reader.initial_mode(entry);
-            let mut matching = None;
-            for (index, start) in starts.iter().enumerate() {
-                self.tick()?;
-                if start.mode == mode {
-                    matching = Some(index);
-                    break;
-                }
-            }
-            match matching {
-                Some(index) => {
-                    let start = &mut starts[index];
-                    start.bx = box_round(
-                        &box_hull(&start.bx, &hull, self.reader.resources())?,
-                        bits,
-                        self.reader.resources(),
-                    )?;
+            match starts.iter_mut().find(|start| start.mode == mode) {
+                Some(start) => {
+                    start.bx = box_round(&box_hull(&start.bx, &hull, self.reader.resources())?, bits, self.reader.resources())?;
                     start.entries.push((entry, initial.hull));
                 }
                 None => starts.push(Start {
@@ -405,10 +382,7 @@ impl<'a> Run<'a, '_> {
         match (&claim.activation, claim.clock, &claim.horizon) {
             (HybridActivation::Each { .. }, _, _) | (_, _, None) => self.inductive(&starts),
             (HybridActivation::Origin, HybridClock::ModelTime, Some(HybridHorizon::Seconds(h))) => {
-                self.bounded(
-                    &starts,
-                    Cap::Time(self.reader.resources().numbers().copy(h)?),
-                )
+                self.bounded(&starts, Cap::Time(self.reader.resources().numbers().copy(h)?))
             }
             (
                 HybridActivation::Origin,
@@ -430,9 +404,7 @@ impl<'a> Run<'a, '_> {
         value: &Value,
         coverage: Option<&HybridProofCoverage>,
     ) -> Option<HybridCertificateOutcome> {
-        let certificate = read_hybrid_certificate(self.req.input.model(), expect, value)
-            .ok()?
-            .ok()?;
+        let certificate = read_hybrid_certificate(self.req.input.model(), expect, value).ok()?.ok()?;
         let bounds = check_bounds(self.cancel);
         check_hybrid_certificate_for(self.req.input, &certificate, coverage, None, &bounds).ok()
     }
@@ -484,15 +456,10 @@ impl<'a> Run<'a, '_> {
         let mut reached = zero(self.reader.resources())?;
         let window = match cap {
             Cap::Time(h) => self.reader.resources().numbers().copy(h)?,
-            Cap::Steps(_) => self
-                .reader
-                .resources()
-                .numbers()
-                .from_integer(&self.reader.resources().numbers().power_of_two(62)?)?,
+            Cap::Steps(_) => self.reader.resources().numbers().from_integer(&self.reader.resources().numbers().power_of_two(62)?)?,
         };
         let mut pending = VecDeque::new();
         for (root, start) in starts.iter().enumerate() {
-            self.tick()?;
             let zero = zero(self.reader.resources())?;
             pending.push_back(Pending {
                 mode: start.mode,
@@ -505,7 +472,6 @@ impl<'a> Run<'a, '_> {
             });
         }
         while let Some(p) = pending.pop_front() {
-            self.tick()?;
             let index = dwells.len();
             let first = steps.len();
             if let Cap::Steps(n) = cap {
@@ -518,11 +484,7 @@ impl<'a> Run<'a, '_> {
             }
             let mut bx = self.reader.resources().numbers().copy_box(&p.bx)?;
             let mut s = copy_pair(&p.starts, self.reader.resources())?;
-            let mut stored = p
-                .stored
-                .as_ref()
-                .map(|pair| copy_pair(pair, self.reader.resources()))
-                .transpose()?;
+            let mut stored = p.stored.as_ref().map(|pair| copy_pair(pair, self.reader.resources())).transpose()?;
             let closes = loop {
                 let Some((h, ap)) = self.step_for(p.mode, &bx)? else {
                     return Err(Halt::Give);
@@ -545,27 +507,12 @@ impl<'a> Run<'a, '_> {
                 });
                 starts_of.push(copy_pair(&s, self.reader.resources())?);
                 let end = self.reader.resources().numbers().add(&s.1, &h)?;
-                if self.reader.resources().numbers().compare(
-                    &end,
-                    &reached,
-                    filament_exact::OrderingOperator::Greater,
-                )? {
+                if self.reader.resources().numbers().compare(&end, &reached, filament_exact::OrderingOperator::Greater)? {
                     reached = end;
                 }
                 let reaches = match (&horizon, cap) {
-                    (Some(limit), Cap::Time(_)) => self.reader.resources().numbers().compare(
-                        &self.reader.resources().numbers().add(&s.0, &h)?,
-                        limit,
-                        filament_exact::OrderingOperator::GreaterOrEqual,
-                    )?,
-                    (Some(limit), Cap::Steps(n)) => {
-                        p.depth >= *n
-                            && self.reader.resources().numbers().compare(
-                                &self.reader.resources().numbers().add(&s.0, &h)?,
-                                limit,
-                                filament_exact::OrderingOperator::GreaterOrEqual,
-                            )?
-                    }
+                    (Some(limit), Cap::Time(_)) => self.reader.resources().numbers().compare(&self.reader.resources().numbers().add(&s.0, &h)?, limit, filament_exact::OrderingOperator::GreaterOrEqual)?,
+                    (Some(limit), Cap::Steps(n)) => p.depth >= *n && self.reader.resources().numbers().compare(&self.reader.resources().numbers().add(&s.0, &h)?, limit, filament_exact::OrderingOperator::GreaterOrEqual)?,
                     (None, _) => false,
                 };
                 let (empties, closes) = match &next {
@@ -575,9 +522,7 @@ impl<'a> Run<'a, '_> {
                 if reaches || empties || closes {
                     break closes;
                 }
-                let Some(next) = next else {
-                    unreachable!("empty next box stops this dwell")
-                };
+                let Some(next) = next else { unreachable!("empty next box stops this dwell") };
                 bx = box_round(&next, bits, self.reader.resources())?;
                 s = (
                     self.reader.resources().numbers().add(&s.0, &h)?,
@@ -598,18 +543,12 @@ impl<'a> Run<'a, '_> {
                 }
             }
             for t in 0..self.reader.transitions(p.mode) {
-                self.tick()?;
                 let mut posts: Vec<HybridBox> = Vec::new();
                 let mut low: Option<Rational> = None;
                 let mut high: Option<Rational> = Some(zero(self.reader.resources())?);
                 for k in first..=last {
-                    self.tick()?;
                     if let Cap::Time(limit) = cap {
-                        if self.reader.resources().numbers().compare(
-                            &starts_of[k].0,
-                            limit,
-                            filament_exact::OrderingOperator::Greater,
-                        )? {
+                        if self.reader.resources().numbers().compare(&starts_of[k].0, limit, filament_exact::OrderingOperator::Greater)? {
                             continue;
                         }
                     }
@@ -619,44 +558,20 @@ impl<'a> Run<'a, '_> {
                     posts.push(fired.post);
                     let lo = self.reader.resources().numbers().copy(&starts_of[k].0)?;
                     low = Some(match low.as_ref() {
-                        Some(current)
-                            if self.reader.resources().numbers().compare(
-                                current,
-                                &lo,
-                                filament_exact::OrderingOperator::LessOrEqual,
-                            )? =>
-                        {
-                            self.reader.resources().numbers().copy(current)?
-                        }
+                        Some(current) if self.reader.resources().numbers().compare(current, &lo, filament_exact::OrderingOperator::LessOrEqual)? => self.reader.resources().numbers().copy(current)?,
                         _ => lo,
                     });
-                    let covered_end = self
-                        .reader
-                        .resources()
-                        .numbers()
-                        .add(&starts_of[k].1, &steps[k].h)?;
+                let covered_end = self.reader.resources().numbers().add(&starts_of[k].1, &steps[k].h)?;
                     if closes && k == last {
                         high = None;
                     } else {
                         high = Some(match high.as_ref() {
-                            Some(current)
-                                if self.reader.resources().numbers().compare(
-                                    current,
-                                    &covered_end,
-                                    filament_exact::OrderingOperator::GreaterOrEqual,
-                                )? =>
-                            {
-                                self.reader.resources().numbers().copy(current)?
-                            }
+                            Some(current) if self.reader.resources().numbers().compare(current, &covered_end, filament_exact::OrderingOperator::GreaterOrEqual)? => self.reader.resources().numbers().copy(current)?,
                             _ => self.reader.resources().numbers().copy(&covered_end)?,
                         });
                         if matches!(cap, Cap::Steps(_))
                             && match fire_upper.as_ref() {
-                                Some(u) => self.reader.resources().numbers().compare(
-                                    &covered_end,
-                                    u,
-                                    filament_exact::OrderingOperator::Greater,
-                                )?,
+                                Some(u) => self.reader.resources().numbers().compare(&covered_end, u, filament_exact::OrderingOperator::Greater)?,
                                 None => true,
                             }
                         {
@@ -674,7 +589,6 @@ impl<'a> Run<'a, '_> {
                 }
                 let mut hull = self.reader.resources().numbers().copy_box(seed)?;
                 for post in posts.iter().skip(1) {
-                    self.tick()?;
                     hull = box_hull(&hull, post, self.reader.resources())?;
                 }
                 let hull = box_round(&hull, bits, self.reader.resources())?;
@@ -687,15 +601,7 @@ impl<'a> Run<'a, '_> {
                         None => zero(self.reader.resources())?,
                     },
                     match high.as_ref() {
-                        Some(high)
-                            if self.reader.resources().numbers().compare(
-                                high,
-                                &window,
-                                filament_exact::OrderingOperator::LessOrEqual,
-                            )? =>
-                        {
-                            self.reader.resources().numbers().copy(high)?
-                        }
+                        Some(high) if self.reader.resources().numbers().compare(high, &window, filament_exact::OrderingOperator::LessOrEqual)? => self.reader.resources().numbers().copy(high)?,
                         _ => self.reader.resources().numbers().copy(&window)?,
                     },
                 );
@@ -728,33 +634,18 @@ impl<'a> Run<'a, '_> {
         Ok(Pipe {
             steps,
             dwells,
-            starts: starts
-                .iter()
-                .map(|start| {
-                    Ok(Start {
-                        mode: start.mode,
-                        bx: self.reader.resources().numbers().copy_box(&start.bx)?,
-                        entries: start
-                            .entries
-                            .iter()
-                            .map(|(entry, bx)| {
-                                Ok((*entry, self.reader.resources().numbers().copy_box(bx)?))
-                            })
-                            .collect::<Result<Vec<_>, Stop>>()?,
-                    })
-                })
-                .collect::<Result<Vec<_>, Stop>>()?,
+            starts: starts.iter().map(|start| Ok(Start {
+                mode: start.mode,
+                bx: self.reader.resources().numbers().copy_box(&start.bx)?,
+                entries: start.entries.iter().map(|(entry, bx)| Ok((*entry, self.reader.resources().numbers().copy_box(bx)?))).collect::<Result<Vec<_>, Stop>>()?,
+            })).collect::<Result<Vec<_>, Stop>>()?,
             horizon,
             jumps,
         })
     }
 
     /// The proof coverage a pipe reports.
-    pub(crate) fn coverage(
-        pipe: &Pipe,
-        cap: &Cap,
-        resources: &crate::model_kernel::Resources<'_>,
-    ) -> Result<HybridProofCoverage, Stop> {
+    pub(crate) fn coverage(pipe: &Pipe, cap: &Cap, resources: &crate::model_kernel::Resources<'_>) -> Result<HybridProofCoverage, Stop> {
         Ok(HybridProofCoverage {
             horizon: resources.numbers().copy(&pipe.horizon)?,
             jumps: pipe.jumps as u64,
@@ -777,15 +668,9 @@ impl<'a> Run<'a, '_> {
         match outcome {
             HybridCertificateOutcome::Accepted(_) => {
                 let horizon = self.reader.resources().numbers().copy(&coverage.horizon)?;
-                let horizon = match SolverHorizon::new(
-                    horizon,
-                    self.reader.resources().bounds(),
-                    self.reader.resources().storage(),
-                ) {
+                let horizon = match SolverHorizon::new(horizon, self.reader.resources().bounds(), self.reader.resources().storage()) {
                     Ok(horizon) => horizon,
-                    Err(fsl_replay::NegativeHorizon::Stopped(stop)) => {
-                        return Err(Halt::from(stop))
-                    }
+                    Err(fsl_replay::NegativeHorizon::Stopped(stop)) => return Err(Halt::from(stop)),
                     Err(fsl_replay::NegativeHorizon::Negative) => return Err(Halt::Give),
                 };
                 Ok(HybridAnswer {
@@ -824,18 +709,12 @@ impl<'a> Run<'a, '_> {
         let modes = self.reader.modes();
         let mut boxes: Vec<Option<HybridBox>> = (0..modes).map(|_| None).collect();
         for start in starts {
-            self.tick()?;
             boxes[start.mode] = Some(self.reader.resources().numbers().copy_box(&start.bx)?);
         }
         loop {
             let mut changed = false;
             for mode in 0..modes {
-                self.tick()?;
-                let Some(current) = boxes[mode]
-                    .as_ref()
-                    .map(|bx| self.reader.resources().numbers().copy_box(bx))
-                    .transpose()?
-                else {
+                let Some(current) = boxes[mode].as_ref().map(|bx| self.reader.resources().numbers().copy_box(bx)).transpose()? else {
                     continue;
                 };
                 let Some((h, ap)) = self.step_for(mode, &current)? else {
@@ -844,11 +723,7 @@ impl<'a> Run<'a, '_> {
                 let rates = self.reader.rates(mode, &ap)?;
                 let region = box_tube(&current, &h, &rates, self.reader.resources())?;
                 if let Some(clipped) = self.reader.contract_invariant(mode, region)? {
-                    let grown = box_round(
-                        &box_hull(&current, &clipped, self.reader.resources())?,
-                        bits,
-                        self.reader.resources(),
-                    )?;
+                    let grown = box_round(&box_hull(&current, &clipped, self.reader.resources())?, bits, self.reader.resources())?;
                     if grown != current {
                         boxes[mode] = Some(grown);
                         changed = true;
@@ -859,7 +734,6 @@ impl<'a> Run<'a, '_> {
                     None => Vec::new(),
                 };
                 for t in 0..self.reader.transitions(mode) {
-                    self.tick()?;
                     let Some(fired) = self.reader.fire(mode, t, &current)? else {
                         continue;
                     };
@@ -867,11 +741,7 @@ impl<'a> Run<'a, '_> {
                     let post = box_round(&fired.post, bits, self.reader.resources())?;
                     let merged = match &boxes[target] {
                         None => post,
-                        Some(known) => box_round(
-                            &box_hull(known, &post, self.reader.resources())?,
-                            bits,
-                            self.reader.resources(),
-                        )?,
+                        Some(known) => box_round(&box_hull(known, &post, self.reader.resources())?, bits, self.reader.resources())?,
                     };
                     if boxes[target].as_ref() != Some(&merged) {
                         boxes[target] = Some(merged);
@@ -885,20 +755,15 @@ impl<'a> Run<'a, '_> {
         }
         let mut all = Vec::with_capacity(modes);
         for (mode, known) in boxes.into_iter().enumerate() {
-            self.tick()?;
             let bx = match known {
                 Some(bx) => bx,
                 None => {
-                    let whole = (0..self.reader.variables())
-                        .map(|_| fsl_replay::HybridInterval {
-                            lower: None,
-                            upper: None,
-                        })
-                        .collect();
+                    let whole = (0..self.reader.variables()).map(|_| fsl_replay::HybridInterval {
+                        lower: None,
+                        upper: None,
+                    }).collect();
                     match self.reader.contract_invariant(mode, whole)? {
-                        Some(hull) if bounded(&hull, self.reader.resources())? => {
-                            box_round(&hull, bits, self.reader.resources())?
-                        }
+                        Some(hull) if bounded(&hull) => box_round(&hull, bits, self.reader.resources())?,
                         _ => return Err(Halt::Give),
                     }
                 }

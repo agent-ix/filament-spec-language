@@ -67,8 +67,6 @@ impl FiniteRecordDomain {
         }
         let mut key = None;
         for (&slot, digit) in self.order.iter().zip(digits) {
-            let polled = values.poll();
-            values.required(polled)?;
             let (optional, field) = &fields[slot];
             let Some(rank) = digit.checked_sub(u128::from(*optional)) else {
                 continue;

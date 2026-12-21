@@ -525,10 +525,7 @@ impl<'p> TemporalSubjectView<'p> {
         identities: &filament_contract_model::SelectedExactIdentities,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<
-        Vec<filament_exact::ValueType>,
-        filament_contract_model::ExactTypeProjectionBoundedError,
-    > {
+    ) -> Result<Vec<filament_exact::ValueType>, filament_contract_model::ExactTypeProjectionBoundedError> {
         self.captures
             .iter()
             .enumerate()
@@ -608,13 +605,7 @@ pub fn temporal_subject<'p>(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Result<TemporalSubjectView<'p>, ViewRefusal>, Stop> {
-    subject_in(
-        &Graph::new(package),
-        clause,
-        FORMULA_VISITS,
-        bounds,
-        storage,
-    )
+    subject_in(&Graph::new(package), clause, FORMULA_VISITS, bounds, storage)
 }
 
 /// The same bounded formula walk for a hyper clause's body wrapper.
@@ -1076,18 +1067,12 @@ fn select_capture_parameters<'p>(
         ActivationArgument::Origin => 1,
         ActivationArgument::Each { .. } => 2,
     };
-    for atom in formula {
-        bounds
-            .poll()
-            .map_err(|stop| NativeRowError::stopped(stop, CLAUSE_BODIES))?;
-        if !atom.kind().is_some_and(FormulaOperation::is_atom) {
-            continue;
-        }
+    for atom in formula
+        .iter()
+        .filter(|atom| atom.kind().is_some_and(FormulaOperation::is_atom))
+    {
         let mut selected = None;
         for candidate in &graph.package().resolved_graph().nodes {
-            bounds
-                .poll()
-                .map_err(|stop| NativeRowError::stopped(stop, CLAUSE_BODIES))?;
             if let Some((budget, locus)) = &mut native {
                 native_row::work(budget, *locus, 1)?;
             }
@@ -1103,9 +1088,6 @@ fn select_capture_parameters<'p>(
                 let result = crate::introduced_binders::reach_term_native(
                     &mut |id, budget| {
                         for candidate in &graph.package().resolved_graph().nodes {
-                            bounds
-                                .poll()
-                                .map_err(|stop| NativeRowError::stopped(stop, *locus))?;
                             native_row::work(budget, *locus, 1)?;
                             if crate::introduced_binders::compare_ids_native(
                                 &candidate.node_id,

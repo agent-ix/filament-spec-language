@@ -351,7 +351,7 @@ impl CaseAdmission for StdAdmission {
         }
         let mut arguments = Vec::with_capacity(members.arguments.len());
         for (index, wire) in members.arguments.iter().enumerate() {
-            let value = argument(wire).unwrap_or_else(std::panic::panic_any);
+            let value = argument(wire).unwrap_or_else(|stop| std::panic::panic_any(stop));
             arguments.push(value.ok_or_else(|| {
                 refusal(
                     bundle,
