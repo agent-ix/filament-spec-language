@@ -238,7 +238,7 @@ mod tests {
             assert_eq!(exploration_method(&native), expected);
             assert_eq!(native.certification(), Some(Certification::Uncertified));
 
-            let original = fsl_replay::RetainedOutput::admit(
+            let original = match fsl_replay_base::proof_result::RetainedOutput::admit(
                 TerminalValue::Proved {
                     basis: ProofBasis::Reduced {
                         reductions: reductions(),
@@ -247,8 +247,10 @@ mod tests {
                 },
                 exec.bounds(),
                 exec.builder(),
-            )
-            .expect("the original proof fits the test route");
+            ) {
+                Ok(original) => original,
+                Err((_, stop)) => std::panic::panic_any(stop),
+            };
             assert_eq!(exploration_method(original.as_ref()), expected);
             let original_basis = original.proof_view().expect("authored proof source").0;
             let ProofBasis::Reduced { reductions } = original_basis else {

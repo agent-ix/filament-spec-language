@@ -699,8 +699,20 @@ fn dispatch_candidate_witness_substitution_refuses_at_candidate_locus() {
         ["checked_term_data"]["dispatch_tables"]
         .clone();
     assert_eq!(
-        original_graph.structural_value(&original_rows).unwrap(),
-        permuted_graph.structural_value(&permuted_rows).unwrap(),
+        original_graph
+            .structural_value_bounded(
+                &original_rows,
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
+            .unwrap(),
+        permuted_graph
+            .structural_value_bounded(
+                &permuted_rows,
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
+            .unwrap(),
         "canonical row order and all checked identities survive declaration permutation"
     );
     let mut row_keys: Vec<_> = serde_json::from_value::<Vec<Value>>(original_rows.clone())
@@ -709,7 +721,13 @@ fn dispatch_candidate_witness_substitution_refuses_at_candidate_locus() {
         .map(|row| {
             let id: filament_contract_model::CheckedNodeId =
                 serde_json::from_value(row["application"].clone()).unwrap();
-            original_graph.key(&id).unwrap()
+            original_graph
+                .key(
+                    &id,
+                    fsl_replay_base::test_support::fixture_bounds(),
+                    fsl_replay_base::test_support::fixture_storage(),
+                )
+                .unwrap()
         })
         .collect();
     let canonical_keys = row_keys.clone();
@@ -814,7 +832,11 @@ fn a_clause_function_body_carries_its_location_rows() {
         rows.iter().find(|row| is_sqrt(row)).unwrap()["location"]["origin"]["function"].clone(),
     )
     .unwrap();
-    let mut cursor = package.body_locations(&function, 100_000).unwrap();
+    let bounds = fsl_replay_base::test_support::fixture_bounds();
+    let storage = fsl_replay_base::test_support::fixture_storage();
+    let mut cursor = package
+        .body_locations_with_native_budget(&function, &bounds, &storage)
+        .unwrap();
     let mut sqrt_paths = Vec::new();
     let mut second_sqrt = None;
     while let Some(view) = cursor.next_location().unwrap() {

@@ -156,9 +156,9 @@ fn admission_scopes_case_identity_to_its_bundle() {
     assert!(checked_arguments
         .iter()
         .zip(external_arguments)
-        .all(|(checked, external)| fsl_replay_base::test_support::fixture_value_equal(
-            checked, external
-        )));
+        .all(|(checked, external)| {
+            fsl_replay_base::test_support::fixture_value_equal(checked, external)
+        }));
 }
 
 /// The same case id in two named bundles remains two distinct run entries,

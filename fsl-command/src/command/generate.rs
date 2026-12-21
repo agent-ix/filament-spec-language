@@ -4125,7 +4125,7 @@ mod tests {
                 fixture::Variant::CAS
             };
             let world = fixture::World::with(variant, &text);
-            let request = fsl_package::EmitRequest::fixture();
+            let request = fsl_package::EmitRequest::fixture().through_original_operation();
             let emitted = fsl_package::emit(world.package(), &request).unwrap();
             let read = fsl_package::read_evaluation_emission(
                 world.package(),

@@ -102,7 +102,7 @@ fn request(package: &Value, program: &str) -> ReplayRequestWire {
     }])
     .unwrap();
     let fixture = FixtureContext::new();
-    let exec = fsl_replay_spine::route::route_exec(fixture.bounds());
+    let exec = fixture.exec();
     let located = call_site(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new(AUTHORITY, PROGRAM_ID),
