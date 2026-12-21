@@ -35,7 +35,9 @@ use crate::monitor_plan::produce;
 
 mod order;
 mod progress;
-pub use order::{ModelStepOrder, ModelStepOrderRefusal, ModelStepOrderRefusalCode};
+pub use order::{
+    ModelStepOrder, ModelStepOrderError, ModelStepOrderRefusal, ModelStepOrderRefusalCode,
+};
 pub use progress::{
     admit_progress_view, AdmittedPlanAuthority, PlanAuthorityRefusal, PlanAuthorityRefusalCode,
     PlanAuthoritySelection, PlanAuthorityValidationCaps, ProgressSelectionRefusalCode,

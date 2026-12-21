@@ -269,7 +269,7 @@ pub(super) fn with_settlement<R>(
             Err(failure) => settle(Err(failure), None, Some(budget)),
             Ok(native) => {
                 let projected = panic_to_tool(|| {
-                    super::runtime_authority_observation::observe(&native, budget).map(|actual| {
+                    super::runtime_authority_observation::observe(&native).map(|actual| {
                         Execution {
                             actual,
                             bytes: None,

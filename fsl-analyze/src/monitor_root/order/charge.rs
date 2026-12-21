@@ -91,7 +91,6 @@ pub(super) fn encode(
     result.map_err(|encoding| ModelStepOrderRefusal {
         code: ModelStepOrderRefusalCode::Encoding,
         encoding: Some(encoding),
-        stop: None,
     })?;
     Ok(ModelStepOrder {
         bytes: output.bytes,

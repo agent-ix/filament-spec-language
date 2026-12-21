@@ -8,8 +8,8 @@ pub(crate) fn integer_text(
     value: &Integer,
     bounds: &Bounds,
     storage: &StorageBudget,
-) -> Result<String, Stop> {
-    Ok(value.to_decimal_text(bounds, storage)?.as_str().to_owned())
+) -> Result<filament_exact::DecimalText, Stop> {
+    value.to_decimal_text(bounds, storage)
 }
 
 /// Parse a canonical integer; malformed spelling is `Ok(None)`, kernel stops
@@ -38,9 +38,9 @@ pub(crate) fn rational(
 
 /// Construct an identifier under the caller's route bounds and storage owner.
 pub(crate) fn identifier(
-    text: &str,
+    text: String,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Identifier, Stop> {
-    Identifier::construct(text.to_owned(), bounds, storage)
+    Identifier::construct(text, bounds, storage)
 }

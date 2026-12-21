@@ -319,7 +319,7 @@ pub(super) fn view(inputs: &Inputs<'_>, cancel: &fsl_replay::Cancel) -> Result<E
         exec.builder(),
     ) {
         Ok(result) => result.into_value(),
-        Err(fsl_inspect::InspectFailure::Stage(
+        Err(fsl_inspect::query::QueryFailure::Stage(
             fsl_foundation::diagnostic::StageFailure::Refused(cause),
         )) => {
             return Ok(match cause {
@@ -327,7 +327,15 @@ pub(super) fn view(inputs: &Inputs<'_>, cancel: &fsl_replay::Cancel) -> Result<E
                 fsl_inspect::query::QueryCause::Render(cause) => render_refusal(cause),
             });
         }
-        Err(fsl_inspect::InspectFailure::Stop(stop)) => return Ok(stopped_execution(stop)),
+        Err(fsl_inspect::query::QueryFailure::Stop(stop)) => {
+            return Err(match exec.portable_stop(stop, None) {
+                Ok(record) => match Failure::stopped(*record, exec.bounds(), exec.builder()) {
+                    Ok(failure) => failure,
+                    Err(stop) => Failure::unclassified_kernel_stop(stop),
+                },
+                Err(not_stop) => Failure::unclassified_kernel_stop(not_stop.0),
+            });
+        }
         Err(error) => return Err(Failure::decode("/bound", format!("{error:?}"))),
     };
     let bytes = result.rendered.bytes().to_vec();
@@ -335,7 +343,15 @@ pub(super) fn view(inputs: &Inputs<'_>, cancel: &fsl_replay::Cancel) -> Result<E
         actual: fsl_foundation::unique_json::Deep::new(
             match result.document(exec.bounds(), exec.builder()) {
                 Ok(document) => document,
-                Err(stop) => return Ok(stopped_execution(stop)),
+                Err(stop) => {
+                    return Err(match exec.portable_stop(stop, None) {
+                        Ok(record) => match Failure::stopped(*record, exec.bounds(), exec.builder()) {
+                            Ok(failure) => failure,
+                            Err(stop) => Failure::unclassified_kernel_stop(stop),
+                        },
+                        Err(not_stop) => Failure::unclassified_kernel_stop(not_stop.0),
+                    });
+                }
             },
         ),
         bytes: Some(bytes),

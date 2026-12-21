@@ -180,6 +180,8 @@ pub struct CaseError {
     pub stage: CaseStage,
     /// Why a record was no item, when that is what failed.
     pub cause: Option<Box<OutcomeItemError>>,
+    /// A bounded kernel stop while constructing the case outcome.
+    pub stop: Option<filament_exact::Stop>,
 }
 
 impl core::fmt::Display for CaseError {
@@ -202,7 +204,11 @@ impl core::error::Error for CaseError {
 
 impl CaseError {
     const fn at(stage: CaseStage) -> Self {
-        Self { stage, cause: None }
+        Self {
+            stage,
+            cause: None,
+            stop: None,
+        }
     }
 
     /// A record that is no outcome item (FR-286).
@@ -210,6 +216,15 @@ impl CaseError {
         Self {
             stage: CaseStage::Document,
             cause: Some(Box::new(cause)),
+            stop: None,
+        }
+    }
+
+    fn stopped(stop: filament_exact::Stop) -> Self {
+        Self {
+            stage: CaseStage::Document,
+            cause: None,
+            stop: Some(stop),
         }
     }
 }
@@ -877,7 +892,7 @@ fn run_monitor(
         Ok(staged) => staged
             .value()
             .document()
-            .map_err(|_| CaseError::at(CaseStage::Document))?,
+            .map_err(CaseError::stopped)?,
         Err(failure) => stopped_document(Operation::Monitor, failure, |refusal| refusal.document()),
     };
     Ok(Report::Document(Box::new(document)))

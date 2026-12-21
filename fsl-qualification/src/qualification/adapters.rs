@@ -162,6 +162,54 @@ pub(super) struct Failure {
     cause: Option<&'static str>,
     pointer: String,
     message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stopped: Option<Stopped>,
+}
+
+#[derive(Debug, Serialize)]
+pub(super) struct Stopped {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    cause: String,
+    setting: Option<&'static str>,
+    bound: Option<u64>,
+    needed: Option<NeededStop>,
+    location: Option<StopLocation>,
+    call_stack: Vec<StopFrame>,
+    position: Option<StopPosition>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unclassified_kernel_stop: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct NeededStop {
+    amount: Option<u64>,
+    kind: &'static str,
+    unit: &'static str,
+}
+
+#[derive(Debug, Serialize)]
+struct StopLocation {
+    node: String,
+    occurrence: StopOccurrence,
+}
+
+#[derive(Debug, Serialize)]
+struct StopOccurrence {
+    role: String,
+    ordinal: u64,
+}
+
+#[derive(Debug, Serialize)]
+struct StopFrame {
+    callee: String,
+    location: Option<StopLocation>,
+}
+
+#[derive(Debug, Serialize)]
+struct StopPosition {
+    kind: &'static str,
+    index: u64,
 }
 
 impl Failure {
@@ -171,6 +219,7 @@ impl Failure {
             cause: Some("corpus-decode"),
             pointer: pointer.into(),
             message: message.to_string(),
+            stopped: None,
         }
     }
 
@@ -180,6 +229,7 @@ impl Failure {
             cause: Some("input-io"),
             pointer: path.to_owned(),
             message: message.into(),
+            stopped: None,
         }
     }
 
@@ -194,8 +244,102 @@ impl Failure {
             cause: Some("panic"),
             pointer: String::new(),
             message: message.to_owned(),
+            stopped: None,
         }
     }
+
+    pub(super) fn stopped(
+        record: fsl_foundation::stop_record::StopRecord,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        let location = record
+            .location
+            .map(|location| stop_location(location, bounds, storage))
+            .transpose()?;
+        let call_stack = record
+            .call_stack
+            .into_iter()
+            .map(|frame| {
+                Ok(StopFrame {
+                    callee: frame.callee,
+                    location: frame
+                        .location
+                        .map(|location| stop_location(location, bounds, storage))
+                        .transpose()?,
+                })
+            })
+            .collect::<Result<Vec<_>, filament_exact::Stop>>()?;
+        Ok(Self {
+            code: "qualification_stopped",
+            cause: None,
+            pointer: "/bound".to_owned(),
+            message: "bounded inspection stopped".to_owned(),
+            stopped: Some(Stopped {
+                kind: "stopped",
+                cause: record.cause.as_str().to_owned(),
+                setting: record.setting,
+                bound: record.bound,
+                needed: record.needed.map(|needed| {
+                    use filament_exact::Needed;
+                    let (kind, amount) = match needed.amount {
+                        Needed::Exact(amount) => ("exact", Some(amount)),
+                        Needed::AtLeast(amount) => ("at-least", Some(amount)),
+                        Needed::Unrepresentable => ("unrepresentable", None),
+                    };
+                    NeededStop {
+                        amount,
+                        kind,
+                        unit: needed.unit.as_str(),
+                    }
+                }),
+                location,
+                call_stack,
+                position: record.position.map(|position| StopPosition {
+                    kind: position.kind,
+                    index: position.index,
+                }),
+                unclassified_kernel_stop: None,
+            }),
+        })
+    }
+
+    pub(super) fn unclassified_kernel_stop(stop: filament_exact::Stop) -> Self {
+        Self {
+            code: "qualification_stopped",
+            cause: None,
+            pointer: "/bound".to_owned(),
+            message: "bounded inspection stopped before a portable stop record could be formed"
+                .to_owned(),
+            stopped: Some(Stopped {
+                kind: "unclassified-kernel-stop",
+                cause: "unclassified".to_owned(),
+                setting: None,
+                bound: None,
+                needed: None,
+                location: None,
+                call_stack: Vec::new(),
+                position: None,
+                unclassified_kernel_stop: Some(format!("{stop:?}")),
+            }),
+        }
+    }
+}
+
+fn stop_location(
+    location: filament_exact::Location,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<StopLocation, filament_exact::Stop> {
+    let node = fsl_foundation::node_wire::node_key_to_text(location.node(), bounds, storage)?;
+    let occurrence = location.occurrence();
+    Ok(StopLocation {
+        node: node.as_str().to_owned(),
+        occurrence: StopOccurrence {
+            role: occurrence.origin().role().as_str().to_owned(),
+            ordinal: occurrence.origin().ordinal(),
+        },
+    })
 }
 
 #[derive(Debug)]

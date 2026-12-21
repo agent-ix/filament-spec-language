@@ -42,8 +42,6 @@ pub enum ModelStepOrderRefusalCode {
     MissingTickOperation,
     /// The canonical encoder refused its finite allowance or value.
     Encoding,
-    /// Integer text or another bounded route operation stopped.
-    Stopped,
 }
 
 impl ModelStepOrderRefusalCode {
@@ -55,7 +53,6 @@ impl ModelStepOrderRefusalCode {
             Self::MissingTimeSource,
             Self::MissingTickOperation,
             Self::Encoding,
-            Self::Stopped,
         ]
     }
 
@@ -67,7 +64,6 @@ impl ModelStepOrderRefusalCode {
             Self::MissingTimeSource => "missing_time_source",
             Self::MissingTickOperation => "missing_tick_operation",
             Self::Encoding => "encoding",
-            Self::Stopped => "stopped",
         }
     }
 
@@ -89,15 +85,29 @@ pub struct ModelStepOrderRefusal {
     /// Original canonical encoder refusal, when encoding failed.
     #[source]
     pub encoding: Option<Error>,
-    /// The bounded route stop, when integer text or a route operation stopped.
-    pub stop: Option<Stop>,
+}
+
+/// A typed refusal or the caller's original bounded-operation Stop.
+#[derive(Debug, thiserror::Error)]
+pub enum ModelStepOrderError {
+    /// The original checked owner had no admissible model-step order.
+    #[error(transparent)]
+    Refused(#[from] ModelStepOrderRefusal),
+    /// Bounds or the storage owner stopped bounded order projection.
+    #[error("model-step order stopped: {0:?}")]
+    Stopped(Stop),
+}
+
+impl From<Stop> for ModelStepOrderError {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
 }
 
 pub(super) fn refuse(code: ModelStepOrderRefusalCode) -> ModelStepOrderRefusal {
     ModelStepOrderRefusal {
         code,
         encoding: None,
-        stop: None,
     }
 }
 
@@ -256,7 +266,7 @@ impl PlanRoot {
         limits: Limits,
         bounds: &Bounds,
         storage: &mut StorageBudget,
-    ) -> Result<ModelStepOrder, ModelStepOrderRefusal> {
+    ) -> Result<ModelStepOrder, ModelStepOrderError> {
         self.model_step_order_with_period(limits, None, bounds, storage)
     }
 
@@ -288,7 +298,7 @@ impl PlanRoot {
         admitted_period: Option<&filament_contract_model::CheckedRational>,
         bounds: &Bounds,
         storage: &mut StorageBudget,
-    ) -> Result<ModelStepOrder, ModelStepOrderRefusal> {
+    ) -> Result<ModelStepOrder, ModelStepOrderError> {
         let (_, source, _) = selected_time_source(self)?;
         let period = match &source.source {
             TimeSourceKind::Dense => None,
@@ -298,32 +308,24 @@ impl PlanRoot {
                     numerator: period
                         .numerator()
                         .to_decimal_text(bounds, storage)
-                        .map_err(stopped)?,
+                        ?,
                     denominator: period
                         .denominator()
                         .to_decimal_text(bounds, storage)
-                        .map_err(stopped)?,
+                        ?,
                 }),
             },
         };
-        let value =
-            order_value::<_, ModelStepOrderRefusal>(source, period, |key| Ok(OriginalNode(key)))?;
+        let value = order_value::<_, ModelStepOrderRefusal>(source, period, |key| {
+            Ok(OriginalNode(key))
+        })?;
         let bytes = filament_canonical::to_vec(&value, limits).map_err(|encoding| {
             ModelStepOrderRefusal {
                 code: ModelStepOrderRefusalCode::Encoding,
                 encoding: Some(encoding),
-                stop: None,
             }
         })?;
         Ok(ModelStepOrder { bytes })
-    }
-}
-
-fn stopped(stop: Stop) -> ModelStepOrderRefusal {
-    ModelStepOrderRefusal {
-        code: ModelStepOrderRefusalCode::Stopped,
-        encoding: None,
-        stop: Some(stop),
     }
 }
 

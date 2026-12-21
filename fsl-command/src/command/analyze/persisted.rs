@@ -455,28 +455,27 @@ impl<'a> AnalyzeCompute<'a> {
         } else {
             (None, None)
         };
-        let (observation_storage, observation_records, observation_held) = if has_recording
-            && observe
-        {
-            let (storage, records, held) = self
-                .prepare_recording_observations(
-                    &ctx,
-                    filament_contract_model::NativeJoinLocus {
-                        source: filament_contract_model::NativeJoinLocusSource::Package,
-                        form: "recording_result_observation",
-                    },
-                )
-                .map_err(|error| {
-                    Box::new(RunError::new(
-                        fsl_replay::Operation::Analyze,
-                        RunCause::RecordingResultRead(error),
-                        self.sources.clone(),
-                    ))
-                })?;
-            (storage, records, Some(held))
-        } else {
-            (Vec::new(), Vec::new(), None)
-        };
+        let (observation_storage, observation_records, observation_held) =
+            if has_recording && observe {
+                let (storage, records, held) = self
+                    .prepare_recording_observations(
+                        &ctx,
+                        filament_contract_model::NativeJoinLocus {
+                            source: filament_contract_model::NativeJoinLocusSource::Package,
+                            form: "recording_result_observation",
+                        },
+                    )
+                    .map_err(|error| {
+                        Box::new(RunError::new(
+                            fsl_replay::Operation::Analyze,
+                            RunCause::RecordingResultRead(error),
+                            self.sources.clone(),
+                        ))
+                    })?;
+                (storage, records, Some(held))
+            } else {
+                (Vec::new(), Vec::new(), None)
+            };
         let settled = match (self.execute)() {
             Ok(settled) => settled,
             Err(cause) => {
