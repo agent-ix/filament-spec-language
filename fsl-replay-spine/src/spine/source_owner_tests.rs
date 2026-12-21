@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use super::SourceWriter;
 use filament_contract_model::ClockConfiguration;
-use filament_exact::Cancel;
+use filament_exact::{Bounds, Cancel, StorageBudget};
 use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::{SourceIdentity, Span};
 use fsl_package::UseEmissionBudget;
@@ -16,7 +16,7 @@ use fsl_package_base::{
 };
 use fsl_package_read::{AdmittedPackages, ImportViewRefusal};
 use fsl_semantics::check::{
-    SourceCheckedGraph, SourcePreparation, SourcePreparedCheckRefusal, SourceUseRefusal,
+    ContextSourcePreparedCheckRefusal, SourceCheckedGraph, SourcePreparation, SourceUseRefusal,
 };
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::trace;
@@ -86,21 +86,25 @@ impl<const A: bool, const B: bool, const C: bool> super::writer::private::Writer
     ) -> Option<filament_contract_model::CheckedOccurrence> {
         fsl_package::checked_occurrence(origin)
     }
+
+    fn begin_for_e4(limits: EmitLimits, cancel: &Cancel) -> Option<Self> {
+        Some(Self(UseEmissionBudget::new(limits, cancel)))
+    }
 }
 
 impl<const AT_LINK: bool, const STRIP_OWNER: bool, const SWAP: bool> SourceWriter
     for Substitute<AT_LINK, STRIP_OWNER, SWAP>
 {
-    fn begin(limits: EmitLimits, cancel: &Cancel) -> Self {
-        Self(UseEmissionBudget::new(limits, cancel))
+    fn begin(limits: EmitLimits, bounds: &Bounds, storage: &StorageBudget) -> Self {
+        Self(UseEmissionBudget::for_execution(limits, bounds, storage))
     }
 
     fn prepare(
         &mut self,
         request: SourcePreparation<'_>,
-    ) -> Result<(), SourcePreparedCheckRefusal<EmitRefusal>> {
+    ) -> Result<(), ContextSourcePreparedCheckRefusal<EmitRefusal>> {
         if AT_LINK {
-            self.0.prepare(request)
+            self.0.prepare_source_in_context(request)
         } else {
             let _other = other_package();
             Ok(())

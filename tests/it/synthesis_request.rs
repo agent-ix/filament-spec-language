@@ -356,7 +356,7 @@ fn synthesis_refusal_document(unit: Option<&str>, member: Value, package: bool) 
             "models": [], "program": {"source": source("unit.native")},
             "output": {"package": "package.json"},
             "handoff": {"directory": "handoff", "package_name": "w60-unit",
-                "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}
+                "native_join": {"storage": 1_u64 << 24}}
         }});
         let path = directory.path().join("compile.json");
         std::fs::write(&path, serde_json::to_vec(&compile).expect("compile JSON"))

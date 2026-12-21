@@ -201,21 +201,16 @@ fn component_contracts(
 
 #[cfg(test)]
 mod admitted_declaration_tests {
-    use filament_contract_model::NativeJoinBudget;
     use super::super::admitted_fixture::{AdmittedCompositionFixture, CompositionCase};
+    use super::super::test_values::execution;
     use super::super::{DeclarationRefusal, EnvSupplies, MismatchReason};
     use super::*;
+    use fsl_eval::simulation::model::ReferenceExecution;
     use fsl_package::{AnalysisView, BarePackage};
-
-    /// A test root context with `visits` discrete visits and `storage` live
-    /// bytes.
-    fn ledger(visits: u64, storage: u64) -> NativeJoinBudget {
-        NativeJoinBudget::new(visits, storage)
-    }
 
     fn projection<'a, 'p>(
         bare: &'a BarePackage<'p>,
-        budget: &mut NativeJoinBudget,
+        budget: &ReferenceExecution,
     ) -> PackageComposition<'a, 'a> {
         let named = bare.claim_name("Sys").expect("the actual composition name");
         let view = bare
@@ -280,9 +275,9 @@ mod admitted_declaration_tests {
             ),
         ] {
             let fixture = AdmittedCompositionFixture::new(case);
-            let mut budget = ledger(10_000_000, 10_000_000);
-            let bare = fixture.bare(&mut budget).unwrap();
-            let projected = projection(&bare, &mut budget);
+            let budget = execution(10_000_000);
+            let bare = fixture.bare(budget.bounds(), budget.storage()).unwrap();
+            let projected = projection(&bare, &budget);
             let expected =
                 PlannerDeclaration::from_package(&fixture.source, projected.node()).unwrap();
             let package_buffer = projected.package.as_ptr();
@@ -332,9 +327,9 @@ mod admitted_declaration_tests {
             (CompositionCase::InterfaceCyclic, true),
         ] {
             let fixture = AdmittedCompositionFixture::new(case);
-            let mut budget = ledger(10_000_000, 10_000_000);
-            let bare = fixture.bare(&mut budget).unwrap();
-            let projected = projection(&bare, &mut budget);
+            let budget = execution(10_000_000);
+            let bare = fixture.bare(budget.bounds(), budget.storage()).unwrap();
+            let projected = projection(&bare, &budget);
             assert_eq!(projected.cycles().len(), 1);
             assert!(projected.slots().is_empty());
             assert!(projected
@@ -373,8 +368,8 @@ mod admitted_declaration_tests {
     #[test]
     fn admitted_declaration_keeps_the_original_operations_stop() {
         let fixture = AdmittedCompositionFixture::new(CompositionCase::Acyclic);
-        let mut setup = ledger(10_000_000, 10_000_000);
-        let bare = fixture.bare(&mut setup).unwrap();
+        let setup = execution(10_000_000);
+        let bare = fixture.bare(setup.bounds(), setup.storage()).unwrap();
 
         // A cancelled operation stops at the declaration's first step with
         // its cause and locus kept.
@@ -385,11 +380,10 @@ mod admitted_declaration_tests {
             filament_exact::StorageClass::Workspace,
             10_000_000,
         );
-        let mut cancelled = ledger(10_000_000, 10_000_000).with_execution(&bounds, &owner);
-        let projected = projection(&bare, &mut setup);
+        let projected = projection(&bare, &setup);
         cancel.cancel(filament_exact::CancelCause::Deadline);
         let refusal = PlannerDeclaration::from_admitted(
-            projected, cancelled.bounds(), cancelled.storage(),
+            projected, &bounds, &owner,
         )
         .unwrap_err();
         let AdmittedDeclarationRefusal::Composition(refusal) = refusal else {
@@ -413,8 +407,8 @@ mod admitted_declaration_tests {
 
         // A storage owner with no room stops the declaration with the kernel
         // storage stop, never an allocation or member refusal.
-        let mut no_room = ledger(10_000_000, 0);
-        let projected = projection(&bare, &mut setup);
+        let no_room = execution(0);
+        let projected = projection(&bare, &setup);
         let refusal = PlannerDeclaration::from_admitted(
             projected, no_room.bounds(), no_room.storage(),
         )

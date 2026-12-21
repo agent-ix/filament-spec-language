@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-315-AC-40's hyper-query size boundary and identity behavior.
 
-use filament_exact::{Bounds, Cancel};
 use fsl_analyze::model_check::{ModelCheckRequest, ModelCheckRequestIdentity};
 use fsl_eval::smt::{Measure, Refusal, SmtEncodingRefusal};
 use fsl_replay::{
@@ -17,13 +16,12 @@ fn hyper_encoding_size_refusal_keeps_the_default_product_identity() {
     let subjects = [world.subject()];
     let instance = vec![("v".to_owned(), "v".to_owned())];
 
-    let bounds = Bounds::new(fsl_eval::simulation::test_route::limits(), Cancel::new());
     fsl_eval::simulation::test_route::with_ctx(|ctx| {
         let default_request = HyperQueryRequest {
             clause: world.clause(),
             subjects: &subjects,
             instance: &instance,
-            bounds: &bounds,
+            bounds: ctx.bounds(),
             encoding: SmtEncodingLimits::default(),
         };
         let default_identity = HyperProductIdentity::of(&default_request, ctx)
@@ -33,7 +31,7 @@ fn hyper_encoding_size_refusal_keeps_the_default_product_identity() {
             clause: world.clause(),
             subjects: &subjects,
             instance: &instance,
-            bounds: &bounds,
+            bounds: ctx.bounds(),
             encoding: SmtEncodingLimits {
                 max_constants: 7,
                 ..SmtEncodingLimits::default()

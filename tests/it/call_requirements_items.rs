@@ -1058,6 +1058,14 @@ fn empty_collection_queries_return_their_defined_identity_on_the_spine() {
     )
     .completed()
     .expect("the empty sequence is admitted");
+    let empty = filament_exact::from_admitted(sequence_type, Vec::new());
+    let empty = fsl_eval::value::stop::into_stop(filament_exact::form_collection(
+        &sequence_type,
+        Vec::new(),
+        value_fixture.bounds(),
+        value_fixture.storage(),
+    ))
+    .expect("the fixture empty sequence forms within bounds");
     let source = SourceIdentity::new("agent-ix", "test:tc-1308-empty-query");
     let cancel = Cancel::new();
     let fixture = FixtureContext::new().with_cancel(cancel.clone());
@@ -1303,6 +1311,10 @@ fn nested_predicate_query_preserves_nested_output_on_the_spine() {
         .expect("fixture collection type copies within bounds");
     let first_inner = filament_exact::form_collection(
         &inner_type_copy,
+    let input = filament_exact::from_admitted(
+        outer_type,
+    let first_inner = fsl_eval::value::stop::into_stop(filament_exact::form_collection(
+        &inner_type,
         vec![
             Value::Integer(fixture_integer_value(1)),
             Value::Integer(fixture_integer_value(0)),
@@ -1329,6 +1341,25 @@ fn nested_predicate_query_preserves_nested_output_on_the_spine() {
     )
     .completed()
     .expect("the outer sequence is admitted");
+    );
+        fixture.bounds(),
+        fixture.storage(),
+    ))
+    .expect("the first nested fixture sequence forms within bounds");
+    let second_inner = fsl_eval::value::stop::into_stop(filament_exact::form_collection(
+        &inner_type,
+        vec![Value::Integer(fixture_integer_value(3))],
+        fixture.bounds(),
+        fixture.storage(),
+    ))
+    .expect("the second nested fixture sequence forms within bounds");
+    let input = fsl_eval::value::stop::into_stop(filament_exact::form_collection(
+        &outer_type,
+        vec![first_inner, second_inner],
+        fixture.bounds(),
+        fixture.storage(),
+    ))
+    .expect("the nested fixture sequence forms within bounds");
     let original_input = format!("{input:?}");
     let evaluate = || {
         fsl_eval::simulation::test_route::with_ctx(|ctx| {
@@ -1436,6 +1467,12 @@ fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
     );
     let input = filament_exact::form_collection(
         &sequence_type,
+    let input = filament_exact::from_admitted(
+        sequence_type
+            .checked_copy(fixture.bounds(), fixture.storage())
+            .expect("fixture collection type copies within bounds"),
+    let input = fsl_eval::value::stop::into_stop(filament_exact::form_collection(
+        &sequence_type,
         [1_i64, 1, 2]
             .into_iter()
             .map(|value| Value::Integer(fixture_integer_value(i128::from(value))))
@@ -1445,6 +1482,11 @@ fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
     )
     .completed()
     .expect("the input sequence is admitted");
+    );
+        fixture.bounds(),
+        fixture.storage(),
+    ))
+    .expect("the maximum fixture sequence forms within bounds");
     let evaluate = |function: &str, value: Value| {
         fsl_eval::simulation::test_route::with_ctx(|ctx| {
             CheckedPackageEvaluation::call(
@@ -1489,6 +1531,26 @@ fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
     )
     .completed()
     .expect("the wrong-kind test sequence is admitted");
+    let wrong_element_kind = filament_exact::from_admitted(
+        CollectionType::new(
+            CollectionKind::Sequence,
+            ValueType::Boolean,
+            Some(filament_exact::CardinalityBound::new(0, 3).unwrap()),
+        ),
+        vec![Value::Boolean(false)],
+    );
+    let wrong_element_type = CollectionType::new(
+        CollectionKind::Sequence,
+        ValueType::Boolean,
+        Some(filament_exact::CardinalityBound::new(0, 3).unwrap()),
+    );
+    let wrong_element_kind = fsl_eval::value::stop::into_stop(filament_exact::form_collection(
+        &wrong_element_type,
+        vec![Value::Boolean(false)],
+        fixture.bounds(),
+        fixture.storage(),
+    ))
+    .expect("the boolean fixture sequence forms within bounds");
     assert!(matches!(
         evaluate("preserve", wrong_element_kind),
         Err(filament_eval::CallFailure::Input(
@@ -1511,6 +1573,10 @@ fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
     );
     let invalid_last_value = filament_exact::form_collection(
         &wider_sequence_type,
+    let invalid_last_value = filament_exact::from_admitted(
+        wider_sequence_type,
+    let invalid_last_value = fsl_eval::value::stop::into_stop(filament_exact::form_collection(
+        &wider_sequence_type,
         [1_i64, 1, 10]
             .into_iter()
             .map(|value| Value::Integer(fixture_integer_value(i128::from(value))))
@@ -1520,6 +1586,11 @@ fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
     )
     .completed()
     .expect("the wider test sequence is admitted");
+    );
+        fixture.bounds(),
+        fixture.storage(),
+    ))
+    .expect("the wider fixture sequence forms within bounds");
     assert!(
         !ValueType::collection(sequence_type).admits(&invalid_last_value),
         "the final occurrence is outside the declared scalar bound"
@@ -1553,6 +1624,10 @@ fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
         .expect("fixture collection type copies within bounds");
     let first_inner = filament_exact::form_collection(
         &inner_type_copy,
+    let nested_input = filament_exact::from_admitted(
+        outer_type,
+    let first_inner = fsl_eval::value::stop::into_stop(filament_exact::form_collection(
+        &inner_type,
         vec![
             Value::Integer(fixture_integer_value(1)),
             Value::Integer(fixture_integer_value(1)),
@@ -1578,6 +1653,25 @@ fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
     )
     .completed()
     .expect("the outer nested sequence is admitted");
+    );
+        fixture.bounds(),
+        fixture.storage(),
+    ))
+    .expect("the first nested fixture sequence forms within bounds");
+    let second_inner = fsl_eval::value::stop::into_stop(filament_exact::form_collection(
+        &inner_type,
+        vec![Value::Integer(fixture_integer_value(2))],
+        fixture.bounds(),
+        fixture.storage(),
+    ))
+    .expect("the second nested fixture sequence forms within bounds");
+    let nested_input = fsl_eval::value::stop::into_stop(filament_exact::form_collection(
+        &outer_type,
+        vec![first_inner, second_inner],
+        fixture.bounds(),
+        fixture.storage(),
+    ))
+    .expect("the nested fixture sequence forms within bounds");
     let outcome = evaluate("preserveNested", nested_input).expect("nested input admits");
     let filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
         Value::Collection(groups),

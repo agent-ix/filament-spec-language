@@ -5,9 +5,9 @@ use super::*;
 use fsl_analyze::protocol_analysis::recording::{
     recording_assessment_package, RecordingAssessment, RecordingCause,
 };
-use fsl_eval::simulation::model::PackageModelInput;
+use fsl_eval::simulation::model::{PackageModelInput, ReferenceExecution};
 use fsl_package::{BarePackage, BareSupply, EmitLimits, V2ReadLimits};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 fn both(body: &str, name: &str, recording: &Value, check: impl Fn(&RecordingAssessment)) {
     let case = crate::protocol_system::Case::new(body, &[0]);
@@ -32,7 +32,7 @@ fn both_subject(
 ) {
     with_subject_package_input(checked, subject, name, None, |input, original| {
         let bytes = recording.to_string();
-        let cancel = original.lock().unwrap().bounds().cancel().clone();
+        let cancel = original.bounds().cancel().clone();
         let root = crate::route::TestRoot::with_cancel(&cancel);
         let source = assess_recording(
             checked,
@@ -70,7 +70,7 @@ pub(crate) fn with_package_input<R>(
     name: &str,
     visit: impl FnOnce(
         &fsl_eval::simulation::model::ModelCheckInput<'_>,
-        &Arc<Mutex<filament_contract_model::NativeJoinBudget>>,
+        &Arc<ReferenceExecution>,
     ) -> R,
 ) -> R {
     with_subject_package_input(&case.checked, &case.subject(name), name, None, visit)
@@ -103,7 +103,7 @@ fn with_subject_package_input<R>(
     edit_wire: Option<fn(&mut Value)>,
     visit: impl FnOnce(
         &fsl_eval::simulation::model::ModelCheckInput<'_>,
-        &Arc<Mutex<filament_contract_model::NativeJoinBudget>>,
+        &Arc<ReferenceExecution>,
     ) -> R,
 ) -> R {
     let graph = checked.checker_record();
@@ -188,26 +188,28 @@ fn with_subject_package_input<R>(
             )
             .unwrap();
     }
-    let original = Arc::new(Mutex::new(V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds())));
+    let bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, storage) = V2ReadLimits::fixture().execution_resources(bounds.cancel());
+    let original = Arc::new(ReferenceExecution::new(bounds, &storage));
     let bytes = emitted.package().bytes();
     let edited = edit_wire.map(|edit| {
         let mut wire = serde_json::from_slice(bytes).unwrap();
         edit(&mut wire);
         serde_json::to_vec(&wire).unwrap()
     });
-    let admitted = match filament_contract_model::read_checked_package_with_budget(
+    let admitted = match filament_contract_model::read_checked_package_bounded(
         edited.as_deref().unwrap_or(bytes),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         &evidence,
-        &mut original.lock().unwrap(),
+        original.bounds(),
+        original.storage(),
     ) {
-        filament_contract_model::CheckedPackageBudgetedDispatchResult::AdmittedV2(package) => {
+        filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => {
             package
         }
         other => panic!("actual emitted package must admit: {other:?}"),
     };
     let (identities, equality) = {
-        let original = original.lock().unwrap();
         (
             fsl_package::identity_rows(&emitted, &admitted, original.bounds(), original.storage())
                 .unwrap(),
@@ -226,14 +228,16 @@ fn with_subject_package_input<R>(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut original.lock().unwrap(),
+            original.bounds(),
+            original.storage(),
         )
         .unwrap();
-    let owner = PackageModelInput::of_with_native_budget(
+    let owner = PackageModelInput::of_bounded(
         &bare,
         source_subject.model.simulation.packages,
         source_subject.model.simulation.limits.normalization,
-        &mut original.lock().unwrap(),
+        original.bounds(),
+        original.storage(),
     )
     .unwrap()
     .with_reference_budget(
@@ -255,7 +259,7 @@ fn exact_requirement_selection_uses_original_storage_stop_and_cancel() {
     let case = crate::protocol_monitor_session::requirement_case("");
     with_package_input(&case, "Flow", |input, original| {
         let (storage, cancel) = {
-            let owner = original.lock().unwrap();
+            let owner = original;
             (owner.storage().clone(), owner.bounds().cancel().clone())
         };
         let occupied = storage
@@ -287,7 +291,7 @@ fn exact_requirement_selection_uses_original_storage_stop_and_cancel() {
             .is_some());
     });
     with_package_input(&case, "Flow", |input, original| {
-        let cancel = original.lock().unwrap().bounds().cancel().clone();
+        let cancel = original.bounds().cancel().clone();
         cancel.cancel(CancelCause::Requested);
         let root = crate::route::TestRoot::with_cancel(&cancel);
         let Err(refusal) = Protocol::package(input, "Flow", &root.exec()) else {
@@ -329,7 +333,7 @@ fn selected_requirement_form_retains_its_typed_recording_refusal() {
     let claim = OccurrenceKey::new(clause.identity().clone(), clause.claim().clone());
     let refuse = |error| {
         with_package_input(&case, "Flow", |input, original| {
-            let cancel = original.lock().unwrap().bounds().cancel().clone();
+            let cancel = original.bounds().cancel().clone();
             let root = crate::route::TestRoot::with_cancel(&cancel);
             let (result, selected) =
                 form_probe::refuse_next(error, || Protocol::package(input, "Flow", &root.exec()));
@@ -388,7 +392,7 @@ fn package_metadata_preserves_original_storage_denial() {
     let case = crate::protocol_system::Case::new(&flow(), &[0]);
     with_package_input(&case, "Flow", |input, original| {
         let (storage, cancel) = {
-            let owner = original.lock().unwrap();
+            let owner = original;
             (owner.storage().clone(), owner.bounds().cancel().clone())
         };
         // The six controls, metadata rows and text in Flow need 306 bytes.
@@ -426,7 +430,7 @@ fn package_metadata_admits_exact_live_storage() {
     let case = crate::protocol_system::Case::new(&flow(), &[0]);
     with_package_input(&case, "Flow", |input, original| {
         let (storage, cancel) = {
-            let owner = original.lock().unwrap();
+            let owner = original;
             (owner.storage().clone(), owner.bounds().cancel().clone())
         };
         let available = 306;
@@ -469,7 +473,7 @@ fn repeat_metadata_retains_earlier_live_storage() {
             1,
         );
         let (storage, cancel) = {
-            let owner = original.lock().unwrap();
+            let owner = original;
             (owner.storage().clone(), owner.bounds().cancel().clone())
         };
         let prior = storage.live();
@@ -1016,7 +1020,7 @@ fn a_timed_requirement_refuses_a_finite_recording_without_progress() {
     assert_eq!(source.code().cause(), "invalid-value");
     assert!(source.to_string().contains("Seen"), "{source}");
     with_package_input(&case, "Flow", |input, original| {
-        let cancel = original.lock().unwrap().bounds().cancel().clone();
+        let cancel = original.bounds().cancel().clone();
         let root = crate::route::TestRoot::with_cancel(&cancel);
         let refusal = recording_assessment_package(
             input,

@@ -552,9 +552,10 @@ mod tests {
         let cancel = Cancel::new();
         let bounds = bounds(&cancel);
         let exec = route(&bounds, ROOMY);
-        let reference = binding();
-        let bound = model_state_key(Some(&reference), MODEL.as_bytes(), limits(), &cancel).unwrap();
-        assert_eq!(bound.as_bytes(), bound_vector(&reference, None).as_bytes());
+        let bound_reference = binding();
+        let bound =
+            model_state_key(Some(&bound_reference), MODEL.as_bytes(), limits(), &cancel).unwrap();
+        assert_eq!(bound.as_bytes(), bound_vector(&bound_reference, None).as_bytes());
         let other = reference("d");
         let rebound = model_state_key(Some(&other), MODEL.as_bytes(), limits(), &cancel).unwrap();
         assert_ne!(bound, rebound);

@@ -104,7 +104,10 @@ mod backend_agreement {
         replay: Option<Recheck>,
     }
 
-    fn fixture_context<'a>(bounds: &'a Bounds, limits: &fsl_replay::CallerLimits) -> EvalContext<'a> {
+    fn fixture_context<'a>(
+        bounds: &'a Bounds,
+        limits: &fsl_replay::CallerLimits,
+    ) -> EvalContext<'a> {
         EvalContext::route_root(
             bounds,
             filament_eval::StorageLimits {
@@ -189,18 +192,24 @@ mod backend_agreement {
             .unwrap();
             let assignment = vec![RuntimeValue::Integer(Integer::from(4_i64))];
             let reference = target.evaluate(&assignment, &mut context).unwrap();
+            assert!(
+                matches!(
+                    reference,
+                    ValueCheckVerdict::Holds | ValueCheckVerdict::Violated(_)
+                ),
+                "the reference fixture must decide: {reference:?}"
+            );
             // Both fixture functions have the exact finite input domain 0..=10.
             // A reference proof requires every assignment, not one sampled run.
             let holds_everywhere = (0_i64..=10).all(|value| {
-                matches!(
-                    target
-                        .evaluate(
-                            &[RuntimeValue::Integer(Integer::from(value))],
-                            &mut context,
-                        )
-                        .unwrap(),
-                    ValueCheckVerdict::Holds
-                )
+                match target
+                    .evaluate(&[RuntimeValue::Integer(Integer::from(value))], &mut context)
+                    .unwrap()
+                {
+                    ValueCheckVerdict::Holds => true,
+                    ValueCheckVerdict::Violated(_) => false,
+                    other => panic!("the reference fixture must decide: {other:?}"),
+                }
             });
             let result = match plan {
                 Plan::Reference => {
@@ -390,15 +399,10 @@ mod backend_agreement {
     }
 
     fn compare(candidates: &mut [CandidateRecord]) -> Settlement {
-        let bounds = filament_exact::Bounds::new(
-            fsl_replay::CallerLimits::default().value,
-            Cancel::new(),
-        );
-        let storage = filament_exact::StorageBudget::new(
-            filament_exact::StorageClass::Builder,
-            fsl_replay::CallerLimits::default().engines.storage[3],
-        );
-        gate::compare(candidates, &bounds, &storage)
+        let limits = fsl_replay::CallerLimits::default();
+        let bounds = Bounds::new(limits.value, Cancel::new());
+        let context = fixture_context(&bounds, &limits);
+        gate::compare(candidates, context.bounds(), context.builder())
             .unwrap_or_else(|stop| panic!("bounded fixture comparison stopped: {stop:?}"))
     }
 

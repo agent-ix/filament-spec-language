@@ -187,7 +187,7 @@ fn guarded_abstraction_shop_fixture_is_admitted_through_the_public_run_command()
     let program = r#"language "ix:native" edition "1-draft";
 profile P = "filament.model.complete/v1";
 model M = "example/shop";
-abstraction Link using P { type M::Order to "store::Order" { id to "id"; }; }
+abstraction Link using P { type M::Order to "store::Order" { id to "id" means Int[0, 999]; }; }
 function one using P(): Int[1, 1] pure { 1 }
 "#;
     std::fs::write(directory.path().join("program.fsl"), program).unwrap();

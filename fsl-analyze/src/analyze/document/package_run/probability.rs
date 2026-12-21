@@ -262,8 +262,14 @@ mod tests {
     #[test]
     fn package_probability_route_settles_raw_only_input_as_invalid() {
         let checked = crate::analyze::document::probabilistic_input_tests::checked_package();
-        let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
-            .expect("empty model package input");
+        let root = crate::test_context::TestRoot::new();
+        let exec = root.exec();
+        let packages = fsl_model_intake::package_input(
+            std::iter::empty::<&[u8]>(),
+            exec.bounds(),
+            exec.builder(),
+        )
+        .expect("empty model package input");
         let emission = fsl_package::emit(
             &checked,
             &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
@@ -273,13 +279,11 @@ mod tests {
         let admitted =
             fsl_package::admit_checked_package(emission.package().bytes(), &packages, read_limits)
                 .expect("the emitted fixture admits");
-        let witness_bounds = filament_exact::Bounds::new(read_limits.value_limits(), filament_exact::Cancel::new());
-        let witness_storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, read_limits.storage);
         let identities =
-            fsl_package::identity_rows(&emission, &admitted, &witness_bounds, &witness_storage)
+            fsl_package::identity_rows(&emission, &admitted, exec.bounds(), exec.builder())
                 .expect("identity rows join");
         let equality =
-            fsl_package::equality_witness(&emission, &admitted, &witness_bounds, &witness_storage)
+            fsl_package::equality_witness(&emission, &admitted, exec.bounds(), exec.builder())
                 .expect("equality rows join");
         let bare = fsl_package::BarePackage::new(&admitted)
             .with_supply(
@@ -287,16 +291,16 @@ mod tests {
                     identities: &identities,
                     equality: Some(&equality),
                 },
-                &witness_bounds,
-                &witness_storage,
+                exec.bounds(),
+                exec.builder(),
             )
             .expect("the package supply joins");
         let input = fsl_eval::simulation::model::PackageModelInput::of_bounded(
             &bare,
             &packages,
             fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-            &witness_bounds,
-            &witness_storage,
+            exec.bounds(),
+            exec.builder(),
         )
         .expect("the package model input admits");
         let declaration = admitted
@@ -304,8 +308,6 @@ mod tests {
             .expect("the fixture has a checked node")
             .clone();
         let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-        let root = crate::test_context::TestRoot::new();
-        let exec = root.exec();
         assert!(bare
             .node_key(&declaration, exec.bounds(), exec.builder())
             .expect("the key read does not stop")

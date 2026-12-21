@@ -177,15 +177,25 @@ impl fsl_eval::execution::PreparedEntries for RoundingPrepared<'_> {
         &self,
         request: fsl_eval::execution::PreparedCall<'_, '_>,
     ) -> Result<filament_eval::Evaluation, filament_eval::CallFailure> {
-        let mut result = fsl_eval::execution::PreparedEntries::call(&self.0, request)?;
+        let mut result = fsl_eval::execution::PreparedEntries::call(
+            &self.0,
+            fsl_eval::execution::PreparedCall {
+                ctx: &mut *request.ctx,
+                ..request
+            },
+        )?;
         if let filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
             filament_exact::Value::Decimal(value),
         )) = &result.outcome
         {
-            result.outcome =
-                filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
-                    filament_exact::Value::Decimal(round_to_integer(value)),
-                ));
+            let rounded = match round_to_integer(value, request.ctx.bounds(), request.ctx.builder())
+            {
+                Ok(value) => {
+                    filament_exact::Outcome::Completed(filament_exact::Value::Decimal(value))
+                }
+                Err(stop) => filament_exact::Outcome::Stopped(stop),
+            };
+            result.outcome = filament_eval::FamilyOutcome::Evaluated(rounded);
         }
         Ok(result)
     }
@@ -202,21 +212,28 @@ impl fsl_eval::execution::PreparedEntries for RoundingPrepared<'_> {
 }
 
 #[cfg(feature = "test-support")]
-fn round_to_integer(value: &filament_exact::Decimal) -> filament_exact::Decimal {
-    use filament_exact::{Integer, NonZeroInteger};
-    let normalized = value.normalized();
-    let divisor = Integer::from(10_i64.pow(normalized.scale()));
-    let nonzero = NonZeroInteger::try_from(&divisor).expect("a decimal scale has a nonzero base");
-    let (mut quotient, remainder) = normalized.coefficient().div_rem_truncating(nonzero);
-    if remainder.abs().mul(&Integer::from(2_i64)) >= divisor {
-        let one = Integer::from(1_i64);
-        quotient = if normalized.coefficient().is_negative() {
-            quotient.sub(&one)
-        } else {
-            quotient.add(&one)
-        };
+fn round_to_integer(
+    value: &filament_exact::Decimal,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<filament_exact::Decimal, filament_exact::Stop> {
+    use filament_exact::{
+        evaluate_decimal, DecimalOperation, DecimalType, Integer, Outcome, RoundingMode,
+    };
+    let target = DecimalType::from_bounds(
+        Integer::from(-100_i64),
+        Integer::from(100_i64),
+        0,
+        0,
+        RoundingMode::NearestAway,
+        bounds,
+        storage,
+    )?
+    .expect("the fixture's integer-scale decimal type is valid");
+    match evaluate_decimal(DecimalOperation::Round(value), &target, bounds, storage) {
+        Outcome::Completed(rounded) => Ok(rounded.into_parts().0),
+        Outcome::Stopped(stop) => Err(stop),
     }
-    filament_exact::Decimal::new(quotient, 0)
 }
 
 /// FR-567-AC-1: all three parts pass with a linked backend that delegates to
@@ -1260,11 +1277,17 @@ fn native_request_parity_orders_arguments_excludes_clauses_and_reports_bad_input
         .arguments
         .iter()
         .map(|value| match value {
-            Value::Integer(integer) => integer.to_string(),
+            Value::Integer(integer) => integer,
             other => panic!("expected admitted Integer argument, got {other:?}"),
         })
         .collect::<Vec<_>>();
-    assert_eq!(arguments, ["1", "2"]);
+    assert_eq!(
+        arguments,
+        [
+            &filament_exact::Integer::from(1_i64),
+            &filament_exact::Integer::from(2_i64)
+        ],
+    );
     for native in [true, false] {
         let mut prefix = function.clone();
         prefix["request"]["call"]["arguments"] =

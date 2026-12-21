@@ -57,7 +57,11 @@ fn compile_handoff(directory: &Path) {
                 out: None,
             },
             corpus: Corpus::None,
-            native_join_storage: StorageBudget::new(StorageClass::Builder, 1 << 26),
+            bounds: filament_exact::Bounds::new(
+                fsl_replay_base::limits::default_value_limits(),
+                filament_exact::Cancel::new(),
+            ),
+            storage: StorageBudget::new(StorageClass::Builder, 1 << 26),
         },
         &directory.join("handoff"),
     )

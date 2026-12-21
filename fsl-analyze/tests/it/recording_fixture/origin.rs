@@ -3,10 +3,9 @@
 
 use crate::analyze_cli_support::{package_selection, request_over, Workspace, HANDOFF};
 use crate::fill::CellStarts as _;
-use filament_contract_model::NativeJoinBudget;
-use filament_exact::{Cancel, FieldValue, NodeKey, Value as NativeValue};
+use filament_exact::{Cancel, FieldValue, NodeKey, StorageBudget, StorageClass, Value as NativeValue};
 use filament_semantic_value::identity_limits::IdentityLimits;
-use fsl_eval::simulation::model::{ModelSystem, PackageModelInput, ReferenceBudget};
+use fsl_eval::simulation::model::{ModelSystem, PackageModelInput, ReferenceBudget, ReferenceExecution};
 use fsl_eval::simulation::protocol::{
     ProtocolState, ProtocolSystem, ProtocolTransition, ResolvedMemory, Sc, Status, StepKind,
 };
@@ -14,7 +13,7 @@ use fsl_eval::simulation::{InitialStream, SubjectSystem, TransitionSystem};
 use fsl_package::{AnalysisView, BarePackage, BareSupply, EmitLimits};
 use fsl_replay_base::test_support::prelude::{FixtureContext, FixtureNumberExt};
 use serde_json::{json, Value};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use super::native_fixture_bounds;
 
 // This supplied runtime identity is independent of all native ordinals.
@@ -53,16 +52,10 @@ finish Done as (d: Boolean) { d };
 
 pub(crate) fn original_controls() -> (ReferenceBudget, Cancel) {
     let fixture = FixtureContext::new();
-    let storage = filament_exact::StorageBudget::new(
-        filament_exact::StorageClass::Builder,
-        1_000_000_000,
-    );
+    let storage = StorageBudget::new(StorageClass::Builder, 1_000_000_000);
     (
         (
-            Arc::new(Mutex::new(
-                NativeJoinBudget::new(1_000_000_000, 1_000_000_000)
-                    .with_execution(fixture.bounds(), &storage),
-            )),
+            Arc::new(ReferenceExecution::new(fixture.bounds(), &storage)),
             IdentityLimits {
                 input_bytes: 8_000_000,
             },
@@ -351,7 +344,8 @@ pub(crate) fn with_fixture_routes_and_unbound_subject_for(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut package_budget.0.lock().expect("original package owner"),
+            package_budget.0.bounds(),
+            package_budget.0.storage(),
         )
         .expect("admitted original package supply");
     let input = PackageModelInput::of_bounded(
