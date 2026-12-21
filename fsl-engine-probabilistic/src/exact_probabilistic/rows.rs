@@ -53,7 +53,10 @@ type Row<'p> = Vec<(&'p FreeDelayRow, Vec<&'p ProbEdge>)>;
 /// The rows of the `FreeDelays` state whose edges are `edges`, in canonical
 /// order; `None` when the state is not a `FreeDelays` state.
 #[implements("FR-204-AC-9", "FR-877-AC-21")]
-fn rows_of(edges: &[ProbEdge], item: &ItemExec<'_>) -> Result<Option<Vec<Row<'_>>>, RowsError> {
+fn rows_of<'p>(
+    edges: &'p [ProbEdge],
+    item: &ItemExec<'_>,
+) -> Result<Option<Vec<Row<'p>>>, RowsError> {
     item.poll()
         .map_err(|record| RowsError::Failed(Fail::Stopped(record)))?;
     let mut rows: Vec<Row<'_>> = Vec::new();
@@ -107,7 +110,7 @@ pub(super) fn has_rows(
     item: &ItemExec<'_>,
 ) -> Result<bool, Fail> {
     for edge in product.outgoing(state) {
-        item.poll()?;
+        item.poll().map_err(Fail::Stopped)?;
         if matches!(&edge.choice, ProductAction::FreeDelays(rows) if !rows.is_empty()) {
             return Ok(true);
         }
@@ -117,20 +120,20 @@ pub(super) fn has_rows(
 
 /// Ordinary root choices in evaluator order; its row dispatch follows them.
 #[implements("FR-877-AC-21")]
-pub(super) fn ordinary_choices(
-    product: &ProbProduct,
+pub(super) fn ordinary_choices<'p>(
+    product: &'p ProbProduct,
     state: ProbStateId,
     item: &ItemExec<'_>,
-) -> Result<Vec<&ProductAction>, Fail> {
+) -> Result<Vec<&'p ProductAction>, Fail> {
     let mut choices = Vec::new();
     for edge in product.outgoing(state) {
-        item.poll()?;
+        item.poll().map_err(Fail::Stopped)?;
         if matches!(edge.choice, ProductAction::FreeDelays(_)) {
             continue;
         }
         let mut present = false;
         for choice in &choices {
-            item.poll()?;
+            item.poll().map_err(Fail::Stopped)?;
             if *choice == &edge.choice {
                 present = true;
                 break;
@@ -319,14 +322,14 @@ impl<'p> Evaluation<'p> {
 /// The index of the first evaluation node of the `FreeDelays` state `state`'s
 /// rows, and the rows; `None` when `state` is not a `FreeDelays` state.
 #[implements("FR-204-AC-9", "FR-877-AC-21")]
-fn rows_at(
-    product: &ProbProduct,
+fn rows_at<'p>(
+    product: &'p ProbProduct,
     state: ProbStateId,
     item: &ItemExec<'_>,
-) -> Result<Option<(usize, Vec<Row<'_>>)>, Fail> {
+) -> Result<Option<(usize, Vec<Row<'p>>)>, Fail> {
     let mut node = product.states.len();
     for earlier in product.ids().take_while(|earlier| *earlier < state) {
-        item.poll()?;
+        item.poll().map_err(Fail::Stopped)?;
         let rows = match rows_of(product.outgoing(earlier), item) {
             Ok(rows) => rows,
             Err(RowsError::Malformed) => return Ok(None),
@@ -334,7 +337,7 @@ fn rows_at(
         };
         node += rows.map_or(0, |rows| rows.len());
     }
-    item.poll()?;
+    item.poll().map_err(Fail::Stopped)?;
     let rows = match rows_of(product.outgoing(state), item) {
         Ok(Some(rows)) => rows,
         Ok(None) | Err(RowsError::Malformed) => return Ok(None),

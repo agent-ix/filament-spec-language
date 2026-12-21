@@ -268,17 +268,17 @@ pub fn induced_chain(
 ///
 /// The item's cancellation or deadline while scanning edges and choices.
 #[implements("FR-201-AC-82", "FR-202-AC-3")]
-pub fn choices_at(
-    product: &ProbProduct,
+pub fn choices_at<'p>(
+    product: &'p ProbProduct,
     state: ProbStateId,
     item: &ItemExec<'_>,
-) -> Result<Vec<&ProductAction>, Fail> {
+) -> Result<Vec<&'p ProductAction>, Fail> {
     let mut choices: Vec<&ProductAction> = Vec::new();
     for edge in product.outgoing(state) {
-        item.poll()?;
+        item.poll().map_err(Fail::Stopped)?;
         let mut present = false;
         for choice in &choices {
-            item.poll()?;
+            item.poll().map_err(Fail::Stopped)?;
             if same_action(choice, &edge.choice) {
                 present = true;
                 break;
