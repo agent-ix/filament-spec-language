@@ -2319,7 +2319,10 @@ fn wire_argument_stop(error: fsl_package_base::wire_id::WireGraphError) -> Argum
         StructuralKeyMaterializationError, WireGraphError, WireGraphPreparationError, WireIdError,
     };
     match error {
-        WireGraphError::Materialization(StructuralKeyMaterializationError::Stopped { stop, .. })
+        WireGraphError::Materialization(StructuralKeyMaterializationError::Stopped {
+            stop,
+            ..
+        })
         | WireGraphError::Materialization(StructuralKeyMaterializationError::Wire(
             WireIdError::Stopped(stop),
         ))
