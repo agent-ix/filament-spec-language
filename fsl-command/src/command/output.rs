@@ -2456,7 +2456,7 @@ mod tests {
             let call = spine::Call::new(
                 "never-called".to_owned(),
                 Vec::new(),
-                spine::default_accounting(),
+                filament_exact::ValueLimits::default(),
                 filament_semantic_value::supplied_stop::SuppliedLimits::default(),
             );
             let spine::RunRefusal::Compile(refusal) = *spine::run(fsl_replay::RunRequest::new(

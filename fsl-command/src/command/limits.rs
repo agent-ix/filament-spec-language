@@ -919,7 +919,7 @@ mod tests {
         assert_eq!(limits.engines.get(Setting::ExpansionMaxCandidates), Some(7));
         assert_eq!(limits.simulation, published.simulation);
         assert_eq!(limits.position_limit, published.position_limit);
-        assert_eq!(limits.subject.meter, published.subject.meter);
+        assert_eq!(limits.subject.observation, published.subject.observation);
     }
 
     #[trace("FR-255-AC-49")]
