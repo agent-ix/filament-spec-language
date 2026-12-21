@@ -1565,4 +1565,28 @@ mod tests {
             Err(StageFailure::Fault(_))
         ));
     }
+
+    /// A raw kernel Stop from either evaluation route remains a stage stop,
+    /// with the original physical cause intact.
+    #[trace("FR-277-AC-4")]
+    #[test]
+    fn request_failure_preserves_raw_kernel_stops() {
+        let stop = filament_exact::Stop::Physical(
+            filament_exact::PhysicalStop::Allocation {
+                requested_bytes: 17,
+            },
+        );
+        let dispositions = [
+            ClauseDisposition::ArgumentRefusal(Box::new(RunRefusal::KernelStop(stop.clone()))),
+            ClauseDisposition::TemporalRefusal(TemporalTraceRefusal::NativeConstruction(
+                fsl_replay::spine::NativeConstructionFailure::KernelStop(stop.clone()),
+            )),
+        ];
+        for disposition in dispositions {
+            let Some(StageFailure::Stopped(actual)) = request_failure("P", &disposition) else {
+                panic!("a raw kernel Stop remains a StageFailure::Stopped");
+            };
+            assert_eq!(actual, stop);
+        }
+    }
 }
