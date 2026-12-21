@@ -2374,6 +2374,9 @@ pub enum AnalyzeRefusal {
     /// Preparing the contract inputs stopped under the active request context.
     #[error("native contract input preparation stopped: {0:?}")]
     ContractInputStop(filament_exact::Stop),
+    /// Recording settlement could not retain the native prefix stop record.
+    #[error("native recording preparation stopped: {0:?}")]
+    RecordingStop(filament_exact::Stop),
     /// The original contract stop has no portable result record.
     #[error("native contract execution stopped: {0:?}")]
     ContractNativeStop(fsl_eval::simulation::ExpansionStop),
@@ -2999,6 +3002,7 @@ impl AnalyzeRefusal {
                     )])
             }
             Self::ContractInputStop(failure)
+            | Self::RecordingStop(failure)
             | Self::ClosedFormRetention { failure, .. }
             | Self::HybridCertificateRetention { failure, .. }
             | Self::HybridTerminalRetention { failure, .. }
@@ -4795,14 +4799,6 @@ impl RecordingSettlement {
         &mut self,
     ) -> Option<crate::protocol_analysis::recording::RecordingRefusal> {
         self.preparation_refusal.take()
-    }
-
-    /// Borrow the original preparation source retained before any native factory
-    /// call. No second error copy is manufactured for the writer failure.
-    pub(crate) fn preparation_source(
-        &self,
-    ) -> Option<&crate::protocol_analysis::recording::RecordingRefusal> {
-        self.assessment.native_facts()?.owner_refusal()
     }
 
     /// Move the original pre-prefix-funded payload into its single public item.
@@ -7560,13 +7556,30 @@ fn settle(
                     record.item_diagnostics.push(*diagnostic);
                     record
                 }
-                Refusal::Recording(error) => *boxed_arm(|| {
+                Refusal::Recording(error) => *fallible_arm(|| {
                     use filament_semantic_value::catalog::CatalogCoded;
-                    let terminal_record = match error
-                        .native_join()
-                        .and_then(|failure| failure.limit())
-                    {
-                        Some(limit) => {
+                    let prefix_stop = match error.native_prefix() {
+                        Some(fsl_replay::NativeProtocolPrefixRefusal::Stopped { stop, .. }) => {
+                            Some(
+                                exec.portable_stop(stop.clone(), None)
+                                    .map_err(|failure| AnalyzeRefusal::RecordingStop(failure.0))?,
+                            )
+                        }
+                        Some(fsl_replay::NativeProtocolPrefixRefusal::RecordedStop(stop)) => {
+                            Some(stop.clone())
+                        }
+                        _ => None,
+                    };
+                    let terminal_record = match (
+                        prefix_stop,
+                        error.native_join().and_then(|failure| failure.limit()),
+                    ) {
+                        (Some(stop), _) => TerminalRecord::incomplete(
+                            index,
+                            backend,
+                            IncompleteCause::Stopped { stop },
+                        ),
+                        (None, Some(limit)) => {
                             let detail = limit
                                 .catalog_fields()
                                 .unwrap_or_default()
@@ -7582,7 +7595,7 @@ fn settle(
                             )
                             .with_diagnostic_detail(detail)
                         }
-                        None => TerminalRecord::failed_with(
+                        (None, None) => TerminalRecord::failed_with(
                             index,
                             backend,
                             CatalogCode::new("runtime_invariant", "established-invariant-broken"),
@@ -7590,8 +7603,8 @@ fn settle(
                     };
                     let mut settled = record(terminal(terminal_record), None);
                     settled.recording_refusal = Some(error);
-                    settled
-                }),
+                    Ok(settled)
+                })?,
                 Refusal::ReferenceOutput(error) => {
                     settle_reference_output_error(index, backend, error)
                 }

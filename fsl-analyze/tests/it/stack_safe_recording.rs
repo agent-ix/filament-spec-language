@@ -37,8 +37,9 @@ fn deep_protocol() -> (String, String) {
     let mut run = String::from("run ");
     let mut node = String::from("Deep");
     for level in 0..DEPTH {
-        run.push_str(&format!("sequence s{level} {{ "));
-        node.push_str(&format!("::s{level}"));
+        let sequence = format!("s{level:x}");
+        run.push_str(&format!("sequence {sequence} {{ "));
+        node.push_str(&format!("::{sequence}"));
     }
     run.push_str("event Ready by w as (ready: Boolean) { true }; ");
     node.push_str("::Ready");

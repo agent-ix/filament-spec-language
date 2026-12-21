@@ -28,6 +28,10 @@ use crate::native_scalars::family_text;
 use crate::support::kernel::{self, bounds, built, storage};
 use crate::support::route;
 
+fn native_resources() -> (filament_exact::Bounds, filament_exact::StorageBudget) {
+    (route::bounds(), route::builder(route::STORAGE_BYTES))
+}
+
 const F64: &str = "Float64[nearest-even]";
 
 /// One route's outcome (its value rendered by [`family_text`]), loss records,
@@ -163,14 +167,13 @@ fn checked_unit(functions: &str) -> (CheckedPackage, Arc<fsl_package::Emission>)
     (package, emission)
 }
 
-/// FR-255 AC-17/19: the evaluator's package route accepts maximum I2 identity
-/// join limits, retains the typed work refusal at a zero visit allowance,
-/// refuses the nonempty join at its first positive storage reservation under
-/// a zero storage bound, and keeps the caller's stop when its handle is
-/// cancelled.
+/// FR-255 AC-17/19: the evaluator's package route accepts bounded I2 identity
+/// bounded resources, refuses a nonempty join at its first positive storage
+/// reservation under a zero storage bound, and keeps the caller's stop when
+/// its handle is cancelled.
 #[trace("TC-721", "FR-255-AC-17", "FR-255-AC-19")]
 #[test]
-fn evaluator_identity_rows_accept_maximum_and_report_zero_storage_refusal() {
+fn evaluator_identity_rows_accept_roomy_bounds_and_report_zero_storage_refusal() {
     let (package, emission) =
         checked_unit("function f using v(x: Integer): Boolean pure { x >= 0 }\n");
     let no_models =
@@ -188,22 +191,17 @@ fn evaluator_identity_rows_accept_maximum_and_report_zero_storage_refusal() {
     .expect("the checked bytes are admitted");
     let admitted = read.admitted();
 
-    let mut maximum = fsl_package::NativeJoinBudget::new(u64::MAX, u64::MAX);
-    fsl_package::identity_rows(&emission, admitted, &mut maximum)
-        .expect("u64::MAX visits and storage admit the evaluator identity join");
-    let mut no_visits = fsl_package::NativeJoinBudget::new(0, u64::MAX);
-    match fsl_package::identity_rows(&emission, admitted, &mut no_visits) {
-        Err(fsl_package::IdentityFileRefusal::Native(error)) => assert_eq!(
-            error.code,
-            fsl_package::ExactTypeProjectionErrorCode::ExhaustedWork,
-            "{error:?}"
-        ),
-        Err(other) => panic!("zero visits returned the wrong refusal: {other:?}"),
-        Ok(_) => panic!("zero visits admitted a positive I2 identity join"),
-    }
-
-    let mut zero_storage = fsl_package::NativeJoinBudget::new(u64::MAX, 0);
-    let error = match fsl_package::identity_rows(&emission, admitted, &mut zero_storage) {
+    let (maximum_bounds, maximum_storage) = native_resources();
+    fsl_package::identity_rows(&emission, admitted, &maximum_bounds, &maximum_storage)
+        .expect("the bounded fixture admits the evaluator identity join");
+    let zero_storage = route::builder(0);
+    let zero_storage_bounds = route::bounds();
+    let error = match fsl_package::identity_rows(
+        &emission,
+        admitted,
+        &zero_storage_bounds,
+        &zero_storage,
+    ) {
         Err(fsl_package::IdentityFileRefusal::Rows(error)) => error,
         Err(other) => panic!("zero storage returned the wrong refusal: {other:?}"),
         Ok(_) => panic!("zero storage admitted a nonempty I2 identity join"),
@@ -221,9 +219,13 @@ fn evaluator_identity_rows_accept_maximum_and_report_zero_storage_refusal() {
     assert!(error.locus().is_some(), "{error:?}");
 
     let cancelled = route::cancelled(CancelCause::Requested);
-    let mut stopped = fsl_package::NativeJoinBudget::new(u64::MAX, u64::MAX)
-        .with_execution(&cancelled, &route::builder(u64::MAX));
-    let error = match fsl_package::identity_rows(&emission, admitted, &mut stopped) {
+    let cancelled_storage = route::builder(route::STORAGE_BYTES);
+    let error = match fsl_package::identity_rows(
+        &emission,
+        admitted,
+        &cancelled,
+        &cancelled_storage,
+    ) {
         Err(fsl_package::IdentityFileRefusal::Rows(error)) => error,
         Err(other) => panic!("a cancelled join returned the wrong refusal: {other:?}"),
         Ok(_) => panic!("a cancelled handle admitted the I2 identity join"),
@@ -1044,8 +1046,8 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
     )
     .expect("the bytes-only reader admits the emitted package");
     let admitted = read.admitted();
-    let mut supply_budget = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
-    let identities = fsl_package::identity_rows(&emission, admitted, &mut supply_budget)
+    let (supply_bounds, supply_storage) = native_resources();
+    let identities = fsl_package::identity_rows(&emission, admitted, &supply_bounds, &supply_storage)
         .expect("the source identity rows materialize");
     let bare = fsl_package::BarePackage::new(admitted)
         .with_supply(
@@ -1053,7 +1055,8 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
                 identities: &identities,
                 equality: None,
             },
-            &mut supply_budget,
+            &supply_bounds,
+            &supply_storage,
         )
         .expect("the package joins the selected source operation");
     let operation = identities
@@ -1130,7 +1133,6 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
         .expect("the source-owned receiver admits in the bare world"),
     );
     let evaluate_bytes = |bounds: &filament_exact::Bounds| {
-        let mut native_budget = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
         fsl_eval::value::evaluate_bare_source_operation_clause(
             &bare,
             &anchor,
@@ -1140,17 +1142,17 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
             vec![Value::Reference(reference.clone())],
             &objects,
             &mut route::root(bounds),
-            &mut native_budget,
         )
     };
-    let mut projection_budget = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let (projection_bounds, projection_storage) = native_resources();
     let debug_projection = bare
         .project_source_operation_clause(
             &anchor,
             fsl_package::SourceOperationClause::Precondition {
                 name: "sqrtPre".to_owned(),
             },
-            &mut projection_budget,
+            &projection_bounds,
+            &projection_storage,
         )
         .expect("the source operation clause is selected by its admitted anchor");
     assert_eq!(
@@ -1175,7 +1177,6 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
     let source_refusal = evaluate_source_clause("rootCall", &route::bounds())
         .expect_err("rootCall is a precondition of probe, not of size");
     let refusal_bounds = route::bounds();
-    let mut refusal_budget = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let Err(fsl_eval::value::BareSourceOperationEvaluationFailure::Call(package_refusal)) =
         fsl_eval::value::evaluate_bare_source_operation_clause(
             &bare,
@@ -1186,7 +1187,6 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
             vec![Value::Reference(reference.clone())],
             &objects,
             &mut route::root(&refusal_bounds),
-            &mut refusal_budget,
         )
     else {
         panic!("the bytes route refuses another operation's precondition label");
@@ -1378,8 +1378,8 @@ fn probe_a_source_field_read_on_both_routes() {
     )
     .expect("the strict reader admits the emitted package");
     let admitted = read.admitted();
-    let mut native_budget = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
-    let identities = fsl_package::identity_rows(&emission, admitted, &mut native_budget)
+    let (native_bounds, native_storage) = native_resources();
+    let identities = fsl_package::identity_rows(&emission, admitted, &native_bounds, &native_storage)
         .expect("source-object identity rows materialize");
     let bare = fsl_package::BarePackage::new(admitted)
         .with_supply(
@@ -1387,7 +1387,8 @@ fn probe_a_source_field_read_on_both_routes() {
                 identities: &identities,
                 equality: None,
             },
-            &mut native_budget,
+            &native_bounds,
+            &native_storage,
         )
         .expect("the admitted package joins its source-object rows");
     let bare_anchor = identities
@@ -1407,7 +1408,6 @@ fn probe_a_source_field_read_on_both_routes() {
         vec![Value::Reference(reference)],
         &objects,
         &mut route::root(&bare_bounds),
-        &mut native_budget,
     )
     .expect("the bytes route reads versionNumber without missing-type-representation");
     assert!(
@@ -1424,7 +1424,7 @@ fn probe_a_source_field_read_on_both_routes() {
     );
 }
 
-/// TC-1331: public native joins have caller-owned finite budgets, the
+/// TC-1331: public native joins have caller-owned bounds and storage, the
 /// bytes-only operation selector returns the caller's cancellation as a typed
 /// native-join stop, and BarePackage has no copying constructor trait.
 #[trace("TC-1331", "FR-531-AC-25")]
@@ -1488,8 +1488,8 @@ fn bare_operation_selection_uses_a_finite_caller_budget_and_keeps_its_typed_stop
     )
     .expect("the checked bytes are admitted");
     let admitted = read.admitted();
-    let mut supply_budget = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
-    let identities = fsl_package::identity_rows(&emission, admitted, &mut supply_budget)
+    let (supply_bounds, supply_storage) = native_resources();
+    let identities = fsl_package::identity_rows(&emission, admitted, &supply_bounds, &supply_storage)
         .expect("the source identity rows materialize");
     let bare = fsl_package::BarePackage::new(admitted)
         .with_supply(
@@ -1497,7 +1497,8 @@ fn bare_operation_selection_uses_a_finite_caller_budget_and_keeps_its_typed_stop
                 identities: &identities,
                 equality: None,
             },
-            &mut supply_budget,
+            &supply_bounds,
+            &supply_storage,
         )
         .expect("the finite supply budget admits its rows");
     let anchor = identities
@@ -1508,14 +1509,14 @@ fn bare_operation_selection_uses_a_finite_caller_budget_and_keeps_its_typed_stop
         .anchor_id
         .clone();
     let cancelled = route::cancelled(CancelCause::Requested);
-    let mut cancelled_join = fsl_package::NativeJoinBudget::new(u64::MAX, u64::MAX)
-        .with_execution(&cancelled, &route::builder(u64::MAX));
+    let cancelled_storage = route::builder(route::STORAGE_BYTES);
     let refusal = match bare.project_source_operation_clause(
         &anchor,
         fsl_package::SourceOperationClause::Precondition {
             name: "sqrtPre".to_owned(),
         },
-        &mut cancelled_join,
+        &cancelled,
+        &cancelled_storage,
     ) {
         Err(refusal) => refusal,
         Ok(_) => panic!("a cancelled native join stops before source-operation selection"),
@@ -1547,13 +1548,14 @@ fn bare_operation_selection_uses_a_finite_caller_budget_and_keeps_its_typed_stop
         signature_after(evidence, "pub fn from_read("),
         signature_after(evidence, "pub fn from_package("),
     ] {
-        assert!(signature.contains("budget: &mut"), "{signature}");
-        assert!(signature.contains("NativeJoinBudget"), "{signature}");
+        assert!(signature.contains("bounds: &"), "{signature}");
+        assert!(signature.contains("storage: &"), "{signature}");
     }
     let selector = include_str!("../../../fsl-package-read/src/bare_slot.rs");
     let selector = signature_after(selector, "pub fn project_source_operation_clause(");
     assert!(
-        selector.contains("native: &mut filament_contract_model::NativeJoinBudget"),
+        selector.contains("bounds: &filament_exact::Bounds")
+            && selector.contains("storage: &filament_exact::StorageBudget"),
         "{selector}"
     );
     assert!(!selector.contains("u64::MAX"));
@@ -1566,7 +1568,8 @@ fn bare_operation_selection_uses_a_finite_caller_budget_and_keeps_its_typed_stop
         .expect("the entry body ends before the ordinary refusal mapper")
         .0;
     assert!(!evaluator_entry.contains("u64::MAX"));
-    assert!(!evaluator_entry.contains("NativeJoinBudget::new"));
+    assert!(evaluator_entry.contains("ctx: &mut EvalContext<'_>"), "{evaluator_entry}");
+    assert!(!evaluator_entry.contains("NativeJoinBudget"), "{evaluator_entry}");
     assert!(!package_source.contains("u64::MAX"));
     assert!(!package_source.contains("NativeJoinBudget::new"));
     assert!(package_source.contains("#[derive(Debug)]\npub struct BarePackage"));

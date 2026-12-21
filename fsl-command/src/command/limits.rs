@@ -631,7 +631,7 @@ impl CommandLimits {
         }
     }
 
-    fn resolved(&self) -> CallerLimits {
+    pub(super) fn resolved(&self) -> CallerLimits {
         let mut caller = CallerLimits::default();
         self.apply(&mut caller);
         caller

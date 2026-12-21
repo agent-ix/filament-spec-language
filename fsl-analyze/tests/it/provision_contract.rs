@@ -577,7 +577,9 @@ fn a_value_claim_returns_its_native_replayed_assignment() {
     };
     let engines = Engines::fsl().expect("the manifests register");
     let mut limited = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    limited.value = crate::counter::ZERO;
+    let mut bounded_value = crate::counter::UNLIMITED;
+    bounded_value.value_occurrences = 0;
+    limited.value = bounded_value;
     let stopped = analyze(&package, &request, &engines, &limited, &Cancel::new())
         .expect("the bounded value request admits")
         .into_value();

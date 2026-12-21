@@ -29,7 +29,6 @@ fn native_budget(
     let (bounds, storage) = limits.execution_resources(cancel);
     NativeJoinBudget::new(limits.work, limits.storage).with_execution(&bounds, &storage)
 }
-
 pub(super) type Observer<'a> =
     dyn FnMut(Stage, &StateModel, &[ModelTimeSource], &NativeJoinBudget) + 'a;
 

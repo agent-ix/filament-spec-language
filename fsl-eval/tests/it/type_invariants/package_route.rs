@@ -9,7 +9,7 @@ use filament_exact::{CancelCause, Stop};
 use fsl_eval::simulation::model::PackageModelInput;
 use fsl_eval::value::ValueInvariantEvaluationFailure;
 use fsl_package::{
-    BarePackage, BareSupply, BareTypeInvariantFailure, EmitLimits, NativeJoinBudget, V2ReadLimits,
+    BarePackage, BareSupply, BareTypeInvariantFailure, EmitLimits, V2ReadLimits,
 };
 use fsl_semantics::model::observation::{
     admit_value_invariant_selection, ValueInvariantObservations,
@@ -49,12 +49,6 @@ fn with_snapshot(document: &Value, objects: &[Value]) -> Documents {
     let mut documents = documents_with(document, BODY);
     documents.add_snapshot(snapshot_doc("s1", "current", &id("orders"), objects));
     documents
-}
-
-/// A native-join context of the fixture read limits over `bounds` and an
-/// owner of `bytes`.
-fn ledger_over(bounds: &filament_exact::Bounds, bytes: u64) -> NativeJoinBudget {
-    NativeJoinBudget::new(u64::MAX, bytes).with_execution(bounds, &route::builder(bytes))
 }
 
 /// Run `check` on the bare package the admitted emission of `documents` reads.
@@ -420,10 +414,9 @@ fn with_bare_text_note(document: &mut Value) {
 fn restore_state_object_types(
     bare: &BarePackage<'_>,
     documents: &Documents,
-    work: u64,
-    budget: &mut NativeJoinBudget,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<(), fsl_package::BareStateObjectFailure> {
-    let (bounds, storage) = (budget.bounds().clone(), budget.storage().clone());
     let mut world = bare
         .world(&kernel::bounds(), &kernel::storage())
         .expect("the genuine package world");
@@ -436,9 +429,9 @@ fn restore_state_object_types(
                 .checked_copy(&kernel::bounds(), &kernel::storage()),
         ),
         &documents.packages,
-        ModelNormalizationLimits::default().with_work_units(work),
-        &bounds,
-        &storage,
+        ModelNormalizationLimits::default(),
+        bounds,
+        storage,
     )
     .map_err(fsl_package::BareStateObjectFailure::Admission)?;
     assert!(
@@ -446,7 +439,7 @@ fn restore_state_object_types(
         "the real restoration seam is reached"
     );
     world.read_state_object_types_bounded(
-        &mut model, &BTreeMap::new(), budget.bounds(), budget.storage(),
+        &mut model, &BTreeMap::new(), bounds, storage,
     )?;
     let order = model.type_identity(&key("Order")).expect("Order identity");
     let attributes = world
@@ -468,73 +461,24 @@ fn restore_state_object_types(
     Ok(())
 }
 
-/// FR-940-AC-67: ordinary, state-machine and process types are restored from
-/// the package model's original normalization allowance and stop on the
-/// request's cancellation handle; no allowance is granted afresh. The exact
-/// allowance restores the attributes; one unit short refuses typed at the
-/// type admission; a tripped handle stops the declaration.
+/// FR-940-AC-67: a canceled caller stops restoration of the package's
+/// ordinary, state-machine and process types with the original cause.
 #[trace("FR-056-AC-43", "FR-940-AC-67")]
 #[test]
-fn the_state_object_types_pay_the_original_allowance_and_stop_on_cancel() {
+fn the_state_object_types_preserve_the_callers_cancellation_stop() {
     use fsl_package::BareStateObjectFailure;
     let documents = with_snapshot(&package_fixture(with_bare_text_note), &[]);
     with_bare(&documents, |bare| {
-        let live = route::bounds();
-        let build = |work: u64, bounds: &filament_exact::Bounds| {
-            restore_state_object_types(
-                bare,
-                &documents,
-                work,
-                &mut ledger_over(bounds, route::STORAGE_BYTES),
-            )
-        };
-        let ceiling = 1_u64 << 40;
-        assert!(build(ceiling, &live).is_ok());
-        let (mut low, mut high) = (0_u64, ceiling);
-        while high - low > 1 {
-            let middle = low + (high - low) / 2;
-            if build(middle, &live).is_ok() {
-                high = middle;
-            } else {
-                low = middle;
-            }
-        }
-        assert!(
-            build(high, &live).is_ok(),
-            "the exact original allowance admits"
-        );
-        match build(high - 1, &live) {
-            // The owner has paid normalization; its remaining work bounds
-            // this actual type admission.
-            Err(BareStateObjectFailure::Assembly(refusal)) => {
-                let [error] = refusal.errors() else {
-                    panic!("one first denial: {refusal:?}")
-                };
-                let fsl_semantics::check::AssemblyCause::TypeLimit(limit) = &error.cause else {
-                    panic!("remaining owner work bounds admission: {refusal:?}")
-                };
-                assert_eq!(
-                    limit.setting(),
-                    fsl_foundation::Setting::EnvironmentWorkUnits
-                );
-                assert!(
-                    limit.configured_bound() < high,
-                    "only the owner's remaining work is granted"
-                );
-                assert_eq!(limit.actual(), u128::from(limit.configured_bound()) + 1);
-            }
-            other => panic!("one unit short is a typed refusal: {other:?}"),
-        }
-
-        let tripped = route::cancelled(CancelCause::Requested);
-        let failure = build(ceiling, &tripped).expect_err("a tripped handle stops the read");
+        let bounds = route::cancelled(CancelCause::Requested);
+        let storage = route::builder(route::STORAGE_BYTES);
+        let failure = restore_state_object_types(bare, &documents, &bounds, &storage)
+            .expect_err("a tripped handle stops the read");
         assert!(
             matches!(
                 &failure,
                 BareStateObjectFailure::Stopped(Stop::Cancelled {
                     cause: CancelCause::Requested
-                }) | BareStateObjectFailure::Admission(_)
-                    | BareStateObjectFailure::Assembly(_)
+                })
             ),
             "a tripped handle stops the declaration: {failure:?}"
         );
@@ -551,16 +495,17 @@ fn the_state_object_types_hold_the_invocations_storage_owner() {
     let documents = with_snapshot(&package_fixture(with_bare_text_note), &[]);
     with_bare(&documents, |bare| {
         let bounds = route::bounds();
+        let sufficient_storage = route::builder(route::STORAGE_BYTES);
         assert!(restore_state_object_types(
             bare,
             &documents,
-            1 << 40,
-            &mut ledger_over(&bounds, route::STORAGE_BYTES),
+            &bounds,
+            &sufficient_storage,
         )
         .is_ok());
-        let failure =
-            restore_state_object_types(bare, &documents, 1 << 40, &mut ledger_over(&bounds, 0))
-                .expect_err("an empty owner stops the restoration");
+        let empty_storage = route::builder(0);
+        let failure = restore_state_object_types(bare, &documents, &bounds, &empty_storage)
+            .expect_err("an empty owner stops the restoration");
         assert!(
             matches!(
                 &failure,

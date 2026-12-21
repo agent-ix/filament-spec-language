@@ -5353,24 +5353,44 @@ fn channel_premise_obligations(
             }
         }
         if violated.is_none() && !matches!(channel.ordering, Ordering::Unordered) {
-            let mut keyed_pairs = BTreeMap::<String, Vec<(usize, usize)>>::new();
+            let mut keyed_pairs = Vec::<(Value, Vec<(usize, usize)>)>::new();
             for (send, delivered_receives) in &delivered {
-                let value =
-                    evaluate_fifo_channel_key(package, document, &channel.ordering, *send, ctx)?
-                        .map(|value| format!("key:{value:?}"));
+                let value = evaluate_fifo_channel_key(
+                    package,
+                    document,
+                    &channel.ordering,
+                    *send,
+                    ctx,
+                )?;
                 let Some(value) = value else {
                     undecided = true;
                     continue;
                 };
                 if let Some(receive) = delivered_receives.iter().min() {
-                    keyed_pairs
-                        .entry(value.clone())
-                        .or_default()
-                        .push((*send, *receive));
+                    let mut group = None;
+                    for (index, (key, _)) in keyed_pairs.iter().enumerate() {
+                        match filament_exact::planned_equality(
+                            key,
+                            &value,
+                            ctx.bounds(),
+                            ctx.builder(),
+                        ) {
+                            Outcome::Completed(true) => {
+                                group = Some(index);
+                                break;
+                            }
+                            Outcome::Completed(false) => {}
+                            Outcome::Stopped(stop) => return Err(recording_stop(stop)),
+                        }
+                    }
+                    match group {
+                        Some(index) => keyed_pairs[index].1.push((*send, *receive)),
+                        None => keyed_pairs.push((value, vec![(*send, *receive)])),
+                    }
                 }
             }
             let mut fifo_violations = Vec::new();
-            for pairs in keyed_pairs.values() {
+            for (_, pairs) in &keyed_pairs {
                 for (first_index, (first_send, first_receive)) in pairs.iter().enumerate() {
                     for (second_send, second_receive) in pairs.iter().skip(first_index + 1) {
                         if causally_after(protocol, document, *second_send, *first_send)
