@@ -884,7 +884,9 @@ fn tc_774_refusal_diagnostics_carry_the_table_codes() {
                 "{message}"
             );
         }
-        let record: TerminalRecord = refusal.record(RequestIndex::new(3), plugin());
+        let record: TerminalRecord = refusal
+            .record(RequestIndex::new(3), plugin())
+            .expect("portable plugin refusal has a terminal record");
         assert!(matches!(record.value(), TerminalValue::Failed));
         assert_eq!(record.backend(), Some(&plugin()));
     }
