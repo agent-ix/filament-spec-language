@@ -28,6 +28,9 @@ mod tests {
     #[trace("FR-621-AC-11")]
     #[test]
     fn ordinary_sparse_reordered_records_resolve_each_detail_once() {
+        let cancel = filament_exact::Cancel::new();
+        let route_root = AnalyzeLimits::published(DeadlineSupply::Unbounded).route_root(&cancel);
+        let exec = route_root.exec();
         let indices = [5001, 7, 83].map(RequestIndex::new);
         let mut records: Vec<_> = indices
             .into_iter()
@@ -44,7 +47,7 @@ mod tests {
             .iter()
             .map(|detail| (detail.request_index, detail))
             .collect();
-        let (mut records, counterexamples) = split_records_over(records, None);
+        let (mut records, counterexamples) = split_records_over(records, None, &exec);
         let mut looked_up = Vec::new();
         let mut owner = output_admission(AnalyzeLimits::published(DeadlineSupply::Unbounded));
         let document = analyze_document_routed_with_conformance(
@@ -60,6 +63,7 @@ mod tests {
                 looked_up.push(index);
                 details.get(&index).copied()
             },
+            &exec,
             &mut owner,
         )
         .unwrap();
@@ -96,6 +100,9 @@ mod tests {
         };
         use fsl_replay::OutcomeItem;
 
+        let cancel = filament_exact::Cancel::new();
+        let route_root = AnalyzeLimits::published(DeadlineSupply::Unbounded).route_root(&cancel);
+        let exec = route_root.exec();
         let index = RequestIndex::new(0);
         let proved_terminal = || TerminalRecord::proved(index, BackendId::new("native"), 1);
         let mut probe = OutputAdmission::new(OutputAdmissionLimits {
@@ -115,7 +122,7 @@ mod tests {
         let mut record = AnalyzeRecord::of(index, terminal(proved_terminal()));
         record.precomputed_outcome = Some(Ok(item));
         let (mut records, counterexamples, _, mut precomputed) =
-            split_records_over_retaining_with_precomputed(vec![record], None);
+            split_records_over_retaining_with_precomputed(vec![record], None, &exec);
         let document = analyze_document_routed_with_precomputed(
             RoutedRecordViews {
                 records: &mut records,
@@ -127,6 +134,7 @@ mod tests {
             &Default::default(),
             &Default::default(),
             |_| None,
+            &exec,
             &mut exact,
         )
         .expect("the canonical writer reuses the single admitted item");
@@ -160,7 +168,7 @@ mod tests {
             let mut record = AnalyzeRecord::of(index, terminal(proved_terminal()));
             record.precomputed_outcome = Some(Err(refusal));
             let (mut records, counterexamples, _, mut precomputed) =
-                split_records_over_retaining_with_precomputed(vec![record], None);
+                split_records_over_retaining_with_precomputed(vec![record], None, &exec);
             let returned = analyze_document_routed_with_precomputed(
                 RoutedRecordViews {
                     records: &mut records,
@@ -172,6 +180,7 @@ mod tests {
                 &Default::default(),
                 &Default::default(),
                 |_| None,
+                &exec,
                 &mut refused_owner,
             )
             .expect_err("the document returns the original first refusal");
