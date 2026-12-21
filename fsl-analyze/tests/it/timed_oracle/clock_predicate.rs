@@ -928,7 +928,10 @@ fn an_explicit_statistical_package_clock_claim_stays_typed_pending() {
             let (construct, fact, node) = policy.test_parts();
             assert_eq!(construct, TimedConstruct::ClockReadingPredicate);
             assert_eq!(fact, "probabilistic-clock-predicate");
-            assert_eq!(keys.key(node).unwrap(), *occurrence.node());
+            assert_eq!(
+                keys.key(node, fixture_bounds(), fixture_storage()).unwrap(),
+                *occurrence.node(),
+            );
         } else {
             policy.unwrap();
             assert!(
@@ -1477,8 +1480,8 @@ fn a_clock_start_at_its_bound_starts_on_the_sampled_position() {
     let world = wake(false);
     let (run, replayed) = run_and_replay(&world, false, ClockOp::GreaterOrEqual, ms(1), None);
     assert_eq!(
-        (&run.end, &run.window_end),
-        (&SampleEnd::DenseIdleTail, &Some(ms(3)))
+        (&run.end, run.window_end.as_deref()),
+        (&SampleEnd::DenseIdleTail, Some(&ms(3)))
     );
     assert!(reproduced(&replayed, &SampleEnd::DenseIdleTail));
     let (strict, replayed) = run_and_replay(&world, false, ClockOp::Greater, ms(1), None);
@@ -1530,8 +1533,12 @@ fn nothing_names_a_clock_reading_claim_outside_its_package() {
     );
     let world = timed_world::world(&document(), PROFILES, &body(&claims));
 
-    let refusal = fsl_package::emit_verification_plans(&world.package)
-        .expect_err("a plan naming a clock-reading claim is not written");
+    let refusal = fsl_package::emit_verification_plans(
+        &world.package,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect_err("a plan naming a clock-reading claim is not written");
     assert_eq!(
         (refusal.code(), refusal.cause()),
         (

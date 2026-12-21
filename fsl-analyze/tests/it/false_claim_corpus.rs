@@ -992,6 +992,8 @@ fn reference_refuses_state_dependent_hybrid_rates() {
         unit,
         fsl_semantics::model::intake::SelectedModels::default(),
         Vec::new(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the hybrid unit assembles");
     let graph = package

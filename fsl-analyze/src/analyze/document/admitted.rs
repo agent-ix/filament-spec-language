@@ -231,18 +231,7 @@ impl<'a> AnalyzeSelection<'a> {
         locus: filament_contract_model::NativeJoinLocus,
     ) -> Result<serde_json::Value, fsl_replay::NativeProtocolPrefixRefusal> {
         let original = self.original()?;
-        let ordinary_item = |position: usize| {
-            let request_position = original_json
-                .get("items")
-                .and_then(serde_json::Value::as_array)
-                .and_then(|items| items.get(position))
-                .and_then(|item| item.get("request_index"))
-                .and_then(serde_json::Value::as_u64)
-                .and_then(|index| usize::try_from(index).ok());
-            request_position
-                .and_then(|index| self.requests.get(index))
-                .is_some_and(|request| request.get("recording").is_none())
-        };
+        let ordinary_item = |position| self.is_ordinary_recording_item(original_json, position);
         fsl_replay::materialize_recording_read_json_with_ordinary_items(
             original,
             exec,
@@ -252,6 +241,22 @@ impl<'a> AnalyzeSelection<'a> {
             &ordinary_item,
             locus,
         )
+    }
+
+    /// Whether the original request selected the ordinary number policy for an
+    /// entry in its mixed recording result.
+    #[doc(hidden)]
+    pub fn is_ordinary_recording_item(&self, original_json: &Value, position: usize) -> bool {
+        let request_position = original_json
+            .get("items")
+            .and_then(Value::as_array)
+            .and_then(|items| items.get(position))
+            .and_then(|item| item.get("request_index"))
+            .and_then(Value::as_u64)
+            .and_then(|index| usize::try_from(index).ok());
+        request_position
+            .and_then(|index| self.requests.get(index))
+            .is_some_and(|request| request.get("recording").is_none())
     }
 
     /// Reserve failure representation through this session's privately retained
