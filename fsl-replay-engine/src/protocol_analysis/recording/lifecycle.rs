@@ -4306,13 +4306,20 @@ mod tests {
             .unwrap();
         prepared.by_observation = vec![Some(0), Some(0), Some(0), Some(1)];
         prepared.binding_positions = vec![Some(2), Some(0), Some(1), Some(3)];
-        let denied = first_duplicate_entry(&prepared, 0, Err);
+        let mut denied_polls = 0;
+        let denied = first_duplicate_entry(&prepared, 0, || {
+            denied_polls += 1;
+            Err(5)
+        });
         assert_eq!(denied, Err(5));
-        let admitted = first_duplicate_entry(&prepared, 0, |units| {
-            assert_eq!(units, 5);
+        assert_eq!(denied_polls, 1);
+        let mut admitted_polls = 0;
+        let admitted = first_duplicate_entry(&prepared, 0, || {
+            admitted_polls += 1;
             Ok::<_, ()>(())
         });
         assert_eq!(admitted, Ok(Some(1)));
+        assert_eq!(admitted_polls, 4);
     }
 
     fn admitted(value: Value) -> AdmittedRecording {

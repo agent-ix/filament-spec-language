@@ -2522,6 +2522,7 @@ fn run_trace_subject_clause_refuses_an_extracted_body_declaring_two_clauses() {
         samples: Vec::new(),
         limits: SpineLimits::default(),
         accounting: scalar_limits(),
+        cancel: filament_exact::Cancel::new(),
     })
     .expect("a well-formed request always reports");
     assert!(matches!(

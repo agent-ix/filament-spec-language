@@ -743,11 +743,18 @@ fn wire_without_member(package: &CheckedPackageV2) -> Value {
         .collect();
     let graph = package.graph().to_owned_wire();
     let (bounds, storage) = crate::emit::tests::execution();
-    let mut funded = filament_contract_model::CheckedNativeTraversalBudget::new(&bounds, &storage);
-    let type_invariant_forms: Option<Vec<_>> = package
-        .type_invariant_forms_with_budget(&mut funded)
-        .expect("an unbounded ledger funds the table read")
-        .map(|forms| forms.into_iter().map(|form| form.row.clone()).collect());
+    let type_invariant_forms: Option<Vec<_>> =
+        match package.type_invariant_forms_bounded(&bounds, &storage) {
+            Ok(forms) => {
+                forms.map(|forms| forms.into_iter().map(|form| form.row.clone()).collect())
+            }
+            Err(filament_contract_model::CheckedReferenceTraversalError::Budget(stop)) => {
+                panic!("the bounded invariant-table read stopped: {stop:?}")
+            }
+            Err(filament_contract_model::CheckedReferenceTraversalError::Allocation {
+                requested,
+            }) => panic!("invariant table allocation of {requested} bytes failed"),
+        };
     let bytes = filament_contract_model::encode_checked_package_v2_with_type_invariant_forms(
         package.name(),
         package.lock(),

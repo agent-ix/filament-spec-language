@@ -8049,20 +8049,25 @@ pub fn emit_timed_models(
     };
     // The base's genuine invariant table keeps its absence or completeness:
     // no invariant node is a timed node, so its rows name the same nodes here.
-    let type_invariant_forms = use_budget.traversal(|budget| {
-        base.type_invariant_forms_with_budget(budget)
-            .map_err(|failure| {
-                fsl_package_base::EmitRefusal::TypeInvariantCarry(failure.to_string())
-            })
-            .map(|forms| {
-                forms.map(|forms| {
-                    forms
-                        .into_iter()
-                        .map(|form| form.row.clone())
-                        .collect::<Vec<_>>()
-                })
-            })
-    })?;
+    let (bounds, storage) = execution(&use_budget);
+    let type_invariant_forms = base
+        .type_invariant_forms_bounded(&bounds, &storage)
+        .map_err(|failure| match failure {
+            filament_contract_model::CheckedReferenceTraversalError::Budget(stop) => {
+                fsl_package_base::EmitRefusal::Stopped(Box::new(stop))
+            }
+            filament_contract_model::CheckedReferenceTraversalError::Allocation {
+                requested,
+            } => fsl_package_base::EmitRefusal::TypeInvariantCarry(format!(
+                "invariant table allocation of {requested} bytes failed"
+            )),
+        })?
+        .map(|forms| {
+            forms
+                .iter()
+                .map(|form| form.row.clone())
+                .collect::<Vec<_>>()
+        });
     let capability_report = base.capability_report().to_vec();
     let diagnostics = base.diagnostics().clone();
     let operation_effects = base.operation_effects().map(|rows| {

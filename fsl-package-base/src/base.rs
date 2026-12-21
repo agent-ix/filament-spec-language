@@ -1938,27 +1938,20 @@ impl Emission {
         &self.equality_fact_witness_rows
     }
 
-    /// Validates this emission's operation-member rows against its admitted IR
-    /// package under the caller's bounds and storage owner.
-    ///
-    /// # Errors
-    ///
-    /// Returns a typed refusal for an absent or mismatched row, or propagates
-    /// the caller's original kernel stop.
+    /// Validates the operation-member rows against this emission's admitted IR
+    /// package, returning a typed refusal for any absent or mismatched row.
     pub fn selected_operation_members<'a>(
         &'a self,
         package: &'a filament_contract_model::CheckedPackageV2,
-        bounds: &filament_exact::Bounds,
-        storage: &filament_exact::StorageBudget,
+        work_limit: u64,
     ) -> Result<
-        filament_contract_model::SelectedOperationMembersBounded<'a>,
-        filament_contract_model::SelectedOperationMemberBoundedError,
+        filament_contract_model::SelectedOperationMembers<'a>,
+        filament_contract_model::SelectedOperationMemberError,
     > {
-        filament_contract_model::SelectedOperationMembers::from_stage_rows_bounded(
+        filament_contract_model::SelectedOperationMembers::from_stage_rows(
             package,
-            self.selected_operation_member_rows.iter().cloned(),
-            bounds,
-            storage,
+            self.selected_operation_member_rows.clone(),
+            work_limit,
         )
     }
 
