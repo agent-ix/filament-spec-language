@@ -1323,6 +1323,9 @@ fn judge_operation(
     let mut order = 0_usize;
     for (pre_candidate, before) in pre_states.iter().enumerate() {
         for post in &completions {
+            if let Err(stop) = ctx.bounds().poll() {
+                return stop_verdict(abstract_system, stop.into());
+            }
             let judged = match abstract_system.judge_application(
                 &AbstractApplication {
                     pre: before,
@@ -1340,6 +1343,9 @@ fn judge_operation(
             *abstract_successors =
                 abstract_successors.saturating_add(u64::try_from(judged.len()).unwrap_or(u64::MAX));
             for found in judged {
+                if let Err(stop) = ctx.bounds().poll() {
+                    return stop_verdict(abstract_system, stop.into());
+                }
                 let Ok(key) = abstract_system.transition_key(&found.transition) else {
                     return fault("transition-encodes");
                 };
