@@ -225,13 +225,13 @@ fn predecessors<'item: 'exec, 'exec>(
     "FSpec-FR-421-AC-19"
 )]
 #[implements("FR-204-AC-45")]
-fn reset(
+fn reset<'item: 'exec, 'exec>(
     system: &ModelSystem<'_>,
     part: &ConditionalPart,
     root: ProbStateId,
     (ordinal, root_count): (u32, usize),
-    candidate: &mut CandidateBudget<'_, '_>,
-    route: &ItemExec<'_>,
+    candidate: &mut CandidateBudget<'item, 'exec>,
+    route: &'item ItemExec<'exec>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
     output: &mut GeneralLongRunDocument,
@@ -478,15 +478,15 @@ fn reset(
     "FSpec-FR-725-AC-15"
 )]
 #[implements("FSpec-FR-421-AC-19")]
-fn prepare(
+fn prepare<'item: 'exec, 'exec>(
     (system, timed): (&ModelSystem<'_>, &TimedSystem<'_, '_>),
     claim: fsl_replay::ClaimRef<'_>,
     grid: &kernel::Grid,
     limits: &ExactProbLimits,
     cancel: &Cancel,
     document_limits: ProbabilityDocumentLimits,
-    candidate: &mut CandidateBudget<'_, '_>,
-    route: &ItemExec<'_>,
+    candidate: &mut CandidateBudget<'item, 'exec>,
+    route: &'item ItemExec<'exec>,
     accounting: &mut accounting::Capture,
 ) -> Result<(Vec<ConditionalPart>, GeneralLongRunDocument), Failure> {
     let mut exec = route.ctx_mut();
@@ -560,7 +560,7 @@ fn prepare(
                 },
                 document_limits,
                 cancel,
-                candidate::NativeProbabilityOperations,
+                candidate::NativeProbabilityAdmission::new(route),
             )?;
             if source.product.initial.is_empty() {
                 return Err(Failure::Unavailable);
@@ -993,10 +993,10 @@ fn prepare(
 
 #[implements("FR-204-AC-46", "FR-196-AC-16", "FR-920-AC-11", "FSpec-FR-725-AC-15")]
 #[implements("FR-940-AC-39")]
-pub(super) fn run(
+pub(super) fn run<'item: 'exec, 'exec>(
     request: ProductRequest<'_>,
     cancel: &Cancel,
-    route: &ItemExec<'_>,
+    route: &'item ItemExec<'exec>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
@@ -1233,7 +1233,7 @@ pub(super) fn run(
         document_limits,
         cancel,
     );
-    checked_report(checked, certificate, None, None, subject)
+    checked_report(checked, certificate, None, None, subject, route)
 }
 
 #[cfg(test)]

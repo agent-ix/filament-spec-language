@@ -38,10 +38,10 @@ type LongRunSolution = (
 #[implements("FR-621-AC-37")]
 #[implements("FR-203-AC-33")]
 #[implements("FR-940-AC-39")]
-pub(super) fn run(
+pub(super) fn run<'item: 'exec, 'exec>(
     mut request: ProductRequest<'_>,
     cancel: &Cancel,
-    exec: &ItemExec<'_>,
+    exec: &'item ItemExec<'exec>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
@@ -1136,7 +1136,7 @@ fn fair_randomized_refutation(
         decide_long_run_workload, induced_fair_randomized_chain, policy_action, ActionChoice,
         ProductAction as AnalyzerAction,
     };
-    let chain = match induced_fair_randomized_chain(product, &fair_witness.policy) {
+    let chain = match induced_fair_randomized_chain(product, &fair_witness.policy, exec) {
         Ok(chain) => chain,
         Err(_) => return broken(),
     };
