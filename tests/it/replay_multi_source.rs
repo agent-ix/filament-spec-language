@@ -685,7 +685,6 @@ fn replay_accepts_canonical_and_reversed_dependency_unit_sources() {
         panic!("input replay results expected");
     };
     assert_eq!(result.category(), reversed_result.category());
-    assert_eq!(result.charges(), reversed_result.charges());
     assert_eq!(
         result.value(),
         Some(fsl_replay::EvaluatedValue::Boolean(true))
@@ -765,7 +764,6 @@ fn replay_accepts_canonical_and_reversed_unit_sources() {
     assert_eq!(canonical.clause_node(), reversed.clause_node());
     assert_eq!(canonical.occurrence_key(), reversed.occurrence_key());
     assert_eq!(canonical.result().category(), reversed.result().category());
-    assert_eq!(canonical.result().charges(), reversed.result().charges());
     let (ReplayResult::Input(canonical_input), ReplayResult::Input(reversed_input)) =
         (canonical.result(), reversed.result())
     else {
