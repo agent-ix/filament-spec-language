@@ -41,7 +41,6 @@ const READ_LIMITS: AnalyzeReadLimits = AnalyzeReadLimits {
 pub(super) fn caller_limits() -> CommandLimits {
     let mut caller = CommandLimits::analyze();
     for setting in [
-        fsl_foundation::Setting::I2WorkUnits,
         fsl_foundation::Setting::I2NativeJoinStorage,
         fsl_foundation::Setting::I2ReadStorageBytes,
     ] {
