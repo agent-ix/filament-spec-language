@@ -360,9 +360,8 @@ struct Output<'p, 'a> {
 }
 impl Sink for Output<'_, '_> {
     fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), Error> {
-        let charge = || self.owner.output_reserve(&mut self.bytes, bytes.len());
         self.owner
-            .remember(charge())
+            .remember(self.owner.output_reserve(&mut self.bytes, bytes.len()))
             .map_err(|_| Error::ReservationDenied {
                 requested: bytes.len(),
             })?;
