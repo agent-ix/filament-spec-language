@@ -277,8 +277,7 @@ pub mod internal {
         pub use crate::package_admission::{
             admit_checked_package_with_catalog, admit_checked_package_with_evidence,
             admit_checked_package_with_evidence_bounded,
-            checked_package_evidence, incomplete_limit, read_checked_package_with_extensions,
-            read_checked_package_with_extensions_bounded,
+            checked_package_evidence, incomplete_limit, read_checked_package_with_extensions_bounded,
             stopped_refusal, PackageAdmissionReaderFailure, PackageAdmissionRefusal,
         };
     }

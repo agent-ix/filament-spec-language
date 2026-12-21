@@ -256,7 +256,8 @@ pub fn admit_handoff_package(
                 evidence,
                 definition_catalog,
                 limits,
-                budget,
+                budget.bounds(),
+                budget.storage(),
             )
         },
     )
@@ -310,7 +311,8 @@ fn admit_handoff_package_with_reader(
         let identities = fsl_package_read::bare::ReadIdentityRows::read(
             &artifact.identity_bytes,
             &package,
-            budget,
+            budget.bounds(),
+            budget.storage(),
         )
         .map_err(|_| malformed())?;
         let equality = fsl_package_read::equality_file::ReadEqualityRows::read(
@@ -445,12 +447,8 @@ pub(crate) fn package_model_input<'p>(
     use fsl_eval::simulation::model::{PackageModelInput, PendingPackageForm};
     use fsl_package_read::BareSelectionFailure;
 
-    let original_storage = reference_budget
-        .map(|(shared, _)| shared.lock()
-            .map(|budget| budget.storage().clone())
-            .map_err(|_| fault("package-route-budget")))
-        .transpose()?;
-    let storage = original_storage.as_ref().unwrap_or_else(|| ctx.builder());
+    let storage = reference_budget
+        .map_or_else(|| ctx.builder(), |(shared, _)| shared.storage());
     PackageModelInput::of_bounded(bare, packages, normalization, ctx.bounds(), storage).map_err(
         |failure| match failure.into_stop() {
             Ok(stop) => stop_refusal(ctx, stop),
@@ -791,7 +789,8 @@ fn replay_model_trace_from_package_with_target<
         let identities = fsl_package_read::bare::ReadIdentityRows::read(
             supply.identities,
             &admitted,
-            &mut budget,
+            budget.bounds(),
+            budget.storage(),
         )
         .map_err(|refusal| handoff_identities_refusal(refusal, &budget))?;
         let equality = supply
@@ -807,7 +806,7 @@ fn replay_model_trace_from_package_with_target<
             .transpose()
             .map_err(|_| fault("handoff-equality-admit"))?;
         let bare = fsl_package_read::bare::BarePackage::new(&admitted)
-            .with_dependency_artifacts(&dependencies, &mut budget)
+            .with_dependency_artifacts(&dependencies, budget.bounds(), budget.storage())
             .and_then(|package| {
                 package
                     .with_supply(
@@ -815,7 +814,8 @@ fn replay_model_trace_from_package_with_target<
                             identities: &identities,
                             equality: equality.as_ref(),
                         },
-                        &mut budget,
+                        budget.bounds(),
+                        budget.storage(),
                     )
                     .map_err(fsl_package_base::DependencyJoinRefusal::from)
             })
@@ -862,7 +862,9 @@ fn replay_model_trace_from_package_with_target<
         input = match reference_budget {
             Some((budget, identity)) => input.with_reference_budget(budget, identity),
             None => input.with_reference_budget(
-                std::sync::Arc::new(std::sync::Mutex::new(budget)),
+                std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+                    ctx.bounds(), ctx.builder(),
+                )),
                 limits.spine.assembly.identity,
             ),
         };
@@ -1989,7 +1991,7 @@ fn replay_protocol_trace_from_package_with_target<
         &mut budget,
     )?;
     let identities =
-        fsl_package_read::bare::ReadIdentityRows::read(supply.identities, &admitted, &mut budget)
+        fsl_package_read::bare::ReadIdentityRows::read(supply.identities, &admitted, budget.bounds(), budget.storage())
             .map_err(|refusal| handoff_identities_refusal(refusal, &budget))?;
     let equality = supply
         .equality
@@ -2004,7 +2006,7 @@ fn replay_protocol_trace_from_package_with_target<
         .transpose()
         .map_err(|_| fault("handoff-equality-admit"))?;
     let bare = fsl_package_read::bare::BarePackage::new(&admitted)
-        .with_dependency_artifacts(&dependencies, &mut budget)
+        .with_dependency_artifacts(&dependencies, budget.bounds(), budget.storage())
         .and_then(|package| {
             package
                 .with_supply(
@@ -2012,7 +2014,8 @@ fn replay_protocol_trace_from_package_with_target<
                         identities: &identities,
                         equality: equality.as_ref(),
                     },
-                    &mut budget,
+                    budget.bounds(),
+                    budget.storage(),
                 )
                 .map_err(fsl_package_base::DependencyJoinRefusal::from)
         })

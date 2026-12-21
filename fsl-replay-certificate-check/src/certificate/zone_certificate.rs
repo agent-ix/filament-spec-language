@@ -1893,7 +1893,8 @@ fn bare_from_abstract_model_join_supply<'p, O>(
                 identities: &supply.identities,
                 equality: Some(&supply.equality),
             },
-            join_budget,
+            join_budget.bounds(),
+            join_budget.storage(),
         )
         .map_err(|failure| match failure.into_stop() {
             Ok(stop) => Halt::Kernel(stop),

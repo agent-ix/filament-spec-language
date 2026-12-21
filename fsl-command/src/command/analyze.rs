@@ -656,7 +656,7 @@ fn run_package_with<R>(
     } = admitted;
     let package = fsl_package::BarePackage::new(&admitted)
         .with_canonical_bytes(&package_bytes)
-        .with_dependency_artifacts(&dependencies, &mut budget)
+        .with_dependency_artifacts(&dependencies, budget.bounds(), budget.storage())
         .and_then(|package| {
             package
                 .with_supply(
@@ -664,7 +664,8 @@ fn run_package_with<R>(
                         identities: &identities,
                         equality: equality.as_ref(),
                     },
-                    &mut budget,
+                    budget.bounds(),
+                    budget.storage(),
                 )
                 .map_err(fsl_package_base::DependencyJoinRefusal::from)
         })
@@ -2813,7 +2814,7 @@ pub(super) fn over_admitted_package<R>(
         Err(refusal) => return AdmittedAttempt::Settled(Err(super::settle::supply_cause(refusal))),
     };
     let mut budget = routed.limits.read.native_join_budget();
-    let bare = match supply.bare(&read, &mut budget) {
+    let bare = match supply.bare(&read, budget.bounds(), budget.storage()) {
         Ok(bare) => bare,
         Err(refusal) => return AdmittedAttempt::Settled(Err(dependency_join_cause(refusal))),
     };

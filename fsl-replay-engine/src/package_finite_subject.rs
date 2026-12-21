@@ -46,7 +46,7 @@ pub struct PackageSampledRequest<'a> {
     /// `package`'s own.
     pub authenticated: Option<&'a filament_contract_model::CheckedPackageV2>,
     /// The invocation's retained native join ledger, if the run charges one.
-    pub native_join_budget: Option<std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>>,
+    pub native_join_budget: Option<std::sync::Arc<fsl_eval::simulation::model::ReferenceExecution>>,
 }
 
 /// A run the package route reads no verdict for, and why.
@@ -365,11 +365,10 @@ pub fn run_package_finite_subject<'request, 'package>(
             context.native_join_budget.as_ref().map(|shared| {
                 fsl_eval::temporal::PackageUseContext {
                     claim: &context.claim,
-                    budget: shared.as_ref(),
                 }
             }),
         )
-    } else if let Some(shared) = context.native_join_budget.as_ref() {
+    } else if context.native_join_budget.is_some() {
         fsl_eval::temporal::evaluate_package_positions_for_use(
             fsl_eval::temporal::PackagePositionsInput {
                 evaluator: request.evaluator.as_inner(),
@@ -381,7 +380,6 @@ pub fn run_package_finite_subject<'request, 'package>(
             },
             fsl_eval::temporal::PackageUseContext {
                 claim: &context.claim,
-                budget: shared.as_ref(),
             },
         )
     } else {

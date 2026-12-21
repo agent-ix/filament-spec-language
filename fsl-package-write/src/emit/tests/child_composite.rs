@@ -118,6 +118,7 @@ fn records_are_model_owned_nodes_and_the_call_takes_its_argument_by_ref() {
 #[trace("FR-390-AC-17")]
 #[test]
 fn selected_record_and_inherited_field_rows_join_ir_projection() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let document =
         crate::emit::tests::wire_bytes(&fixture::document()).expect("the fixture serializes");
     let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
@@ -164,7 +165,8 @@ fn selected_record_and_inherited_field_rows_join_ir_projection() {
         .selected_rows()
         .exact_identities(
             &admitted,
-            &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+            &bounds,
+            &storage,
         )
         .expect("record and inherited field rows join IR admission");
     let projection = admitted

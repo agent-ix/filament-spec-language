@@ -334,49 +334,9 @@ pub fn admit_checked_package_with_evidence_bounded(
     }
 }
 
-/// The strict read bound to an extension catalog, charging the catalog
-/// fallback to the caller-owned budget, with Contract IR's typed outcome.
-#[implements("FR-110-AC-16")]
-pub fn read_checked_package_with_extensions(
-    bytes: &[u8],
-    evidence: &CheckedPackageEvidence,
-    extensions: &fsl_semantics::library::bundle::DefinitionCatalog,
-    limits: V2ReadLimits,
-    budget: &mut filament_contract_model::NativeJoinBudget,
-) -> filament_contract_model::CheckedPackageBudgetedDispatchResult {
-    use filament_contract_model::CheckedPackageBudgetedDispatchResult as Read;
-    let catalog = checked_package_definition_catalog(extensions);
-    match filament_contract_model::read_checked_package_with_catalog_and_budget(
-        bytes,
-        limits.for_ir(),
-        evidence,
-        &catalog,
-        budget,
-    ) {
-        Read::AdmittedV2(package) => match crate::internal::plan_candidate_refusal_bounded(
-            &package, budget.bounds(), budget.storage(),
-        )
-        {
-            Ok(Some(refusal)) => Read::Refused(refusal),
-            Ok(None) => Read::AdmittedV2(package),
-            Err(stop) => Read::Stopped(stop),
-        },
-        Read::Refused(refusal) => {
-            match crate::internal::locate_plan_candidate_refusal_bounded(
-                bytes, refusal, budget.bounds(), budget.storage(),
-            ) {
-                Ok(refusal) => Read::Refused(refusal),
-                Err(stop) => Read::Stopped(stop),
-            }
-        }
-        outcome @ (Read::Incomplete(_) | Read::CatalogUnavailable(_) | Read::Stopped(_)) => outcome,
-    }
-}
-
 /// Strict checked-package read with a route-owned value bound and storage
-/// owner. The external Contract IR reader remains authoritative for its
-/// package result; this wrapper holds an input lease and applies FSL's
-/// candidate validation and refusal location under the same route resources.
+/// owner. Contract IR admission and FSL candidate validation share these
+/// route resources.
 #[implements("FR-110-AC-16")]
 pub fn read_checked_package_with_extensions_bounded(
     bytes: &[u8],
@@ -388,13 +348,14 @@ pub fn read_checked_package_with_extensions_bounded(
 ) -> Result<CheckedPackageDispatchResult, filament_exact::Stop> {
     use filament_contract_model::CheckedPackageDispatchResult as Read;
     bounds.poll()?;
-    let _input_lease = storage.reserve(u64::try_from(bytes.len()).unwrap_or(u64::MAX))?;
     let catalog = checked_package_definition_catalog(extensions);
-    match filament_contract_model::read_checked_package_with_catalog(
+    match filament_contract_model::read_checked_package_with_catalog_bounded(
         bytes,
         limits.for_ir(),
         evidence,
         &catalog,
+        bounds,
+        storage,
     ) {
         Read::AdmittedV2(package) => match crate::plan_candidate::plan_candidate_refusal_bounded(
             &package,
@@ -415,20 +376,23 @@ pub fn read_checked_package_with_extensions_bounded(
 }
 
 /// Strict admission against invocation-owned evidence and an extension
-/// catalog ([`read_checked_package_with_extensions`]).
+/// catalog ([`read_checked_package_with_extensions_bounded`]).
 ///
 /// # Errors
-/// Preserves strict-reader refusals and cumulative typed budget denials.
+/// Preserves strict-reader refusals and the caller's original stop.
 #[implements("FR-110-AC-16")]
 pub fn admit_checked_package_with_catalog(
     bytes: &[u8],
     evidence: &CheckedPackageEvidence,
     extensions: &fsl_semantics::library::bundle::DefinitionCatalog,
     limits: V2ReadLimits,
-    budget: &mut filament_contract_model::NativeJoinBudget,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
-    use filament_contract_model::CheckedPackageBudgetedDispatchResult as Read;
-    match read_checked_package_with_extensions(bytes, evidence, extensions, limits, budget) {
+    use filament_contract_model::CheckedPackageDispatchResult as Read;
+    match read_checked_package_with_extensions_bounded(bytes, evidence, extensions, limits, bounds, storage)
+        .map_err(stopped_refusal)?
+    {
         Read::AdmittedV2(package) => Ok(*package),
         Read::Refused(refusal) => Err(of_reader_refusal(&refusal).naming_identity_in(Some(bytes))),
         Read::Incomplete(incomplete) => Err(reader_ceiling_refusal(incomplete)),

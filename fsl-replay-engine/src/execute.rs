@@ -879,7 +879,7 @@ fn replay_from_checked_package(
             &mut budget,
         )?;
     let root_identities =
-        fsl_package::ReadIdentityRows::read(supply.identities, &admitted, &mut budget)
+        fsl_package::ReadIdentityRows::read(supply.identities, &admitted, budget.bounds(), budget.storage())
             .map_err(|refusal| producer_handoff_identities_refusal(refusal, &budget, ctx))?;
     let root_equality = supply
         .equality
@@ -938,14 +938,15 @@ fn replay_from_checked_package(
     };
     let bare = fsl_package::BarePackage::new(selected_package)
         .with_canonical_bytes(selected_bytes)
-        .with_dependency_artifacts(&selected_closure, &mut budget)
+        .with_dependency_artifacts(&selected_closure, budget.bounds(), budget.storage())
         .map_err(|refusal| producer_handoff_join_refusal(refusal, &budget, ctx))?
         .with_supply(
             fsl_package::BareSupply {
                 identities: selected_identities,
                 equality: selected_equality,
             },
-            &mut budget,
+            budget.bounds(),
+            budget.storage(),
         )
         .map_err(|failure| {
             producer_handoff_join_refusal(

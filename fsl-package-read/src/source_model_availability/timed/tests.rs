@@ -38,7 +38,8 @@ fn fixture(duplicate_model: bool, check: impl FnOnce(&BarePackage<'_>)) {
     let original_identities = ReadIdentityRows::read(
         include_bytes!("fixtures/identities.json"),
         &original,
-        &mut authority,
+        authority.bounds(),
+        authority.storage(),
     )
     .unwrap();
     if duplicate_model {
@@ -84,7 +85,8 @@ fn fixture(duplicate_model: bool, check: impl FnOnce(&BarePackage<'_>)) {
     let identities = ReadIdentityRows::read(
         include_bytes!("fixtures/identities.json"),
         &admitted,
-        &mut authority,
+        authority.bounds(),
+        authority.storage(),
     )
     .unwrap();
     let equality = ReadEqualityRows::read(
@@ -100,7 +102,8 @@ fn fixture(duplicate_model: bool, check: impl FnOnce(&BarePackage<'_>)) {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut authority,
+            authority.bounds(),
+            authority.storage(),
         )
         .unwrap();
     check(&bare);

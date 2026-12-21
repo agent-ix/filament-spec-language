@@ -313,35 +313,10 @@ pub(super) fn unsupported_over_package(pointer: &str, reason: &str, message: &st
 #[implements("FR-1039-AC-7", "FR-110-AC-16", "FR-255-AC-51", "FR-286-AC-42")]
 #[ix_trace_rs::string_edge]
 fn package_refusal(refusal: fsl_package::PackageAdmissionRefusal) -> RunCause {
-    use filament_exact::{CancelCause, PhysicalStop, Stop};
-    match refusal.reader_failure.as_deref() {
-        Some(fsl_package::PackageAdmissionReaderFailure::Stopped(Stop::Physical(
-            PhysicalStop::Allocation { requested_bytes },
-        ))) => {
-            return RunCause::AnalyzePackage {
-                code: fsl_foundation::Code::RuntimeInvariant,
-                cause: None,
-                pointer: None,
-                message: format!(
-                    "host allocation failed while reading the package: requested {requested_bytes} bytes"
-                ),
-            };
-        }
-        // The caller's cancellation stopped the read: the run's stop, with
-        // its cause.
-        Some(fsl_package::PackageAdmissionReaderFailure::Stopped(Stop::Cancelled { cause })) => {
-            let cause = match cause {
-                CancelCause::Requested => "requested",
-                CancelCause::Deadline => "deadline",
-            };
-            return RunCause::AnalyzePackage {
-                code: fsl_foundation::Code::Cancelled,
-                cause: Some(cause.to_owned()),
-                pointer: Some("/request/package".to_owned()),
-                message: format!("cancelled/{cause} at /request/package"),
-            };
-        }
-        _ => {}
+    if let Some(fsl_package::PackageAdmissionReaderFailure::Stopped(stop)) =
+        refusal.reader_failure.as_deref()
+    {
+        return RunCause::NativeStop(stop.clone());
     }
     if let Some(fsl_package::PackageAdmissionReaderFailure::CatalogUnavailable(error)) =
         refusal.reader_failure.as_deref()
@@ -874,7 +849,8 @@ fn execute_clause(
             bare,
             packages,
             model_limits,
-            &mut budget,
+            ctx.bounds(),
+            ctx.builder(),
         )
     } else {
         fsl_eval::simulation::model::PackageModelInput::of_bounded(
@@ -886,7 +862,9 @@ fn execute_clause(
         )
     }
     .map_err(|refusal| package_model_failure(&ctx, "clause.selection", refusal))?;
-    let native_join_budget = std::sync::Arc::new(std::sync::Mutex::new(budget));
+    let native_join_budget = std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+        ctx.bounds(), ctx.builder(),
+    ));
     let model = model.with_reference_budget(
         std::sync::Arc::clone(&native_join_budget),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
@@ -992,7 +970,9 @@ fn execute_state(
     )
     .map_err(|refusal| package_model_failure(&ctx, "clause.selection", refusal))?
     .with_reference_budget(
-        std::sync::Arc::new(std::sync::Mutex::new(budget)),
+        std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+            ctx.bounds(), ctx.builder(),
+        )),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
     let input = fsl_replay::PackageModelCheckInput::from(model.input());
@@ -1598,7 +1578,8 @@ fn admit_core<'d>(
                 &evidence,
                 &definition_catalog,
                 limits,
-                &mut budget,
+                budget.bounds(),
+                budget.storage(),
             )
             .map_err(package_refusal)?;
             for (index, identity) in supplied.keys().enumerate() {
@@ -1859,7 +1840,7 @@ fn execute_inner(
     )?;
     let bare = fsl_package::BarePackage::new(&package)
         .with_canonical_bytes(&package_bytes)
-        .with_dependency_artifacts(&dependencies, &mut budget)
+        .with_dependency_artifacts(&dependencies, budget.bounds(), budget.storage())
         .and_then(|package| {
             package
                 .with_supply(
@@ -1867,7 +1848,8 @@ fn execute_inner(
                         identities: &identities,
                         equality: equality.as_ref(),
                     },
-                    &mut budget,
+                    budget.bounds(),
+                    budget.storage(),
                 )
                 .map_err(fsl_package_base::DependencyJoinRefusal::from)
         })
@@ -2592,7 +2574,7 @@ pub(super) fn execute_value_invariants(
         route_ctx.builder(),
     )?;
     let bare = fsl_package::BarePackage::new(&package)
-        .with_dependency_artifacts(&dependencies, &mut budget)
+        .with_dependency_artifacts(&dependencies, budget.bounds(), budget.storage())
         .and_then(|package| {
             package
                 .with_supply(
@@ -2600,7 +2582,8 @@ pub(super) fn execute_value_invariants(
                         identities: &identities,
                         equality: equality.as_ref(),
                     },
-                    &mut budget,
+                    budget.bounds(),
+                    budget.storage(),
                 )
                 .map_err(fsl_package_base::DependencyJoinRefusal::from)
         })

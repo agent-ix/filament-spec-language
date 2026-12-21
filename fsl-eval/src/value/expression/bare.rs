@@ -66,15 +66,12 @@ pub(crate) fn evaluate_model_capture(
     objects: &ObjectEnvironment,
     reference_bindings: &crate::simulation::model::ReferenceBindings,
     ctx: &mut EvalContext<'_>,
-    consuming: Option<(
-        &OccurrenceKey,
-        &mut filament_contract_model::NativeJoinBudget,
-    )>,
+    consuming: Option<&OccurrenceKey>,
 ) -> Result<Evaluation, super::TemporalUseFailure> {
     let world = package
         .world(ctx.bounds(), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
-    let term = if let Some((claim, budget)) = consuming {
+    let term = if let Some(claim) = consuming {
         if clause != claim.node() {
             return Err(CallFailure::Fault(InternalFault::new(
                 "FR-940",
@@ -83,7 +80,7 @@ pub(crate) fn evaluate_model_capture(
             .into());
         }
         package
-            .project_capture_for_use(claim, index, budget.bounds(), budget.storage())
+            .project_capture_for_use(claim, index, ctx.bounds(), ctx.builder())
             .map_err(|failure| match failure {
                 fsl_package_read::BareUseProjectionRefusal::Selection(failure) => {
                     super::TemporalUseFailure::Call(refusal(package, failure))
@@ -223,7 +220,6 @@ pub(crate) fn evaluate_model_holds_for_use_with_types(
     types: &filament_semantic_value::declaration::TypeEnvironment,
     ctx: &mut EvalContext<'_>,
     claim: &OccurrenceKey,
-    native_budget: &mut filament_contract_model::NativeJoinBudget,
 ) -> Result<Evaluation, super::TemporalUseFailure> {
     if &atom.clause != claim.node() {
         return Err(CallFailure::Fault(InternalFault::new(
@@ -236,7 +232,7 @@ pub(crate) fn evaluate_model_holds_for_use_with_types(
         .world(ctx.bounds(), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
     let term = package
-        .project_holds_for_use(claim, atom.position, native_budget.bounds(), native_budget.storage())
+        .project_holds_for_use(claim, atom.position, ctx.bounds(), ctx.builder())
         .map_err(|failure| match failure {
             fsl_package_read::BareUseProjectionRefusal::Selection(failure) => {
                 super::TemporalUseFailure::Call(refusal(package, failure))
@@ -2430,16 +2426,13 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         captures: &[Value],
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
-        context: Option<(
-            &filament_semantic_value::provenance::OccurrenceKey,
-            &mut filament_contract_model::NativeJoinBudget,
-        )>,
+        context: Option<&filament_semantic_value::provenance::OccurrenceKey>,
     ) -> Result<Option<Evaluation>, super::TemporalUseFailure> {
         let world = self
             .world(ctx.bounds(), ctx.builder())
             .map_err(|failure| refusal(self, failure))?;
         let term = match context {
-            Some((claim, budget)) => {
+            Some(claim) => {
                 if claim.node() != clause {
                     return Err(CallFailure::Fault(InternalFault::new(
                         "FR-940",
@@ -2447,7 +2440,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
                     ))
                     .into());
                 }
-                self.project_aggregate_component_for_use(claim, slot, budget.bounds(), budget.storage())
+                self.project_aggregate_component_for_use(claim, slot, ctx.bounds(), ctx.builder())
                     .map_err(|failure| match failure {
                         fsl_package_read::BareUseProjectionRefusal::Selection(failure) => {
                             super::TemporalUseFailure::Call(refusal(self, failure))
@@ -2838,8 +2831,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        native_budget: &mut filament_contract_model::NativeJoinBudget,
-    ) -> Result<Evaluation, super::TemporalUseFailure> {
+        ) -> Result<Evaluation, super::TemporalUseFailure> {
         if &atom.clause != claim.node() {
             return Err(CallFailure::Fault(InternalFault::new(
                 "FR-940",
@@ -2851,7 +2843,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             .world(ctx.bounds(), ctx.builder())
             .map_err(|failure| refusal(self, failure))?;
         let term = self
-            .project_holds_for_use(claim, atom.position, native_budget.bounds(), native_budget.storage())
+            .project_holds_for_use(claim, atom.position, ctx.bounds(), ctx.builder())
             .map_err(|failure| match failure {
                 fsl_package_read::BareUseProjectionRefusal::Selection(failure) => {
                     super::TemporalUseFailure::Call(refusal(self, failure))
@@ -2881,8 +2873,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        native_budget: &mut filament_contract_model::NativeJoinBudget,
-    ) -> Result<Evaluation, super::TemporalUseFailure> {
+        ) -> Result<Evaluation, super::TemporalUseFailure> {
         if clause != claim.node() {
             return Err(CallFailure::Fault(InternalFault::new(
                 "FR-940",
@@ -2894,7 +2885,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             .world(ctx.bounds(), ctx.builder())
             .map_err(|failure| refusal(self, failure))?;
         let term = self
-            .project_capture_for_use(claim, index, native_budget.bounds(), native_budget.storage())
+            .project_capture_for_use(claim, index, ctx.bounds(), ctx.builder())
             .map_err(|failure| match failure {
                 fsl_package_read::BareUseProjectionRefusal::Selection(failure) => {
                     super::TemporalUseFailure::Call(refusal(self, failure))
@@ -2926,8 +2917,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        native_budget: &mut filament_contract_model::NativeJoinBudget,
-    ) -> Result<Evaluation, super::TemporalUseFailure> {
+        ) -> Result<Evaluation, super::TemporalUseFailure> {
         if &atom.clause != claim.node() {
             return Err(CallFailure::Fault(InternalFault::new(
                 "FR-940",
@@ -2939,7 +2929,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             .world(ctx.bounds(), ctx.builder())
             .map_err(|failure| refusal(self, failure))?;
         let term = self
-            .project_holds_for_use(claim, atom.position, native_budget.bounds(), native_budget.storage())
+            .project_holds_for_use(claim, atom.position, ctx.bounds(), ctx.builder())
             .map_err(|failure| match failure {
                 fsl_package_read::BareUseProjectionRefusal::Selection(failure) => {
                     super::TemporalUseFailure::Call(refusal(self, failure))
@@ -2971,8 +2961,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         observation: super::ObservationIdentity,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        native_budget: &mut filament_contract_model::NativeJoinBudget,
-    ) -> Result<ClauseEvaluation, super::TemporalUseFailure> {
+        ) -> Result<ClauseEvaluation, super::TemporalUseFailure> {
         if &atom.clause != claim.node() {
             return Err(CallFailure::Fault(InternalFault::new(
                 "FR-940",
@@ -2985,7 +2974,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             .world(ctx.bounds(), ctx.builder())
             .map_err(|failure| refusal(self, failure))?;
         let term = self
-            .project_holds_for_use(claim, atom.position, native_budget.bounds(), native_budget.storage())
+            .project_holds_for_use(claim, atom.position, ctx.bounds(), ctx.builder())
             .map_err(|failure| match failure {
                 fsl_package_read::BareUseProjectionRefusal::Selection(failure) => {
                     super::TemporalUseFailure::Call(refusal(self, failure))
@@ -3040,8 +3029,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        native_budget: &mut filament_contract_model::NativeJoinBudget,
-    ) -> Result<Evaluation, super::TemporalUseFailure> {
+        ) -> Result<Evaluation, super::TemporalUseFailure> {
         if clause != claim.node() {
             return Err(CallFailure::Fault(InternalFault::new(
                 "FR-940",
@@ -3053,7 +3041,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             .world(ctx.bounds(), ctx.builder())
             .map_err(|failure| refusal(self, failure))?;
         let term = self
-            .project_guard_for_use(claim, native_budget.bounds(), native_budget.storage())
+            .project_guard_for_use(claim, ctx.bounds(), ctx.builder())
             .map_err(|failure| match failure {
                 fsl_package_read::BareUseProjectionRefusal::Selection(failure) => {
                     super::TemporalUseFailure::Call(refusal(self, failure))
@@ -3087,8 +3075,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        native_budget: &mut filament_contract_model::NativeJoinBudget,
-    ) -> Result<Evaluation, super::TemporalUseFailure> {
+        ) -> Result<Evaluation, super::TemporalUseFailure> {
         if clause != claim.node() {
             return Err(CallFailure::Fault(InternalFault::new(
                 "FR-940",
@@ -3100,7 +3087,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             .world(ctx.bounds(), ctx.builder())
             .map_err(|failure| refusal(self, failure))?;
         let term = self
-            .project_guard_for_use(claim, native_budget.bounds(), native_budget.storage())
+            .project_guard_for_use(claim, ctx.bounds(), ctx.builder())
             .map_err(|failure| match failure {
                 fsl_package_read::BareUseProjectionRefusal::Selection(failure) => {
                     super::TemporalUseFailure::Call(refusal(self, failure))

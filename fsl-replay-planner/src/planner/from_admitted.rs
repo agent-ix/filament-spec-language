@@ -3,7 +3,7 @@
 
 use filament_contract_model::{
     CheckedComponentClause, CheckedEnvironmentSupplies, CheckedFairnessGranularity,
-    CheckedFairnessKind, NativeJoinBudget, NativeJoinLocus, TemporalClauseName,
+    CheckedFairnessKind, NativeJoinLocus, TemporalClauseName,
 };
 use filament_exact::{
     Bounds, EffectiveId, NodeKey, Origin, OriginalDeclarationKey, Role, SemanticStop, Stop,
@@ -468,7 +468,8 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
     pub(super) fn from_node(
         root: &'a BarePackage<'p>,
         node: &NodeKey,
-        budget: &mut NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<PackageComposition<'a, 'a>, PackageCompositionRefusal>
     where
         'p: 'a,
@@ -476,8 +477,8 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
         let root: &'a BarePackage<'a> = root;
         let mut keys = StructuralKeys::default();
         let mut work = Work {
-            bounds: budget.bounds(),
-            storage: budget.storage(),
+            bounds,
+            storage,
             locus: NativeJoinLocus {
                 source: filament_contract_model::NativeJoinLocusSource::Package,
                 form: "composition_selected_node",
@@ -497,7 +498,7 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
         let selected = selected.ok_or(PackageCompositionRefusal::Member)?;
         let view = root.composition(selected, work.bounds, work.storage)?;
         drop(work);
-        PackageComposition::<'a, 'a>::from_view(root, &view, budget)
+        PackageComposition::<'a, 'a>::from_view(root, &view, bounds, storage)
     }
 
     /// The actual declaration's structural identity.
@@ -639,7 +640,7 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
     }
 
     /// Read actual ordered premises from one admitted composition and the
-    /// invocation's retained owning views, under its cumulative native ledger.
+    /// invocation's retained owning views, under its bounds and storage.
     ///
     /// # Errors
     /// Original view, witness, form, property and native refusals; no missing
@@ -649,17 +650,16 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
     pub fn from_view(
         root: &'a BarePackage<'p>,
         view: &CompositionView<'p>,
-        budget: &mut NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, PackageCompositionRefusal> {
-        let bounds = budget.bounds().clone();
-        let storage = budget.storage().clone();
         let locus = NativeJoinLocus {
             source: filament_contract_model::NativeJoinLocusSource::Package,
             form: "composition_slots",
         };
         let mut work = Work {
-            bounds: &bounds,
-            storage: &storage,
+            bounds,
+            storage,
             locus,
             held: None,
         };
@@ -889,7 +889,7 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
             }
             let forms = component
                 .owner
-                .temporal_clause_forms_with_budget(&names, budget)?;
+                .temporal_clause_forms_bounded(&names, work.bounds, work.storage)?;
             if forms.len() != indices.len() {
                 return Err(PackageCompositionRefusal::Member);
             }
@@ -1239,6 +1239,7 @@ fn supplied(
 
 #[cfg(test)]
 mod tests {
+    use filament_contract_model::NativeJoinBudget;
     use super::super::admitted_fixture::{AdmittedCompositionFixture, CompositionCase};
     use super::*;
     use fsl_package::AnalysisView;
@@ -1255,7 +1256,7 @@ mod tests {
         let view = bare
             .composition(&named.declaration, budget.bounds(), budget.storage())
             .expect("bounded admitted view");
-        let projected = PackageComposition::from_view(&bare, &view, &mut budget)
+        let projected = PackageComposition::from_view(&bare, &view, budget.bounds(), budget.storage())
             .expect("actual admitted premise projection");
         assert!(projected.cycles().is_empty());
         let source = fixture
@@ -1367,7 +1368,7 @@ mod tests {
         let view = bare
             .composition(&named.declaration, budget.bounds(), budget.storage())
             .expect("actual view");
-        let projected = PackageComposition::from_view(&bare, &view, &mut budget)
+        let projected = PackageComposition::from_view(&bare, &view, budget.bounds(), budget.storage())
             .expect("actual supply projection");
         let source = fixture
             .source
@@ -1440,7 +1441,7 @@ mod tests {
             let view = bare
                 .composition(&named.declaration, budget.bounds(), budget.storage())
                 .expect("actual view");
-            let projected = PackageComposition::from_view(&bare, &view, &mut budget)
+            let projected = PackageComposition::from_view(&bare, &view, budget.bounds(), budget.storage())
                 .expect("complete authenticated facts");
             let source = fixture
                 .source
@@ -1492,7 +1493,7 @@ mod tests {
         let view = bare
             .composition(&named.declaration, budget.bounds(), budget.storage())
             .expect("actual view");
-        let projected = PackageComposition::from_view(&bare, &view, &mut budget)
+        let projected = PackageComposition::from_view(&bare, &view, budget.bounds(), budget.storage())
             .expect("bounded run form remains supported");
         let source = fixture
             .source
@@ -1538,7 +1539,7 @@ mod tests {
         let view = bare
             .composition(&named.declaration, budget.bounds(), budget.storage())
             .expect("actual view");
-        let projected = PackageComposition::from_view(&bare, &view, &mut budget)
+        let projected = PackageComposition::from_view(&bare, &view, budget.bounds(), budget.storage())
             .expect("actual cycle projection");
         let source = fixture
             .source
@@ -1601,7 +1602,7 @@ mod tests {
             .expect("view");
         let mut measured = NativeJoinBudget::new(10_000_000, 10_000_000);
         let actual =
-            PackageComposition::from_view(&bare, &view, &mut measured).expect("projection");
+            PackageComposition::from_view(&bare, &view, measured.bounds(), measured.storage()).expect("projection");
         assert!(!actual.slots().is_empty());
         drop(actual);
         assert_eq!(
@@ -1612,7 +1613,7 @@ mod tests {
         // No storage room: the first retained member row stops with the
         // kernel storage stop, never a member or wire refusal.
         let mut short = NativeJoinBudget::new(10_000_000, 0);
-        let error = match PackageComposition::from_view(&bare, &view, &mut short) {
+        let error = match PackageComposition::from_view(&bare, &view, short.bounds(), short.storage()) {
             Err(error) => error,
             Ok(_) => panic!("no storage for the projection"),
         };
@@ -1635,7 +1636,7 @@ mod tests {
         let mut cancelled =
             NativeJoinBudget::new(10_000_000, 10_000_000).with_execution(&bounds, &owner);
         cancel.cancel(filament_exact::CancelCause::Deadline);
-        let error = match PackageComposition::from_view(&bare, &view, &mut cancelled) {
+        let error = match PackageComposition::from_view(&bare, &view, cancelled.bounds(), cancelled.storage()) {
             Err(error) => error,
             Ok(_) => panic!("cancelled projection"),
         };

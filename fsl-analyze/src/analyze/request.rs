@@ -735,10 +735,14 @@ pub(crate) fn with_analyze_bound<'a, R>(
     } = execution;
     use fsl_foundation::diagnostic::{StageFailure, Staged};
     check_invocation_requirements(&analysis, binding, requested).map_err(StageFailure::Refused)?;
+    let root = limits.route_root(cancel);
+    let mut exec = root.exec();
     let (reference_budget, reference_identity) = match analysis.model.reference_budget() {
         Some((budget, identity)) => (std::sync::Arc::clone(budget), identity),
         None => (
-            std::sync::Arc::new(std::sync::Mutex::new(limits.read.native_join_budget())),
+            std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+                exec.bounds(), exec.builder(),
+            )),
             super::reference_output::identity_limits(limits),
         ),
     };
@@ -788,8 +792,6 @@ pub(crate) fn with_analyze_bound<'a, R>(
     };
     // The run's own route: model normalization and the shared subject
     // admission run under the request's bounds and cancel.
-    let root = limits.route_root(cancel);
-    let mut exec = root.exec();
     analysis
         .model
         .prepare_normalized_models(

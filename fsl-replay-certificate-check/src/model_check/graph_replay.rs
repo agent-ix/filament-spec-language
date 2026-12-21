@@ -476,7 +476,7 @@ pub fn replay_model_graph_from_package(
         &mut budget,
     )?;
     let identities =
-        fsl_package_read::bare::ReadIdentityRows::read(supply.identities, &admitted, &mut budget)
+        fsl_package_read::bare::ReadIdentityRows::read(supply.identities, &admitted, budget.bounds(), budget.storage())
             .map_err(|refusal| handoff_identities_refusal(refusal, &budget))?;
     let equality = supply
         .equality
@@ -491,7 +491,7 @@ pub fn replay_model_graph_from_package(
         .transpose()
         .map_err(|_| fault("handoff-equality-admit"))?;
     let bare = fsl_package_read::bare::BarePackage::new(&admitted)
-        .with_dependency_artifacts(&dependencies, &mut budget)
+        .with_dependency_artifacts(&dependencies, budget.bounds(), budget.storage())
         .and_then(|package| {
             package
                 .with_supply(
@@ -499,7 +499,8 @@ pub fn replay_model_graph_from_package(
                         identities: &identities,
                         equality: equality.as_ref(),
                     },
-                    &mut budget,
+                    budget.bounds(),
+                    budget.storage(),
                 )
                 .map_err(fsl_package_base::DependencyJoinRefusal::from)
         })

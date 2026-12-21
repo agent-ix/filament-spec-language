@@ -119,7 +119,8 @@ pub(super) fn execute(
         &[],
         packages,
         normalization,
-        &mut budget,
+        route.bounds(),
+        route.builder(),
     )
     .map_err(|cause| {
         super::super::analyze::package_input_refusal(cause, bare.package().name(), |stop| {
@@ -127,7 +128,9 @@ pub(super) fn execute(
         })
     })?;
     let model = model.with_reference_budget(
-        std::sync::Arc::new(std::sync::Mutex::new(budget)),
+        std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+            route.bounds(), route.builder(),
+        )),
         filament_semantic_value::identity_limits::IdentityLimits {
             input_bytes: work
                 .limits

@@ -6,6 +6,7 @@
 use filament_contract_model::CheckedPackageV2;
 use fsl_eval::temporal::evidence::{ActivationState, EvidencePackage, Truth};
 use fsl_package::{BarePackage, IdentityFileRefusal, IdentityMember, ReadIdentityRows};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -381,7 +382,8 @@ fn a_handoff_directory_gives_a_bare_package_and_an_identity_file() {
     let rows = ReadIdentityRows::read(
         &files["identities.json"],
         &package,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("reads");
     assert_eq!(rows.package_name(), package.name());
@@ -390,7 +392,7 @@ fn a_handoff_directory_gives_a_bare_package_and_an_identity_file() {
         Some(rows.declarations().len())
     );
     assert_eq!(
-        rows.to_bytes(&package).expect("encodes"),
+        rows.to_bytes(&package, fixture_bounds(), fixture_storage()).expect("encodes"),
         files["identities.json"],
         "the file is the encoding of the rows it holds"
     );
@@ -437,7 +439,8 @@ fn a_public_record_projection_requires_its_original_carried_native_witness() {
     let rows = ReadIdentityRows::read(
         &files["identities.json"],
         &package,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .unwrap();
     let original = rows
@@ -467,7 +470,8 @@ fn a_public_record_projection_requires_its_original_carried_native_witness() {
             ReadIdentityRows::read(
                 &serde_json::to_vec(&forged).unwrap(),
                 &package,
-                &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+                fixture_bounds(),
+                fixture_storage(),
             ),
             Err(IdentityFileRefusal::Malformed {
                 member: IdentityMember::SourceRecords
@@ -475,7 +479,7 @@ fn a_public_record_projection_requires_its_original_carried_native_witness() {
             "a record member without `{dropped}` and without a clock rendering is refused"
         );
     }
-    let equality = fsl_package::ReadEqualityRows::read(&files["equality.json"], &package).unwrap();
+    let equality = fsl_package::ReadEqualityRows::read(&files["equality.json"], &package, fixture_bounds(), fixture_storage()).unwrap();
     let fixture = fsl_replay_base::test_support::FixtureContext::new();
     let graph = fsl_package::wire_id::WireGraph::new(
         package
@@ -514,12 +518,13 @@ fn a_public_record_projection_requires_its_original_carried_native_witness() {
                 identities: &rows,
                 equality: Some(&equality),
             },
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the fixture budget admits the supply");
-    let kept = bare.select_protocol_slot(&descriptor(0)).unwrap();
+    let kept = bare.select_protocol_slot(&descriptor(0), fixture_bounds(), fixture_storage()).unwrap();
     let projection = bare
-        .project_protocol_slot(&kept)
+        .project_protocol_slot(&kept, fixture_bounds(), fixture_storage())
         .expect("the native opaque record projects");
     assert_eq!(
         projection.value_type(projection.root()),
@@ -527,9 +532,9 @@ fn a_public_record_projection_requires_its_original_carried_native_witness() {
             original.record_key.clone()
         ))
     );
-    let field = bare.select_protocol_slot(&descriptor(1)).unwrap();
+    let field = bare.select_protocol_slot(&descriptor(1), fixture_bounds(), fixture_storage()).unwrap();
     let projected_field = bare
-        .project_protocol_slot(&field)
+        .project_protocol_slot(&field, fixture_bounds(), fixture_storage())
         .expect("the observable source-record binder field projects");
     assert_eq!(
         projected_field.value_type(projected_field.root()),
@@ -558,12 +563,13 @@ fn a_public_record_projection_requires_its_original_carried_native_witness() {
                 identities: &missing,
                 equality: Some(&equality),
             },
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the fixture budget admits the supply");
-    let selected = bare.select_protocol_slot(&descriptor(0)).unwrap();
+    let selected = bare.select_protocol_slot(&descriptor(0), fixture_bounds(), fixture_storage()).unwrap();
     let fsl_package::BareSelectionFailure::Unsupported(view) =
-        (match bare.project_protocol_slot(&selected) {
+        (match bare.project_protocol_slot(&selected, fixture_bounds(), fixture_storage()) {
             Err(error) => error,
             Ok(_) => panic!("a missing record witness must not become a structural-key success"),
         })
@@ -589,7 +595,8 @@ fn the_identity_file_refuses_what_it_cannot_join() {
         ReadIdentityRows::read(
             &serde_json::to_vec(value).expect("bytes"),
             &package,
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            fixture_bounds(),
+            fixture_storage(),
         )
     };
     let rows = read(&good).expect("the genuine file reads");
@@ -599,7 +606,8 @@ fn the_identity_file_refuses_what_it_cannot_join() {
         ReadIdentityRows::read(
             b"not json",
             &package,
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget()
+            fixture_bounds(),
+            fixture_storage(),
         ),
         malformed(IdentityMember::File)
     );
@@ -616,7 +624,8 @@ fn the_identity_file_refuses_what_it_cannot_join() {
         ReadIdentityRows::read(
             repeated.as_bytes(),
             &package,
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget()
+            fixture_bounds(),
+            fixture_storage(),
         ),
         malformed(IdentityMember::Repeated("fields"))
     );
@@ -1192,10 +1201,10 @@ fn the_supplied_identity_rows_project_a_record_typed_capture_on_the_bare_route()
     let rows = fsl_package::identity_rows(
         &built.emission,
         read.admitted(),
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        evidence_context.bounds(),
+        evidence_context.storage(),
     )
     .expect("final identity rows");
-    let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
     let bare = BarePackage::new(read.admitted())
         .with_canonical_bytes(read.canonical_bytes())
         .with_supply(
@@ -1203,7 +1212,8 @@ fn the_supplied_identity_rows_project_a_record_typed_capture_on_the_bare_route()
                 identities: &rows,
                 equality: None,
             },
-            &mut budget,
+            evidence_context.bounds(),
+            evidence_context.storage(),
         )
         .expect("the fixture budget admits the supply");
     let package = EvidencePackage::from_package(
@@ -1612,168 +1622,79 @@ fn the_replay_binding_names_the_package_the_source_emits() {
     }
 }
 
-/// The unit rows of `record_capture` bound to its admitted package, and the
-/// native work and storage one join of them takes (FR-358): the measured
-/// requirement the exhaustion tests stand on.
-fn record_rows(
-    read: &fsl_package::AdmittedPackageRead<'_>,
-) -> (ReadIdentityRows, filament_contract_model::NativeJoinCharge) {
+/// Read the selected source rows without constructing an independently
+/// admitted identity world.
+fn record_rows(read: &fsl_package::AdmittedPackageRead<'_>) -> ReadIdentityRows {
     let graph = read.source();
-    let rows = ReadIdentityRows::of_rows(
+    ReadIdentityRows::of_rows(
         read.admitted(),
         graph.selected_rows().declarations().to_vec(),
         graph.selected_rows().fields().to_vec(),
         Vec::new(),
         Vec::new(),
-    );
-    let mut measure = filament_contract_model::NativeJoinBudget::new(1 << 30, 1 << 30);
-    BarePackage::new(read.admitted())
-        .with_canonical_bytes(read.canonical_bytes())
-        .with_supply(
-            fsl_package::BareSupply {
-                identities: &rows,
-                equality: None,
-            },
-            &mut measure,
-        )
-        .expect("an ample budget admits the supply");
-    let measured = measure.consumed();
-    assert!(
-        measured.work > 0 && measured.storage > 0,
-        "the fixture joins at least one row: {measured:?}"
-    );
-    (rows, measured)
-}
-
-/// What `with_supply` leaves unconsumed for the population catalog (FR-533
-/// "Observation admission"): the catalog's own work and entries, which are not
-/// added to the budget afterwards.
-pub(crate) fn catalog_room(
-    package: &filament_contract_model::CheckedPackageV2,
-) -> filament_contract_model::NativeJoinCharge {
-    let catalog = package
-        .selected_model_population_catalog(
-            filament_contract_model::CheckedModelPopulationCatalogLimits {
-                work: u64::MAX / 2,
-                entries: u64::MAX / 2,
-            },
-        )
-        .expect("an ample allowance reads the catalog");
-    filament_contract_model::NativeJoinCharge {
-        work: catalog.work(),
-        storage: catalog.entries(),
-    }
+    )
 }
 
 fn supply_on<'p>(
     read: &'p fsl_package::AdmittedPackageRead<'_>,
     rows: &'p ReadIdentityRows,
-    budget: &mut filament_contract_model::NativeJoinBudget,
-) -> Result<BarePackage<'p>, filament_contract_model::ExactTypeProjectionError> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<BarePackage<'p>, fsl_package::NativeJoinFailure> {
     BarePackage::new(read.admitted())
         .with_canonical_bytes(read.canonical_bytes())
         .with_supply(
-            fsl_package::BareSupply {
-                identities: rows,
-                equality: None,
-            },
-            budget,
+            fsl_package::BareSupply { identities: rows, equality: None },
+            bounds,
+            storage,
         )
-        .map_err(|failure| match failure.native() {
-            fsl_package::NativeJoinCause::Projection(error) => error.clone(),
-            fsl_package::NativeJoinCause::Equality(error) => {
-                panic!("identity-only fixture has no equality read: {error:?}")
-            }
-            fsl_package::NativeJoinCause::Rows(error) => {
-                panic!("retained identity-only supply performs no producer row copy: {error:?}")
-            }
-            fsl_package::NativeJoinCause::SourceEnum(error) => {
-                panic!("identity-only fixture has no enum catalog defect: {error:?}")
-            }
-            fsl_package::NativeJoinCause::UnitDefinitions { .. } => {
-                panic!("identity-only fixture has no unit rows")
-            }
-            fsl_package::NativeJoinCause::PopulationCatalog { .. } => {
-                panic!("identity-only fixture selects no model population")
-            }
-        })
 }
 
-/// FR-531-AC-21 (TC-1331): `with_supply` succeeds on a budget of exactly the
-/// measured work and storage, and refuses one unit short of either with
-/// IR's typed exhaustion and no package, never as an unknown witness.
+/// The supplied identities can be reused by the world without a new join.
+/// A caller refusing live storage receives the original native stop.
 #[trace("TC-1331", "FR-531-AC-21")]
 #[test]
-fn with_supply_is_admitted_at_the_measured_budget_and_refused_one_short() {
-    use filament_contract_model::{ExactTypeProjectionErrorCode as Code, NativeJoinBudget};
+fn with_supply_preserves_the_callers_storage_stop() {
+    use filament_exact::{PhysicalStop, Stop, StorageBudget, StorageClass};
     let built = record_capture();
     let read = built.read(&built.emission);
-    let (rows, need) = record_rows(&read);
-
-    let room = catalog_room(read.admitted());
-    let mut exact = NativeJoinBudget::new(need.work + room.work, need.storage + room.storage);
-    let admitted = supply_on(&read, &rows, &mut exact).expect("the exact budget admits");
-    assert_eq!(exact.consumed(), need);
+    let rows = record_rows(&read);
+    let storage = StorageBudget::new(StorageClass::Builder, 1 << 30);
+    let admitted = supply_on(&read, &rows, fixture_bounds(), &storage)
+        .expect("ample live storage admits the genuine identities");
     assert!(admitted.identities().is_some());
-    let mut join_only = NativeJoinBudget::new(1 << 30, 1 << 30);
-    rows.selected(read.admitted(), &mut join_only)
-        .expect("the same original identity rows join");
-    assert!(
-        need.work > join_only.consumed().work,
-        "the caller pays for Exact projection after the identity join"
-    );
-    admitted
-        .world()
-        .expect("retained record projections build the world");
-    admitted.world().expect("retained projections are reusable");
-    assert_eq!(
-        exact.consumed(),
-        need,
-        "world reads do not reset or recharge the ledger"
-    );
+    for _ in 0..2 {
+        admitted.world(fixture_bounds(), &storage)
+            .expect("retained projections build the world");
+    }
 
-    let mut short_work = NativeJoinBudget::new(need.work - 1, need.storage);
-    let denied = supply_on(&read, &rows, &mut short_work).expect_err("denied");
-    assert_eq!(denied.code, Code::ExhaustedWork);
-    assert_eq!(
-        fsl_semantics::model::intake::native_budget_setting(&denied).map(|setting| setting.name()),
-        Some("i2.work_units")
-    );
-    assert_eq!(
-        short_work.first_unpaid().map(|unpaid| unpaid.kind),
-        Some(filament_contract_model::NativeJoinChargeKind::Work)
-    );
-    assert!(short_work.consumed().work < need.work);
-
-    let mut short_storage = NativeJoinBudget::new(need.work, need.storage - 1);
-    let denied = supply_on(&read, &rows, &mut short_storage).expect_err("denied");
-    assert_eq!(denied.code, Code::ExhaustedStorage);
-    assert_eq!(
-        fsl_semantics::model::intake::native_budget_setting(&denied).map(|setting| setting.name()),
-        Some("i2.native_join_storage")
-    );
-    assert_eq!(
-        short_storage.first_unpaid().map(|unpaid| unpaid.kind),
-        Some(filament_contract_model::NativeJoinChargeKind::Storage)
-    );
+    let denied = StorageBudget::new(StorageClass::Builder, 0);
+    let stop = supply_on(&read, &rows, fixture_bounds(), &denied)
+        .expect_err("the fixture requires live identity storage")
+        .into_stop()
+        .expect("the refusal preserves the original storage stop");
+    assert!(matches!(
+        stop,
+        Stop::Physical(PhysicalStop::WorkspaceLimit {
+            class: StorageClass::Builder,
+            bound: 0,
+            ..
+        })
+    ));
+    assert_eq!(denied.live(), 0);
 }
 
-/// FR-531-AC-22 (TC-1331): an unknown or missing witness is held and refused
-/// by the call that reads it, in FR-531-AC-5's terms (the foreign case is
-/// FR-531-AC-5's own protocol-slot test), while a budget
-/// that runs out during the unknown rows' join is the budget's denial and
-/// not `UnknownIdentityWitness`.
+/// Unknown and missing witnesses remain deferred to the reader.
+/// A stopped identity join remains a stopped result.
 #[trace("FR-531-AC-22", "TC-1331")]
 #[test]
 fn witness_defects_stay_deferred_and_a_denial_is_not_an_unknown_witness() {
-    use filament_contract_model::{ExactTypeProjectionErrorCode as Code, NativeJoinBudget};
+    use filament_exact::{Cancel, CancelCause, Stop};
     use fsl_package::{BareSelectionFailure, IdentityWitnessRefusal};
     let built = record_capture();
     let read = built.read(&built.emission);
     let graph = read.source();
 
-    // Unknown: the declaration rows written twice, which IR refuses as
-    // competing claims on one declaration.
     let doubled: Vec<_> = graph
         .selected_rows()
         .declarations()
@@ -1788,220 +1709,39 @@ fn witness_defects_stay_deferred_and_a_denial_is_not_an_unknown_witness() {
         Vec::new(),
         Vec::new(),
     );
-    let mut ample = NativeJoinBudget::new(1 << 30, 1 << 30);
-    let held =
-        supply_on(&read, &unknown, &mut ample).expect("a witness defect is not refused here");
+    let held = supply_on(&read, &unknown, fixture_bounds(), fixture_storage())
+        .expect("a witness defect is deferred");
     assert!(held.identities().is_none());
     assert!(matches!(
-        held.world().err(),
-        Some(BareSelectionFailure::Identity(
-            IdentityWitnessRefusal::Unknown
-        ))
+        held.world(fixture_bounds(), fixture_storage()).err(),
+        Some(BareSelectionFailure::Identity(IdentityWitnessRefusal::Unknown))
     ));
 
-    // The same rows through a budget that cannot pay for the join: the denial.
-    let spent = ample.consumed();
-    assert!(spent.work > 0);
-    let mut starved = NativeJoinBudget::new(spent.work - 1, spent.storage);
-    let denied = supply_on(&read, &unknown, &mut starved).expect_err("denied");
-    assert!(matches!(
-        denied.code,
-        Code::ExhaustedWork | Code::ExhaustedStorage
-    ));
+    let cancel = Cancel::new();
+    let bounds = fsl_replay_spine::route::route_bounds(*fixture_bounds().limits(), &cancel);
+    cancel.cancel(CancelCause::Requested);
+    assert_eq!(
+        supply_on(&read, &unknown, &bounds, fixture_storage())
+            .expect_err("the actual identity join was cancelled")
+            .into_stop()
+            .unwrap(),
+        Stop::Cancelled { cause: CancelCause::Requested }
+    );
 
-    // Missing: no supply at all.
     let bare = BarePackage::new(read.admitted()).with_canonical_bytes(read.canonical_bytes());
     assert!(matches!(
-        bare.world().err(),
-        Some(BareSelectionFailure::Identity(
-            IdentityWitnessRefusal::Missing
-        ))
+        bare.world(fixture_bounds(), fixture_storage()).err(),
+        Some(BareSelectionFailure::Identity(IdentityWitnessRefusal::Missing))
     ));
 }
 
-/// FR-531-AC-23 (TC-1331): joins on one budget are cumulative; the second
-/// refuses at the first charge past what the first left, and the package the
-/// first returned keeps serving calls that join nothing.
-#[trace("FR-531-AC-23", "TC-1331")]
-#[test]
-fn two_joins_on_one_budget_are_charged_cumulatively() {
-    use filament_contract_model::NativeJoinBudget;
-    let built = record_capture();
-    let read = built.read(&built.emission);
-    let (rows, need) = record_rows(&read);
-
-    let room = catalog_room(read.admitted());
-    let mut budget = NativeJoinBudget::new(need.work + room.work, need.storage + room.storage);
-    let first = supply_on(&read, &rows, &mut budget).expect("the first join is paid for");
-    assert_eq!(budget.consumed(), need);
-    let second = supply_on(&read, &rows, &mut budget).expect_err("denied");
-    assert!(matches!(
-        second.code,
-        filament_contract_model::ExactTypeProjectionErrorCode::ExhaustedWork
-            | filament_contract_model::ExactTypeProjectionErrorCode::ExhaustedStorage
-    ));
-    assert!(budget.first_unpaid().is_some());
-    assert!(budget.consumed().work <= need.work + room.work);
-    assert!(budget.consumed().storage <= need.storage + room.storage);
-    first
-        .world()
-        .expect("the first package borrows its identities");
-
-    // With room for exactly two joins the second is admitted.
-    let mut twice =
-        NativeJoinBudget::new(need.work * 2 + room.work, need.storage * 2 + room.storage);
-    supply_on(&read, &rows, &mut twice).expect("first");
-    supply_on(&read, &rows, &mut twice).expect("second");
-    assert_eq!(twice.consumed().work, need.work * 2);
-}
-
-/// FR-531-AC-24 (TC-1331): the view, the evidence constructors and the handoff
-/// writer refuse a native budget one short with their own typed denial.
-/// FR-255-AC-17/18/19 (TC-721): I2's native identity join accepts both bounds
-/// at their maximum, refuses zero storage at its first positive storage
-/// charge, and reports exact work/storage boundaries as typed limit evidence.
-#[trace("TC-721", "FR-255-AC-17", "FR-255-AC-18", "FR-255-AC-19")]
+/// The evidence constructors preserve the caller's original storage stop.
 #[trace("TC-1331", "FR-531-AC-24")]
 #[test]
-fn the_view_the_constructors_and_the_writer_refuse_a_budget_one_short() {
-    use filament_contract_model::{ExactTypeProjectionErrorCode as Code, NativeJoinBudget};
+fn the_constructors_preserve_a_live_storage_stop() {
     use fsl_eval::temporal::evidence::PackageMismatch;
     let built = record_capture();
     let ample = built.read(&built.emission);
-    // View creation runs one native pass: the source supplier's identities
-    // (the emission's row production and joins), the reader's validation of
-    // them, then the retained Exact projection of every node. Measure those
-    // steps on one ledger.
-    use fsl_package::EvaluationWitnessSupplier;
-    let project_view = |budget: &mut NativeJoinBudget| {
-        let Ok(supplied) = fsl_package::SourceWitnessSupplier::new(&built.emission)
-            .supply(ample.admitted(), budget)
-        else {
-            return false;
-        };
-        let Some(identities) = supplied.identities else {
-            return false;
-        };
-        let Ok(rebound) = identities.validate_and_rebind(ample.admitted(), budget) else {
-            return false;
-        };
-        for node in &ample.admitted().resolved_graph().nodes {
-            let _ = ample
-                .admitted()
-                .project_exact_type(&node.node_id, &rebound, budget);
-            if budget.first_unpaid().is_some() {
-                return false;
-            }
-        }
-        true
-    };
-    let mut view_measure = NativeJoinBudget::new(1 << 30, 1 << 30);
-    assert!(project_view(&mut view_measure));
-    let view_need = view_measure.consumed();
-    assert!(view_need.storage > 1);
-    let mut exact_view = NativeJoinBudget::new(view_need.work, view_need.storage);
-    assert!(
-        project_view(&mut exact_view),
-        "the measured view budget admits"
-    );
-    assert_eq!(exact_view.consumed(), view_need);
-    let mut one_short_work = NativeJoinBudget::new(view_need.work - 1, view_need.storage);
-    assert!(!project_view(&mut one_short_work));
-    assert_eq!(
-        one_short_work
-            .first_unpaid()
-            .expect("one short denies a native work charge")
-            .kind,
-        filament_contract_model::NativeJoinChargeKind::Work
-    );
-    let limits = |work: u64, storage: u64| {
-        fsl_package::V2ReadLimits::fixture()
-            .with_work(work)
-            .with_storage(storage)
-    };
-    let maximum = built
-        .try_read_under(&built.emission, limits(u64::MAX, u64::MAX))
-        .expect("u64::MAX native-join bounds admit the I2 read");
-    maximum
-        .evaluation_view()
-        .expect("u64::MAX native-join bounds admit the evaluation view");
-    // Reader work and native-join work share V2ReadLimits::work. Give the
-    // read ample work so this boundary isolates the view's measured native
-    // storage pass; the work boundary above exercises that pass directly.
-    let exact = built
-        .try_read_under(&built.emission, limits(u64::MAX, view_need.storage))
-        .expect("the reader admits before the view uses its exact storage bound");
-    assert!(exact.evaluation_view().is_ok());
-    let zero_storage = built
-        .try_read_under(&built.emission, limits(u64::MAX, 0))
-        .expect("zero native-join storage does not block the I2 byte read");
-    match zero_storage.evaluation_view() {
-        Err(fsl_package::ViewFailure::Exhausted(denial)) => {
-            use filament_semantic_value::catalog::CatalogCoded;
-            let fsl_package::NativeJoinFailure::Rows(native) = &denial.native else {
-                panic!(
-                    "zero storage refuses during the identity row join: {:?}",
-                    denial.native
-                );
-            };
-            assert_eq!(native.code(), fsl_package::NativeRowErrorCode::StorageLimit);
-            let denied = native
-                .denied()
-                .expect("NativeRowError exposes its typed denied charge");
-            assert_eq!(
-                denied.kind,
-                filament_contract_model::NativeJoinChargeKind::Storage
-            );
-            assert!(denied.amount > 0, "the first storage charge is positive");
-            assert_eq!(denial.limit.setting().name(), "i2.native_join_storage");
-            assert_eq!(denial.limit.configured_bound(), 0);
-            assert_eq!(denial.limit.actual(), denied.amount);
-            assert_eq!(denial.limit.catalog_code().code(), "stage_limit_exceeded");
-        }
-        Err(other) => panic!("zero storage returned the wrong refusal: {other:?}"),
-        Ok(_) => panic!("zero storage admitted the first positive join charge"),
-    }
-    for (work, storage, code) in [(u64::MAX, view_need.storage - 1, Code::ExhaustedStorage)] {
-        let short = built
-            .try_read_under(&built.emission, limits(work, storage))
-            .expect("the reader admits before native view admission");
-        match short.evaluation_view() {
-            Err(fsl_package::ViewFailure::Exhausted(denial)) => {
-                use filament_semantic_value::catalog::CatalogCoded;
-                let fsl_package::NativeJoinFailure::Projection(native) = &denial.native else {
-                    panic!("{code:?} exposes the typed ExactTypeProjectionError");
-                };
-                assert_eq!(native.code, code);
-                assert!(
-                    !format!("{native:?}").contains("cause"),
-                    "ExactTypeProjectionError has no separate public cause field"
-                );
-                let (bound, setting) = if code == Code::ExhaustedWork {
-                    (work, "i2.work_units")
-                } else {
-                    (storage, "i2.native_join_storage")
-                };
-                let denied = native
-                    .denied
-                    .expect("ExactTypeProjectionError has a typed denied charge");
-                let expected_kind = if code == Code::ExhaustedWork {
-                    filament_contract_model::NativeJoinChargeKind::Work
-                } else {
-                    filament_contract_model::NativeJoinChargeKind::Storage
-                };
-                assert_eq!(denied.kind, expected_kind);
-                assert!(denied.amount > 0);
-                assert_eq!(denial.limit.setting().name(), setting);
-                assert_eq!(denial.limit.configured_bound(), bound);
-                assert!(denial.limit.actual() > u128::from(bound));
-                assert_eq!(denial.limit.catalog_code().code(), "stage_limit_exceeded");
-                assert!(denial.to_string().contains(setting));
-            }
-            other => panic!("expected the {code:?} denial, got {:?}", other.err()),
-        }
-    }
-
-    // The evidence constructors that hold a source.
     let fixture = fsl_replay_base::test_support::FixtureContext::new();
     for from_emission in [false, true] {
         let construct = |storage: &filament_exact::StorageBudget| {
@@ -2023,207 +1763,59 @@ fn the_view_the_constructors_and_the_writer_refuse_a_budget_one_short() {
     }
 }
 
-/// FR-531-AC-24 (writer half, TC-1331): a handoff request whose native join
-/// limits cannot pay for the complete identity materialization pass is refused
-/// with the typed denial and writes no directory; exact limits write it.
+/// A handoff with no live builder storage fails before publication. An
+/// admitted handoff publishes the identity and equality sidecars unchanged.
 #[trace("TC-1331", "FR-531-AC-24")]
 #[test]
-fn the_writer_refuses_native_join_limits_that_cannot_pay_for_the_identity_join() {
-    use filament_contract_model::ExactTypeProjectionErrorCode as Code;
-    use fsl_command::checked_handoff::{Error, ErrorCode};
+fn the_writer_preserves_a_storage_stop_and_publishes_admitted_sidecars() {
+    use filament_exact::{PhysicalStop, Stop, StorageClass};
+    use fsl_command::checked_handoff::Error;
+
     let scratch = tempfile::tempdir().expect("tempdir");
     let built = recipe("event_position");
     let read = built.read(&built.emission);
-    // Copied package names are part of the real allowance. Calibrate the
-    // producer and public writer over the same complete named emission.
-    let package_name = built.emission.package().name().to_owned();
-    let mut same_request = request("event_position", Corpus::None);
-    same_request.emit.package_name = package_name.clone();
+    let mut asked = request("event_position", Corpus::None);
+    asked.emit.package_name = built.emission.package().name().to_owned();
     assert_eq!(
-        fsl_command::package_inputs::emit(&same_request.emit)
-            .expect("actual public writer emission"),
+        fsl_command::package_inputs::emit(&asked.emit).expect("actual public writer emission"),
         built.emission.package().bytes(),
-        "the budget oracle and writer must use exactly the same producer package",
     );
+
+    let target = scratch.path().join("refused");
+    let original_storage = asked.native_join.storage;
+    asked.native_join.storage = 0;
+    assert!(matches!(
+        write(&asked, &target),
+        Err(Error::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
+            class: StorageClass::Builder,
+            bound: 0,
+            ..
+        })))
+    ));
+    assert!(!target.exists());
+
+    asked.native_join.storage = original_storage;
+    let target = scratch.path().join("written");
+    write(&asked, &target).expect("ample live storage writes the handoff");
+    let compare = |path, emission, package: &CheckedPackageV2| {
+        let identities = fsl_package::identity_rows(emission, package, fixture_bounds(), fixture_storage())
+            .expect("identity row projection");
+        let equality = fsl_package::equality_witness(emission, package, fixture_bounds(), fixture_storage())
+            .expect("equality witness projection");
+        assert_eq!(
+            std::fs::read(target.join(path).join("identities.json")).unwrap(),
+            identities.to_bytes(package, fixture_bounds(), fixture_storage()).unwrap(),
+        );
+        assert_eq!(
+            std::fs::read(target.join(path).join("equality.json")).unwrap(),
+            equality.to_bytes(package, fixture_bounds(), fixture_storage()).unwrap(),
+        );
+    };
+    compare("", &built.emission, read.admitted());
     let dependencies = built.dependency_artifacts();
     assert!(!dependencies.is_empty(), "the recipe imports a library");
-    // The closed dependency artifacts precede the root on the writer's one
-    // native-join ledger, in selected-identity order.
-    let materialize_dependencies = |budget: &mut filament_contract_model::NativeJoinBudget| {
-        let mut files = Vec::new();
-        for (index, (_, emission, package)) in dependencies.iter().enumerate() {
-            let identities = fsl_package::identity_rows(&emission, package, budget)
-                .expect("the allowance pays for dependency identities");
-            files.push((
-                format!("dependencies/{index}/identities.json"),
-                identities.to_bytes(package).expect("dependency identities"),
-            ));
-            let equality = fsl_package::equality_witness(&emission, package, budget)
-                .expect("the allowance pays for dependency equality");
-            files.push((
-                format!("dependencies/{index}/equality.json"),
-                equality.to_bytes(package).expect("dependency equality"),
-            ));
-        }
-        files
-    };
-    let mut measure = filament_contract_model::NativeJoinBudget::new(1 << 30, 1 << 30);
-    let dependency_files = materialize_dependencies(&mut measure);
-    let dependency_need = measure.consumed();
-    let identities = fsl_package::identity_rows(&built.emission, read.admitted(), &mut measure)
-        .expect("measure the same final emission join the writer performs");
-    let need = measure.consumed();
-    assert!(need.work > dependency_need.work && need.storage > dependency_need.storage);
-    for (limits, code) in [
-        (
-            fsl_package::NativeJoinLimits::new(need.work - 1, need.storage),
-            Code::ExhaustedWork,
-        ),
-        (
-            fsl_package::NativeJoinLimits::new(need.work, need.storage - 1),
-            Code::ExhaustedStorage,
-        ),
-    ] {
-        let mut oracle = limits.budget();
-        let _ = materialize_dependencies(&mut oracle);
-        let IdentityFileRefusal::Rows(expected) =
-            fsl_package::identity_rows(&built.emission, read.admitted(), &mut oracle)
-                .expect_err("one-short root-identity allowance refuses its final copy")
-        else {
-            panic!("the root-identity denial retains its compact row cause");
-        };
-        assert_eq!(expected.denied(), oracle.first_unpaid());
-        assert_eq!(expected.locus(), oracle.first_unpaid_locus());
-        let mut asked = request("event_position", Corpus::None);
-        asked.emit.package_name = package_name.clone();
-        asked.native_join = limits;
-        let target = scratch.path().join(format!("{code:?}"));
-        match write(&asked, &target) {
-            Err(error @ Error::NativeJoinExhausted(_)) => {
-                assert_eq!(error.code(), ErrorCode::NativeJoinExhausted);
-                let Error::NativeJoinExhausted(denial) = error else {
-                    unreachable!()
-                };
-                let fsl_package::NativeJoinFailure::Rows(native) = &denial.native else {
-                    panic!(
-                        "the final producer copy retains its compact cause: {:?}",
-                        denial.native
-                    )
-                };
-                assert_eq!(*native, expected, "resource, amount, locus and full bound");
-                assert_eq!(
-                    native.code(),
-                    if code == Code::ExhaustedWork {
-                        fsl_package::NativeRowErrorCode::WorkLimit
-                    } else {
-                        fsl_package::NativeRowErrorCode::StorageLimit
-                    }
-                );
-                assert_eq!(
-                    native.locus(),
-                    Some(filament_contract_model::NativeJoinLocus {
-                        source: filament_contract_model::NativeJoinLocusSource::Package,
-                        form: "identity_package_output",
-                    })
-                );
-                assert_eq!(
-                    denial.limit.setting().name(),
-                    if code == Code::ExhaustedWork {
-                        "i2.work_units"
-                    } else {
-                        "i2.native_join_storage"
-                    }
-                );
-                let bound = if code == Code::ExhaustedWork {
-                    limits.work
-                } else {
-                    limits.storage
-                };
-                assert_eq!(denial.limit.configured_bound(), bound);
-                assert_eq!(native.configured_bound(), Some(bound));
-                assert!(denial.limit.actual() > u128::from(bound));
-                assert!(denial.to_string().contains(denial.limit.setting().name()));
-            }
-            other => panic!("expected the native denial, got {other:?}"),
-        }
-        assert!(!target.exists(), "a refused write leaves no directory");
-    }
-    // The complete writer continues from identities into equality on this
-    // same ledger, including when no equality applications were emitted.
-    let equality = fsl_package::equality_witness(&built.emission, read.admitted(), &mut measure)
-        .expect("measure the writer's equality materialization after identities");
-    let complete_need = measure.consumed();
-    assert!(complete_need.work > need.work);
-    assert!(complete_need.storage > need.storage);
-    for (work, storage, code, setting) in [
-        (
-            complete_need.work - 1,
-            complete_need.storage,
-            fsl_package::NativeRowErrorCode::WorkLimit,
-            "i2.work_units",
-        ),
-        (
-            complete_need.work,
-            complete_need.storage - 1,
-            fsl_package::NativeRowErrorCode::StorageLimit,
-            "i2.native_join_storage",
-        ),
-    ] {
-        let mut oracle = filament_contract_model::NativeJoinBudget::new(work, storage);
-        let _ = materialize_dependencies(&mut oracle);
-        fsl_package::identity_rows(&built.emission, read.admitted(), &mut oracle)
-            .expect("the complete-writer boundary still pays for identities");
-        let expected = fsl_package::equality_witness(&built.emission, read.admitted(), &mut oracle)
-            .expect_err("one-short complete allowance refuses during equality");
-        assert_eq!(expected.code(), code);
-        assert_eq!(expected.denied(), oracle.first_unpaid());
-        assert_eq!(expected.locus(), oracle.first_unpaid_locus());
-        let mut asked = request("event_position", Corpus::None);
-        asked.emit.package_name = package_name.clone();
-        asked.native_join = fsl_package::NativeJoinLimits::new(work, storage);
-        let target = scratch.path().join(format!("complete-{work}-{storage}"));
-        match write(&asked, &target) {
-            Err(Error::NativeJoinExhausted(denial)) => {
-                let fsl_package::NativeJoinFailure::Rows(actual) = &denial.native else {
-                    panic!("the public writer retains the measured equality denial");
-                };
-                assert_eq!(*actual, expected, "resource, amount, locus and full bound");
-                assert_eq!(denial.limit.setting().name(), setting);
-                let bound = expected.configured_bound().expect("a budget bound");
-                assert_eq!(denial.limit.configured_bound(), bound);
-                assert!(denial.limit.actual() > u128::from(bound));
-            }
-            other => panic!("expected the measured equality denial, got {other:?}"),
-        }
-        assert!(
-            !target.exists(),
-            "a refused complete write leaves no directory"
-        );
-    }
-    let target = scratch.path().join("written");
-    let mut exact = request("event_position", Corpus::None);
-    exact.emit.package_name = package_name;
-    exact.native_join =
-        fsl_package::NativeJoinLimits::new(complete_need.work, complete_need.storage);
-    write(&exact, &target).expect("exact complete work and storage write the directory");
-    assert_eq!(
-        std::fs::read(target.join("identities.json")).expect("written identity file"),
-        identities
-            .to_bytes(read.admitted())
-            .expect("measured identity file")
-    );
-    assert_eq!(
-        std::fs::read(target.join("equality.json")).expect("written equality file"),
-        equality
-            .to_bytes(read.admitted())
-            .expect("measured equality file")
-    );
-    for (path, bytes) in dependency_files {
-        assert_eq!(
-            std::fs::read(target.join(&path)).expect("written dependency sidecar"),
-            bytes,
-            "{path}"
-        );
+    for (index, (_, emission, package)) in dependencies.iter().enumerate() {
+        compare(&format!("dependencies/{index}"), emission, package);
     }
 }
 
@@ -2303,7 +1895,8 @@ fn a_guard_and_a_holds_term_project_their_ieee_operand_binders_at_the_checkers_l
     let rows = ReadIdentityRows::read(
         &files["identities.json"],
         &package,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .unwrap();
     let bare = BarePackage::new(&package)
@@ -2312,7 +1905,8 @@ fn a_guard_and_a_holds_term_project_their_ieee_operand_binders_at_the_checkers_l
                 identities: &rows,
                 equality: None,
             },
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the fixture budget admits the supply");
     let row = package

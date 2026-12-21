@@ -7,7 +7,7 @@
 
 use filament_contract_model::{
     CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
-    ExactTypeProjectionErrorCode, NativeJoinBudget, SelectedExactIdentities,
+    ExactTypeProjectionErrorCode, SelectedExactIdentities,
 };
 
 use super::source_enum_rows::node_with_id;
@@ -26,7 +26,8 @@ fn authentic_source_union_rows_round_trip_and_join_original_identities() {
     let rows = crate::emit::identity_rows::identity_rows(
         &emission,
         &package,
-        &mut NativeJoinBudget::new(1 << 30, 1 << 30),
+        &bounds,
+        &storage,
     )
     .unwrap();
     assert_eq!(rows.source_unions(), emission.selected_source_union_rows());
@@ -34,13 +35,14 @@ fn authentic_source_union_rows_round_trip_and_join_original_identities() {
     let read = crate::ReadIdentityRows::read(
         &bytes,
         &package,
-        &mut NativeJoinBudget::new(1 << 30, 1 << 30),
+        &bounds,
+        &storage,
     )
     .unwrap();
     assert_eq!(read, rows);
     assert_eq!(read.to_bytes(&package, &bounds, &storage).unwrap(), bytes);
     let selected = read
-        .selected(&package, &mut NativeJoinBudget::new(1 << 30, 1 << 30))
+        .selected(&package, &bounds, &storage)
         .unwrap();
     assert_eq!(
         selected.source_union_rows().collect::<Vec<_>>(),
@@ -61,7 +63,8 @@ fn source_union_carrier_rejects_missing_stale_foreign_and_conflicting_rows() {
     let rows = crate::emit::identity_rows::identity_rows(
         &emission,
         &package,
-        &mut NativeJoinBudget::new(1 << 30, 1 << 30),
+        &bounds,
+        &storage,
     )
     .unwrap();
     let file: Value =
@@ -70,7 +73,8 @@ fn source_union_carrier_rejects_missing_stale_foreign_and_conflicting_rows() {
         crate::ReadIdentityRows::read(
             &crate::emit::tests::wire_bytes(value).unwrap(),
             &package,
-            &mut NativeJoinBudget::new(1 << 30, 1 << 30),
+            &bounds,
+            &storage,
         )
     };
     let mut old = file.clone();

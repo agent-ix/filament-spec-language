@@ -50,7 +50,9 @@ fn with_fixture<R>(
         V2ReadLimits::fixture(),
     )
     .unwrap();
-    let identities = ReadIdentityRows::read(fixture.identities, &admitted, original).unwrap();
+    let identities = ReadIdentityRows::read(
+        fixture.identities, &admitted, original.bounds(), original.storage(),
+    ).unwrap();
     let equality = ReadEqualityRows::read(
         fixture.equality,
         &admitted,
@@ -64,7 +66,8 @@ fn with_fixture<R>(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            original,
+            original.bounds(),
+            original.storage(),
         )
         .unwrap();
     let mut preparation = crate::input_preparation::InputPreparation::of(

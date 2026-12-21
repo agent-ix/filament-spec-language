@@ -701,7 +701,8 @@ step Impl::Counter::retryB -> stutter;
                     identities: &identities,
                     equality: Some(&equality),
                 },
-                &mut budget,
+                budget.bounds(),
+                budget.storage(),
             )
             .expect("the package joins its own identity supply");
         let unread_transition = match PackageModelInput::of_bounded(
@@ -745,7 +746,8 @@ step Impl::Counter::retryB -> stutter;
                     identities: &identities,
                     equality: Some(&equality),
                 },
-                &mut budget,
+                budget.bounds(),
+                budget.storage(),
             )
             .expect("the separate read joins its authentic witnesses");
         let foreign_view =

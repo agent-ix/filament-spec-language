@@ -4807,11 +4807,12 @@ fn package_window_adapter_controls(
     use fsl_replay::spine::{self as replay, ClauseDisposition, TemporalVerdict};
     use fsl_replay_spine::spine::{TimestampedWindow, TraceInput};
     let limits = replay::SpineLimits::default();
-    let mut budget = limits.imports.native_join_budget();
+    let budget = limits.imports.native_join_budget();
     let identities = fsl_package::ReadIdentityRows::read(
         &std::fs::read(directory.join("handoff/identities.json")).unwrap(),
         package,
-        &mut budget,
+        budget.bounds(),
+        budget.storage(),
     )
     .expect("the real handoff identity rows join");
     let equality = fsl_package::ReadEqualityRows::read(
@@ -4827,7 +4828,8 @@ fn package_window_adapter_controls(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            budget.bounds(),
+            budget.storage(),
         )
         .expect("the one bounded join admits the caller's actual witnesses");
     let packages = fsl_semantics::model::intake::ModelPackageInput::default();
@@ -4835,6 +4837,7 @@ fn package_window_adapter_controls(
         &bare, &packages, limits.model, budget.bounds(), budget.storage(),
     )
     .expect("the admitted record package supplies its own type world");
+    let admitted_storage = budget.storage().clone();
     let native_join_budget = std::sync::Arc::new(std::sync::Mutex::new(budget));
     let model = model.with_reference_budget(
         std::sync::Arc::clone(&native_join_budget),
@@ -5024,10 +5027,7 @@ fn package_window_adapter_controls(
         full.disposition,
         ClauseDisposition::Temporal(TemporalVerdict::Violated { at: 0 })
     ));
-    let before_legacy = {
-        let owner = native_join_budget.lock().unwrap();
-        (owner.consumed(), owner.read_storage_consumed())
-    };
+    let before_legacy = admitted_storage.live();
     let legacy_fixture = fsl_replay_base::test_support::FixtureContext::new()
         .with_limits(accounting);
     let mut legacy_exec = fsl_replay_spine::route::route_ctx(
@@ -5051,13 +5051,10 @@ fn package_window_adapter_controls(
         &mut legacy_exec,
     )
     .expect("the legacy no-ledger entry keeps its supported native result");
-    let after_legacy = {
-        let owner = native_join_budget.lock().unwrap();
-        (owner.consumed(), owner.read_storage_consumed())
-    };
     assert_eq!(
-        after_legacy, before_legacy,
-        "the no-ledger entry cannot consume or replace an unrelated original owner"
+        admitted_storage.live(),
+        before_legacy,
+        "the run must leave unrelated admitted storage unchanged"
     );
     assert_eq!(
         replay::write_clause_run_result(legacy.as_ref()).unwrap(),

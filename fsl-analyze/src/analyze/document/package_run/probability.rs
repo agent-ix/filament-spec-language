@@ -288,7 +288,8 @@ mod tests {
                     identities: &identities,
                     equality: Some(&equality),
                 },
-                &mut budget,
+                budget.bounds(),
+                budget.storage(),
             )
             .expect("the package supply joins");
         let input = fsl_eval::simulation::model::PackageModelInput::of_bounded(

@@ -481,28 +481,33 @@ fn an_independent_package_plan_check_binds_its_actual_declaration_and_policy_occ
     )
     .unwrap();
     let document = &document;
-    let identities =
-        ReadIdentityRows::read(&read("handoff/identities.json"), document, &mut native_join)
-            .unwrap();
-    let equality = ReadEqualityRows::read(&read("handoff/equality.json"), document).unwrap();
+    let identities = ReadIdentityRows::read(
+        &read("handoff/identities.json"), document, native_join.bounds(), native_join.storage(),
+    )
+    .unwrap();
+    let equality = ReadEqualityRows::read(
+        &read("handoff/equality.json"), document, native_join.bounds(), native_join.storage(),
+    )
+    .unwrap();
     let bare = BarePackage::new(document)
         .with_supply(
             BareSupply {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut native_join,
+            native_join.bounds(),
+            native_join.storage(),
         )
         .unwrap();
     let other_binding = BarePackage::new(document);
     let cancel = Cancel::new();
     let normalization = ModelNormalizationLimits::default();
-    let owner = PackageModelInput::of_with_native_budget(
+    let owner = PackageModelInput::of_bounded(
         &bare,
         &packages,
         normalization,
-        &cancel,
-        Some(&mut native_join),
+        native_join.bounds(),
+        native_join.storage(),
     )
     .unwrap()
     .with_reference_budget(Arc::new(Mutex::new(native_join)), IdentityLimits::default());
@@ -1639,26 +1644,32 @@ fn directly_check_policy_admission(
         &mut join,
     )
     .unwrap();
-    let identities =
-        ReadIdentityRows::read(&read("handoff/identities.json"), &document, &mut join).unwrap();
-    let equality = ReadEqualityRows::read(&read("handoff/equality.json"), &document).unwrap();
+    let identities = ReadIdentityRows::read(
+        &read("handoff/identities.json"), &document, join.bounds(), join.storage(),
+    )
+    .unwrap();
+    let equality = ReadEqualityRows::read(
+        &read("handoff/equality.json"), &document, join.bounds(), join.storage(),
+    )
+    .unwrap();
     let bare = BarePackage::new(&document)
         .with_supply(
             BareSupply {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut join,
+            join.bounds(),
+            join.storage(),
         )
         .unwrap();
     let cancel = Cancel::new();
     let normalization = ModelNormalizationLimits::default();
-    let owner = PackageModelInput::of_with_native_budget(
+    let owner = PackageModelInput::of_bounded(
         &bare,
         &packages,
         normalization,
-        &cancel,
-        Some(&mut join),
+        join.bounds(),
+        join.storage(),
     )
     .unwrap()
     .with_reference_budget(Arc::new(Mutex::new(join)), IdentityLimits::default());

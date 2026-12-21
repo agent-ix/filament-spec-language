@@ -9,10 +9,10 @@
 use std::collections::BTreeSet;
 
 use filament_contract_model::nominal_reads::{
-    NominalDeclarationRow, NominalIdentity, NominalReadCode,
+    NominalDeclarationRow, NominalIdentity, NominalReadBoundedError, NominalReadCode,
 };
 use filament_contract_model::{
-    CheckedNodeOwner, CheckedPackageV2, CheckedRational, NativeJoinBudget, SelectedSourceUnitRow,
+    CheckedNodeOwner, CheckedPackageV2, CheckedRational, SelectedSourceUnitRow,
 };
 use filament_exact::{Bounds, NodeKey, Rational, Stop, StorageBox, StorageBudget};
 use filament_semantic_value::quantity::UnitTable;
@@ -401,35 +401,51 @@ fn name(declaration: Option<&filament_contract_model::CheckedDeclaration>) -> Op
     )
 }
 
-/// The unit table of the source-owned units `rows` select, charged to
-/// `budget`. A selected row that IR already joined to the package's nodes is
+/// The unit table of the source-owned units `rows` select. A selected row
+/// that IR already joined to the package's nodes is
 /// read; the read and the graph's admission are IR's and the source route's,
 /// not a second implementation.
 ///
 /// # Errors
 ///
 /// [`UnitTableReadFailure::Refused`] when the rows are no unit table, and
-/// [`UnitTableReadFailure::Stopped`] when `budget`'s bounds or storage owner
+/// [`UnitTableReadFailure::Stopped`] when `bounds` or the storage owner
 /// stop the read.
 #[doc(hidden)]
 pub fn read_unit_table(
     package: &CheckedPackageV2,
     rows: &[SelectedSourceUnitRow],
-    budget: &mut NativeJoinBudget,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<UnitDefinitions, UnitTableReadFailure> {
-    use filament_contract_model::CheckedTraversalBudget;
     use UnitDefinitionRefusal::{Graph, Read, Unjoined};
+    bounds.poll()?;
     if rows.is_empty() {
         return Ok(UnitDefinitions::default());
     }
-    let mut declared = Vec::new();
+    let mut preparation = crate::native_row::NativeLedger::new(bounds, storage)?;
+    let locus = filament_contract_model::NativeJoinLocus {
+        source: filament_contract_model::NativeJoinLocusSource::Package,
+        form: "unit_definition_rows",
+    };
+    preparation.charge_bytes(
+        rows.len() as u128 * std::mem::size_of::<NominalDeclarationRow<'_>>() as u128,
+    )?;
+    preparation.charge_bytes(
+        rows.len() as u128 * std::mem::size_of::<filament_contract_model::CheckedNodeId>() as u128,
+    )?;
+    let mut declared = Vec::with_capacity(rows.len());
+    let mut requested = Vec::with_capacity(rows.len());
     for row in rows {
-        let node = package
-            .resolved_graph()
-            .nodes
-            .iter()
-            .find(|node| node.node_id == row.structural_node)
-            .ok_or(Unjoined)?;
+        let mut selected = None;
+        for node in &package.resolved_graph().nodes {
+            bounds.poll()?;
+            if node.node_id == row.structural_node {
+                selected = Some(node);
+                break;
+            }
+        }
+        let node = selected.ok_or(Unjoined)?;
         let (Some(owner), Some(declaration)) = (node.owner.as_ref(), node.declaration.as_ref())
         else {
             return Err(Unjoined.into());
@@ -440,15 +456,19 @@ pub fn read_unit_table(
             declaration,
             identity: NominalIdentity::Unit(&row.unit_id),
         });
+        crate::native_row::node(&mut preparation, locus, &row.structural_node)
+            .map_err(|failure| match failure.into_stop() {
+                Ok(stop) => UnitTableReadFailure::Stopped(stop),
+                Err(_) => Unjoined.into(),
+            })?;
+        requested.push(row.structural_node.clone());
     }
-    let requested: Vec<_> = rows.iter().map(|row| row.structural_node.clone()).collect();
     let read = package
-        .read_unit_definition(&requested, &declared, budget)
-        .map_err(|refusal| match refusal.stop {
-            Some(stop) => UnitTableReadFailure::Stopped(stop),
-            None => Read(refusal.code).into(),
+        .read_unit_definition_bounded(&requested, &declared, bounds, storage)
+        .map_err(|failure| match failure {
+            NominalReadBoundedError::Stopped(stop) => UnitTableReadFailure::Stopped(stop),
+            NominalReadBoundedError::Refused(refusal) => Read(refusal.code).into(),
         })?;
-    let (bounds, storage) = (budget.bounds(), budget.storage());
     let graph = wire_graph(package, bounds, storage).map_err(wire)?;
     let key = |id: &filament_contract_model::CheckedNodeId| {
         graph.key(id, bounds, storage).map_err(wire)

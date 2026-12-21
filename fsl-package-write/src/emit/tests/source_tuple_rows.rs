@@ -40,16 +40,14 @@ fn typed_nodes(package: &CheckedPackage) -> Vec<CheckedSemanticNodeV2> {
 fn source_tuple_identity_carrier_round_trips_and_requires_every_position_member() {
     let (bounds, storage) = crate::emit::tests::execution();
     use crate::{BarePackage, BareSupply, IdentityFileRefusal, ReadIdentityRows};
-    use filament_contract_model::NativeJoinBudget;
     let (_, emission, wire) = emitted(TUPLES);
     let admitted = admit_bytes(&emission, &wire);
-    let budget = || NativeJoinBudget::new(10_000_000, 10_000_000);
-    let rows = crate::emit::identity_rows::identity_rows(&emission, &admitted, &mut budget())
+    let rows = crate::emit::identity_rows::identity_rows(&emission, &admitted, &bounds, &storage)
         .expect("original tuples");
     assert_eq!(rows.source_tuples(), emission.selected_source_tuple_rows());
     let bytes = rows.to_bytes(&admitted, &bounds, &storage).unwrap();
     let reread =
-        ReadIdentityRows::read(&bytes, &admitted, &mut budget()).expect("authentic tuple channel");
+        ReadIdentityRows::read(&bytes, &admitted, &bounds, &storage).expect("authentic tuple channel");
     assert_eq!(reread, rows);
     let world = BarePackage::new(&admitted)
         .with_supply(
@@ -57,7 +55,8 @@ fn source_tuple_identity_carrier_round_trips_and_requires_every_position_member(
                 identities: &reread,
                 equality: None,
             },
-            &mut budget(),
+            &bounds,
+            &storage,
         )
         .unwrap()
         .world(&bounds, &storage)
@@ -81,7 +80,7 @@ fn source_tuple_identity_carrier_round_trips_and_requires_every_position_member(
                 ReadIdentityRows::read(
                     &serde_json::to_vec(&missing).unwrap(),
                     &admitted,
-                    &mut budget()
+                    &bounds, &storage
                 ),
                 Err(IdentityFileRefusal::Malformed { .. })
             ),

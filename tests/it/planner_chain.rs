@@ -388,6 +388,7 @@ impl Chain {
             &dependencies,
             &serde_json::to_vec(request).expect("bytes"),
             limits,
+            &fixture.exec(),
         )
     }
 

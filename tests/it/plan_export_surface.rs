@@ -3189,10 +3189,10 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
         emit,
     )
     .unwrap();
-    let mut budget = read_limits.native_join_budget();
-    let supply = fsl_package::source_supply(&read, &mut budget).unwrap();
-    let bare = supply.bare(&read, &mut budget).unwrap();
-    let equality = supply.equality_bytes(&read).unwrap();
+    let budget = read_limits.native_join_budget();
+    let supply = fsl_package::source_supply(&read, budget.bounds(), budget.storage()).unwrap();
+    let bare = supply.bare(&read, budget.bounds(), budget.storage()).unwrap();
+    let equality = supply.equality_bytes(&read, budget.bounds(), budget.storage()).unwrap();
     let admitted = settle_package_run(
         PackageRun {
             package: &bare,

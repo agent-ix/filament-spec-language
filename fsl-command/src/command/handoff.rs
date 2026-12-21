@@ -190,36 +190,18 @@ fn package_failure(
 fn identities(
     bytes: &[u8],
     package: &CheckedPackageV2,
-    budget: &mut filament_contract_model::NativeJoinBudget,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
     file: &str,
 ) -> Result<fsl_package::ReadIdentityRows> {
-    fsl_package::ReadIdentityRows::read(bytes, package, budget).map_err(|error| {
-        let native = match &error {
-            fsl_package::IdentityFileRefusal::Native(native) => Some(
-                fsl_package_base::NativeJoinFailure::from((**native).clone()),
-            ),
-            fsl_package::IdentityFileRefusal::Rows(rows) => {
-                Some(fsl_package_base::NativeJoinFailure::from(rows.clone()))
-            }
+    fsl_package::ReadIdentityRows::read(bytes, package, bounds, storage).map_err(|error| {
+        let stop = match &error {
+            fsl_package::IdentityFileRefusal::Native(native) => native.stop.as_ref(),
+            fsl_package::IdentityFileRefusal::Rows(rows) => rows.stop(),
             _ => None,
         };
-        if let Some(denial) = native.and_then(|native| {
-            fsl_package_base::NativeJoinLimits::from_budget(budget).refusal(native, budget)
-        }) {
-            return RunCause::AnalyzePackage {
-                code: fsl_foundation::Code::StageLimitExceeded,
-                cause: Some(
-                    fsl_package_base::internal::native_join_limit_error_limit(&denial)
-                        .kind()
-                        .catalog_cause()
-                        .to_owned(),
-                ),
-                pointer: None,
-                message: identity_join_denied_message(
-                    file,
-                    fsl_package_base::internal::native_join_limit_error_limit(&denial).to_string(),
-                ),
-            };
+        if let Some(stop) = stop {
+            return RunCause::NativeStop(stop.clone());
         }
         let cause = match &error {
             fsl_package::IdentityFileRefusal::Malformed { .. } => "malformed-file",
@@ -481,7 +463,10 @@ pub(super) fn admit(
             ready.insert(identity.clone());
         }
     }
-    let mut budget = limits.native_join_limits().budget();
+    let budget = limits
+        .native_join_limits()
+        .budget()
+        .with_execution(intake.bounds(), intake.storage());
     while !pending.is_empty() {
         let Some(identity) = ready.pop_first() else {
             return Err(refusal(
@@ -501,7 +486,8 @@ pub(super) fn admit(
             &evidence,
             definition_catalog,
             limits,
-            &mut budget,
+            budget.bounds(),
+            budget.storage(),
         )
         .map_err(|error| package_failure(intake, &file, error))?;
         if read.package().name() != package.identity {
@@ -511,7 +497,9 @@ pub(super) fn admit(
         let equality_file = format!("{}/equality.json", package.directory);
         let identity_bytes = read_file(intake, directory, &identity_file, true)?;
         let equality_bytes = read_file(intake, directory, &equality_file, true)?;
-        let identities = identities(&identity_bytes, read.package(), &mut budget, &identity_file)?;
+        let identities = identities(
+            &identity_bytes, read.package(), budget.bounds(), budget.storage(), &identity_file,
+        )?;
         let equality = fsl_package::ReadEqualityRows::read(
             &equality_bytes,
             read.package(),
@@ -552,7 +540,8 @@ pub(super) fn admit(
         &evidence,
         definition_catalog,
         limits,
-        &mut budget,
+        budget.bounds(),
+        budget.storage(),
     )
     .map_err(|error| package_failure(intake, "checked-package.json", error))?;
     let mut reachable = BTreeSet::new();
@@ -591,7 +580,9 @@ pub(super) fn admit(
         }
     }
     let identity_bytes = read_file(intake, directory, "identities.json", false)?;
-    let identities = identities(&identity_bytes, &package, &mut budget, "identities.json")?;
+    let identities = identities(
+        &identity_bytes, &package, budget.bounds(), budget.storage(), "identities.json",
+    )?;
     let equality_bytes = if std::fs::symlink_metadata(
         intake.directory.join(directory).join("equality.json"),
     )
@@ -858,7 +849,7 @@ mod tests {
             "the one-short completed-pass bound still admits all strict reads and witness files",
         );
         let view = fsl_package::BarePackage::new(&loaded.package)
-            .with_dependency_artifacts(&loaded.dependencies, &mut loaded.budget)
+            .with_dependency_artifacts(&loaded.dependencies, loaded.budget.bounds(), loaded.budget.storage())
             .and_then(|package| {
                 package
                     .with_supply(
@@ -866,7 +857,8 @@ mod tests {
                             identities: &loaded.identities,
                             equality: loaded.equality.as_ref(),
                         },
-                        &mut loaded.budget,
+                        loaded.budget.bounds(),
+                        loaded.budget.storage(),
                     )
                     .map_err(fsl_package_base::DependencyJoinRefusal::from)
             })

@@ -339,7 +339,8 @@ mod tests {
                 &evidence,
                 &fsl_semantics::library::bundle::DefinitionCatalog::default(),
                 read_limits,
-                &mut joins,
+                joins.bounds(),
+                joins.storage(),
             )
             .expect("the genuine emission admits");
         let identities = fsl_package_read::source_read::identity_rows(
@@ -363,7 +364,8 @@ mod tests {
                     identities: &identities,
                     equality: Some(&equality),
                 },
-                &mut joins,
+                joins.bounds(),
+                joins.storage(),
             )
             .expect("the actual package supplies admit");
         let input = fsl_eval::simulation::model::PackageModelInput::of_bounded(

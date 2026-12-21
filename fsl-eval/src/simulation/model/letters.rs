@@ -851,15 +851,6 @@ impl ClauseLetters<'_, '_> {
                     None => self.key_reference(instance, ctx)?,
                 };
                 let evaluation = if let Some(claim) = use_claim {
-                    let (shared, _) = self
-                        .preparation
-                        .system
-                        .input()
-                        .reference_budget()
-                        .ok_or_else(|| fault("original-native-join-budget-is-retained"))?;
-                    let mut budget = shared
-                        .lock()
-                        .map_err(|_| fault("native-join-budget-lock"))?;
                     self.preparation
                         .system
                         .evaluator()
@@ -876,7 +867,6 @@ impl ClauseLetters<'_, '_> {
                             self.preparation.system.types,
                             ctx,
                             claim,
-                            &mut budget,
                         )
                         .map_err(|failure| self.use_stop(failure))?
                 } else {
@@ -999,18 +989,6 @@ impl ClauseLetters<'_, '_> {
         for (index, (name, _)) in clause.captures().iter().enumerate() {
             let evaluation = match self.preparation.node {
                 ClauseSource::Package { key, use_claim, .. } => {
-                    let shared = self.preparation.system.input().reference_budget();
-                    let mut budget = if use_claim.is_some() {
-                        Some(
-                            shared
-                                .ok_or_else(|| fault("original-native-join-budget-is-retained"))?
-                                .0
-                                .lock()
-                                .map_err(|_| fault("native-join-budget-lock"))?,
-                        )
-                    } else {
-                        None
-                    };
                     self.preparation
                         .system
                         .evaluator()
@@ -1023,7 +1001,7 @@ impl ClauseLetters<'_, '_> {
                             &observed.observation.environment,
                             &self.preparation.reference_bindings,
                             ctx,
-                            use_claim.zip(budget.as_deref_mut()),
+                            use_claim,
                         )
                         .map_err(|failure| self.use_stop(failure))?
                 }
@@ -1492,15 +1470,6 @@ impl ModelLetters for ClauseLetters<'_, '_> {
                     None => self.key_reference(instance, ctx)?,
                 };
                 let evaluation = if let Some(claim) = use_claim {
-                    let (shared, _) = self
-                        .preparation
-                        .system
-                        .input()
-                        .reference_budget()
-                        .ok_or_else(|| fault("original-native-join-budget-is-retained"))?;
-                    let mut budget = shared
-                        .lock()
-                        .map_err(|_| fault("native-join-budget-lock"))?;
                     self.preparation
                         .system
                         .evaluator()
@@ -1512,7 +1481,6 @@ impl ModelLetters for ClauseLetters<'_, '_> {
                             &self.preparation.reference_bindings,
                             ctx,
                             claim,
-                            &mut budget,
                         )
                         .map_err(|failure| self.use_stop(failure))?
                 } else {

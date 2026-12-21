@@ -842,7 +842,7 @@ fn with_package_settlement<R>(
         resolve_names(package, items, &hybrid_reader, &exec)?
     };
     // FR-1044: admit each selected composition's facts before constructing
-    // owning worlds, so their native work and world work share this ledger.
+    // owning worlds, so both reads share the route's bounds and storage.
     let mut facts: BTreeMap<RequestIndex, super::composition_item::CompositionFacts> =
         BTreeMap::new();
     for item in &named {
@@ -852,7 +852,7 @@ fn with_package_settlement<R>(
         {
             facts.insert(
                 *index,
-                composition_facts(package, declaration, &mut budget)?,
+                composition_facts(package, declaration, exec.bounds(), exec.builder())?,
             );
         }
     }
@@ -924,7 +924,8 @@ fn with_package_settlement<R>(
                 &selected_tasks,
                 binding.packages,
                 limits.subject.normalization,
-                &mut budget,
+                exec.bounds(),
+                exec.builder(),
                 &hybrid_reader,
                 whole_package_observation,
             )
@@ -934,7 +935,9 @@ fn with_package_settlement<R>(
     // Component packages below are the already joined views authenticated by
     // the request's own dependency closure; none is joined again.
     drop(selected_tasks);
-    let reference_budget = std::sync::Arc::new(std::sync::Mutex::new(budget));
+    let reference_budget = std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+        exec.bounds(), exec.builder(),
+    ));
     let reference_identity = super::super::reference_output::identity_limits(&limits);
     input = input
         .map(|input| input.with_reference_budget(reference_budget.clone(), reference_identity));
@@ -961,16 +964,14 @@ fn with_package_settlement<R>(
     }
     let mut component_inputs = Vec::with_capacity(component_packages.len());
     for component in &component_packages {
-        let mut budget = reference_budget
-            .lock()
-            .map_err(|_| PackageRunError::from(AnalyzeDocumentError::Fault))?;
         let input = PackageModelInput::of_item_inputs_cancellable(
             component.package,
             None,
             &[],
             binding.packages,
             limits.subject.normalization,
-            &mut budget,
+            reference_budget.bounds(),
+            reference_budget.storage(),
         )
         .map_err(input_refusal)?
         .with_reference_budget(reference_budget.clone(), reference_identity);
@@ -5383,20 +5384,22 @@ fn clause_declaration_key(
 }
 
 /// The facts of the composition declared at `node`, read from the admitted
-/// package under the invocation's native `budget`.
+/// package under the invocation's bounds and storage.
 fn composition_facts(
     package: &BarePackage<'_>,
     node: &CheckedNodeId,
-    budget: &mut filament_contract_model::NativeJoinBudget,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<super::composition_item::CompositionFacts, PackageRunError> {
     let refused = |refusal| PackageRunError::Composition {
         node: node.clone(),
         refusal,
     };
     let view = package
-        .composition(node, budget.bounds(), budget.storage())
+        .composition(node, bounds, storage)
         .map_err(|refusal| refused(Box::new(refusal.into())))?;
-    super::composition_item::CompositionFacts::of_admitted(package, &view, budget).map_err(refused)
+    super::composition_item::CompositionFacts::of_admitted(package, &view, bounds, storage)
+        .map_err(refused)
 }
 
 /// Whether the package node `node` is a component-composition declaration.

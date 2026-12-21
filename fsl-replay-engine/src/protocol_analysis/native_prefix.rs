@@ -540,26 +540,8 @@ impl ProducerNativeProtocolPrefixScope<'_> {
         }
         result
     }
-    fn stopped(
-        budget: &filament_contract_model::NativeJoinBudget,
-    ) -> Option<NativeProtocolPrefixRefusal> {
-        budget
-            .visit_denial()
-            .map(|denied| NativeProtocolPrefixRefusal::Visits {
-                denied,
-                locus: budget.denial_locus(),
-            })
-    }
     fn original_stop(&self) -> Result<(), NativeProtocolPrefixRefusal> {
-        let result = {
-            let budget = self
-                .original
-                .0
-                .lock()
-                .map_err(|_| NativeProtocolPrefixRefusal::Poisoned)?;
-            Self::stopped(&budget).map_or(Ok(()), Err)
-        };
-        self.remember(result)
+        self.remember(self.original.0.bounds().poll().map_err(|stop| self.stop(stop)))
     }
     fn poll(&self) -> Result<(), NativeProtocolPrefixRefusal> {
         if let Some(error) = self.refused.borrow().as_ref() {
@@ -1127,13 +1109,7 @@ pub(crate) fn verify_producer_native_protocol_owner<M: MemoryModel>(
             system: system.identity_limits(),
         });
     }
-    let same_cancel = original
-        .0
-        .lock()
-        .map_err(|_| NativeProtocolPrefixRefusal::Poisoned)?
-        .bounds()
-        .cancel()
-        == bounds.cancel();
+    let same_cancel = original.0.bounds().cancel() == bounds.cancel();
     if !same_cancel {
         return Err(NativeProtocolPrefixRefusal::ForeignCancellation);
     }

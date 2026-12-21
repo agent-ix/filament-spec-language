@@ -561,7 +561,8 @@ mod tests {
             &evidence,
             &fsl_semantics::library::bundle::DefinitionCatalog::default(),
             read_limits,
-            &mut budget,
+            budget.bounds(),
+            budget.storage(),
         )
         .expect("the emitted ConfigVersion bytes are admitted");
         let empty_identities = fsl_package_read::ReadIdentityRows::of_rows(
@@ -578,7 +579,8 @@ mod tests {
                     identities: &empty_identities,
                     equality: None,
                 },
-                &mut budget,
+                budget.bounds(),
+                budget.storage(),
             )
             .expect("the file-route identity rows join");
         let call = crate::spine::Call::new(
@@ -649,7 +651,8 @@ mod tests {
                     identities: &aligned_identities,
                     equality: Some(&equality),
                 },
-                &mut aligned_budget,
+                aligned_budget.bounds(),
+                aligned_budget.storage(),
             )
             .expect("the emitted equality witness joins");
         let aligned_result = package_run(&aligned_bare);

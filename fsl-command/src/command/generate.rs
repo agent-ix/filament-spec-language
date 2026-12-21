@@ -1538,7 +1538,8 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                     identities,
                     equality: self.equality_rows,
                 },
-                native_join_budget,
+                native_join_budget.bounds(),
+                native_join_budget.storage(),
             )
             .map_err(|failure| {
                 if let Some(stop) = failure.stop().cloned() {
@@ -1910,7 +1911,8 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                             identities,
                             equality: self.equality_rows,
                         },
-                        native_join_budget,
+                        native_join_budget.bounds(),
+                        native_join_budget.storage(),
                     )
                     .map_err(|failure| {
                         Self::native_join_error(
@@ -2091,7 +2093,8 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                             identities,
                             equality: self.equality_rows,
                         },
-                        budget,
+                        budget.bounds(),
+                        budget.storage(),
                     )
                     .map_err(|failure| {
                         Self::native_join_error(
@@ -2236,7 +2239,8 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                     identities,
                     equality: self.equality_rows,
                 },
-                budget,
+                budget.bounds(),
+                budget.storage(),
             )
             .map_err(|failure| {
                 Self::native_join_error(
@@ -4155,7 +4159,8 @@ mod tests {
                         identities: &identities,
                         equality: Some(&equality),
                     },
-                    &mut budget,
+                    budget.bounds(),
+                    budget.storage(),
                 )
                 .unwrap();
             let input = fsl_eval::simulation::model::PackageModelInput::of_bounded(

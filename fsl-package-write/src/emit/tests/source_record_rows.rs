@@ -302,7 +302,8 @@ fn required_identity_handoff_preserves_original_record_keys_and_native_views() {
     let rows = crate::emit::identity_rows::identity_rows(
         &emission,
         &package,
-        &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+        &bounds,
+        &storage,
     )
     .expect("final producer rows");
     assert_eq!(rows.source_records().len(), 2);
@@ -312,7 +313,8 @@ fn required_identity_handoff_preserves_original_record_keys_and_native_views() {
     let read = crate::ReadIdentityRows::read(
         &bytes,
         &package,
-        &mut crate::V2ReadLimits::fixture().native_join_budget(),
+        &bounds,
+        &storage,
     )
     .expect("native joins accept the rows");
     assert_eq!(read, rows);
@@ -322,7 +324,8 @@ fn required_identity_handoff_preserves_original_record_keys_and_native_views() {
     let selected = read
         .selected(
             &package,
-            &mut crate::V2ReadLimits::fixture().native_join_budget(),
+            &bounds,
+            &storage,
         )
         .expect("the native record witness");
     for row in read.source_records() {
@@ -387,7 +390,8 @@ fn required_source_record_rows_refuse_missing_fields_and_stale_native_bindings()
     let rows = crate::emit::identity_rows::identity_rows(
         &emission,
         &package,
-        &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+        &bounds,
+        &storage,
     )
     .unwrap();
     let bytes = rows.to_bytes(&package, &bounds, &storage).unwrap();
@@ -398,7 +402,7 @@ fn required_source_record_rows_refuse_missing_fields_and_stale_native_bindings()
         crate::ReadIdentityRows::read(
             &crate::emit::tests::wire_bytes(&missing).unwrap(),
             &package,
-            &mut crate::V2ReadLimits::fixture().native_join_budget()
+            &bounds, &storage
         ),
         Err(crate::IdentityFileRefusal::Malformed {
             member: crate::IdentityMember::SourceRecords,
@@ -409,7 +413,8 @@ fn required_source_record_rows_refuse_missing_fields_and_stale_native_bindings()
     let Err(crate::IdentityFileRefusal::Native(error)) = crate::ReadIdentityRows::read(
         &crate::emit::tests::wire_bytes(&stale).unwrap(),
         &package,
-        &mut crate::V2ReadLimits::fixture().native_join_budget(),
+        &bounds,
+        &storage,
     ) else {
         panic!("a stale binding must refuse natively");
     };
@@ -422,7 +427,8 @@ fn required_source_record_rows_refuse_missing_fields_and_stale_native_bindings()
     let Err(crate::IdentityFileRefusal::Native(error)) = crate::ReadIdentityRows::read(
         &crate::emit::tests::wire_bytes(&foreign).unwrap(),
         &package,
-        &mut crate::V2ReadLimits::fixture().native_join_budget(),
+        &bounds,
+        &storage,
     ) else {
         panic!("a foreign source owner must refuse natively");
     };
@@ -439,7 +445,8 @@ fn required_source_record_rows_refuse_missing_fields_and_stale_native_bindings()
     let Err(crate::IdentityFileRefusal::Native(error)) = crate::ReadIdentityRows::read(
         &crate::emit::tests::wire_bytes(&conflicting).unwrap(),
         &package,
-        &mut crate::V2ReadLimits::fixture().native_join_budget(),
+        &bounds,
+        &storage,
     ) else {
         panic!("duplicate source rows must refuse natively");
     };
@@ -452,13 +459,15 @@ fn required_source_record_rows_refuse_missing_fields_and_stale_native_bindings()
     let missing = crate::ReadIdentityRows::read(
         &crate::emit::tests::wire_bytes(&missing).unwrap(),
         &package,
-        &mut crate::V2ReadLimits::fixture().native_join_budget(),
+        &bounds,
+        &storage,
     )
     .expect("a carrier read is not a whole-witness validator");
     let incomplete = missing
         .selected(
             &package,
-            &mut crate::V2ReadLimits::fixture().native_join_budget(),
+            &bounds,
+            &storage,
         )
         .unwrap();
     let requested = &rows.source_records()[0].structural_node;
@@ -509,7 +518,8 @@ fn required_identity_handoff_refuses_deep_original_keys_without_stack_growth() {
     let rows = crate::emit::identity_rows::identity_rows(
         &emission,
         &package,
-        &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+        &bounds,
+        &storage,
     )
     .unwrap();
     let mut key = crate::emit::tests::node_key(
@@ -541,7 +551,7 @@ fn required_identity_handoff_refuses_deep_original_keys_without_stack_growth() {
             crate::ReadIdentityRows::read(
                 input.as_bytes(),
                 &package,
-                &mut crate::V2ReadLimits::fixture().native_join_budget()
+                &bounds, &storage
             ),
             Err(crate::IdentityFileRefusal::Malformed { .. })
         ),
