@@ -2,9 +2,7 @@
 //! Shared read and emission limits.
 
 use filament_contract_model::CheckedPackageReadLimits;
-use fsl_foundation::{
-    diagnostic::LimitExceeded, Setting, SettingLimits, DEFAULT_I2_READ_STORAGE_BYTES,
-};
+use fsl_foundation::{Setting, SettingLimits, DEFAULT_I2_READ_STORAGE_BYTES};
 use ix_trace_rs::implements;
 
 /// Every ceiling of one `read_checked_package_v2` call (see the module
@@ -91,56 +89,6 @@ pub struct NativeJoinLimits {
 }
 
 impl NativeJoinLimits {
-    /// The original configured ceilings of the caller's budget, including
-    /// charges admitted before the current join.
-    #[must_use]
-    pub fn from_budget(budget: &filament_contract_model::NativeJoinBudget) -> Self {
-        Self::new(budget.visit_limit(), budget.storage().bound())
-    }
-
-    /// Map an exhausted native join using this pass's original ceilings and
-    /// the stop the owner refusal retains.
-    /// Returns `None` for a non-budget error. `native` must come from this pass.
-    pub fn refusal(
-        self,
-        native: impl Into<crate::NativeJoinFailure>,
-        budget: &filament_contract_model::NativeJoinBudget,
-    ) -> Option<crate::NativeJoinLimitError> {
-        let native = native.into();
-        let limit = self.project_refusal(&native, budget)?;
-        Some(crate::NativeJoinLimitError { native, limit })
-    }
-
-    /// Derive the stage diagnostic from the original native refusal and the
-    /// ceilings of the same caller budget.
-    #[implements("FR-531-AC-30")]
-    pub(crate) fn project_refusal(
-        self,
-        native: &crate::NativeJoinFailure,
-        budget: &filament_contract_model::NativeJoinBudget,
-    ) -> Option<LimitExceeded> {
-        let setting = native.setting()?;
-        if let Some(filament_exact::Stop::Physical(
-            filament_exact::PhysicalStop::WorkspaceLimit {
-                bound, requested, ..
-            },
-        )) = native.stop()
-        {
-            return Some(LimitExceeded::new(
-                setting,
-                *bound,
-                crate::native_join_failure::needed_amount(*requested),
-            ));
-        }
-        let visits = budget.visits();
-        let attempted = budget.visit_denial().map_or(1, |denial| denial.visits);
-        Some(LimitExceeded::new(
-            setting,
-            self.work,
-            u128::from(visits).saturating_add(attempted),
-        ))
-    }
-
     /// Limits of `work` steps and `storage` units.
     #[must_use]
     pub const fn new(work: u64, storage: u64) -> Self {

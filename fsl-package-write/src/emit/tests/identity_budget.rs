@@ -58,7 +58,7 @@ fn authentic_identity_rows_preserve_native_values() {
         &mut ledger(&phases),
     )
     .expect("post-join owned output");
-    let actual = crate::emit::identity_rows::identity_rows(&emission, &package, &mut ample())
+    let actual = crate::emit::identity_rows::identity_rows(&emission, &package, &bounds, &storage)
         .expect("complete materialization");
     assert_eq!(actual, expected);
     assert_eq!(
@@ -114,10 +114,10 @@ fn authentic_identity_rows_preserve_native_values() {
     let bytes = actual
         .to_bytes(&package, &bounds, &storage)
         .expect("genuine carrier");
-    let read = ReadIdentityRows::read(&bytes, &package, &mut ample()).expect("native carrier join");
+    let read = ReadIdentityRows::read(&bytes, &package, &bounds, &storage).expect("native carrier join");
     assert_eq!(read, actual);
     let selected = actual
-        .selected(&package, &mut ample())
+        .selected(&package, &bounds, &storage)
         .expect("native record and union joins");
     for row in actual.source_records() {
         let projected = package
@@ -145,14 +145,16 @@ fn authentic_identity_rows_preserve_native_values() {
 #[trace("TC-1331", "FR-531-AC-33")]
 fn identity_rows_without_storage_refuse_without_allocating() {
     let (emission, package) = fixture();
-    let mut budget = crate::emit::tests::no_storage();
+    let (bounds, _) = execution();
+    let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
     let _ = allocation_counter::measure(|| {});
     let mut outcome = None;
     let allocations = allocation_counter::measure(|| {
         outcome = Some(crate::emit::identity_rows::identity_rows(
             &emission,
             &package,
-            &mut budget,
+            &bounds,
+            &storage,
         ))
     });
     let error = adapter_error(
@@ -161,7 +163,7 @@ fn identity_rows_without_storage_refuse_without_allocating() {
             .expect_err("zero storage refuses"),
     );
     assert_eq!(error.code(), NativeRowErrorCode::Stopped);
-    assert_eq!(budget.storage().live(), 0);
+    assert_eq!(storage.live(), 0);
     assert_eq!(allocations.count_total, 0);
     assert_eq!(allocations.bytes_total, 0);
 }
@@ -206,14 +208,16 @@ fn denied_identity_output_copies_do_not_allocate_payloads_or_diagnostics() {
 #[trace("TC-1331", "FR-531-AC-31")]
 fn final_emission_input_selection_matches_the_existing_native_stage_filter() {
     let (emission, package) = fixture();
+    let (bounds, storage) = execution();
     let existing = fsl_semantics::model::intake::selected_exact_identities_from_rows(
         &package,
         emission.selected_exact_declaration_rows(),
         emission.selected_exact_field_rows(),
-        &mut ample(),
+        &bounds,
+        &storage,
     )
     .expect("existing selected membership");
-    let actual = crate::emit::identity_rows::identity_rows(&emission, &package, &mut ample())
+    let actual = crate::emit::identity_rows::identity_rows(&emission, &package, &bounds, &storage)
         .expect("accounted selected membership");
     assert_eq!(
         actual.declarations(),
@@ -235,13 +239,13 @@ fn source_record_admitted_i128_endpoint_types_are_copied_exactly() {
     assert_eq!(emission.selected_source_record_rows().len(), 1);
     let _ = allocation_counter::measure(|| {});
     let (bounds, storage) = crate::emit::tests::execution();
-    let mut budget = ample();
     let mut copied = None;
     let observed = allocation_counter::measure(|| {
         copied = Some(crate::emit::identity_rows::identity_rows(
             &emission,
             &package,
-            &mut budget,
+            &bounds,
+            &storage,
         ))
     });
     let copied = copied.expect("call executed").expect("boundary output");
@@ -558,11 +562,12 @@ fn source_witness_supplier_refuses_without_storage_or_allocation() {
     let (emission, package) = fixture();
     let emission = std::sync::Arc::new(emission);
     let supplier = SourceWitnessSupplier::new(&emission);
-    let mut budget = crate::emit::tests::no_storage();
+    let (bounds, _) = execution();
+    let empty = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
     let _ = allocation_counter::measure(|| {});
     let mut outcome = None;
     let observed = allocation_counter::measure(|| {
-        outcome = Some(supplier.supply(&package, &mut budget));
+        outcome = Some(supplier.supply(&package, &bounds, &empty));
     });
     let error = match outcome.expect("supplier ran").expect_err("no storage") {
         WitnessSupplyFailure::Rows(error) => error,

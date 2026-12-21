@@ -168,7 +168,6 @@ mod tests {
             )
             .expect("the original type owner admits the Sample fixture");
         let objects = fsl_semantics::model::object_environment::ObjectEnvironment::default();
-        let mut joins = fsl_package::NativeJoinBudget::new(0, 0);
         let bounds = Bounds::new(
             ValueLimits {
                 integer_bits: 1_000_000,
@@ -214,7 +213,6 @@ mod tests {
                         &objects,
                         &mut ctx,
                         &claim,
-                        &mut joins,
                     )
                     .expect("the authentic source owner supplies its original body");
                 assert!(matches!(
@@ -235,7 +233,6 @@ mod tests {
                         &objects,
                         &mut stopped_ctx,
                         &claim,
-                        &mut joins,
                     )
                     .expect("the source callback retains its original stop");
                 assert!(matches!(
@@ -278,7 +275,6 @@ mod tests {
                     &objects,
                     &mut ctx,
                     &wrong,
-                    &mut joins,
                 ),
                 Err(crate::value::TemporalUseFailure::Call(_))
             ),
@@ -385,7 +381,6 @@ mod tests {
         })
         .unwrap();
         assert!(source.input().reference_source_owner().is_some());
-        let mut joins = fsl_package::NativeJoinBudget::new(10_000_000, 10_000_000);
         let source_catalog = fsl_package::ReferenceCatalog::from_checked_model(
             &checked,
             source.reference_model(),
@@ -420,7 +415,7 @@ mod tests {
             .to_bytes(read.admitted(), &bounds, &storage)
             .unwrap();
         let identities =
-            fsl_package::ReadIdentityRows::read(&identity_bytes, read.admitted(), &mut joins)
+            fsl_package::ReadIdentityRows::read(&identity_bytes, read.admitted(), &bounds, &storage)
                 .unwrap();
         let equality = fsl_package::ReadEqualityRows::read(
             &equality_bytes,
@@ -436,15 +431,16 @@ mod tests {
                     identities: &identities,
                     equality: Some(&equality),
                 },
-                &mut joins,
+                &bounds,
+                &storage,
             )
             .unwrap();
         let prepared = PackageModelInput::of_bounded(
             &bare,
             &packages,
             fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-            joins.bounds(),
-            joins.storage(),
+            &bounds,
+            &storage,
         )
         .unwrap();
         let input = prepared.input();
@@ -538,6 +534,7 @@ mod tests {
             )
         })
         .unwrap();
+        let (bounds, storage) = crate::test_support::context();
         let catalog = fsl_package::ReferenceCatalog::from_checked_model(
             &checked,
             system.reference_model(),

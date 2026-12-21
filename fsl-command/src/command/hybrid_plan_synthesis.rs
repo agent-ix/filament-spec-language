@@ -148,11 +148,12 @@ fn settle_generated_claim(
         model_documents,
         read_limits,
         ctx.bounds(),
+        ctx.builder(),
     )
     .map_err(|failure| match failure {
-        adapter::HybridCandidateAdmissionFailure::Stopped(stop) => super::ctx_stop(ctx, stop),
-        adapter::HybridCandidateAdmissionFailure::Evidence
-        | adapter::HybridCandidateAdmissionFailure::Admission => super::RunCause::AnalyzeFault,
+        adapter::HybridCandidateAdmissionFailure::Stopped(stop) => super::RunCause::NativeStop(stop),
+        adapter::HybridCandidateAdmissionFailure::Admission
+        | adapter::HybridCandidateAdmissionFailure::Evidence => super::RunCause::AnalyzeFault,
     })?;
     if deadline_ms.is_some_and(|limit| deadline_reached(limit, started.elapsed())) {
         return Ok(None);

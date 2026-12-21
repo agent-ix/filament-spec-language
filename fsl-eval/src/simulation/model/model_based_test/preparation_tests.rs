@@ -2,7 +2,6 @@
 //! Private authorization inspection after real package preparation has stopped.
 
 use super::*;
-use filament_contract_model::NativeJoinBudget;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use ix_trace_rs::trace;
@@ -32,7 +31,7 @@ fn authenticated_late_callable_preparation_never_rebuilds_an_ordinary_graph() {
         ));
     }
     declarations.push_str("function Target using v(x: Int[0,2]): Boolean pure { x >= 0 }\n");
-    with_callable_source(u64::MAX, &declarations, |input, request, _| {
+    with_callable_source(&declarations, |input, request| {
         let selected = select(&input, &request, &kernel().0, &kernel().1).unwrap();
         fsl_package_read::internal::read::reset_wire_graph_build_count();
         input
@@ -48,7 +47,7 @@ fn authenticated_late_callable_preparation_never_rebuilds_an_ordinary_graph() {
             1
         );
     });
-    with_callable_source(u64::MAX, &declarations, |input, request, _| {
+    with_callable_source(&declarations, |input, request| {
         let selected = select(&input, &request, &kernel().0, &kernel().1).unwrap();
         fsl_package_read::internal::read::reset_wire_graph_build_count();
         native_denial(
@@ -142,7 +141,7 @@ fn imported_late_callable() -> (fsl_package_base::CheckedPackage, NodeKey) {
 #[test]
 fn imported_late_callable_reuses_authenticated_owner_after_validation() {
     let (package, identity) = imported_late_callable();
-    with_package_callable(u64::MAX, &package, identity.clone(), |input, request, _| {
+    with_package_callable(&package, identity.clone(), |input, request| {
         let selected = select(&input, &request, &kernel().0, &kernel().1).unwrap();
         assert!(matches!(&selected, Selection::Value { owner, .. } if *owner > 0));
         let Selection::Value {
@@ -180,7 +179,7 @@ fn imported_late_callable_reuses_authenticated_owner_after_validation() {
             1
         );
     });
-    with_package_callable(u64::MAX, &package, identity.clone(), |input, request, _| {
+    with_package_callable(&package, identity.clone(), |input, request| {
         let selected = select(&input, &request, &kernel().0, &kernel().1).unwrap();
         fsl_package_read::internal::read::reset_wire_graph_build_count();
         native_denial(
@@ -204,7 +203,7 @@ fn imported_late_callable_reuses_authenticated_owner_after_validation() {
             .entries
             .is_empty());
     });
-    with_package_callable(u64::MAX, &package, identity, |input, request, _| {
+    with_package_callable(&package, identity, |input, request| {
         let selected = select(&input, &request, &kernel().0, &kernel().1).unwrap();
         fsl_package_read::internal::read::reset_wire_graph_build_count();
         native_denial(
@@ -231,27 +230,22 @@ fn imported_late_callable_reuses_authenticated_owner_after_validation() {
 }
 
 fn with_callable<T>(
-    visits: u64,
     run: impl FnOnce(
         super::super::super::PackageModelInput<'_>,
         ModelBasedTestRequest<'_>,
-        std::sync::Arc<std::sync::Mutex<NativeJoinBudget>>,
     ) -> T,
 ) -> T {
     with_callable_source(
-        visits,
         "function Target using v(x: Int[0,2]): Boolean pure { x >= 0 }\n",
         run,
     )
 }
 
 fn with_callable_source<T>(
-    visits: u64,
     declarations: &str,
     run: impl FnOnce(
         super::super::super::PackageModelInput<'_>,
         ModelBasedTestRequest<'_>,
-        std::sync::Arc<std::sync::Mutex<NativeJoinBudget>>,
     ) -> T,
 ) -> T {
     let source = format!(
@@ -288,17 +282,15 @@ fn with_callable_source<T>(
         .checker_record()
         .function_identity("Target")
         .unwrap();
-    with_package_callable(visits, &package, identity, run)
+    with_package_callable(&package, identity, run)
 }
 
 fn with_package_callable<T>(
-    visits: u64,
     package: &fsl_package_base::CheckedPackage,
     identity: NodeKey,
     run: impl FnOnce(
         super::super::super::PackageModelInput<'_>,
         ModelBasedTestRequest<'_>,
-        std::sync::Arc<std::sync::Mutex<NativeJoinBudget>>,
     ) -> T,
 ) -> T {
     let emit = fsl_package_base::EmitLimits::fixture();
@@ -316,22 +308,23 @@ fn with_package_callable<T>(
         fsl_package::SourceWitnessSupplier::new(&emission),
     )
     .unwrap();
-    let mut budget = NativeJoinBudget::new(visits, u64::MAX);
     let (bounds, storage) = kernel();
     let supply = fsl_package::source_supply(&read, &bounds, &storage).unwrap();
-    let bare = supply.bare(&read, &mut budget).unwrap();
+    let bare = supply.bare(&read, &bounds, &storage).unwrap();
     let input = super::super::super::PackageModelInput::of_item_inputs_cancellable(
         &bare,
         None,
         &[],
         &domains,
         Default::default(),
-        &mut budget,
+        &bounds,
+        &storage,
     )
     .unwrap();
-    let budget = std::sync::Arc::new(std::sync::Mutex::new(budget));
-    let input =
-        input.with_reference_budget(std::sync::Arc::clone(&budget), IdentityLimits::default());
+    let input = input.with_reference_budget(
+        std::sync::Arc::new(crate::simulation::model::ReferenceExecution::new(&bounds, &storage)),
+        IdentityLimits::default(),
+    );
     let request = ModelBasedTestRequest {
         clause: Some(identity),
         profile: filament_semantic_value::selection::DefinitionRef::new(
@@ -354,7 +347,7 @@ fn with_package_callable<T>(
         exploration: Default::default(),
         position_limit: 100,
     };
-    run(input, request, budget)
+    run(input, request)
 }
 
 #[trace("FR-752-AC-26", "FR-753-AC-11")]
@@ -364,11 +357,11 @@ fn stopped_literal_helper_preparation_publishes_no_private_authorization() {
         "function Piece using v(x: Int[0,1]): Text[0,8; nfc] pure { if x = 0 then Text(\"é\") else Text(\"b\") }\nfunction Consume using v(t: Text[0,8; nfc], x: Int[0,1]): Boolean pure { x = 0 }\nfunction Target using v(x: Int[0,1]): Boolean pure { Consume(Piece(x), x) }\n",
         "function Piece using v(x: Int[0,1]): JsonObject pure { if x = 0 then JsonObject(\"1.5\") else JsonObject(\"1e+30\") }\nfunction Consume using v(t: JsonObject, x: Int[0,1]): Boolean pure { x = 0 }\nfunction Target using v(x: Int[0,1]): Boolean pure { Consume(Piece(x), x) }\n",
     ] {
-        with_callable_source(u64::MAX, declarations, |input, request, _| {
+        with_callable_source(declarations, |input, request| {
             input.prepare_model_based_target(&request, &kernel().0, &kernel().1).unwrap();
             assert_eq!(input.model_test_preparation.lock().unwrap().entries.len(), 1);
         });
-        with_callable_source(u64::MAX, declarations, |input, request, _| {
+        with_callable_source(declarations, |input, request| {
             native_denial(
                 input
                     .prepare_model_based_target(&request, &cancelled().0, &cancelled().1)
@@ -410,7 +403,7 @@ fn native_denial(error: ModelBasedTestError) {
 #[trace("FR-752-AC-25", "FR-752-AC-26")]
 #[test]
 fn stopped_preparation_and_consuming_lookup_leave_no_private_authorization() {
-    with_callable(u64::MAX, |input, request, _| {
+    with_callable(|input, request| {
         input
             .prepare_model_based_target(&request, &kernel().0, &kernel().1)
             .unwrap();
@@ -419,7 +412,7 @@ fn stopped_preparation_and_consuming_lookup_leave_no_private_authorization() {
             1
         );
     });
-    with_callable(u64::MAX, |input, request, _| {
+    with_callable(|input, request| {
         native_denial(
             input
                 .prepare_model_based_target(&request, &cancelled().0, &cancelled().1)
@@ -436,7 +429,7 @@ fn stopped_preparation_and_consuming_lookup_leave_no_private_authorization() {
         );
     });
     for consume in [false, true] {
-        with_callable(u64::MAX, |input, request, _| {
+        with_callable(|input, request| {
             input
                 .prepare_model_based_target(&request, &kernel().0, &kernel().1)
                 .unwrap();
@@ -510,7 +503,7 @@ impl RootAdmission for CountAdmission {
 fn a_poisoned_preparation_cache_is_a_fault_before_root_admission() {
     use filament_semantic_value::catalog::{CatalogCode, Category};
     use std::panic::{catch_unwind, AssertUnwindSafe};
-    with_callable(u64::MAX, |input, request, _| {
+    with_callable(|input, request| {
         input
             .prepare_model_based_target(&request, &kernel().0, &kernel().1)
             .unwrap();

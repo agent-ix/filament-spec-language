@@ -7,7 +7,6 @@
 
 use filament_contract_model::{
     CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
-    NativeJoinBudget,
 };
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_package::{emit, CheckedPackage, EmitLimits, EmitRefusal, ReadIdentityRows};
@@ -102,7 +101,8 @@ fn emitted_and_joined(package: &CheckedPackage) -> (Value, Value) {
     let rows = fsl_package::identity_rows(
         &emission,
         &checked,
-        &mut NativeJoinBudget::new(10_000_000, 10_000_000),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the identity-row join admits the package");
     let constructed = ReadIdentityRows::of_rows_with_source_rows(
@@ -117,12 +117,17 @@ fn emitted_and_joined(package: &CheckedPackage) -> (Value, Value) {
         emission.source_object_operations().to_vec(),
     );
     let identities = constructed
-        .to_bytes(&checked)
+        .to_bytes(
+            &checked,
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
         .expect("the identity rows serialize");
     ReadIdentityRows::read(
         &identities,
         &checked,
-        &mut NativeJoinBudget::new(10_000_000, 10_000_000),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the complete source identity-row join admits the package");
     (

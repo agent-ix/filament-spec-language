@@ -259,12 +259,21 @@ fn authored_interval_native_pairs_preserve_source_order_and_exact_brackets() {
             let admitted = crate::package_admission::admit_checked_package(emission.package().bytes(), &admission_documents(&fixture.documents),
                 crate::V2ReadLimits::fixture())
                 .unwrap();
-            let mut budget = crate::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
-            let identities = crate::emit::identity_rows::identity_rows(&emission, &admitted, &mut budget).unwrap();
-            let equality = crate::emit::equality_reader::equality_witness(&emission, &admitted, &mut budget).unwrap();
+            let identities = crate::emit::identity_rows::identity_rows(
+                &emission,
+                &admitted,
+                &bounds,
+                &storage,
+            ).unwrap();
+            let equality = crate::emit::equality_reader::equality_witness(
+                &emission,
+                &admitted,
+                &bounds,
+                &storage,
+            ).unwrap();
             let bare = crate::BarePackage::new(&admitted).with_supply(crate::BareSupply {
                 identities: &identities, equality: Some(&equality),
-            }, &mut budget).unwrap();
+            }, &bounds, &storage).unwrap();
             let names = admitted.temporal_clause_names().unwrap();
             assert_eq!(names.len(), copies);
             for name in names {
@@ -277,12 +286,12 @@ fn authored_interval_native_pairs_preserve_source_order_and_exact_brackets() {
                         .unwrap()
                         .expect("the claim's declaration has a key"),
                     { let (b, s) = crate::emit::tests::execution(); filament_exact::Origin::construct({ let (b, s) = crate::emit::tests::execution(); filament_exact::Role::construct(String::from("claim"), &b, &s).expect("a role") }, name.occurrence, &b, &s).expect("an origin") });
-                let form = bare.temporal_clause_run_form_for_use(&claim, &mut budget).unwrap();
+                let form = bare.temporal_clause_run_form_for_use(&claim, &bounds, &storage).unwrap();
                 let record = fixture.package.checker_record();
                 let source = record.checked().temporal_clauses()[clause_index].clause();
                 let source_facts = &record.temporal_clause_facts()[clause_index];
                 let binding = copied_binding(source_facts.time_binding().unwrap());
-                let package_form = bare.temporal_clause_run_form_for_use(&claim, &mut budget).unwrap();
+                let package_form = bare.temporal_clause_run_form_for_use(&claim, &bounds, &storage).unwrap();
                 let (checked, checked_facts) = fsl_semantics::source::package_model_time_clause(
                     package_form, record.scope().types(), 1000, binding, &bounds, &storage).unwrap();
                 assert_eq!(checked.timed_form(), source.timed_form());
@@ -304,7 +313,7 @@ fn authored_interval_native_pairs_preserve_source_order_and_exact_brackets() {
                     assert_ne!(pair.region, pair.operator_region);
                     let root = CheckedUseLocationRoot { declaration: name.declaration.clone(), occurrence: name.occurrence,
                         slot: CheckedUseLocationSlot::TemporalInterval { formula_ordinal: visit as u64 } };
-                    let mut cursor = admitted.use_locations_with_budget(&root, &mut budget).unwrap();
+                    let mut cursor = admitted.use_locations_bounded(&root, &bounds, &storage).unwrap();
                     let read = cursor.next_location().unwrap().unwrap();
                     assert_eq!(read.row.visit, 0);
                     assert_eq!(read.row.term_ordinal, 0);
@@ -351,10 +360,8 @@ fn prepared_source_emission_preserves_original_owner_context() {
         }),
         Err(crate::EmitRefusal::SourceUseContextChanged)
     ));
-    let changed = crate::EmitLimits::fixture().with_use_location_limits(
-        crate::EmitLimits::fixture().use_location_work_units - 1,
-        crate::EmitLimits::fixture().use_location_storage - 1,
-    );
+    let mut changed = crate::EmitLimits::fixture();
+    changed.use_location_storage -= 1;
     assert!(matches!(
         operation(&fixture).emit(&crate::EmitRequest::new(changed)),
         Err(crate::EmitRefusal::SourceUseContextChanged)
@@ -452,18 +459,28 @@ fn prepared_source_boundary_refuses_graph_only_and_poisoned_owners() {
         crate::V2ReadLimits::fixture(),
     )
     .unwrap();
-    let mut budget = crate::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identities =
-        crate::emit::identity_rows::identity_rows(&plain, &admitted, &mut budget).unwrap();
+        crate::emit::identity_rows::identity_rows(
+            &plain,
+            &admitted,
+            &bounds,
+            &storage,
+        ).unwrap();
     let equality =
-        crate::emit::equality_reader::equality_witness(&plain, &admitted, &mut budget).unwrap();
+        crate::emit::equality_reader::equality_witness(
+            &plain,
+            &admitted,
+            &bounds,
+            &storage,
+        ).unwrap();
     let bare = crate::BarePackage::new(&admitted)
         .with_supply(
             crate::BareSupply {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            &bounds,
+            &storage,
         )
         .unwrap();
     let names = admitted.temporal_clause_names().unwrap();
@@ -487,7 +504,7 @@ fn prepared_source_boundary_refuses_graph_only_and_poisoned_owners() {
         },
     );
     let form = bare
-        .temporal_clause_run_form_for_use(&claim, &mut budget)
+        .temporal_clause_run_form_for_use(&claim, &bounds, &storage)
         .unwrap();
     assert!(
         form.temporal_intervals.iter().any(Option::is_some),
@@ -539,10 +556,8 @@ fn independent_caller_owners_emit_identical_bytes_and_share_one_grant() {
         .emit(&crate::EmitRequest::new(crate::EmitLimits::fixture()))
         .unwrap();
     // A larger valid allowance and another Cancel are another independent request.
-    let larger = crate::EmitLimits::fixture().with_use_location_limits(
-        crate::EmitLimits::fixture().use_location_work_units * 2,
-        crate::EmitLimits::fixture().use_location_storage * 2,
-    );
+    let mut larger = crate::EmitLimits::fixture();
+    larger.use_location_storage *= 2;
     let cancel_two = filament_exact::Cancel::new();
     let mut second = crate::UseEmissionBudget::new(larger, &cancel_two);
     let second_bytes = crate::source_emission_operation(&fixture.package, &mut second)
@@ -601,7 +616,8 @@ fn a_denied_explicit_owner_keeps_its_first_denial_and_reuses_no_partial_output()
         false,
         "interval-denied",
     );
-    let tiny = crate::EmitLimits::fixture().with_use_location_limits(1, 1);
+    let mut tiny = crate::EmitLimits::fixture();
+    tiny.use_location_storage = 1;
     let mut owner = crate::UseEmissionBudget::new(tiny, &filament_exact::Cancel::new());
     let first = crate::source_emission_operation(&fixture.package, &mut owner)
         .unwrap()

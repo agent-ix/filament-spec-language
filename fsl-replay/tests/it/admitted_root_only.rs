@@ -27,7 +27,7 @@ fn admit(
     bytes: &[u8],
     stages: StageLimits,
 ) -> Result<fsl_replay::EmittedUnit<fsl_replay::AdmittedContext>, AdmittedRefusal> {
-    let native = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
     compile_admitted(
         fsl_replay::CompileRequest::new(
             fsl_replay::CompileUnit {
@@ -41,7 +41,7 @@ fn admit(
             stages,
             ReplayLimits::default(),
         ),
-        &native,
+        &fixture.exec(),
     )
 }
 

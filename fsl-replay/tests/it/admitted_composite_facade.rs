@@ -17,10 +17,6 @@ use fsl_replay_spine::route::{route_exec, test_bounds};
 use ix_trace_rs::trace;
 use std::collections::BTreeSet;
 
-fn native() -> filament_contract_model::NativeJoinBudget {
-    filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000)
-}
-
 use filament_exact::Cancel;
 use filament_exact::{ValueType, VariantId};
 use filament_semantic_value::declaration::CompositeShape;
@@ -72,7 +68,7 @@ fn admit(text: &str, dependencies: &DependencyInput) -> EmittedUnit<AdmittedCont
             limits(),
             ReplayLimits::default(),
         ),
-        &native(),
+        &fsl_replay_base::test_support::FixtureContext::new().exec(),
     )
     .expect("the unit compiles")
 }
@@ -206,7 +202,7 @@ fn selected_record(
     let route = test_bounds();
     let exec = route_exec(&route);
     let plain = fsl_replay::compile_package(request(), &exec).expect("checked emission");
-    let admitted = compile_admitted(request(), &native()).expect("selected record context");
+    let admitted = compile_admitted(request(), &fsl_replay_base::test_support::FixtureContext::new().exec()).expect("selected record context");
     let context = admitted.context();
     assert_eq!(context.package_bytes(), plain.package().bytes());
     assert_eq!(context.package_bytes(), admitted.package().bytes());
@@ -576,7 +572,7 @@ fn a_dependencys_composite_is_foreign() {
             limits(),
             ReplayLimits::default(),
         ),
-        &native(),
+        &fsl_replay_base::test_support::FixtureContext::new().exec(),
     )
     .expect("the library compiles");
     let found = |name: &str| {

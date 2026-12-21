@@ -409,10 +409,19 @@ fn prepared<R>(
     ) -> R,
 ) -> R {
     let (bounds, storage) = crate::emit::tests::execution();
-    let mut budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identities =
-        crate::emit::identity_rows::identity_rows(emission, admitted, &mut budget).unwrap();
-    let witness = crate::emit::equality_reader::equality_witness(emission, admitted, &mut budget)
+        crate::emit::identity_rows::identity_rows(
+            emission,
+            admitted,
+            &bounds,
+            &storage,
+        ).unwrap();
+    let witness = crate::emit::equality_reader::equality_witness(
+        emission,
+        admitted,
+        &bounds,
+        &storage,
+    )
         .expect("the original admitted unit witness");
     let equality = crate::ReadEqualityRows::read(
         &witness.to_bytes(admitted, &bounds, &storage).unwrap(),
@@ -427,7 +436,8 @@ fn prepared<R>(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            &bounds,
+            &storage,
         )
         .unwrap();
     let mut preparation = InputPreparation::new(

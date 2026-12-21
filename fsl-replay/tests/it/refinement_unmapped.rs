@@ -1218,10 +1218,11 @@ fn an_inherited_operation_row_lifts_its_receiver_against_its_target_subtype() {
         )
         .expect("the emitted package reads back");
         let admitted = read.admitted();
-        let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
-        let identities = fsl_package::identity_rows(&emitted, admitted, &mut budget)
+        let bounds = test_bounds();
+        let mut ctx = route_ctx(&bounds, StorageLimits::default());
+        let identities = fsl_package::identity_rows(&emitted, admitted, ctx.bounds(), ctx.builder())
             .expect("the package identity rows read");
-        let equality = fsl_package::equality_witness(&emitted, admitted, &mut budget)
+        let equality = fsl_package::equality_witness(&emitted, admitted, ctx.bounds(), ctx.builder())
             .expect("the package equality rows read");
         let bare = fsl_package::BarePackage::new(admitted)
             .with_supply(
@@ -1229,14 +1230,16 @@ fn an_inherited_operation_row_lifts_its_receiver_against_its_target_subtype() {
                     identities: &identities,
                     equality: Some(&equality),
                 },
-                &mut budget,
+                ctx.bounds(),
+                ctx.builder(),
             )
             .expect("the emitted package identities join");
-        let input = PackageModelInput::of(
+        let input = PackageModelInput::of_bounded(
             &bare,
             world.packages(),
             ModelNormalizationLimits::default(),
-            &mut budget,
+            ctx.bounds(),
+            ctx.builder(),
         )
         .expect("the admitted package model input");
         let refinement_node = admitted
@@ -1249,8 +1252,6 @@ fn an_inherited_operation_row_lifts_its_receiver_against_its_target_subtype() {
             .clone();
         let view = fsl_package::AnalysisView::refinement(&bare, &refinement_node)
             .expect("the admitted refinement view");
-        let bounds = test_bounds();
-        let mut ctx = route_ctx(&bounds, StorageLimits::default());
         let exec = route_exec(&bounds);
         let refinement = fsl_replay::read_package_refinement(
             view,

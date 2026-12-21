@@ -684,17 +684,16 @@ step Impl::Counter::retryB -> stutter;
         )
         .expect("the protocol package reads");
         let admitted = read.admitted();
-        let fixture_bounds = fsl_replay_base::test_support::fixture_bounds();
-        let mut budget =
-            fsl_package_base::V2ReadLimits::fixture().native_join_budget(&fixture_bounds);
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let (bounds, storage) = (fixture.bounds(), fixture.storage());
         let identities =
             fsl_package_read::source_read::identity_rows(
-                &emitted, admitted, budget.bounds(), budget.storage(),
+                &emitted, admitted, bounds, storage,
             )
                 .expect("original identities");
         let equality =
             fsl_package_read::source_read::equality_witness(
-                &emitted, admitted, budget.bounds(), budget.storage(),
+                &emitted, admitted, bounds, storage,
             )
                 .expect("original equality");
         let bare = BarePackage::new(admitted)
@@ -703,15 +702,16 @@ step Impl::Counter::retryB -> stutter;
                     identities: &identities,
                     equality: Some(&equality),
                 },
-                &mut budget,
+                bounds,
+                storage,
             )
             .expect("the package joins its own identity supply");
         let unread_transition = match PackageModelInput::of_bounded(
             &bare,
             world.package_provision(),
             ModelNormalizationLimits::default(),
-            budget.bounds(),
-            budget.storage(),
+            bounds,
+            storage,
         ) {
             Err(fsl_eval::simulation::model::PendingPackageForm::Form {
                 form: fsl_package_read::model_input_form::UnreadModelForm::State,
@@ -747,7 +747,8 @@ step Impl::Counter::retryB -> stutter;
                     identities: &identities,
                     equality: Some(&equality),
                 },
-                &mut budget,
+                bounds,
+                storage,
             )
             .expect("the separate read joins its authentic witnesses");
         let foreign_view =
@@ -759,7 +760,7 @@ step Impl::Counter::retryB -> stutter;
             assert!(
                 matches!(PackageModelInput::of_protocol_refinements_cancellable(
                 &bare, views, world.package_provision(), ModelNormalizationLimits::default(),
-                &mut budget,
+                bounds, storage,
             ), Err(fsl_eval::simulation::model::PendingPackageForm::Form {
                 form: fsl_package_read::model_input_form::UnreadModelForm::State, node,
             }) if node == unread_transition),
@@ -771,7 +772,8 @@ step Impl::Counter::retryB -> stutter;
             &[view],
             world.package_provision(),
             ModelNormalizationLimits::default(),
-            &mut budget,
+            bounds,
+            storage,
         )
         .expect("the original selected protocol refinement covers its model derivatives");
         let missing_owner =

@@ -65,7 +65,8 @@ fn package_protocol_forms_checker_proofs_keep_binders_and_application_provenance
                 identities: &fixture.identity_rows,
                 equality: None,
             },
-            &mut crate::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
+            &bounds,
+            &storage,
         )
         .expect("the authentic identity witness is admitted");
     let form = crate::AnalysisView::protocol_execution_named(&bare, "OrderFlow")
@@ -142,6 +143,7 @@ impl Fixture {
 }
 
 fn fixture_over(text: &str) -> Fixture {
+    let (bounds, storage) = crate::emit::tests::execution();
     let domain = document();
     let packages = crate::emit::tests::model_input([domain.as_slice()]).expect("model intake");
     let source = format!(
@@ -184,7 +186,8 @@ fn fixture_over(text: &str) -> Fixture {
     let identity_rows = crate::emit::identity_rows::identity_rows(
         &emission,
         &fsl_read,
-        &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+        &bounds,
+        &storage,
     )
     .expect("final identity rows");
     Fixture {
@@ -1343,7 +1346,8 @@ fn the_execution_view_reads_attempt_facts_from_package_nodes() {
                 identities: &fixture.identity_rows,
                 equality: None,
             },
-            &mut crate::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
+            &bounds,
+            &storage,
         )
         .expect("the fixture budget admits the supply");
     let via_analysis_view = crate::AnalysisView::protocol_execution_named(&bare, "OrderFlow")

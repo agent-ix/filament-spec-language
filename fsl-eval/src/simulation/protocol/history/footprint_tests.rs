@@ -501,27 +501,28 @@ fn exercise_selection(
     )
     .expect("actual checked source emits and strict bytes admit");
     let admitted = read.admitted();
-    let (bounds, storage) = crate::test_support::context();
-    let rows = fsl_package::identity_rows(read.emission(), admitted, &bounds, &storage)
+    let (supply_bounds, supply_storage) = fsl_package::V2ReadLimits::fixture()
+        .execution_resources(&filament_exact::Cancel::new());
+    let rows = fsl_package::identity_rows(read.emission(), admitted, &supply_bounds, &supply_storage)
         .expect("genuine emitted identity join");
-    let equality = fsl_package::equality_witness(read.emission(), admitted, &bounds, &storage)
+    let equality = fsl_package::equality_witness(read.emission(), admitted, &supply_bounds, &supply_storage)
         .expect("genuine emitted equality join");
-    let mut join_budget = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let bare = fsl_package::BarePackage::new(admitted)
         .with_supply(
             fsl_package::BareSupply {
                 identities: &rows,
                 equality: Some(&equality),
             },
-            &mut join_budget,
+            &supply_bounds,
+            &supply_storage,
         )
         .expect("strict bare supply admits actual native witnesses");
     let input = crate::simulation::model::PackageModelInput::of_bounded(
         &bare,
         world.packages(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-        &bounds,
-        &storage,
+        &supply_bounds,
+        &supply_storage,
     )
     .expect("actual package model authority admits");
     let system = world

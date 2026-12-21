@@ -5,8 +5,9 @@ use super::*;
 use crate::bare::{BareSupply, ReadIdentityRows};
 use crate::equality_file::ReadEqualityRows;
 use crate::BarePackage;
-use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
-use filament_exact::CancelCause;
+use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
+use filament_exact::{Bounds, Cancel, CancelCause, StorageBudget};
+use fsl_package_base::V2ReadLimits;
 use fsl_semantics::check::StateModelAssembly;
 use ix_trace_rs::trace;
 use std::collections::BTreeMap;
@@ -14,15 +15,15 @@ use std::collections::BTreeMap;
 // These three byte files are emitted together by the source fixture in
 // fsl-eval's timed_availability_tests; only optional operation_effects is absent.
 fn fixture(duplicate_model: bool, check: impl FnOnce(&BarePackage<'_>)) {
-    let setup = fsl_package_base::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let (setup_bounds, setup_storage) = V2ReadLimits::fixture().execution_resources(&Cancel::new());
     let packages = fsl_model_intake::package_input(
         [include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../examples/config-version/model.semantic-ir.json"
         ))
         .as_slice()],
-        setup.bounds(),
-        setup.storage(),
+        &setup_bounds,
+        &setup_storage,
     )
     .unwrap();
     let limits = fsl_package_base::V2ReadLimits::bounded(1 << 24);
@@ -34,15 +35,16 @@ fn fixture(duplicate_model: bool, check: impl FnOnce(&BarePackage<'_>)) {
         limits,
     )
     .unwrap();
-    let mut authority = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let (authority_bounds, authority_storage) = limits.execution_resources(&Cancel::new());
     let original_identities = ReadIdentityRows::read(
         include_bytes!("fixtures/identities.json"),
         &original,
-        &mut authority,
+        &authority_bounds,
+        &authority_storage,
     )
     .unwrap();
     if duplicate_model {
-        let roots = TimedModelNodes::from_admitted(&original, authority.bounds(), authority.storage())
+        let roots = TimedModelNodes::from_admitted(&original, &authority_bounds, &authority_storage)
             .unwrap();
         let owner = &original_identities.source_objects()[0].structural_node;
         let source = roots.iter().find(|root| &root.model == owner).unwrap();
@@ -84,14 +86,15 @@ fn fixture(duplicate_model: bool, check: impl FnOnce(&BarePackage<'_>)) {
     let identities = ReadIdentityRows::read(
         include_bytes!("fixtures/identities.json"),
         &admitted,
-        &mut authority,
+        &authority_bounds,
+        &authority_storage,
     )
     .unwrap();
     let equality = ReadEqualityRows::read(
         include_bytes!("fixtures/equality.json"),
         &admitted,
-        authority.bounds(),
-        authority.storage(),
+        &authority_bounds,
+        &authority_storage,
     )
     .unwrap();
     let bare = BarePackage::new(&admitted)
@@ -100,7 +103,8 @@ fn fixture(duplicate_model: bool, check: impl FnOnce(&BarePackage<'_>)) {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut authority,
+            &authority_bounds,
+            &authority_storage,
         )
         .unwrap();
     check(&bare);
@@ -115,17 +119,13 @@ fn phase_locus() -> NativeJoinLocus {
 
 fn prepare_owner<'p>(
     bare: &'p BarePackage<'p>,
-    original: &mut NativeJoinBudget,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> (UnavailableSourceModels<'p>, WireGraph) {
-    {
-        let mut preparation = InputPreparation::of(original, phase_locus());
-        preparation.work(7).unwrap();
-        preparation.storage(3, 0).unwrap();
-    }
     let (_, mut owner) = UnavailableSourceModels::read_bounded(
-        bare, true, true, original.bounds(), original.storage(), None,
+        bare, true, true, bounds, storage, None,
     ).unwrap();
-    let mut preparation = InputPreparation::of(original, phase_locus());
+    let mut preparation = InputPreparation::new(bounds, storage, phase_locus());
     owner.prepare_timed_models(&mut preparation).unwrap();
     let graph = bare.package().resolved_graph();
     let keys = WireGraph::try_with_operand_rows_native(
@@ -141,8 +141,8 @@ fn prepare_owner<'p>(
 #[trace("FR-940-AC-67", "FR-940-AC-76", "FR-940-AC-77")]
 fn unavailable_duplicate_model_roots_refuse_the_second_original_root() {
     fixture(true, |bare| {
-        let mut original = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        let (owner, keys) = prepare_owner(bare, &mut original);
+        let (bounds, storage) = V2ReadLimits::fixture().execution_resources(&Cancel::new());
+        let (owner, keys) = prepare_owner(bare, &bounds, &storage);
         let [first, second] = owner.timed_model_nodes() else {
             panic!("two genuine roots")
         };
@@ -158,9 +158,9 @@ fn unavailable_duplicate_model_roots_refuse_the_second_original_root() {
             Default::default(),
         );
         let operations = state
-            .operation_table(&BTreeMap::new(), original.bounds(), original.storage())
+            .operation_table(&BTreeMap::new(), &bounds, &storage)
             .unwrap();
-        let mut preparation = InputPreparation::of(&original, phase_locus());
+        let mut preparation = InputPreparation::new(&bounds, &storage, phase_locus());
         let Err(BareTimedModelFailure::Unread(node)) =
             owner.direct_dense_tables(&state, &operations, &keys, &mut preparation)
         else {
@@ -197,16 +197,16 @@ fn native_stop(error: BareTimedModelFailure) -> crate::input_preparation::InputP
 #[trace("FR-940-AC-67", "FR-940-AC-77")]
 fn unavailable_root_cancellation_stops_the_join_and_consumption() {
     fixture(false, |bare| {
-        let mut original = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        let (owner, keys) = prepare_owner(bare, &mut original);
-        original.bounds().cancel().cancel(CancelCause::Deadline);
+        let (bounds, storage) = V2ReadLimits::fixture().execution_resources(&Cancel::new());
+        let (owner, keys) = prepare_owner(bare, &bounds, &storage);
+        bounds.cancel().cancel(CancelCause::Deadline);
         let mut consumed = BTreeSet::new();
         let failure = owner
             .consume_if_unavailable(
                 source_root(&owner),
                 &keys,
                 &mut consumed,
-                &mut InputPreparation::of(&original, phase_locus()),
+                &mut InputPreparation::new(&bounds, &storage, phase_locus()),
                 false,
             )
             .unwrap_err();
@@ -224,14 +224,14 @@ fn unavailable_root_cancellation_stops_the_join_and_consumption() {
 #[trace("FR-940-AC-67", "FR-940-AC-77")]
 fn duplicate_model_comparison_stops_on_the_original_cancellation() {
     fixture(false, |bare| {
-        let mut original = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        let (owner, _) = prepare_owner(bare, &mut original);
+        let (bounds, storage) = V2ReadLimits::fixture().execution_resources(&Cancel::new());
+        let (owner, _) = prepare_owner(bare, &bounds, &storage);
         let roots = owner.timed_model_nodes();
-        original.bounds().cancel().cancel(CancelCause::Deadline);
+        bounds.cancel().cancel(CancelCause::Deadline);
         let failure = crate::bare_timed::check_timed_model_owner(
             &roots[1],
             &roots[..1],
-            &mut InputPreparation::of(&original, phase_locus()),
+            &mut InputPreparation::new(&bounds, &storage, phase_locus()),
         )
         .unwrap_err();
         assert_eq!(

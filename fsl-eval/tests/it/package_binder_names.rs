@@ -71,10 +71,11 @@ fn reader_names(body: &str) -> (Vec<String>, Vec<String>, Vec<Vec<Vec<String>>>)
     )
     .expect("the reader admits the package");
     let v2 = read.admitted();
-    let budget = || fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
-    let identities = fsl_package::identity_rows(&emission, v2, &mut budget())
+    let (witness_bounds, witness_storage) = fsl_package_base::V2ReadLimits::fixture()
+        .execution_resources(&filament_exact::Cancel::new());
+    let identities = fsl_package::identity_rows(&emission, v2, &witness_bounds, &witness_storage)
         .expect("the identity rows materialize");
-    let equality = fsl_package::equality_witness(&emission, v2, &mut budget())
+    let equality = fsl_package::equality_witness(&emission, v2, &witness_bounds, &witness_storage)
         .expect("the equality witness materializes");
     let bare = fsl_package::BarePackage::new(v2)
         .with_supply(
@@ -82,7 +83,8 @@ fn reader_names(body: &str) -> (Vec<String>, Vec<String>, Vec<Vec<Vec<String>>>)
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget(),
+            &witness_bounds,
+            &witness_storage,
         )
         .expect("the fixture budget admits the supply");
     let projection = bare

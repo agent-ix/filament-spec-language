@@ -198,9 +198,8 @@ fn the_switch_transition_reads_back_typed_subject_input_post_claim_and_source() 
     command.extend(args(&[model, program]));
     let bytes = emit(&Request::parse(&command).unwrap()).expect("the transition form emits");
     let fixture = fsl_replay_base::test_support::FixtureContext::new();
-    let reader = fsl_package::V2ReadLimits::fixture()
-        .native_join_budget(fsl_replay_base::test_support::fixture_bounds())
-        .with_execution(fixture.bounds(), fixture.storage());
+    let reader =
+        filament_contract_model::CheckedNativeTraversalBudget::new(fixture.bounds(), fixture.storage());
     let identity = filament_semantic_value::identity_limits::IdentityLimits {
         input_bytes: fsl_foundation::Setting::IdentityInputBytes.default_bound().unwrap(),
     };

@@ -189,11 +189,21 @@ mod tests {
              unit ms : Time = rational(1, 1000) * s;\n\
              dimension Money; unit U : Money = rational(1, 1);",
         );
-        let mut budget = fsl_package_base::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+        let (bounds, storage) = crate::emit::tests::execution();
         let identities =
-            crate::emit::identity_rows::identity_rows(&emission, &package, &mut budget).unwrap();
+            crate::emit::identity_rows::identity_rows(
+                &emission,
+                &package,
+                &bounds,
+                &storage,
+            ).unwrap();
         let equality =
-            crate::emit::equality_reader::equality_witness(&emission, &package, &mut budget)
+            crate::emit::equality_reader::equality_witness(
+                &emission,
+                &package,
+                &bounds,
+                &storage,
+            )
                 .unwrap();
         let bare = fsl_package_read::bare::BarePackage::new(&package)
             .with_supply(
@@ -201,7 +211,8 @@ mod tests {
                     identities: &identities,
                     equality: Some(&equality),
                 },
-                &mut budget,
+                &bounds,
+                &storage,
             )
             .expect("the actual admitted units join");
         assert_eq!(
@@ -416,20 +427,26 @@ mod tests {
                 .count(),
             1
         );
-        let mut budget = fsl_package_base::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
         let root_equality =
-            crate::emit::equality_reader::equality_witness(&root_emission, &admitted, &mut budget)
+            crate::emit::equality_reader::equality_witness(
+                &root_emission,
+                &admitted,
+                &bounds,
+                &storage,
+            )
                 .expect("the original root's unit witnesses");
         let identities = crate::emit::identity_rows::identity_rows(
             &dependency_emission,
             &dependency,
-            &mut budget,
+            &bounds,
+            &storage,
         )
         .expect("dependency identities");
         let equality = crate::emit::equality_reader::equality_witness(
             &dependency_emission,
             &dependency,
-            &mut budget,
+            &bounds,
+            &storage,
         )
         .expect("dependency unit witnesses");
         let identity_bytes = identities.to_bytes(&dependency, &bounds, &storage).expect("identity bytes");
@@ -442,9 +459,9 @@ mod tests {
             (equality_bytes.into(), equality),
         )];
         let mut bare = fsl_package_read::bare::BarePackage::new(&admitted)
-            .with_dependency_artifacts(&artifacts, &mut budget)
+            .with_dependency_artifacts(&artifacts, &bounds, &storage)
             .expect("the actual dependency artifacts join");
-        bare.replace_units_for_test(read_unit_table(&admitted, root_equality.source_units(), &mut budget)
+        bare.replace_units_for_test(read_unit_table(&admitted, root_equality.source_units(), &bounds, &storage)
             .expect("the admitted local unit definitions"));
         let table = world_units(&bare, &bounds, &storage).expect("the Package operand reconstructs the runtime graph");
         let declared_unit = |package: &CheckedPackageV2| {

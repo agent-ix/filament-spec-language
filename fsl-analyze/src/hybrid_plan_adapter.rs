@@ -536,18 +536,19 @@ pub fn admit_candidate(
     model_documents: &fsl_semantics::model::intake::ModelPackageInput,
     read_limits: fsl_package_base::V2ReadLimits,
     bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<(), HybridCandidateAdmissionFailure> {
     let evidence =
         fsl_package::checked_package_evidence(model_documents, &std::collections::BTreeMap::new())
             .map_err(|_| HybridCandidateAdmissionFailure::Evidence)?;
     let definition_catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
-    let mut budget = read_limits.native_join_budget(bounds);
     fsl_package::admit_checked_package_with_catalog(
         package_bytes,
         &evidence,
         &definition_catalog,
         read_limits,
-        &mut budget,
+        bounds,
+        storage,
     )
     .map_err(|refusal| match refusal.reader_failure {
         Some(reader_failure) => match *reader_failure {
@@ -614,7 +615,7 @@ pub fn validate_final_mode_candidate(
         filament_exact::StorageClass::Builder,
         read_limits.read_storage_bytes,
     );
-    admit_candidate(package_bytes, model_documents, read_limits, &bounds).map_err(|failure| {
+    admit_candidate(package_bytes, model_documents, read_limits, &bounds, &storage).map_err(|failure| {
         match failure {
             HybridCandidateAdmissionFailure::Stopped(stop) => {
                 HybridCandidateValidationFailure::Stopped(stop)
@@ -750,11 +751,16 @@ mod candidate_admission_tests {
             read_limits.value_limits(),
             filament_exact::Cancel::new(),
         );
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            read_limits.read_storage_bytes,
+        );
         let failure = admit_candidate(
             b"not a checked package",
             &fsl_semantics::model::intake::ModelPackageInput::default(),
             read_limits,
             &bounds,
+            &storage,
         )
         .expect_err("invalid bytes are rejected by checked-package admission");
 

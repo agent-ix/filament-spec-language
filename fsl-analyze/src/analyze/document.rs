@@ -5796,8 +5796,8 @@ fn with_settlement<'a, R>(
     analysis.invocation = invocation.clone();
     analysis.source_observation = source_observation.clone();
     let reference_budget = (
-        std::sync::Arc::new(std::sync::Mutex::new(
-            limits.read.native_join_budget(exec.bounds()),
+        std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+            exec.bounds(), exec.builder(),
         )),
         super::reference_output::identity_limits(&limits),
     );
@@ -7156,7 +7156,6 @@ fn write_run(
         &mut outcome.counterexamples,
         echoes,
         composition_subject,
-        original,
         Some(exec),
         &mut output_admission,
     )?;

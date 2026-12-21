@@ -38,12 +38,12 @@ fn fixture(
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let original =
         fsl_package::admit_checked_package(emission.package().bytes(), &packages, limits).unwrap();
-    let mut witness_budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
-    let identities = fsl_package::identity_rows(&emission, &original, &mut witness_budget)
+    let (bounds, storage) = limits.execution_resources(&filament_exact::Cancel::new());
+    let identities = fsl_package::identity_rows(&emission, &original, &bounds, &storage)
         .unwrap()
         .to_bytes(&original, &kernel().0, &kernel().1)
         .unwrap();
-    let equality = fsl_package::equality_witness(&emission, &original, &mut witness_budget)
+    let equality = fsl_package::equality_witness(&emission, &original, &bounds, &storage)
         .unwrap()
         .to_bytes(&original, &kernel().0, &kernel().1)
         .unwrap();
@@ -56,7 +56,7 @@ fn fixture(
     let bytes = serde_json::to_vec(&wire).unwrap();
     let admitted = fsl_package::admit_checked_package(&bytes, &packages, limits).unwrap();
     let identities =
-        fsl_package::ReadIdentityRows::read(&identities, &admitted, &mut witness_budget).unwrap();
+        fsl_package::ReadIdentityRows::read(&identities, &admitted, &bounds, &storage).unwrap();
     let equality =
         fsl_package::ReadEqualityRows::read(&equality, &admitted, &kernel().0, &kernel().1)
             .unwrap();
@@ -66,12 +66,11 @@ fn fixture(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut witness_budget,
+            &bounds, &storage,
         )
         .unwrap();
-    let mut original = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let (_, unavailable) =
-        UnavailableSourceModels::read_bounded(&bare, true, true, original.bounds(), original.storage(), None)
+        UnavailableSourceModels::read_bounded(&bare, true, true, &bounds, &storage, None)
             .unwrap();
     let mut found = Vec::new();
     for claim in bare.package().schedulability_claims() {
@@ -79,7 +78,7 @@ fn fixture(
             .task_refusal(
                 claim.declaration(),
                 claim.occurrence().ordinal,
-                &mut InputPreparation::of(&original, locus(0)),
+                &mut InputPreparation::new(&bounds, &storage, locus(0)),
             )
             .unwrap()
         {

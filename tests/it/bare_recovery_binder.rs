@@ -8,6 +8,7 @@ use fsl_command::checked_handoff::Corpus;
 use fsl_eval::value::{CheckedPackageEvaluation, ProtocolSlot, ProtocolSupply, SuppliedValue};
 use fsl_package::{BarePackage, BareSupply, ProtocolSlotDescriptor};
 use fsl_replay_base::test_support::prelude::*;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use ix_trace_rs::trace;
 
 use super::checked_handoff::{admitted, request, tree};
@@ -74,11 +75,12 @@ fn read_recipe(
     let identities = fsl_package::ReadIdentityRows::read(
         &files["identities.json"],
         &package,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("rows");
     let equality =
-        fsl_package::ReadEqualityRows::read(&files["equality.json"], &package).expect("rows");
+        fsl_package::ReadEqualityRows::read(&files["equality.json"], &package, fixture_bounds(), fixture_storage()).expect("rows");
     Recipe {
         _holder: holder,
         package,
@@ -95,7 +97,8 @@ impl Recipe {
                     identities: &self.identities,
                     equality: Some(&self.equality),
                 },
-                &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
+                fixture_bounds(),
+                fixture_storage(),
             )
             .expect("the fixture budget admits the supply")
     }
@@ -135,7 +138,7 @@ impl Recipe {
 
     /// The `Total` quantity of `value` units of `U`.
     fn amount(&self, bare: &BarePackage<'_>, value: i64) -> Value {
-        let world = bare.world().expect("world");
+        let world = bare.world(fixture_bounds(), fixture_storage()).expect("world");
         let declaration = world
             .types()
             .composites()
@@ -159,7 +162,7 @@ impl Recipe {
 
     /// `Recovery` carrying `receipts`, built from the package's own declaration.
     fn recovery(&self, bare: &BarePackage<'_>, receipts: &[i64]) -> Value {
-        let world = bare.world().expect("world");
+        let world = bare.world(fixture_bounds(), fixture_storage()).expect("world");
         let types = world.types();
         let declaration = types
             .composites()
@@ -217,7 +220,7 @@ impl Recipe {
                 node,
                 "recovery.predicate",
                 None,
-            ))
+            ), fixture_bounds(), fixture_storage())
             .map_err(|failure| format!("{failure:?}"))?;
         let values = [
             (format!("recovered{name}"), self.recovery(&bare, receipts)),
@@ -310,7 +313,7 @@ fn a_malformed_recovery_supply_is_refused() {
             node,
             "recovery.predicate",
             None,
-        ))
+        ), fixture_bounds(), fixture_storage())
         .expect("selects");
     let supply = |wrong_type: bool, omit: Option<&str>| {
         let values = [
@@ -367,7 +370,7 @@ fn source_names(recipe: &Recipe) -> Vec<String> {
         node,
         "recovery.predicate",
         None,
-    ))
+    ), fixture_bounds(), fixture_storage())
     .expect("selects")
     .sources()
     .iter()
@@ -460,7 +463,7 @@ fn a_supply_for_an_introduced_binder_is_refused_as_unknown() {
             node,
             "recovery.predicate",
             None,
-        ))
+        ), fixture_bounds(), fixture_storage())
         .expect("selects");
     let nodes = &recipe.package.resolved_graph().nodes;
     let fixture = fsl_replay_base::test_support::FixtureContext::new();
@@ -635,7 +638,8 @@ fn a_selected_union_with_an_unrepresented_payload_refuses_before_charging() {
                 identities: &identities_without_pair,
                 equality: Some(&recipe.equality),
             },
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("omitting the tuple projection retains valid admitted wire and its union row");
     let slot = ProtocolSlot {
@@ -774,7 +778,7 @@ fn assert_case_arm_union(unrelated: &str) {
             source_slot.node.clone(),
             "recovery.predicate",
             None,
-        ))
+        ), fixture_bounds(), fixture_storage())
         .expect("the source recovery predicate selects");
     let recipe = read_recipe(holder, &request);
     assert_eq!(
@@ -798,7 +802,7 @@ fn assert_case_arm_union(unrelated: &str) {
             assert_eq!(carried.payload.as_slice(), declared.positions());
         }
     }
-    let world = bare.world().expect("the admitted source unions project");
+    let world = bare.world(fixture_bounds(), fixture_storage()).expect("the admitted source unions project");
     for declaration in source.checked().scope().types().composites() {
         if matches!(
             declaration.shape(),
@@ -829,7 +833,8 @@ fn assert_case_arm_union(unrelated: &str) {
                 identities: &missing_union_rows,
                 equality: Some(&recipe.equality),
             },
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("omitting union rows is a missing projection, not a malformed package");
     let selected = bare
@@ -837,7 +842,7 @@ fn assert_case_arm_union(unrelated: &str) {
             bare_slot.node.clone(),
             "recovery.predicate",
             None,
-        ))
+        ), fixture_bounds(), fixture_storage())
         .expect("the admitted recovery predicate selects");
     let bare_names: Vec<&str> = selected
         .sources()
@@ -1052,7 +1057,7 @@ impl Recipe {
                 node.clone(),
                 "recovery.predicate",
                 None,
-            ))
+            ), fixture_bounds(), fixture_storage())
             .unwrap_or_else(|failure| panic!("{name}: the slot is selected: {failure:?}"));
         let binder = format!("recovered{name}");
         let [source] = selected.sources() else {
@@ -1131,7 +1136,8 @@ impl Recipe {
                 identities: &self.identities,
                 equality: Some(equality),
             },
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
+            fixture_bounds(),
+            fixture_storage(),
         )
     }
 }
@@ -1146,7 +1152,7 @@ fn a_supply_without_the_source_unit_rows_leaves_recovery_unrepresented() {
     let recipe = recipe();
     let equality = recipe.equality_with(Vec::new());
     let bare = recipe.bare_over(&equality).expect("the supply is admitted");
-    let world = bare.world().expect("world");
+    let world = bare.world(fixture_bounds(), fixture_storage()).expect("world");
     assert!(world
         .types()
         .composites()
@@ -1156,7 +1162,7 @@ fn a_supply_without_the_source_unit_rows_leaves_recovery_unrepresented() {
             recipe.compensation("Full"),
             "recovery.predicate",
             None,
-        ))
+        ), fixture_bounds(), fixture_storage())
         .map(|selected| selected.sources().len())
         .unwrap_err();
     assert!(
@@ -1175,7 +1181,7 @@ impl Recipe {
         let equality = self.equality_with(rows);
         match self.bare_over(&equality) {
             Err(refusal) => Some(format!("{refusal:?}")),
-            Ok(bare) => bare.world().err().map(|refusal| format!("{refusal:?}")),
+            Ok(bare) => bare.world(fixture_bounds(), fixture_storage()).err().map(|refusal| format!("{refusal:?}")),
         }
     }
 

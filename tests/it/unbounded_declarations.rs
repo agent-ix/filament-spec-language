@@ -525,8 +525,11 @@ fn a_quantity_root_leaves_no_finite_bound_available() {
     let graph = package.checker_record();
     let s = domain_of_parameter(graph);
     let quantity = DomainKey::Node {
-        node: NodeKey::new("fixture", vec![PathSegment::Text("quantity".into())], 0)
-            .expect("a valid key"),
+        node: fsl_replay_base::test_support::fixture_key(
+            "fixture",
+            vec![PathSegment::Text("quantity".into())],
+            0,
+        ),
         path: Vec::new(),
     };
     let requirements = Requirements::new(

@@ -8,7 +8,7 @@ use crate::{
     IdentityFileRefusal, NativeJoinFailure, NativeRowError, ReadEqualityRows, ReadIdentityRows,
 };
 use filament_contract_model::{
-    CheckedPackageV2, NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource,
+    CheckedPackageV2, NativeJoinLocus, NativeJoinLocusSource,
 };
 use filament_exact::{Bounds, StorageBudget};
 use fsl_package_read::equality_file::EqualityFileRefusal;
@@ -194,7 +194,7 @@ impl SourceSupply {
     }
 
     /// The bare package over `read`'s admitted package with this supply
-    /// joined on `budget`, the caller's one native allowance.
+    /// joined under the caller's bounds and storage.
     ///
     /// # Errors
     ///
@@ -202,16 +202,18 @@ impl SourceSupply {
     pub fn bare<'p>(
         &'p self,
         read: &'p AdmittedPackageRead<'_>,
-        budget: &mut NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<BarePackage<'p>, DependencyJoinRefusal> {
         BarePackage::new(read.admitted())
-            .with_dependency_artifacts(&self.dependencies, budget)?
+            .with_dependency_artifacts(&self.dependencies, bounds, storage)?
             .with_supply(
                 BareSupply {
                     identities: &self.identities,
                     equality: Some(&self.equality),
                 },
-                budget,
+                bounds,
+                storage,
             )
             .map_err(fsl_package_base::DependencyJoinRefusal::from)
     }

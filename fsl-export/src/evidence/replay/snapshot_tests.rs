@@ -495,12 +495,12 @@ temporal Bounded using paths over (q: Queue::Counter) clock \"model-steps\" on o
         .into_value();
     let evidence = fsl_package::checked_package_evidence(&packages, &BTreeMap::new())
         .expect("the source model evidence admits");
-    let mut budget = limits.imports.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
-    let admitted = fsl_package::admit_checked_package_with_evidence(
+    let admitted = fsl_package::admit_checked_package_with_evidence_bounded(
         emitted.package().bytes(),
         &evidence,
         limits.imports,
-        &mut budget,
+        ctx.bounds(),
+        ctx.builder(),
     )
     .expect("the checked package admits");
     let obligation = ["Bounded".to_owned()];

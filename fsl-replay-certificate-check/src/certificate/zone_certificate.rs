@@ -1578,15 +1578,11 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                 &abstract_provision.artifact_identity,
             )
             .map_err(ZoneCertificateRefusal::ProvisionBinding)?;
-            let mut join_budget = simulation
-                .limits
-                .emit
-                .read_limits()
-                .native_join_budget(exec.bounds());
             if let Err(halt) = bare_from_abstract_model_join_supply(
                 abstract_checked,
                 &abstract_provision.join_supply,
-                &mut join_budget,
+                exec.bounds(),
+                exec.builder(),
             ) {
                 return settled(halt, &*exec);
             }
@@ -1889,7 +1885,8 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
 fn bare_from_abstract_model_join_supply<'p, O>(
     package: &'p filament_contract_model::CheckedPackageV2,
     supply: &'p AbstractModelJoinSupply,
-    join_budget: &mut filament_contract_model::NativeJoinBudget,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Step<BarePackage<'p>, O> {
     let bare = BarePackage::new(package)
         .with_supply(
@@ -1897,13 +1894,14 @@ fn bare_from_abstract_model_join_supply<'p, O>(
                 identities: &supply.identities,
                 equality: Some(&supply.equality),
             },
-            join_budget,
+            bounds,
+            storage,
         )
         .map_err(|failure| match failure.into_stop() {
             Ok(stop) => Halt::Kernel(stop),
             Err(_) => Halt::Refusal(ZoneCertificateRefusal::UnsupportedItem),
         })?;
-    match bare.has_refinement_supply(join_budget.bounds(), join_budget.storage()) {
+    match bare.has_refinement_supply(bounds, storage) {
         Ok(true) => {}
         Ok(false) => return Err(Halt::Refusal(ZoneCertificateRefusal::UnsupportedItem)),
         Err(error) => {

@@ -133,8 +133,9 @@ fn through_doctored_rows<T>(
     )
     .expect("the package emits and its bytes are admitted");
     let admitted = read.admitted();
-    let mut rows_budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
-    let rows = fsl_package::identity_rows(read.emission(), admitted, &mut rows_budget)
+    let (witness_bounds, witness_storage) = V2ReadLimits::fixture()
+        .execution_resources(&filament_exact::Cancel::new());
+    let rows = fsl_package::identity_rows(read.emission(), admitted, &witness_bounds, &witness_storage)
         .expect("the identity rows join the package");
     let text = String::from_utf8(
         rows.to_bytes(
@@ -145,18 +146,17 @@ fn through_doctored_rows<T>(
         .expect("the rows write"),
     )
     .expect("the rows are text");
-    let mut reread_budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let rows =
-        fsl_package::ReadIdentityRows::read(doctor(text).as_bytes(), admitted, &mut reread_budget)
+        fsl_package::ReadIdentityRows::read(doctor(text).as_bytes(), admitted, &witness_bounds, &witness_storage)
             .expect("the doctored rows still join the package");
-    let mut join_budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let bare = BarePackage::new(admitted)
         .with_supply(
             BareSupply {
                 identities: &rows,
                 equality: None,
             },
-            &mut join_budget,
+            &witness_bounds,
+            &witness_storage,
         )
         .expect("the bytes view admits its supply");
     check(&bare)
@@ -172,7 +172,8 @@ fn rebuilt(
             bare,
             &packages(),
             ModelNormalizationLimits::default(),
-            &mut V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
+            &crate::support::route::bounds(),
+            &crate::support::route::builder(crate::support::route::STORAGE_BYTES),
         )
     })
 }
@@ -367,11 +368,12 @@ fn the_model_check_input_retains_source_object_declarations_and_effects() {
          workload W on O { weight O::step = 1; }\n",
     );
     through_the_route("source-object-probabilistic", &package, |bare| {
-        let input = PackageModelInput::of(
+        let input = PackageModelInput::of_bounded(
             bare,
             &packages(),
             ModelNormalizationLimits::default(),
-            &mut V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
+            &crate::support::route::bounds(),
+            &crate::support::route::builder(crate::support::route::STORAGE_BYTES),
         )
         .expect("the carried source-object declarations admit");
         let owners = input
@@ -499,7 +501,8 @@ fn a_malformed_source_operation_identity_is_refused_at_the_row() {
                 bare,
                 &packages(),
                 ModelNormalizationLimits::default(),
-                &mut V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
+                &crate::support::route::bounds(),
+                &crate::support::route::builder(crate::support::route::STORAGE_BYTES),
             )
         },
     ) else {

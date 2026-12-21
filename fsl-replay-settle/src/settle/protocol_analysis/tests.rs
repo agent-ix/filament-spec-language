@@ -264,10 +264,11 @@ fn both_routes_with(
     };
     check("source", read.admitted(), subject(source_input), &root);
 
-    let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
-    let identities = fsl_package::identity_rows(&emission, read.admitted(), &mut budget)
+    let fixture = FixtureContext::new();
+    let (bounds, storage) = (fixture.bounds(), fixture.storage());
+    let identities = fsl_package::identity_rows(&emission, read.admitted(), bounds, storage)
         .expect("original identity rows");
-    let equality = fsl_package::equality_witness(&emission, read.admitted(), &mut budget)
+    let equality = fsl_package::equality_witness(&emission, read.admitted(), bounds, storage)
         .expect("original equality witness");
     let bare = fsl_package::BarePackage::new(read.admitted())
         .with_supply(
@@ -275,14 +276,16 @@ fn both_routes_with(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            bounds,
+            storage,
         )
         .expect("native package supply joins under its original acquisition budget");
-    let package_input = PackageModelInput::of_with_native_budget(
+    let package_input = PackageModelInput::of_bounded(
         &bare,
         &documents.packages,
         Default::default(),
-        &mut budget,
+        bounds,
+        storage,
     )
     .expect("the actual admitted protocol world prepares in ordinary mode");
     check(

@@ -89,19 +89,20 @@ fn with_bare_owners(
         fsl_package::EmitLimits::fixture(),
     )
     .expect("the actual checked source emits and strictly reads");
-    let (bounds, storage) = crate::test_support::context();
+    let (witness_bounds, witness_storage) = fsl_package_base::V2ReadLimits::fixture()
+        .execution_resources(&filament_exact::Cancel::new());
     let identities = fsl_package::identity_rows(
         read.emission(),
         read.admitted(),
-        &bounds,
-        &storage,
+        &witness_bounds,
+        &witness_storage,
     )
     .expect("original strict native identity rows");
     let equality = fsl_package::equality_witness(
         read.emission(),
         read.admitted(),
-        &bounds,
-        &storage,
+        &witness_bounds,
+        &witness_storage,
     )
     .expect("original strict native equality witness");
     let make_owner = || {
@@ -111,7 +112,8 @@ fn with_bare_owners(
                     identities: &identities,
                     equality: Some(&equality),
                 },
-                &mut V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
+                &witness_bounds,
+                &witness_storage,
             )
             .expect("an actual native package owner")
     };

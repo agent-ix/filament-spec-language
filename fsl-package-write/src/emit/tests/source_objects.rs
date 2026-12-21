@@ -1278,7 +1278,8 @@ fn source_object_identity_rows_roundtrip_through_qc30_intake() {
     let rows = crate::emit::identity_rows::identity_rows(
         &emission,
         &package,
-        &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+        &bounds,
+        &storage,
     )
     .expect("source identity rows join");
     let bytes = rows
@@ -1355,7 +1356,8 @@ fn source_object_identity_rows_roundtrip_through_qc30_intake() {
     let read = crate::ReadIdentityRows::read(
         &bytes,
         &package,
-        &mut crate::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
+        &bounds,
+        &storage,
     )
     .expect("QC-30 reads source identity rows");
     assert_eq!(read, rows);
@@ -1398,7 +1400,8 @@ fn source_object_identity_rows_roundtrip_through_qc30_intake() {
         let refusal = crate::ReadIdentityRows::read(
             &forged,
             &package,
-            &mut crate::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
+            &bounds,
+            &storage,
         )
         .expect_err("a malformed `operations` member is refused");
         assert!(
@@ -1449,7 +1452,8 @@ fn source_object_operations_roundtrip_through_qc30_intake() {
     let rows = crate::emit::identity_rows::identity_rows(
         &emission,
         &package,
-        &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+        &bounds,
+        &storage,
     )
     .expect("source identity rows join");
     let bytes = rows
@@ -1477,7 +1481,8 @@ fn source_object_operations_roundtrip_through_qc30_intake() {
     let read = crate::ReadIdentityRows::read(
         &bytes,
         &package,
-        &mut crate::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
+        &bounds,
+        &storage,
     )
     .expect("QC-30 reads source identity rows");
     assert_eq!(read, rows);
@@ -2426,7 +2431,8 @@ fn admitted_identity_file(unit: &str) -> (Value, CheckedPackageV2, Vec<u8>) {
     let rows = crate::emit::identity_rows::identity_rows(
         &emission,
         &package,
-        &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+        &bounds,
+        &storage,
     )
     .expect("source identity rows join");
     let bytes = rows
@@ -2479,12 +2485,14 @@ fn read_identity_file(
     file: &Value,
     package: &CheckedPackageV2,
 ) -> Result<crate::ReadIdentityRows, crate::IdentityFileRefusal> {
+    let (bounds, storage) = crate::emit::tests::execution();
     let mut text = serde_json::to_vec_pretty(file).expect("identity JSON writes");
     text.push(b'\n');
     crate::ReadIdentityRows::read(
         &text,
         package,
-        &mut crate::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
+        &bounds,
+        &storage,
     )
 }
 

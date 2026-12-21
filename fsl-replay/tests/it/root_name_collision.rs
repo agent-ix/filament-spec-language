@@ -6,9 +6,8 @@
 use filament_contract_model::{
     encode_checked_package_v2, CheckedDependencySelection, CheckedPackageRefusalCause,
     CheckedPackageSidecarsRef, CheckedPackageSourceCorrespondenceRef, CheckedPackageV2,
-    NativeJoinBudget,
 };
-use filament_exact::{PathSegment, ValueLimits};
+use filament_exact::{PathSegment, StorageBudget, StorageClass, ValueLimits};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::ExpansionLimits;
@@ -24,7 +23,7 @@ use fsl_replay::{
     ReplayPackage, ReplayRefusal, ReplayRequestWire, ReplaySource, RequestTargetWire, StageLimits,
     StateEnvironment, SubjectIdentity, SuppliedLibrary,
 };
-use fsl_replay_base::test_support::fixture_key;
+use fsl_replay_base::test_support::{fixture_key, FixtureContext};
 use fsl_replay_spine::route::{route_ctx, route_exec, test_bounds};
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_semantics::check::PackageDeclarations;
@@ -45,10 +44,6 @@ fn read_limits() -> V2ReadLimits {
     let mut limits = V2ReadLimits::bounded(1 << 40);
     limits.work = 1 << 40;
     limits
-}
-
-fn join_budget() -> NativeJoinBudget {
-    read_limits().native_join_budget(fsl_replay_base::test_support::fixture_bounds())
 }
 
 /// One content of the package `name`, whose unit `ms` is `1/divisor` of a
@@ -101,18 +96,19 @@ fn artifact_of(name: &str, source: &str) -> DependencyArtifact {
         read_limits(),
     )
     .expect("the emission admits");
-    let mut budget = join_budget();
-    let identity_bytes = fsl_package::identity_rows(&emission, &admitted, &mut budget)
+    let fixture = FixtureContext::new();
+    let (bounds, storage) = (fixture.bounds(), fixture.storage());
+    let identity_bytes = fsl_package::identity_rows(&emission, &admitted, bounds, storage)
         .expect("identity rows")
-        .to_bytes(&admitted)
+        .to_bytes(&admitted, bounds, storage)
         .expect("identity bytes");
-    let equality_bytes = fsl_package::equality_witness(&emission, &admitted, &mut budget)
+    let equality_bytes = fsl_package::equality_witness(&emission, &admitted, bounds, storage)
         .expect("equality rows")
-        .to_bytes(&admitted)
+        .to_bytes(&admitted, bounds, storage)
         .expect("equality bytes");
-    let identities = fsl_package::ReadIdentityRows::read(&identity_bytes, &admitted, &mut budget)
+    let identities = fsl_package::ReadIdentityRows::read(&identity_bytes, &admitted, bounds, storage)
         .expect("the identity file reads");
-    let equality = fsl_package::ReadEqualityRows::read(&equality_bytes, &admitted)
+    let equality = fsl_package::ReadEqualityRows::read(&equality_bytes, &admitted, bounds, storage)
         .expect("the equality file reads");
     DependencyArtifact::from_transport(
         admitted.name().to_owned(),
@@ -130,16 +126,17 @@ fn supplied_as(identity: &str, mut artifact: DependencyArtifact) -> DependencyAr
 }
 
 /// The join itself refuses `dependencies` for the package name `name`, before
-/// it charges anything.
+/// it needs storage for joining the supplied views.
 fn assert_name_refuses(
     root: &DependencyArtifact,
     dependencies: &[DependencyArtifact],
     name: &str,
     case: &str,
 ) {
-    let mut budget = join_budget();
+    let fixture = FixtureContext::new();
+    let empty = StorageBudget::new(StorageClass::Builder, 0);
     let refusal = BarePackage::new(&root.package)
-        .with_dependency_artifacts(dependencies, &mut budget)
+        .with_dependency_artifacts(dependencies, fixture.bounds(), &empty)
         .expect_err(case);
     assert_eq!(
         refusal,
@@ -149,7 +146,7 @@ fn assert_name_refuses(
         "{case}"
     );
     assert_eq!(refusal.code(), Some(Code::InvalidPackage), "{case}");
-    assert_eq!(budget.visits(), join_budget().visits(), "{case}");
+    assert_eq!(empty.live(), 0, "{case}");
 }
 
 /// An artifact whose package name is the root's refuses, with the root's own
@@ -177,13 +174,14 @@ fn an_artifact_named_as_the_root_refuses_at_the_join() {
 fn a_repeated_dependency_name_refuses_at_the_join() {
     let root = package("root", 1000);
     let distinct = [package("dep", 2000), package("lib", 2000)];
+    let fixture = FixtureContext::new();
     let joined = BarePackage::new(&root.package)
-        .with_dependency_artifacts(&distinct, &mut join_budget())
+        .with_dependency_artifacts(&distinct, fixture.bounds(), fixture.storage())
         .expect("distinct names join");
     assert_eq!(joined.dependency_views().len(), 2);
     let repeated = [package("dep", 2000)];
     let refusal = joined
-        .with_dependency_artifacts(&repeated, &mut join_budget())
+        .with_dependency_artifacts(&repeated, fixture.bounds(), fixture.storage())
         .expect_err("a name already attached refuses");
     assert_eq!(
         refusal,

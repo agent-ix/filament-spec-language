@@ -154,18 +154,20 @@ pub(super) fn fixture_with_source(
         EmitLimits::fixture(),
     )
     .expect("strict admission of the same checked emission");
+    let (witness_bounds, witness_storage) = fsl_package_base::V2ReadLimits::fixture()
+        .execution_resources(&filament_exact::Cancel::new());
     let identities = fsl_package::identity_rows(
         read.emission(),
         read.admitted(),
-        &kernel_bounds,
-        &kernel_storage,
+        &witness_bounds,
+        &witness_storage,
     )
     .expect("actual identity rows");
     let equality = fsl_package::equality_witness(
         read.emission(),
         read.admitted(),
-        &kernel_bounds,
-        &kernel_storage,
+        &witness_bounds,
+        &witness_storage,
     )
     .expect("actual equality witness");
     let bare = BarePackage::new(read.admitted())
@@ -174,15 +176,16 @@ pub(super) fn fixture_with_source(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
+            &witness_bounds,
+            &witness_storage,
         )
         .expect("strict native supply");
     let input = PackageModelInput::of_bounded(
         &bare,
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-        &kernel_bounds,
-        &kernel_storage,
+        &witness_bounds,
+        &witness_storage,
     )
     .expect("original Bare model intake");
     let mut bare_request = request;

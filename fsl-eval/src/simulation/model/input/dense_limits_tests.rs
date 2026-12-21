@@ -152,17 +152,19 @@ fn with_dense_package(
     let limits = fsl_package::V2ReadLimits::fixture();
     let admitted =
         fsl_package::admit_checked_package(emission.package().bytes(), packages, limits).unwrap();
-    let mut witness_budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
-    let (bounds, storage) = kernel();
-    let identities = fsl_package::identity_rows(&emission, &admitted, &bounds, &storage).unwrap();
-    let equality = fsl_package::equality_witness(&emission, &admitted, &bounds, &storage).unwrap();
+    let (supply_bounds, supply_storage) = limits
+        .execution_resources(&filament_exact::Cancel::new());
+    let identities = fsl_package::identity_rows(&emission, &admitted, &supply_bounds, &supply_storage).unwrap();
+    let equality =
+        fsl_package::equality_witness(&emission, &admitted, &supply_bounds, &supply_storage).unwrap();
     let bare = BarePackage::new(&admitted)
         .with_supply(
             fsl_package::BareSupply {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut witness_budget,
+            &supply_bounds,
+            &supply_storage,
         )
         .unwrap();
     run(&bare, &checked);

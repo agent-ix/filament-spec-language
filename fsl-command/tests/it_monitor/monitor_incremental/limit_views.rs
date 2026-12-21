@@ -119,27 +119,31 @@ fn generated_replay_valuation_checks_live_counts_before_value_evaluation() {
         read_limits,
     )
     .unwrap();
-    let mut budget = read_limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
-    let identities = fsl_package::identity_rows(&emission, &admitted_package, &mut budget).unwrap();
-    let equality =
-        fsl_package::equality_witness(&emission, &admitted_package, &mut budget).unwrap();
+    let fixture = FixtureContext::new();
+    let identities = fsl_package::identity_rows(
+        &emission, &admitted_package, fixture.bounds(), fixture.storage(),
+    ).unwrap();
+    let equality = fsl_package::equality_witness(
+        &emission, &admitted_package, fixture.bounds(), fixture.storage(),
+    ).unwrap();
     let bare = BarePackage::new(&admitted_package)
         .with_supply(
             BareSupply {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            fixture.bounds(),
+            fixture.storage(),
         )
         .unwrap();
-    let owned = PackageModelInput::of(
+    let owned = PackageModelInput::of_bounded(
         &bare,
         &documents.packages,
         ModelNormalizationLimits::default(),
-        &mut budget,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .unwrap();
-    let fixture = FixtureContext::new();
     let claim = filament_semantic_value::provenance::OccurrenceKey::new(
         clause.identity().clone(),
         clause.claim().clone(),

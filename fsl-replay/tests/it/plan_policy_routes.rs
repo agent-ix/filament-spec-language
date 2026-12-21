@@ -143,19 +143,19 @@ fn check_event_window_routes(
     terminal: bool,
     cases: &[(&str, PlanCertificateOutcome)],
 ) {
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     use filament_contract_model::ClockConfiguration;
     use filament_exact::{Origin, Role};
     use filament_semantic_value::identity_limits::IdentityLimits;
     use filament_semantic_value::provenance::OccurrenceKey;
-    use fsl_eval::simulation::model::PackageModelInput;
+    use fsl_eval::simulation::model::{PackageModelInput, ReferenceExecution};
     use fsl_foundation::intake_limits::IntakeLimits;
     use fsl_package::{emit, temporal_clock_selection, EmitRequest};
     use fsl_package_base::{EmitLimits, V2ReadLimits};
     use fsl_package_read::equality_file::ReadEqualityRows;
     use fsl_package_read::internal::package_admission::{
-        admit_checked_package_with_evidence, checked_package_evidence,
+        admit_checked_package_with_evidence_bounded, checked_package_evidence,
     };
     use fsl_package_read::source_read::{equality_witness, identity_rows};
     use fsl_package_read::{BarePackage, BareSupply, ReadIdentityRows};
@@ -193,27 +193,31 @@ fn check_event_window_routes(
     .expect("the actual kernel-checked source, modulo function and policies emit");
 
     let limits = V2ReadLimits::fixture();
-    let mut join = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let cancel = Cancel::new();
+    let bounds = route_bounds(test_limits(), &cancel);
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let storage = ctx.builder().clone();
     let evidence = checked_package_evidence(request.packages, &BTreeMap::new())
         .expect("the original model evidence");
-    let document = admit_checked_package_with_evidence(
+    let document = admit_checked_package_with_evidence_bounded(
         emission.package().bytes(),
         &evidence,
         limits,
-        &mut join,
+        &bounds,
+        &storage,
     )
     .expect("the strict package reader admits the emitted bytes");
-    let identity_bytes = identity_rows(&emission, &document, &mut join)
+    let identity_bytes = identity_rows(&emission, &document, &bounds, &storage)
         .expect("the original identity rows")
-        .to_bytes(&document)
+        .to_bytes(&document, &bounds, &storage)
         .unwrap();
-    let equality_bytes = equality_witness(&emission, &document, &mut join)
+    let equality_bytes = equality_witness(&emission, &document, &bounds, &storage)
         .expect("the original equality rows")
-        .to_bytes(&document)
+        .to_bytes(&document, &bounds, &storage)
         .unwrap();
-    let identities = ReadIdentityRows::read(&identity_bytes, &document, &mut join)
+    let identities = ReadIdentityRows::read(&identity_bytes, &document, &bounds, &storage)
         .expect("the strict package reader admits the identity file");
-    let equality = ReadEqualityRows::read(&equality_bytes, &document)
+    let equality = ReadEqualityRows::read(&equality_bytes, &document, &bounds, &storage)
         .expect("the strict package reader admits the equality file");
     let bare = BarePackage::new(&document)
         .with_supply(
@@ -221,22 +225,23 @@ fn check_event_window_routes(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut join,
+            &bounds,
+            &storage,
         )
         .expect("the package admits its emitted witnesses");
 
-    let cancel = Cancel::new();
-    let bounds = route_bounds(test_limits(), &cancel);
-    let storage = fixture_storage();
-    let mut ctx = route_ctx(&bounds, StorageLimits::default());
-    let package_owner = PackageModelInput::of_with_native_budget(
+    let package_owner = PackageModelInput::of_bounded(
         &bare,
         request.packages,
         request.limits.normalization,
-        &mut join,
+        &bounds,
+        &storage,
     )
     .expect("the source-free package model input admits")
-    .with_reference_budget(Arc::new(Mutex::new(join)), IdentityLimits::default());
+    .with_reference_budget(
+        Arc::new(ReferenceExecution::new(&bounds, &storage)),
+        IdentityLimits::default(),
+    );
     let package_request = ModelSimulationRequest {
         input: package_owner.input(),
         ..request.clone()
@@ -306,7 +311,7 @@ fn check_event_window_routes(
             .find(|row| row.name.as_ref() == name)
             .expect("the emitted policy row");
         let key = package_owner
-            .prepare_node_key(&bare, &row.declaration, &bounds, storage)
+            .prepare_node_key(&bare, &row.declaration, &bounds, &storage)
             .expect("the exact emitted policy declaration");
         let occurrence = OccurrenceKey::new(key, Origin::new(Role::new("claim"), row.occurrence));
         let package_policies = [(&row.declaration, occurrence)];

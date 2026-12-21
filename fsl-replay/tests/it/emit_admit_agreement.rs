@@ -132,8 +132,15 @@ fn admit_with_catalog(
         &BTreeMap::new(),
     )
     .expect("empty evidence admits");
-    let mut budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
-    fsl_package::admit_checked_package_with_catalog(bytes, &evidence, catalog, limits, &mut budget)
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    fsl_package::admit_checked_package_with_catalog(
+        bytes,
+        &evidence,
+        catalog,
+        limits,
+        fixture.bounds(),
+        fixture.storage(),
+    )
 }
 
 fn read(emitted: &EmittedUnit) -> CheckedPackageDispatchResult {

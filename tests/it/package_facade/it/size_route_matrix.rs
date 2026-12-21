@@ -341,7 +341,8 @@ fn extends_chain_rows(
     let identity_rows = fsl_package::identity_rows(
         read.emission(),
         read.admitted(),
-        &mut filament_contract_model::NativeJoinBudget::unlimited(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the identity rows join the admitted package");
     identity_rows

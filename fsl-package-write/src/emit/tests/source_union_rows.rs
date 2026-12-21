@@ -7,7 +7,7 @@
 
 use filament_contract_model::{
     CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
-    ExactTypeProjectionErrorCode, NativeJoinBudget, SelectedExactIdentities,
+    ExactTypeProjectionErrorCode, SelectedExactIdentities,
 };
 
 use super::source_enum_rows::node_with_id;
@@ -26,7 +26,8 @@ fn authentic_source_union_rows_round_trip_and_join_original_identities() {
     let rows = crate::emit::identity_rows::identity_rows(
         &emission,
         &package,
-        &mut NativeJoinBudget::new(1 << 30, 1 << 30),
+        &bounds,
+        &storage,
     )
     .unwrap();
     assert_eq!(rows.source_unions(), emission.selected_source_union_rows());
@@ -34,13 +35,14 @@ fn authentic_source_union_rows_round_trip_and_join_original_identities() {
     let read = crate::ReadIdentityRows::read(
         &bytes,
         &package,
-        &mut NativeJoinBudget::new(1 << 30, 1 << 30),
+        &bounds,
+        &storage,
     )
     .unwrap();
     assert_eq!(read, rows);
     assert_eq!(read.to_bytes(&package, &bounds, &storage).unwrap(), bytes);
     let selected = read
-        .selected(&package, &mut NativeJoinBudget::new(1 << 30, 1 << 30))
+        .selected(&package, &bounds, &storage)
         .unwrap();
     assert_eq!(
         selected.source_union_rows().collect::<Vec<_>>(),
@@ -61,7 +63,8 @@ fn source_union_carrier_rejects_missing_stale_foreign_and_conflicting_rows() {
     let rows = crate::emit::identity_rows::identity_rows(
         &emission,
         &package,
-        &mut NativeJoinBudget::new(1 << 30, 1 << 30),
+        &bounds,
+        &storage,
     )
     .unwrap();
     let file: Value =
@@ -70,7 +73,8 @@ fn source_union_carrier_rejects_missing_stale_foreign_and_conflicting_rows() {
         crate::ReadIdentityRows::read(
             &crate::emit::tests::wire_bytes(value).unwrap(),
             &package,
-            &mut NativeJoinBudget::new(1 << 30, 1 << 30),
+            &bounds,
+            &storage,
         )
     };
     let mut old = file.clone();
@@ -352,6 +356,7 @@ fn every_emitted_union_node_has_one_row_and_other_units_have_none() {
 #[trace("FR-092-AC-20", "TC-1021")]
 #[test]
 fn ir_projects_a_union_type_through_the_emitted_rows_and_refuses_without_them() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (_, emission, wire) = emitted(SHAPE);
     let admitted = admit_bytes(&emission, &wire);
     let [row] = emission.selected_source_union_rows() else {
@@ -366,10 +371,11 @@ fn ir_projects_a_union_type_through_the_emitted_rows_and_refuses_without_them() 
         )
         .expect("IR joins the emitted union row");
     let projected = admitted
-        .project_exact_type(
+        .project_exact_type_bounded(
             &row.structural_node,
             &identities,
-            &mut crate::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
+            &bounds,
+            &storage,
         )
         .expect("a union with its rows projects");
     assert_eq!(
@@ -379,16 +385,18 @@ fn ir_projects_a_union_type_through_the_emitted_rows_and_refuses_without_them() 
 
     // A bare union key is no witness.
     let refusal = admitted
-        .project_exact_type(
+        .project_exact_type_bounded(
             &row.structural_node,
             &SelectedExactIdentities::empty(),
-            &mut crate::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
+            &bounds,
+            &storage,
         )
         .expect_err("a union cannot project without its rows");
-    assert_eq!(
-        refusal.code,
-        ExactTypeProjectionErrorCode::UnavailableIdentityWitness
-    );
+    assert!(matches!(
+        refusal,
+        filament_contract_model::ExactTypeProjectionBoundedError::Refused(refusal)
+            if refusal.code == ExactTypeProjectionErrorCode::UnavailableIdentityWitness
+    ));
 
     // A row that misorders the members, or drops a payload node, is refused
     // before any projection.

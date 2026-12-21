@@ -66,7 +66,7 @@ fn native_use_slot_corpus(
     empty_threshold: Option<&str>,
 ) -> std::collections::BTreeSet<filament_contract_model::CheckedUseLocationSlot> {
     let (bounds, storage) = crate::emit::tests::execution();
-    use filament_contract_model::{CheckedTerm, CheckedUseLocationSlot as Slot, NativeJoinBudget};
+    use filament_contract_model::{CheckedTerm, CheckedUseLocationSlot as Slot};
     use fsl_semantics::check::BodyTerm;
     let (graph, owner) =
         prepared_graph(text, EmitLimits::fixture(), &filament_exact::Cancel::new())
@@ -214,7 +214,8 @@ fn native_use_slot_corpus(
         let actual = path
             .advance(
                 &first.location,
-                &mut NativeJoinBudget::new(10_000_000, 10_000_000),
+                &bounds,
+                &storage,
             )
             .unwrap();
         assert_eq!(
@@ -524,13 +525,14 @@ fn checked_package_admission_recognizes_builtin_temporal_selections() {
         }
     }
     let bytes = serde_json::to_vec(&wire).expect("checked package JSON");
-    let mut budget = filament_contract_model::NativeJoinBudget::new(100_000_000, 100_000_000);
+    let (bounds, storage) = execution();
     let admitted = crate::package_admission::admit_checked_package_with_catalog(
         &bytes,
         &evidence(&compiled.wire),
         &fsl_semantics::library::bundle::DefinitionCatalog::default(),
         V2ReadLimits::fixture(),
-        &mut budget,
+        &bounds,
+        &storage,
     );
 
     assert!(
@@ -1001,15 +1003,13 @@ fn consuming_producer_emits_under_the_callers_storage_and_refuses_without_it() {
         )
     };
     run(EmitLimits::fixture()).expect("a complete emission");
+    let mut empty = EmitLimits::fixture();
+    empty.use_location_storage = 0;
     assert!(matches!(
-        run(EmitLimits::fixture().with_use_location_limits(u64::MAX, 0)),
+        run(empty),
         Err(EmitRefusal::Stopped(_))
     ));
     let defaults = EmitLimits::new(123);
-    assert_eq!(
-        defaults.use_location_work_units,
-        fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_WORK_UNITS
-    );
     assert_eq!(
         defaults.use_location_storage,
         fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_STORAGE
@@ -1018,11 +1018,10 @@ fn consuming_producer_emits_under_the_callers_storage_and_refuses_without_it() {
 
 #[trace("FR-531-AC-69")]
 #[test]
-fn consuming_use_source_preserves_current_setup_accounting_boundary() {
+fn consuming_use_source_resolves_explicit_visits_without_cursor_setup() {
     use crate::occurrence_source::{use_source, UseSourceCoordinate, UseSourceRefusal};
-    use filament_contract_model::{
-        CheckedUseLocationRoot, CheckedUseLocationSlot, NativeJoinBudget,
-    };
+    use filament_contract_model::{CheckedUseLocationRoot, CheckedUseLocationSlot};
+    let (bounds, storage) = execution();
     let compiled = compile(&unit(
         EVENT,
         &declared("ExactUse", "holds(c.versionNumber = 2)"),
@@ -1030,14 +1029,14 @@ fn consuming_use_source_preserves_current_setup_accounting_boundary() {
     let admitted = admit_bytes(compiled.emission.package().bytes(), &compiled.wire);
     let row = compiled.wire["checked_term_data"]["use_locations"][0].clone();
     let root: CheckedUseLocationRoot = serde_json::from_value(row["root"].clone()).unwrap();
-    let mut original = NativeJoinBudget::new(10_000_000, 10_000_000);
     let source = use_source(
         &admitted,
         UseSourceCoordinate {
             root: &root,
             visit: 0,
         },
-        &mut original,
+        &bounds,
+        &storage,
     )
     .expect("admitted row selection uses original allowance");
     assert_eq!(
@@ -1050,7 +1049,8 @@ fn consuming_use_source_preserves_current_setup_accounting_boundary() {
             root: &root,
             visit: 0,
         },
-        &mut original,
+        &bounds,
+        &storage,
     )
     .unwrap();
     assert_eq!(source, again);
@@ -1064,7 +1064,8 @@ fn consuming_use_source_preserves_current_setup_accounting_boundary() {
                     root: &missing,
                     visit: 0
                 },
-                &mut original
+                &bounds,
+                &storage,
             ),
             Err(UseSourceRefusal::Source(
                 crate::occurrence_source::OccurrenceSourceRefusal::Use(
@@ -1077,7 +1078,7 @@ fn consuming_use_source_preserves_current_setup_accounting_boundary() {
     let view = crate::BarePackage::new(&admitted);
     for _ in 0..2 {
         assert!(matches!(
-            view.use_location_cursor(&root, &mut original),
+            view.use_location_cursor(&root, &bounds, &storage),
             Err(UseSourceRefusal::SetupAccountingUnavailable {
                 followup: "QSL-3930"
             })

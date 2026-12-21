@@ -443,10 +443,11 @@ fn with_routes<T>(
     )
     .expect("strict checked-package/v2 admission accepts the native literals");
     let admitted = read.admitted();
-    let budget = || fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let (witness_bounds, witness_storage) = fsl_package_base::V2ReadLimits::fixture()
+        .execution_resources(&filament_exact::Cancel::new());
     let identities =
-        fsl_package::identity_rows(&emission, admitted, &mut budget()).expect("identity rows");
-    let equality = fsl_package::equality_witness(&emission, admitted, &mut budget())
+        fsl_package::identity_rows(&emission, admitted, &witness_bounds, &witness_storage).expect("identity rows");
+    let equality = fsl_package::equality_witness(&emission, admitted, &witness_bounds, &witness_storage)
         .expect("equality witness");
     let bare = fsl_package::BarePackage::new(admitted)
         .with_supply(
@@ -454,7 +455,8 @@ fn with_routes<T>(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget(),
+            &witness_bounds,
+            &witness_storage,
         )
         .expect("the fixture budget admits the supply");
     check(&package, &bare)

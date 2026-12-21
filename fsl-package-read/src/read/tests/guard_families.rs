@@ -19,10 +19,12 @@ fn read_raw(envelope: &Value) -> Read {
 fn dense_failure(
     admitted: &filament_contract_model::CheckedPackageV2,
     state: &fsl_semantics::model::state::StateModel,
-    budget: &filament_contract_model::NativeJoinBudget,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> crate::BareTimedModelFailure {
-    let mut preparation = crate::input_preparation::InputPreparation::of(
-        budget,
+    let mut preparation = crate::input_preparation::InputPreparation::new(
+        bounds,
+        storage,
         filament_contract_model::NativeJoinLocus {
             source: filament_contract_model::NativeJoinLocusSource::Package,
             form: "timed-model-input",
@@ -39,8 +41,8 @@ fn dense_failure(
     let operations = state
         .operation_table(
             &std::collections::BTreeMap::new(),
-            budget.bounds(),
-            budget.storage(),
+            bounds,
+            storage,
         )
         .unwrap();
     crate::BarePackage::new(admitted)
@@ -297,7 +299,8 @@ fn guard_families_direct_dense_consumer_names_the_guard_and_construct() {
         filament_semantic_value::declaration::TypeEnvironment::default(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
     );
-    let budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let (bounds, storage) = V2ReadLimits::fixture()
+        .execution_resources(&filament_exact::Cancel::new());
     let mut checked = 0;
     for case in vectors["reader_cases"].as_array().unwrap() {
         if case["expected"] != "admitted" {
@@ -309,7 +312,7 @@ fn guard_families_direct_dense_consumer_names_the_guard_and_construct() {
         let Read::Verified { admitted, .. } = outcome else {
             panic!("{}: {outcome:?}", case["id"])
         };
-        let failure = dense_failure(&admitted, &state, &budget);
+        let failure = dense_failure(&admitted, &state, &bounds, &storage);
         let crate::BareTimedModelFailure::GuardFamilies(ref guard) = failure else {
             panic!(
                 "{}: expected guard-family refusal, got {failure:?}",
@@ -341,12 +344,12 @@ fn guard_families_direct_dense_consumer_names_the_guard_and_construct() {
     };
     let missing = crate::BareSelectionFailure::Identity(crate::IdentityWitnessRefusal::Missing);
     assert_eq!(
-        crate::BarePackage::new(&admitted).state_clause_declarations(budget.bounds(), budget.storage()),
+        crate::BarePackage::new(&admitted).state_clause_declarations(&bounds, &storage),
         Err(missing.clone()),
         "the legacy bare package intentionally supplies no identity witness"
     );
     let crate::BareTimedModelFailure::Selection(selection) =
-        dense_failure(&admitted, &state, &budget)
+        dense_failure(&admitted, &state, &bounds, &storage)
     else {
         panic!("without families, dense projection must preserve the state-clause witness refusal");
     };

@@ -214,11 +214,11 @@ mod tests {
     fn source_enum_catalog_refuses_paired_variant_identity_changes_accepted_by_native_join() {
         let (bounds, storage) = crate::emit::tests::execution();
         let fixture = fixture(ENUMS, false);
-        let mut budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
         let original = fsl_package_read::source_read::identity_rows::identity_rows(
             &fixture.emission,
             &fixture.admitted,
-            &mut budget,
+            &bounds,
+            &storage,
         )
         .unwrap();
         let bytes = original
@@ -252,11 +252,10 @@ mod tests {
             row["declaration"]["shape"]["variants"][0][field] = replacement.clone();
             row["members"][0]["variant"][field] = replacement;
             let bytes = serde_json::to_vec(&changed).unwrap();
-            let mut owner = NativeJoinBudget::new(u64::MAX, u64::MAX);
-            let reread = crate::ReadIdentityRows::read(&bytes, &fixture.admitted, &mut owner)
+            let reread = crate::ReadIdentityRows::read(&bytes, &fixture.admitted, &bounds, &storage)
                 .expect("paired claims still satisfy the pinned IR structural join");
             let joined = reread
-                .selected(&fixture.admitted, &mut owner)
+                .selected(&fixture.admitted, &bounds, &storage)
                 .expect("the real native join accepts the paired shape/member mutation");
             let (index, row) = joined
                 .source_enum_rows()
@@ -274,7 +273,11 @@ mod tests {
             }
             assert!(
                 matches!(
-                    SourceEnumCatalog::from_joined(&joined, &[], &mut ledger(&owner)),
+                    SourceEnumCatalog::from_joined(
+                        &joined,
+                        &[],
+                        &mut NativeLedger::new(&bounds, &storage).expect("an empty reservation"),
+                    ),
                     Err(fsl_package_base::SourceEnumCatalogError::InvalidJoinedInvariant {
                         row_kind: fsl_package_base::SourceEnumRowKind::Source, index: refused,
                     }) if refused == index

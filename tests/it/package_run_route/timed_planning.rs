@@ -413,14 +413,14 @@ fn assert_removed_weighted_overlap_refuses(directory: &std::path::Path) {
 #[trace("FR-1051-AC-4", "FR-1051-AC-16", "FR-1012-AC-21")]
 fn an_independent_package_plan_check_binds_its_actual_declaration_and_policy_occurrence() {
     use std::collections::BTreeMap;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
-    use filament_exact::{Cancel, Origin, Role};
+    use filament_exact::Cancel;
     use filament_semantic_value::identity_limits::IdentityLimits;
     use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_eval::simulation::model::{
         ExpansionLimits, ModelSimulationRequest, PackageModelInput, PendingClauseForm,
-        PendingPackageForm, PopulationUniverse, SubjectRunLimits,
+        PendingPackageForm, PopulationUniverse, ReferenceExecution, SubjectRunLimits,
     };
     use fsl_foundation::budget::Budget;
     use fsl_foundation::intake_limits::IntakeLimits;
@@ -472,40 +472,55 @@ fn an_independent_package_plan_check_binds_its_actual_declaration_and_policy_occ
     .unwrap();
     let evidence = fsl_package::checked_package_evidence(&packages, &BTreeMap::new()).unwrap();
     let limits = V2ReadLimits::fixture();
-    let mut native_join = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
-    let document = fsl_package::admit_checked_package_with_evidence(
+    let cancel = Cancel::new();
+    let fixture = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
+    let document = fsl_package::admit_checked_package_with_evidence_bounded(
         &read("handoff/checked-package.json"),
         &evidence,
         limits,
-        &mut native_join,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .unwrap();
     let document = &document;
-    let identities =
-        ReadIdentityRows::read(&read("handoff/identities.json"), document, &mut native_join)
-            .unwrap();
-    let equality = ReadEqualityRows::read(&read("handoff/equality.json"), document).unwrap();
+    let identities = ReadIdentityRows::read(
+        &read("handoff/identities.json"),
+        document,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .unwrap();
+    let equality = ReadEqualityRows::read(
+        &read("handoff/equality.json"),
+        document,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .unwrap();
     let bare = BarePackage::new(document)
         .with_supply(
             BareSupply {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut native_join,
+            fixture.bounds(),
+            fixture.storage(),
         )
         .unwrap();
     let other_binding = BarePackage::new(document);
-    let cancel = Cancel::new();
     let normalization = ModelNormalizationLimits::default();
-    let owner = PackageModelInput::of_with_native_budget(
+    let owner = PackageModelInput::of_bounded(
         &bare,
         &packages,
         normalization,
-        &cancel,
-        Some(&mut native_join),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .unwrap()
-    .with_reference_budget(Arc::new(Mutex::new(native_join)), IdentityLimits::default());
+    .with_reference_budget(
+        Arc::new(ReferenceExecution::new(fixture.bounds(), fixture.storage())),
+        IdentityLimits::default(),
+    );
     let declaration = &document
         .claim_names()
         .unwrap()
@@ -522,7 +537,7 @@ fn an_independent_package_plan_check_binds_its_actual_declaration_and_policy_occ
         let key = owner.prepare_node_key(&bare, &row.declaration).unwrap();
         (
             &row.declaration,
-            OccurrenceKey::new(key, Origin::new(Role::new("claim"), row.occurrence)),
+            OccurrenceKey::new(key, fsl_replay_base::test_support::fixture_origin("claim", row.occurrence)),
         )
     };
     let reject = occurrence("Reject");
@@ -625,7 +640,7 @@ fn an_independent_package_plan_check_binds_its_actual_declaration_and_policy_occ
         reject.0,
         OccurrenceKey::new(
             reject.1.node().clone(),
-            Origin::new(Role::new("claim"), u64::MAX),
+            fsl_replay_base::test_support::fixture_origin("claim", u64::MAX),
         ),
     );
     let wrong_occurrence =
@@ -1586,14 +1601,14 @@ fn directly_check_policy_admission(
     expected: Option<fsl_eval::automaton::AutomatonError>,
 ) {
     use std::collections::BTreeMap;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
-    use filament_exact::{Cancel, Origin, Role};
+    use filament_exact::Cancel;
     use filament_semantic_value::{identity_limits::IdentityLimits, provenance::OccurrenceKey};
     use fsl_eval::automaton::PolicyStateError;
     use fsl_eval::simulation::model::{
         ExpansionLimits, ModelCheckInput, ModelSimulationRequest, PackageModelInput,
-        PopulationUniverse, SubjectRunLimits,
+        PopulationUniverse, ReferenceExecution, SubjectRunLimits,
     };
     use fsl_foundation::{budget::Budget, intake_limits::IntakeLimits, SourceIdentity};
     use fsl_package::{
@@ -1631,37 +1646,53 @@ fn directly_check_policy_admission(
     let source_policy = &package.checked().temporal_clauses()[0];
     let evidence = fsl_package::checked_package_evidence(&packages, &BTreeMap::new()).unwrap();
     let limits = V2ReadLimits::fixture();
-    let mut join = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
-    let document = fsl_package::admit_checked_package_with_evidence(
+    let cancel = Cancel::new();
+    let fixture = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
+    let document = fsl_package::admit_checked_package_with_evidence_bounded(
         &read("handoff/checked-package.json"),
         &evidence,
         limits,
-        &mut join,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .unwrap();
-    let identities =
-        ReadIdentityRows::read(&read("handoff/identities.json"), &document, &mut join).unwrap();
-    let equality = ReadEqualityRows::read(&read("handoff/equality.json"), &document).unwrap();
+    let identities = ReadIdentityRows::read(
+        &read("handoff/identities.json"),
+        &document,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .unwrap();
+    let equality = ReadEqualityRows::read(
+        &read("handoff/equality.json"),
+        &document,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .unwrap();
     let bare = BarePackage::new(&document)
         .with_supply(
             BareSupply {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut join,
+            fixture.bounds(),
+            fixture.storage(),
         )
         .unwrap();
-    let cancel = Cancel::new();
     let normalization = ModelNormalizationLimits::default();
-    let owner = PackageModelInput::of_with_native_budget(
+    let owner = PackageModelInput::of_bounded(
         &bare,
         &packages,
         normalization,
-        &cancel,
-        Some(&mut join),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .unwrap()
-    .with_reference_budget(Arc::new(Mutex::new(join)), IdentityLimits::default());
+    .with_reference_budget(
+        Arc::new(ReferenceExecution::new(fixture.bounds(), fixture.storage())),
+        IdentityLimits::default(),
+    );
     let declaration = &document
         .claim_names()
         .unwrap()
@@ -1676,7 +1707,7 @@ fn directly_check_policy_admission(
         .unwrap();
     let occurrence = OccurrenceKey::new(
         owner.prepare_node_key(&bare, &policy.declaration).unwrap(),
-        Origin::new(Role::new("claim"), policy.occurrence),
+        fsl_replay_base::test_support::fixture_origin("claim", policy.occurrence),
     );
     let snapshot = read("initial.json");
     let start = document_reference(&snapshot).unwrap();

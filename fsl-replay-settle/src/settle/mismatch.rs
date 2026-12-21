@@ -12,7 +12,6 @@
 
 use std::convert::Infallible;
 
-use filament_contract_model::NativeJoinBudget;
 use filament_exact::{Bounds, Identifier, NodeKey, Stop, StorageBudget, StorageLease};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_semantics::check::{CheckedComposition, ClauseConstraint, ClauseRef, SlotRole};
@@ -411,47 +410,14 @@ pub enum MismatchRefusal {
 /// This is independent of any canonical supplied-constraint fallback.
 ///
 /// The caller pays its owned fact rows, names and structural-key conversions
-/// before passing borrowed facts here. This function pays row visits and actual
-/// identity/operation/strength comparisons, then only the winning output row
-/// and component UTF-8 copy. The interface key is a shallow existing `NodeKey`
-/// handle. No allowance is created or resumed.
+/// before passing borrowed facts here. The search polls the caller's bounds
+/// during traversal and comparison. Only the winning component name is
+/// copied under the storage owner, and its interface key is shared.
 ///
 /// # Errors
 ///
-/// Returns the original native denial or paid string reservation failure.
-/// Package read failures must remain typed adapter refusals, never missing facts
-/// or `None`. Provider admission must compare the full independently recomputed
-/// witness; this function accepts no claimed witness or authority Boolean.
-#[implements("FSpec-FR-492-AC-27", "FSpec-FR-176-AC-12")]
-pub fn interface_mismatch_over(
-    facts: MismatchFacts<'_>,
-    budget: &mut NativeJoinBudget,
-) -> Result<Option<InterfaceMismatch>, MismatchRefusal> {
-    let mut provision = Polled { budget };
-    let Some(decision) = first_mismatch(facts, &mut provision)? else {
-        return Ok(None);
-    };
-    provision.step()?;
-    // The winning component copy is admitted against the caller's storage
-    // before it grows; the record that keeps it is the caller's output.
-    let _lease = budget
-        .storage()
-        .reserve(u64::try_from(decision.peer.component.len()).unwrap_or(u64::MAX))
-        .map_err(MismatchRefusal::Stopped)?;
-    let mut component = String::new();
-    component.try_reserve_exact(decision.peer.component.len())?;
-    component.push_str(&decision.peer.component);
-    Ok(Some(InterfaceMismatch {
-        component,
-        interface: decision.peer.node.clone(),
-        premise: decision.premise,
-        reason: decision.reason,
-    }))
-}
-
-/// Decide the first interface mismatch using the caller's bounded execution
-/// and storage owners. The Stop remains a typed refusal.
-#[implements("FSpec-FR-492-AC-27", "FR-1051-AC-43")]
+/// Returns the caller's typed stop or the allocation refusal for the name.
+#[implements("FSpec-FR-492-AC-27", "FSpec-FR-176-AC-12", "FR-1051-AC-43")]
 pub fn interface_mismatch_bounded(
     facts: MismatchFacts<'_>,
     bounds: &Bounds,
@@ -497,20 +463,6 @@ impl Provision for Unpolled {
     type Error = Infallible;
     fn step(&mut self) -> Result<(), Self::Error> {
         Ok(())
-    }
-}
-
-struct Polled<'a> {
-    budget: &'a NativeJoinBudget,
-}
-
-impl Provision for Polled<'_> {
-    type Error = MismatchRefusal;
-    fn step(&mut self) -> Result<(), Self::Error> {
-        self.budget
-            .bounds()
-            .poll()
-            .map_err(MismatchRefusal::Stopped)
     }
 }
 

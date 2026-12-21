@@ -28,8 +28,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
-use filament_contract_model::NativeJoinBudget;
-use filament_exact::NodeKey;
+use filament_exact::{Bounds, NodeKey, StorageBudget};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::RequestIndex;
@@ -241,11 +240,12 @@ impl CompositionFacts {
     pub(super) fn of_admitted(
         root: &BarePackage<'_>,
         view: &CompositionView<'_>,
-        budget: &mut NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, Box<PackageCompositionRefusal>> {
-        let projected = PackageComposition::from_view(root, view, budget)?;
+        let projected = PackageComposition::from_view(root, view, bounds, storage)?;
         let declared_mismatch = if projected.cycles().is_empty() {
-            projected.interface_mismatch_bounded(budget.bounds(), budget.storage())?
+            projected.interface_mismatch_bounded(bounds, storage)?
         } else {
             None
         };
@@ -291,7 +291,7 @@ impl CompositionFacts {
             Err(())
         };
         let mut by_name = BTreeMap::new();
-        for member in view.members(budget.bounds(), budget.storage()) {
+        for member in view.members(bounds, storage) {
             if let CompositionMemberValue::Component(component) =
                 member.map_err(PackageCompositionRefusal::from)?.value()
             {
@@ -316,11 +316,7 @@ impl CompositionFacts {
                 // The declaration moves the admitted facts; a native denial or
                 // an authenticated refusal refuses the request as the
                 // projection's own refusal does.
-                match PlannerDeclaration::from_admitted(
-                    projected,
-                    budget.bounds(),
-                    budget.storage(),
-                ) {
+                match PlannerDeclaration::from_admitted(projected, bounds, storage) {
                     Ok(declaration) => Settlement::Native(Box::new(declaration)),
                     Err(AdmittedDeclarationRefusal::Composition(refusal)) => return Err(refusal),
                     Err(_) => Settlement::Unavailable,
@@ -497,11 +493,18 @@ impl CompositionFront for Context<'_> {
         ) {
             Ok(read) => crate::analyze::DocumentGraphs::of_bytes(
                 read.emission().package().bytes(),
-                self.limits.read,
                 super::super::reference_output::identity_limits(self.limits),
-                self.exec.bounds().cancel(),
+                self.exec.bounds(),
+                self.exec.builder(),
             )
-            .map_err(Unavailable::Emission),
+            .map_err(|error| match error {
+                fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => {
+                    Unavailable::Stopped(stop)
+                }
+                fsl_package_base::wire_id::BoundedWireGraphError::Graph(error) => {
+                    Unavailable::Emission(GraphUnavailable::Unreadable(error.to_string()))
+                }
+            }),
             Err(crate::provider::NotAdmitted::Refused(refusal)) => {
                 Err(Unavailable::Refused(refusal))
             }

@@ -93,14 +93,18 @@ fn with_bare(
         EmitLimits::fixture(),
     )
     .expect("the emitted checked source strictly admits");
-    let mut budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
-    let rows =
-        crate::emit::identity_rows::identity_rows(read.emission(), read.admitted(), &mut budget)
-            .expect("the actual emitted native identity rows");
+    let rows = crate::emit::identity_rows::identity_rows(
+        read.emission(),
+        read.admitted(),
+        &bounds,
+        &storage,
+    )
+    .expect("the actual emitted native identity rows");
     let equality = crate::emit::equality_reader::equality_witness(
         read.emission(),
         read.admitted(),
-        &mut budget,
+        &bounds,
+        &storage,
     )
     .expect("the actual emitted equality witness");
     let bare = BarePackage::new(read.admitted())
@@ -109,7 +113,8 @@ fn with_bare(
                 identities: &rows,
                 equality: Some(&equality),
             },
-            &mut budget,
+            &bounds,
+            &storage,
         )
         .expect("the actual native rows join once");
     run(&bare);
@@ -232,7 +237,8 @@ fn prepared_protocol_state_keeps_the_original_owner_model_and_exact_selection() 
         let foreign = BarePackage::new(bare.package())
             .with_supply(
                 *bare.supply().expect("original supply"),
-                &mut V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
+                &bounds,
+                &storage,
             )
             .expect("the identical package under another actual owner");
         assert_wrong_selection(foreign.admit_prepared_protocol_state(
@@ -497,7 +503,7 @@ fn prepared_protocol_model_retains_the_original_dense_world_and_clock_authority(
             "the cold world has not restored dense data"
         );
         world
-            .read_dense_model_data(&mut original, &sources, &names, &mut filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX))
+            .read_dense_model_data_bounded(&mut original, &sources, &names, &bounds, &storage)
             .expect("the model input restores its dense DATA once");
         let empty = ClockDeclarationTable::default();
         let prepared = bare

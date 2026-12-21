@@ -441,8 +441,7 @@ mod tests {
 
     fn owner() -> OutputAdmission {
         OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 1_000_000,
+            projected_nodes: 1_000_000,
         })
     }
 
@@ -574,12 +573,11 @@ mod tests {
 
     #[test]
     #[trace("FR-1051-AC-43", "FSpec-FR-331-AC-87")]
-    fn supplied_scope_rows_keep_the_invocations_prior_work_denial() {
+    fn supplied_scope_rows_keep_the_invocations_projected_node_denial() {
         let mut output = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 3,
-            output_bytes: 4096,
+            projected_nodes: 3,
         });
-        output.admit_work(3).unwrap();
+        output.admit_projected_nodes(3).unwrap();
         assert!(matches!(
             project_settlement_scope(
                 &BTreeSet::new(),
@@ -590,7 +588,7 @@ mod tests {
                 fixture_bounds(),
                 fixture_storage()
             ),
-            Err(Error::Policy(OutputAdmissionFailure::Work {
+            Err(Error::Policy(OutputAdmissionFailure::ProjectedNodes {
                 limit: 3,
                 consumed: 3,
                 requested: 1
@@ -856,36 +854,29 @@ mod tests {
         let identity = SubjectIdentity::default();
         let mut measured = owner();
         identity.to_settlement_scope(&mut measured, fixture_bounds(), fixture_storage()).unwrap();
-        let required = measured.output_bytes();
+        let required = measured.projected_nodes();
         let mut exact = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: required + 17,
+            projected_nodes: required + 17,
         });
-        exact.admit_output_materialization(17).unwrap();
+        exact.admit_projected_nodes(17).unwrap();
         assert_eq!(
             identity.to_settlement_scope(&mut exact, fixture_bounds(), fixture_storage()).unwrap(),
             scope(&identity)
         );
-        assert_eq!(exact.output_bytes(), required + 17);
+        assert_eq!(exact.projected_nodes(), required + 17);
         let mut short = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: required + 16,
+            projected_nodes: required + 16,
         });
-        short.admit_output_materialization(17).unwrap();
+        short.admit_projected_nodes(17).unwrap();
         assert!(
-            matches!(identity.to_settlement_scope(&mut short, fixture_bounds(), fixture_storage()), Err(Error::Policy(OutputAdmissionFailure::OutputBytes { limit, .. })) if limit == required + 16)
+            matches!(identity.to_settlement_scope(&mut short, fixture_bounds(), fixture_storage()), Err(Error::Policy(OutputAdmissionFailure::ProjectedNodes { limit, .. })) if limit == required + 16)
         );
-        let mut stopped = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
-        });
+        let storage = StorageBudget::new(filament_exact::StorageClass::Builder, 0);
         assert!(matches!(
-            identity.to_settlement_scope(&mut stopped, fixture_bounds(), fixture_storage()),
-            Err(Error::Policy(OutputAdmissionFailure::Work {
-                limit: 0,
-                consumed: 0,
-                requested: 1
-            }))
+            identity.to_settlement_scope(&mut owner(), fixture_bounds(), &storage),
+            Err(Error::Stopped(Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit {
+                bound: 0, ..
+            })))
         ));
     }
 }

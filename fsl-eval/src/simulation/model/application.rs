@@ -1677,13 +1677,16 @@ mod tests {
             ctx.builder(),
         )
         .expect("original emitted equality witness");
+        let (witness_bounds, witness_storage) = fsl_package_base::V2ReadLimits::fixture()
+            .execution_resources(&filament_exact::Cancel::new());
         let bare = BarePackage::new(read.admitted())
             .with_supply(
                 BareSupply {
                     identities: &identities,
                     equality: Some(&equality),
                 },
-                &mut V2ReadLimits::fixture().native_join_budget(&bounds),
+                &witness_bounds,
+                &witness_storage,
             )
             .expect("authentic strict package owner");
         let input = PackageModelInput::of_bounded(

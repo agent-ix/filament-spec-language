@@ -15,13 +15,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use filament_contract_model::{
     CheckedNodeId, CheckedNodeKind, CheckedPackageV2, ExactTypeProjection,
-    ExactTypeProjectionError, FunctionForm, NativeJoinBudget, RequirementItemRow, ScalarTypeForm,
+    ExactTypeProjectionError, FunctionForm, RequirementItemRow, ScalarTypeForm,
     SelectedExactDeclarationForm, SelectedExactDeclarationRow, SelectedExactFieldRow,
     SelectedExactIdentities, SelectedExactIdentity, SelectedSourceObjectRow, SelectedSourceObjects,
     SelectedSourceOperationRow, SelectedSourceOperations, SelectedSourceRecordRow,
     SelectedSourceUnionRow,
 };
-use filament_exact::{EffectiveId, MemberId, MemberOwner, NodeKey, UnitId};
+use filament_exact::{Bounds, EffectiveId, MemberId, MemberOwner, NodeKey, StorageBudget, UnitId};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
 use ix_trace_rs::implements;
@@ -402,7 +402,7 @@ impl<'p> BarePackage<'p> {
     }
 
     /// Attach the retained closure, joining each library's own witnesses once
-    /// under the invocation's shared budget. The views are flat: a diamond
+    /// under the invocation's bounds and live storage owner. The views are flat: a diamond
     /// shares its one admitted artifact rather than copying subtrees.
     ///
     /// # Errors
@@ -414,7 +414,8 @@ impl<'p> BarePackage<'p> {
     pub fn with_dependency_artifacts(
         mut self,
         artifacts: &'p [crate::DependencyArtifact],
-        budget: &mut NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, fsl_package_base::DependencyJoinRefusal> {
         // A package's name keys its node ids, so two packages of one name
         // would define the same keys.
@@ -438,7 +439,8 @@ impl<'p> BarePackage<'p> {
                     identities: &artifact.identities,
                     equality: Some(&artifact.equality),
                 },
-                budget,
+                bounds,
+                storage,
             )?);
         }
         Ok(self)
@@ -742,7 +744,8 @@ impl<'p> BarePackage<'p> {
         &self,
         identities: SelectedExactIdentities,
         equality: Option<&crate::equality_file::ReadEqualityRows>,
-        budget: &mut NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<
         (
             Result<SelectedExactIdentities, IdentityWitnessRefusal>,
@@ -761,8 +764,8 @@ impl<'p> BarePackage<'p> {
             self.package,
             &[],
             equality.source_units(),
-            budget.bounds(),
-            budget.storage(),
+            bounds,
+            storage,
         ) {
             Ok(extended) => extended,
             Err(filament_contract_model::ExactTypeProjectionBoundedError::Stopped(stop)) => {
@@ -771,65 +774,42 @@ impl<'p> BarePackage<'p> {
             Err(filament_contract_model::ExactTypeProjectionBoundedError::Refused(_)) =>
                 return Ok((Err(IdentityWitnessRefusal::Unknown), none)),
         };
-        use crate::bare_units::{UnitDefinitionRefusal, UnitTableReadFailure};
-        match crate::bare_units::read_unit_table(self.package, equality.source_units(), budget) {
+        use crate::bare_units::UnitTableReadFailure;
+        match crate::bare_units::read_unit_table(self.package, equality.source_units(), bounds, storage) {
             Ok(units) => Ok((Ok(extended), units)),
-            Err(UnitTableReadFailure::Stopped(stop)) => Err(
-                fsl_package_base::NativeJoinFailure::Rows(crate::row_ledger::stopped(
-                    "unit_definitions",
-                )(stop))
-                .with_budget(budget),
-            ),
-            // A read refused at the caller's visit limit is the caller's; without
-            // a recorded visit denial the witness is refused rather than given a
-            // setting.
-            Err(UnitTableReadFailure::Refused(UnitDefinitionRefusal::Read(
-                filament_contract_model::nominal_reads::NominalReadCode::LimitReached,
-            ))) if budget.visit_denial().is_some() => {
-                Err(fsl_package_base::NativeJoinFailure::UnitDefinitions {
-                    setting: fsl_foundation::Setting::I2WorkUnits,
-                }
-                .with_budget(budget))
-            }
+            Err(UnitTableReadFailure::Stopped(stop)) =>
+                Err(crate::row_ledger::stopped("unit_definitions")(stop).into()),
             Err(UnitTableReadFailure::Refused(_)) => {
                 Ok((Err(IdentityWitnessRefusal::Unknown), none))
             }
         }
     }
 
-    /// The bare package with `supply`, its identity rows joined once and
-    /// charged to `budget`, the caller's one finite native work and storage
-    /// allowance for the pass (FR-531, FR-358). A missing, foreign or
+    /// The bare package with `supply`, its identity rows joined once under
+    /// the caller's bounds and storage (FR-531, FR-358). A missing, foreign or
     /// structurally unknown witness is not refused here: it stays deferred to
     /// the stage that reads the identities, in FR-390's order.
     ///
     /// # Errors
     ///
-    /// [`fsl_package_base::NativeJoinFailure`] retains IR's `ExhaustedWork` or
-    /// `ExhaustedStorage` for identity/type projection, or its `WorkLimit` or
-    /// `StorageLimit` for equality admission. No package is returned when
-    /// `budget` runs out; the denial is never an unknown witness, a fault or
-    /// an empty identity set. Resource denials retain the original owner
-    /// error and expose the caller-configured ceiling, setting and cumulative
-    /// attempted charge through [`fsl_package_base::NativeJoinFailure::limit`].
+    /// [`fsl_package_base::NativeJoinFailure`] retains the typed stop when
+    /// bounds or storage stop a join, projection or equality admission.
     pub fn with_supply(
         mut self,
         supply: BareSupply<'p>,
-        budget: &mut NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, fsl_package_base::NativeJoinFailure> {
-        self.joined = match supply.identities.selected(self.package, budget) {
+        self.joined = match supply.identities.selected(self.package, bounds, storage) {
             Ok(identities) => {
                 let (joined, units) =
-                    self.join_source_units(identities, supply.equality, budget)?;
+                    self.join_source_units(identities, supply.equality, bounds, storage)?;
                 self.units = units;
                 Some(joined)
             }
             Err(IdentityJoinFailure::Witness(defect)) => Some(Err(defect)),
-            Err(IdentityJoinFailure::Exhausted(denial)) => {
-                return Err(fsl_package_base::NativeJoinFailure::from(*denial).with_budget(budget));
-            }
             Err(IdentityJoinFailure::Rows(denial)) => {
-                return Err(fsl_package_base::NativeJoinFailure::Rows(denial).with_budget(budget));
+                return Err(fsl_package_base::NativeJoinFailure::Rows(denial));
             }
         };
         self.supply = Some(supply);
@@ -837,7 +817,7 @@ impl<'p> BarePackage<'p> {
             for node in &self.package.resolved_graph().nodes {
                 use filament_contract_model::ExactTypeProjectionBoundedError::{Refused, Stopped};
                 let projection = match self.package.project_exact_type_bounded(
-                    &node.node_id, identities, budget.bounds(), budget.storage(),
+                    &node.node_id, identities, bounds, storage,
                 ) {
                     Ok(projection) => Ok(projection),
                     Err(Refused(refusal)) => Err(refusal),
@@ -854,15 +834,15 @@ impl<'p> BarePackage<'p> {
                 crate::reader_protocol_projection::ProjectionSource::Bytes {
                     equality: self.supply.as_ref().and_then(|supply| supply.equality),
                 },
-                budget.bounds(),
-                budget.storage(),
+                bounds,
+                storage,
             )?;
-            self.read_selected_objects(budget.bounds(), budget.storage())?;
+            self.read_selected_objects(bounds, storage)?;
             let identities = self
                 .identities()
                 .ok_or(fsl_package_base::SourceEnumCatalogError::MissingIdentityWitness)
                 .map_err(fsl_package_base::NativeJoinFailure::from)?;
-            let mut ledger = crate::native_row::NativeLedger::new(budget.bounds(), budget.storage())
+            let mut ledger = crate::native_row::NativeLedger::new(bounds, storage)
                 .map_err(crate::row_ledger::stopped("source_enum_catalog"))?;
             self.source_enums = Some(
                 crate::SourceEnumCatalog::from_joined(
@@ -872,7 +852,7 @@ impl<'p> BarePackage<'p> {
                 )
                 .map_err(fsl_package_base::NativeJoinFailure::from)?,
             );
-            self.read_population_catalog(budget.bounds(), budget.storage())?;
+            self.read_population_catalog(bounds, storage)?;
         }
         Ok(self)
     }
@@ -2208,17 +2188,14 @@ pub enum IdentityWitnessRefusal {
     Foreign,
 }
 
-/// Why the join of identity rows gave no identities: a defect of the witness
-/// or the caller's native budget running out (FR-358).
+/// Why the join of identity rows gave no identities: a witness defect or
+/// a stop of the caller's bounds or storage (FR-358).
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum IdentityJoinFailure {
     /// The rows are no witness for the package.
     #[error(transparent)]
     Witness(#[from] IdentityWitnessRefusal),
-    /// The caller's native work or storage allowance was consumed.
-    #[error("the native join budget was consumed: {0}")]
-    Exhausted(Box<ExactTypeProjectionError>),
-    /// A source-enum input copy or coverage inspection was denied.
+    /// The caller's bounds or storage stopped a join or coverage inspection.
     #[error(transparent)]
     Rows(#[from] crate::NativeRowError),
 }
@@ -2258,35 +2235,29 @@ impl ReadIdentityRows {
     }
 
     /// The identity witness these rows give `package`, joined by IR's
-    /// `SelectedExactIdentities` projection and charged to `budget`.
+    /// `SelectedExactIdentities` projection under the caller's bounds and storage.
     ///
     /// # Errors
     ///
     /// [`IdentityWitnessRefusal::Foreign`] for rows of another package,
-    /// [`IdentityWitnessRefusal::Unknown`] for rows IR does not join, and
-    /// [`IdentityJoinFailure::Exhausted`] with IR's refusal when `budget`
-    /// runs out, which says nothing about the rows.
+    /// [`IdentityWitnessRefusal::Unknown`] for rows IR does not join.
+    /// [`IdentityJoinFailure::Rows`] carries the caller's original stop.
     pub fn selected(
         &self,
         package: &CheckedPackageV2,
-        budget: &mut NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<SelectedExactIdentities, IdentityJoinFailure> {
         if self.package != package.name() {
             return Err(IdentityWitnessRefusal::Foreign.into());
         }
         let selected = self
-            .join(package, budget)
+            .join(package, bounds, storage)
             .map_err(|refusal| match refusal {
                 IdentityRowsJoinError::Rows(error) => IdentityJoinFailure::Rows(error),
-                IdentityRowsJoinError::Projection(refusal) => {
-                    if fsl_semantics::model::intake::is_native_budget_denial(&refusal) {
-                        IdentityJoinFailure::Exhausted(Box::new(refusal))
-                    } else {
-                        IdentityWitnessRefusal::Unknown.into()
-                    }
-                }
+                IdentityRowsJoinError::Projection(_) => IdentityWitnessRefusal::Unknown.into(),
             })?;
-        let mut ledger = crate::native_row::NativeLedger::of(&*budget)
+        let mut ledger = crate::native_row::NativeLedger::new(bounds, storage)
             .map_err(crate::row_ledger::stopped("source_enum_coverage"))
             .map_err(IdentityJoinFailure::Rows)?;
         self.source_enum_coverage(package, &mut ledger)
@@ -2333,15 +2304,14 @@ impl ReadIdentityRows {
     fn join(
         &self,
         package: &CheckedPackageV2,
-        budget: &mut NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<SelectedExactIdentities, IdentityRowsJoinError> {
         let source_enums = {
-            let mut ledger = crate::native_row::NativeLedger::of(&*budget)
+            let mut ledger = crate::native_row::NativeLedger::new(bounds, storage)
                 .map_err(crate::row_ledger::stopped("source_enum_rows"))?;
             source_enum::copy_rows(&self.source_enums, &mut ledger)?
         };
-        let bounds = budget.bounds();
-        let storage = budget.storage();
         let failed = |error| match error {
             filament_contract_model::ExactTypeProjectionBoundedError::Refused(refusal) =>
                 IdentityRowsJoinError::Projection(refusal),
@@ -2380,13 +2350,14 @@ impl ReadIdentityRows {
         if self.model_tuples.is_empty() && self.model_unions.is_empty() {
             return Ok(identities);
         }
-        Ok(identities.with_model_union_rows(
+        identities.with_model_union_rows_bounded(
             package,
             &self.model_tuples,
             &self.model_unions,
             filament_contract_model::ModelUnionScope::Full,
-            budget,
-        )?)
+            bounds,
+            storage,
+        ).map_err(failed)
     }
 
     /// The package the rows were produced for.
@@ -2505,17 +2476,17 @@ impl ReadIdentityRows {
     /// the package can answer is verified: that each node a row names is a
     /// node of the package and that each declaration's form matches its
     /// identity. A refusal returns no rows. The validating join charges
-    /// `budget`, the caller's one native allowance for the pass (FR-358).
+    /// the caller's bounds and live storage owner (FR-358).
     ///
     /// # Errors
     ///
-    /// [`IdentityFileRefusal`]; `Native` carries IR's budget denial when
-    /// `budget` runs out.
+    /// [`IdentityFileRefusal`] carries the original refusal or typed stop.
     #[implements("FR-531-AC-84")]
     pub fn read(
         identities_json: &[u8],
         package: &CheckedPackageV2,
-        budget: &mut NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, IdentityFileRefusal> {
         let malformed = |member: IdentityMember| IdentityFileRefusal::Malformed { member };
         let file = parse_file(identities_json).map_err(|member| match member {
@@ -2525,14 +2496,14 @@ impl ReadIdentityRows {
         if !is_identities_format(&file.format) {
             return Err(IdentityFileRefusal::Format(file.format));
         }
-        let rows = Self::decode(file, package, budget.bounds(), budget.storage())?;
-        rows.join(package, budget).map_err(|error| match error {
+        let rows = Self::decode(file, package, bounds, storage)?;
+        rows.join(package, bounds, storage).map_err(|error| match error {
             IdentityRowsJoinError::Projection(error) => {
                 IdentityFileRefusal::Native(Box::new(error))
             }
             IdentityRowsJoinError::Rows(error) => IdentityFileRefusal::Rows(error),
         })?;
-        let mut ledger = crate::native_row::NativeLedger::of(&*budget)
+        let mut ledger = crate::native_row::NativeLedger::new(bounds, storage)
             .map_err(crate::row_ledger::stopped("identity-model-aliases"))?;
         rows.validate_model_aliases(package, &mut ledger)?;
         rows.selected_source_objects(package)?;

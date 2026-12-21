@@ -203,7 +203,6 @@ pub struct GeneratePackageInputs {
     pub(crate) equality_rows: Option<fsl_package::ReadEqualityRows>,
     pub(crate) dependencies: Vec<fsl_package::DependencyArtifact>,
     pub(crate) package_input: fsl_semantics::model::intake::ModelPackageInput,
-    pub(crate) native_join_budget: filament_contract_model::NativeJoinBudget,
     pub(crate) hybrid_read: Option<fsl_package::HybridRead>,
     pub(crate) definition_catalog: fsl_semantics::library::bundle::DefinitionCatalog,
     pub(crate) package_name: String,
@@ -472,7 +471,6 @@ impl GeneratePackageInputs {
                 subject,
                 model_input: model_input.as_ref(),
                 hybrid_read: self.hybrid_read.as_ref(),
-                native_join_budget: &mut self.native_join_budget,
                 hybrid_work_limit,
                 bounds,
                 storage,
@@ -522,7 +520,6 @@ impl GeneratePackageInputs {
                 claim,
                 request_index,
                 subject,
-                &mut self.native_join_budget,
             ),
         }
     }
@@ -562,15 +559,7 @@ impl GeneratePackageInputs {
     pub fn model_packages(&self) -> &fsl_semantics::model::intake::ModelPackageInput {
         &self.package_input
     }
-    /// The remaining allowance after strict native joins.
-    pub fn native_join_budget(&self) -> &filament_contract_model::NativeJoinBudget {
-        &self.native_join_budget
-    }
-    /// Continue reading package route details against the same post-read
-    /// identity/native-join ledger.
-    pub fn native_join_budget_mut(&mut self) -> &mut filament_contract_model::NativeJoinBudget {
-        &mut self.native_join_budget
-    }
+
     /// The extension definitions admitted for this read.
     pub fn definition_catalog(&self) -> &fsl_semantics::library::bundle::DefinitionCatalog {
         &self.definition_catalog
@@ -750,12 +739,11 @@ impl GeneratePackageItemError {
         row_index: usize,
         field: &'static str,
         failure: fsl_package_base::NativeJoinFailure,
-        budget: &filament_contract_model::NativeJoinBudget,
     ) -> Self {
         Self::NativeJoin {
             row_index,
             field,
-            failure: Box::new(failure.with_budget(budget)),
+            failure: Box::new(failure),
         }
     }
 
@@ -764,11 +752,10 @@ impl GeneratePackageItemError {
         row_index: usize,
         field: &'static str,
         error: fsl_package::CompositionViewRefusal,
-        budget: &filament_contract_model::NativeJoinBudget,
     ) -> Self {
         match error {
             fsl_package::CompositionViewRefusal::Native(native) => {
-                Self::native_join(row_index, field, native.into(), budget)
+                Self::native_join(row_index, field, native.into())
             }
             allocation @ fsl_package::CompositionViewRefusal::Allocation => {
                 Self::CompositionAllocation(allocation)
@@ -782,11 +769,10 @@ impl GeneratePackageItemError {
         row_index: usize,
         field: &'static str,
         error: fsl_package::BareFairnessRefusal,
-        budget: &filament_contract_model::NativeJoinBudget,
     ) -> Self {
         match error {
             fsl_package::BareFairnessRefusal::Native(native) => {
-                Self::native_join(row_index, field, native.into(), budget)
+                Self::native_join(row_index, field, native.into())
             }
             allocation @ fsl_package::BareFairnessRefusal::Allocation(_) => {
                 Self::FairnessAllocation(Box::new(allocation))
@@ -1137,8 +1123,6 @@ pub struct GenerateRouteInputs<'a, 'model> {
     pub model_input: Option<&'a fsl_eval::simulation::model::PackageModelInput<'model>>,
     /// The original admitted hybrid view, when available.
     pub hybrid_read: Option<&'a fsl_package::HybridRead>,
-    /// The existing charged package-admission ledger.
-    pub native_join_budget: &'a mut filament_contract_model::NativeJoinBudget,
     /// The caller's hybrid preparation work bound.
     pub hybrid_work_limit: u64,
     /// Caller-owned bounded execution limits for structural identities.
@@ -1152,9 +1136,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         row_index: usize,
         field: &'static str,
         failure: fsl_package_base::NativeJoinFailure,
-        budget: &filament_contract_model::NativeJoinBudget,
     ) -> GeneratePackageItemError {
-        let failure = failure.with_budget(budget);
         if let Some(stop) = failure.stop().cloned() {
             return GeneratePackageItemError::Stopped(stop);
         }
@@ -1169,11 +1151,10 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         row_index: usize,
         field: &'static str,
         failure: fsl_package::CompositionViewRefusal,
-        budget: &filament_contract_model::NativeJoinBudget,
     ) -> GeneratePackageItemError {
         match failure {
             fsl_package::CompositionViewRefusal::Native(native) => {
-                Self::native_join_error(row_index, field, native.into(), budget)
+                Self::native_join_error(row_index, field, native.into())
             }
             fsl_package::CompositionViewRefusal::Source(
                 fsl_package::occurrence_source::OccurrenceSourceRefusal::Stopped(stop),
@@ -1181,7 +1162,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             | fsl_package::CompositionViewRefusal::StructuralKey(
                 fsl_package::wire_id::WireIdError::Stopped(stop),
             ) => GeneratePackageItemError::Stopped(stop),
-            other => GeneratePackageItemError::composition(row_index, field, other, budget),
+            other => GeneratePackageItemError::composition(row_index, field, other),
         }
     }
 
@@ -1189,11 +1170,10 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         row_index: usize,
         field: &'static str,
         failure: fsl_package::BareFairnessRefusal,
-        budget: &filament_contract_model::NativeJoinBudget,
     ) -> GeneratePackageItemError {
         match failure {
             fsl_package::BareFairnessRefusal::Native(native) => {
-                Self::native_join_error(row_index, field, native.into(), budget)
+                Self::native_join_error(row_index, field, native.into())
             }
             fsl_package::BareFairnessRefusal::Clause(fsl_package::BareClauseRefusal::Stopped(
                 stop,
@@ -1201,7 +1181,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             | fsl_package::BareFairnessRefusal::Structural(
                 fsl_package::wire_id::WireIdError::Stopped(stop),
             ) => GeneratePackageItemError::Stopped(stop),
-            other => GeneratePackageItemError::fairness(row_index, field, other, budget),
+            other => GeneratePackageItemError::fairness(row_index, field, other),
         }
     }
 
@@ -1515,7 +1495,6 @@ impl<'a> GeneratePackageRequirementRows<'a> {
     fn function_clause_extent(
         &self,
         claim: &fsl_analyze::analyze::document::ValueClaim,
-        native_join_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<fsl_semantics::family::ClaimExtent, GeneratePackageItemError> {
         use fsl_analyze::analyze::document::ValueClaim;
         let ValueClaim::Clause {
@@ -1538,7 +1517,8 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                     identities,
                     equality: self.equality_rows,
                 },
-                native_join_budget,
+                self.bounds,
+                self.storage,
             )
             .map_err(|failure| {
                 if let Some(stop) = failure.stop().cloned() {
@@ -1593,7 +1573,6 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         claim: &fsl_analyze::analyze::document::ValueClaim,
         request_index: usize,
         subject: &fsl_analyze::analyze::document::SubjectSelection,
-        native_join_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<
         (
             fsl_semantics::family::Requirements,
@@ -1604,7 +1583,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
     > {
         use fsl_analyze::analyze::document::ValueClaim;
         let occurrence = self.function_claim_occurrence(claim)?;
-        let claim_extent = self.function_clause_extent(claim, native_join_budget)?;
+        let claim_extent = self.function_clause_extent(claim)?;
         let extent = fsl_route::request::ExtentClassification::of(&claim_extent);
         let unbounded: Vec<_> = match &claim_extent {
             fsl_semantics::family::ClaimExtent::Bounded => Vec::new(),
@@ -1666,7 +1645,6 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             subject,
             model_input,
             hybrid_read,
-            native_join_budget,
             hybrid_work_limit,
             bounds: _,
             storage: _,
@@ -1686,7 +1664,6 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             subject,
             model_input,
             hybrid_read,
-            native_join_budget,
             hybrid_work_limit,
         )?;
         let requirements = route.requirements().clone();
@@ -1799,7 +1776,6 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         subject: &fsl_analyze::analyze::document::SubjectSelection,
         model_input: Option<&fsl_eval::simulation::model::PackageModelInput<'_>>,
         hybrid_read: Option<&fsl_package::HybridRead>,
-        native_join_budget: &mut filament_contract_model::NativeJoinBudget,
         _hybrid_work_limit: u64,
     ) -> Result<GeneratePackageCandidateContext, GeneratePackageItemError> {
         let row = self
@@ -1910,14 +1886,14 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                             identities,
                             equality: self.equality_rows,
                         },
-                        native_join_budget,
+                        self.bounds,
+                        self.storage,
                     )
                     .map_err(|failure| {
                         Self::native_join_error(
                             row_index,
                             "hyper claim identity supply",
                             failure,
-                            native_join_budget,
                         )
                     })?;
                 let claim = self.claim_context_for_row(row_index)?;
@@ -1940,7 +1916,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                 }
             } else {
                 let (hybrid, timed, fairness) =
-                    self.temporal_profile_context(row_index, native_join_budget, hybrid_read)?;
+                    self.temporal_profile_context(row_index, hybrid_read)?;
                 if hybrid {
                     requirements = requirements.with_hybrid_dynamics();
                 }
@@ -1962,7 +1938,6 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                 row_index,
                 kind,
                 model_input,
-                native_join_budget,
                 &mut requirements,
             )?;
         }
@@ -2034,7 +2009,6 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         row_index: usize,
         kind: filament_checked::model::capability::Capability,
         model_input: Option<&fsl_eval::simulation::model::PackageModelInput<'_>>,
-        budget: &mut filament_contract_model::NativeJoinBudget,
         requirements: &mut fsl_semantics::family::Requirements,
     ) -> Result<(), GeneratePackageItemError> {
         let row = self
@@ -2047,24 +2021,22 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         match kind {
             filament_checked::model::capability::Capability::Composition => {
                 let composition = package
-                    .composition(&row.claim, budget.bounds(), budget.storage())
+                    .composition(&row.claim, self.bounds, self.storage)
                     .map_err(|failure| {
                         Self::composition_error(
                             row_index,
                             "composition declaration",
                             failure,
-                            budget,
                         )
                     })?;
                 let failure = composition
-                    .members(budget.bounds(), budget.storage())
+                    .members(self.bounds, self.storage)
                     .find_map(Result::err);
                 if let Some(failure) = failure {
                     return Err(Self::composition_error(
                         row_index,
                         "composition member context",
                         failure,
-                        budget,
                     ));
                 }
             }
@@ -2091,14 +2063,14 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                             identities,
                             equality: self.equality_rows,
                         },
-                        budget,
+                        self.bounds,
+                        self.storage,
                     )
                     .map_err(|failure| {
                         Self::native_join_error(
                             row_index,
                             "refinement identity supply",
                             failure,
-                            budget,
                         )
                     })?;
                 let view = package.refinement_with_fairness(&row.claim).map_err(|_| {
@@ -2210,7 +2182,6 @@ impl<'a> GeneratePackageRequirementRows<'a> {
     fn temporal_profile_context(
         &self,
         row_index: usize,
-        budget: &mut filament_contract_model::NativeJoinBudget,
         hybrid_read: Option<&fsl_package::HybridRead>,
     ) -> Result<
         (
@@ -2236,14 +2207,14 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                     identities,
                     equality: self.equality_rows,
                 },
-                budget,
+                self.bounds,
+                self.storage,
             )
             .map_err(|failure| {
                 Self::native_join_error(
                     row_index,
                     "temporal fairness identity supply",
                     failure,
-                    budget,
                 )
             })?;
         let subject = fsl_package::AnalysisView::temporal_subject(
@@ -2271,7 +2242,6 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                     row_index,
                     "temporal fairness clause projection",
                     failure,
-                    budget,
                 )
             })?;
         let claim = self.claim_context_for_row(row_index)?;
@@ -4145,8 +4115,6 @@ mod tests {
             )
             .unwrap();
             let admitted = read.admitted();
-            let limits = fsl_package_base::V2ReadLimits::fixture();
-            let mut budget = limits.native_join_budget(bounds);
             let identities = fsl_package::identity_rows(&emitted, admitted, bounds, storage).unwrap();
             let equality = fsl_package::equality_witness(&emitted, admitted, bounds, storage).unwrap();
             let bare = fsl_package::BarePackage::new(admitted)
@@ -4155,7 +4123,8 @@ mod tests {
                         identities: &identities,
                         equality: Some(&equality),
                     },
-                    &mut budget,
+                    bounds,
+                    storage,
                 )
                 .unwrap();
             let input = fsl_eval::simulation::model::PackageModelInput::of_bounded(
@@ -4180,12 +4149,12 @@ mod tests {
             let subject = fsl_analyze::analyze::document::SubjectSelection::default();
             let unsupplied = GeneratePackageRequirementRows::new(admitted, bounds, storage);
             assert!(
-                matches!(unsupplied.candidate_context(row_index, &subject, Some(&input), None, &mut budget, 1_048_576),
+                matches!(unsupplied.candidate_context(row_index, &subject, Some(&input), None, 1_048_576),
                 Err(GeneratePackageItemError::RouteContextUnavailable { row_index: at,
                     field: "admitted identity rows for refinement selection" }) if at == row_index)
             );
             assert!(
-                matches!(rows.candidate_context(row_index, &subject, None, None, &mut budget, 1_048_576),
+                matches!(rows.candidate_context(row_index, &subject, None, None, 1_048_576),
                 Err(GeneratePackageItemError::RouteContextUnavailable { row_index: at,
                     field: "admitted package model input for refinement selection" }) if at == row_index)
             );
@@ -4194,7 +4163,6 @@ mod tests {
                 &subject,
                 Some(&input),
                 None,
-                &mut budget,
                 1_048_576,
             );
             if open {
@@ -4242,16 +4210,17 @@ mod tests {
                 // A live storage owner that holds no byte refuses the first
                 // reservation of the identity supply.
                 let empty = StorageBudget::new(StorageClass::Workspace, 0);
-                let mut denied = limits.native_join_budget(bounds).with_execution(bounds, &empty);
-                let Err(error) = rows.candidate_context(
+                let denied = GeneratePackageRequirementRows::with_supply(
+                    admitted, &identities, Some(&equality), bounds, &empty,
+                );
+                let Err(error) = denied.candidate_context(
                     row_index,
                     &subject,
                     Some(&input),
                     None,
-                    &mut denied,
                     1_048_576,
                 ) else {
-                    panic!("the original native join storage is exhausted");
+                    panic!("the route's storage owner must stop the join");
                 };
                 assert!(
                     matches!(

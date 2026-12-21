@@ -125,7 +125,8 @@ fn selected_model_enum_values_match_source_and_bare_evaluation() {
             &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
         )
         .expect("selected enums emit");
-        let budget = || fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+        let (witness_bounds, witness_storage) = fsl_package_base::V2ReadLimits::fixture()
+            .execution_resources(&filament_exact::Cancel::new());
         let read = fsl_package::read_evaluation_emission(
             &package,
             &emission,
@@ -137,14 +138,14 @@ fn selected_model_enum_values_match_source_and_bare_evaluation() {
         )
         .expect("source route admits the same package");
         let identities =
-            fsl_package::identity_rows(&emission, read.admitted(), &mut budget()).unwrap();
+            fsl_package::identity_rows(&emission, read.admitted(), &witness_bounds, &witness_storage).unwrap();
         let identity_bytes = identities
             .to_bytes(read.admitted(), &bounds(), &storage())
             .unwrap();
         let identities =
-            ReadIdentityRows::read(&identity_bytes, read.admitted(), &mut budget()).unwrap();
+            ReadIdentityRows::read(&identity_bytes, read.admitted(), &witness_bounds, &witness_storage).unwrap();
         let equality =
-            fsl_package::equality_witness(&emission, read.admitted(), &mut budget()).unwrap();
+            fsl_package::equality_witness(&emission, read.admitted(), &witness_bounds, &witness_storage).unwrap();
         let equality_bytes = equality
             .to_bytes(read.admitted(), &bounds(), &storage())
             .unwrap();
@@ -161,7 +162,8 @@ fn selected_model_enum_values_match_source_and_bare_evaluation() {
                     identities: &identities,
                     equality: Some(&equality),
                 },
-                &mut budget(),
+                &witness_bounds,
+                &witness_storage,
             )
             .unwrap();
         for (name, expected) in [
@@ -926,7 +928,8 @@ fn selected_model_union_values_match_source_and_bare_evaluation() {
         &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
     )
     .expect("selected unions emit");
-    let budget = || fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let (witness_bounds, witness_storage) = fsl_package_base::V2ReadLimits::fixture()
+        .execution_resources(&filament_exact::Cancel::new());
     let read = fsl_package::read_evaluation_emission(
         &package,
         &emission,
@@ -937,18 +940,18 @@ fn selected_model_union_values_match_source_and_bare_evaluation() {
         fsl_package::SourceWitnessSupplier::new(&emission),
     )
     .expect("source route admits the same package");
-    let identities = fsl_package::identity_rows(&emission, read.admitted(), &mut budget()).unwrap();
+    let identities = fsl_package::identity_rows(&emission, read.admitted(), &witness_bounds, &witness_storage).unwrap();
     let identity_bytes = identities
         .to_bytes(read.admitted(), &bounds(), &storage())
         .unwrap();
     let identities =
-        ReadIdentityRows::read(&identity_bytes, read.admitted(), &mut budget()).unwrap();
+        ReadIdentityRows::read(&identity_bytes, read.admitted(), &witness_bounds, &witness_storage).unwrap();
     // Native metadata, not the canonical value, tells a Clock payload from a
     // nullary case: both hold no Exact data, but only `Armed` is a Clock.
     {
         use fsl_package::SelectedModelUnionPayload as Payload;
         let admitted_rows = identities
-            .selected(read.admitted(), &mut budget())
+            .selected(read.admitted(), &witness_bounds, &witness_storage)
             .expect("the union join admits");
         let phase = emission
             .selected_model_union_rows()
@@ -974,7 +977,7 @@ fn selected_model_union_values_match_source_and_bare_evaluation() {
         assert!(matches!(idle.payload, Payload::None));
     }
     let equality =
-        fsl_package::equality_witness(&emission, read.admitted(), &mut budget()).unwrap();
+        fsl_package::equality_witness(&emission, read.admitted(), &witness_bounds, &witness_storage).unwrap();
     let equality_bytes = equality
         .to_bytes(read.admitted(), &bounds(), &storage())
         .unwrap();
@@ -991,7 +994,8 @@ fn selected_model_union_values_match_source_and_bare_evaluation() {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget(),
+            &witness_bounds,
+            &witness_storage,
         )
         .unwrap();
     let tier = evaluate(&package, &[], Vec::new(), &name("M::Tier::Gold"));
