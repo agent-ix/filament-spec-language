@@ -1713,18 +1713,6 @@ mod tests {
         };
         let required = key("required");
         let supplied = key("supplied");
-        let required_text = fsl_foundation::node_wire::node_key_to_text(
-            &required,
-            fixture.bounds(),
-            fixture.storage(),
-        )
-        .expect("required node key renders within fixture bounds");
-        let supplied_text = fsl_foundation::node_wire::node_key_to_text(
-            &supplied,
-            fixture.bounds(),
-            fixture.storage(),
-        )
-        .expect("supplied node key renders within fixture bounds");
         let required_universe =
             UniverseId::construct(required, fixture.bounds(), fixture.storage())
                 .expect("the required universe is bounded");
@@ -1760,11 +1748,11 @@ mod tests {
             assert_eq!(legacy["cause"], "foreign-universe", "{legacy}");
             assert_eq!(
                 legacy["details"]["required"].as_str(),
-                Some(required_text.as_str())
+                Some("plan:[\"required\",]:0")
             );
             assert_eq!(
                 legacy["details"]["supplied"].as_str(),
-                Some(supplied_text.as_str())
+                Some("plan:[\"supplied\",]:0")
             );
             let document =
                 crate::outcome_format::outcome_document_value(&error.outcome_document()).unwrap();
