@@ -44,6 +44,11 @@ pub(super) fn copy(route: &ItemExec<'_>, value: &Rational) -> Result<Q, Fail> {
     route.copy(value)
 }
 
+/// Copy one rational into an owned payload under the item's value and storage bounds.
+pub(super) fn owned_copy(route: &ItemExec<'_>, value: &Rational) -> Result<Rational, Fail> {
+    route.kernel(value.checked_copy(route.bounds(), route.storage()))
+}
+
 /// Convert an integer to a rational under the item's route bounds and storage budget.
 pub(super) fn from_integer(route: &ItemExec<'_>, value: &Integer) -> Result<Q, Fail> {
     route.from_integer(value)

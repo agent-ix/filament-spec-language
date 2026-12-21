@@ -17,8 +17,8 @@ pub(super) fn document(
     system: &ModelSystem<'_>,
     unit: filament_exact::NodeKey,
     candidate: &mut CandidateBudget<'_>,
-    exec: &EvalContext<'_>,
-) -> Result<ResetLongRunDocument, ProbabilityDocumentError> {
+    exec: &ItemExec<'_>,
+) -> Result<ResetLongRunDocument, BuildError> {
     let mut values = Vec::new();
     let mut predicate_states = Vec::new();
     let mut components = Vec::new();
@@ -28,18 +28,18 @@ pub(super) fn document(
     for part in parts {
         let product = &part.expanded.product;
         if product.states.len() != part.solution.values.len() {
-            return Err(ProbabilityDocumentError::Malformed);
+            return Err(ProbabilityDocumentError::Malformed.into());
         }
         for state in product.ids() {
-            candidate.poll(exec)?;
+            candidate.poll(&exec.ctx())?;
             let ExtRational::Finite(value) = &part.solution.values[state.index()] else {
-                return Err(ProbabilityDocumentError::Malformed);
+                return Err(ProbabilityDocumentError::Malformed.into());
             };
             let row = ExactProbabilityValue {
                 state: wire_key(&product.states[state.index()])?.clone(),
-                value: value.clone(),
+                value: super::arithmetic::owned_copy(exec, value).map_err(arithmetic_error)?,
             };
-            candidate.retain_row(exec, &row)?;
+            candidate.retain_row(&exec.ctx(), &row)?;
             if product.labels[state.index()][0] {
                 predicate_states.push(row.state.clone());
             }
@@ -63,28 +63,35 @@ pub(super) fn document(
                 .map(|(state, value)| {
                     Ok(ExactProbabilityValue {
                         state: wire_key(&product.states[state.index()])?.clone(),
-                        value: value.clone(),
+                        value: super::arithmetic::owned_copy(exec, value)
+                            .map_err(arithmetic_error)?,
                     })
                 })
                 .collect::<Result<Vec<_>, ProbabilityDocumentError>>()?;
             sort(&mut bias, |row| &row.state, candidate.cancel)?;
             let first = bias
                 .first()
-                .ok_or(ProbabilityDocumentError::Malformed)?
-                .clone();
+                .ok_or(ProbabilityDocumentError::Malformed)?;
+            let first_state = first.state.clone();
+            let first_value = super::arithmetic::owned_copy(exec, &first.value)
+                .map_err(arithmetic_error)?;
             for row in &mut bias {
-                row.value = row.value.sub(&first.value);
-                candidate.retain_row(exec, row)?;
+                let difference = super::arithmetic::sub(exec, &row.value, &first_value)
+                    .map_err(arithmetic_error)?;
+                row.value =
+                    super::arithmetic::owned_copy(exec, &difference).map_err(arithmetic_error)?;
+                candidate.retain_row(&exec.ctx(), row)?;
             }
-            let scope = ResetLongRunScope::Component(first.state);
+            let scope = ResetLongRunScope::Component(first_state);
             let commits = component.states.iter().all(|state| {
                 matches!(&part.solution.values[state.index()], ExtRational::Finite(value) if *value == component.rho)
             });
             let mut component_policy = Vec::new();
             for state in &component.states {
-                candidate.poll(exec)?;
+                candidate.poll(&exec.ctx())?;
                 committed[state.index()] = commits;
-                let choice = policy_action(product, *state, selected)
+                let choice = policy_action(product, *state, selected, exec)
+                    .map_err(witness_error)?
                     .ok_or(ProbabilityDocumentError::Malformed)?;
                 let row = LongRunPolicyRow {
                     state: wire_key(&product.states[state.index()])?.clone(),
@@ -103,14 +110,17 @@ pub(super) fn document(
                     scope.clone(),
                     source.scale,
                     &mut anchors,
+                    exec,
                 )?;
                 component_policy.push(row);
             }
             sort(&mut component_policy, |row| &row.state, candidate.cancel)?;
             components.push(LongRunProbabilityComponent {
                 zero_weight: None,
-                value: component.rho.clone(),
-                gain: component.rho.clone(),
+                value: super::arithmetic::owned_copy(exec, &component.rho)
+                    .map_err(arithmetic_error)?,
+                gain: super::arithmetic::owned_copy(exec, &component.rho)
+                    .map_err(arithmetic_error)?,
                 bias,
                 policy: Some(component_policy),
             });
@@ -130,8 +140,9 @@ pub(super) fn document(
             {
                 continue;
             }
-            candidate.poll(exec)?;
-            let choice = policy_action(product, state, selected)
+            candidate.poll(&exec.ctx())?;
+            let choice = policy_action(product, state, selected, exec)
+                .map_err(witness_error)?
                 .ok_or(ProbabilityDocumentError::Malformed)?;
             let row = LongRunPolicyRow {
                 state: wire_key(&product.states[state.index()])?.clone(),
@@ -150,6 +161,7 @@ pub(super) fn document(
                 ResetLongRunScope::Quotient,
                 source.scale,
                 &mut anchors,
+                exec,
             )?;
             ranking.push((
                 row.state.clone(),
@@ -222,6 +234,22 @@ fn action(
     }
 }
 
+fn witness_error(error: crate::exact_probabilistic::WitnessError) -> ProbabilityDocumentError {
+    match error {
+        crate::exact_probabilistic::WitnessError::Stopped(stop) => {
+            ProbabilityDocumentError::Stopped(stop.0)
+        }
+        _ => ProbabilityDocumentError::Malformed,
+    }
+}
+
+fn arithmetic_error(error: crate::exact_probabilistic::Fail) -> ProbabilityDocumentError {
+    match error {
+        crate::exact_probabilistic::Fail::Stopped(stop) => ProbabilityDocumentError::Stopped(stop),
+        crate::exact_probabilistic::Fail::Kernel(stop) => ProbabilityDocumentError::Kernel(stop),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-920-AC-8")]
 fn anchor(
@@ -232,7 +260,8 @@ fn anchor(
     scope: ResetLongRunScope,
     scale: u64,
     anchors: &mut Vec<ResetLongRunAnchor>,
-) -> Result<(), ProbabilityDocumentError> {
+    exec: &ItemExec<'_>,
+) -> Result<(), BuildError> {
     let ProductAction::PostState(target) = choice else {
         return Ok(());
     };
@@ -252,16 +281,20 @@ fn anchor(
     };
     if open {
         let LongRunPolicyChoice::Deterministic(choice) = &row.choice else {
-            return Err(ProbabilityDocumentError::Malformed);
+            return Err(ProbabilityDocumentError::Malformed.into());
         };
         anchors.push(ResetLongRunAnchor {
             scope,
             state: row.state.clone(),
             choice: choice.clone(),
-            anchor: endpoint
-                .interval
-                .interior()
-                .mul(&Rational::from_integer(Integer::from(scale))),
+            anchor: {
+                let interior = endpoint.interval.interior(exec)?;
+                let scale = super::arithmetic::from_integer(exec, &Integer::from(scale))
+                    .map_err(arithmetic_error)?;
+                let value =
+                    super::arithmetic::mul(exec, &interior, &scale).map_err(arithmetic_error)?;
+                super::arithmetic::owned_copy(exec, &value).map_err(arithmetic_error)?
+            },
         });
     }
     Ok(())

@@ -14,7 +14,6 @@ use filament_checked::model::probabilistic::ProbScheduler;
 use filament_checked::model::probabilistic::ReachTarget;
 use filament_exact::Cancel;
 use fsl_eval::simulation::model::ModelSystem;
-use fsl_eval::context::EvalContext;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
     ExactProbabilityCertificate, ExactProbabilityGraphError, ExactProbabilityValue,
@@ -64,7 +63,7 @@ fn partial_lower_proof_document(
     certificate: &ExactProbabilityCertificate,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &mut EvalContext<'_>,
+    exec: &crate::exact_probabilistic::ItemExec<'_>,
 ) -> Result<ProbabilityProofDocument, ProbabilityDocumentError> {
     // Both attempts share one execution context and storage ledger.
     let mut cx = Cx::new(limits, cancel, exec);
