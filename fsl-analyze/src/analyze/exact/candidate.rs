@@ -412,15 +412,15 @@ impl<'borrow, 'ctx> crate::exact_probabilistic::route::FundedProbability<'ctx>
         &mut self,
         input: fsl_replay::DigitalProductKeyInput,
         unit: &filament_exact::NodeKey,
-        true_sum: &Rational,
-        total_sum: &Rational,
+        true_sum: &crate::exact_probabilistic::Q,
+        total_sum: &crate::exact_probabilistic::Q,
         identity: IdentityLimits,
     ) -> Result<ProbabilityProductKey, ModelKeyError> {
         fsl_replay::digital_probability_product_key_with_delay(
             input,
             unit,
-            true_sum,
-            total_sum,
+            &*true_sum,
+            &*total_sum,
             identity,
             &self.item.ctx(),
         )
