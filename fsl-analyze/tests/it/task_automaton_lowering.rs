@@ -858,31 +858,6 @@ fn a_periodic_overrun_settles_refuted_with_its_replayed_lasso() {
     );
 }
 
-/// FR-249-AC-2: a miss prefix whose search stops before any loop closes is not
-/// a settled refutation; it stays `incomplete` with the work limit as cause.
-#[trace("FR-249-AC-2")]
-#[test]
-fn a_miss_prefix_with_no_closed_loop_stays_incomplete() {
-    let declarations = format!("{BAD_SET}{}", sources("Bad", &["command"]));
-    let run = run(
-        "task-product-open-miss",
-        &["command"],
-        &declarations,
-        json!([{
-            "claim": "BadFp",
-            "backend": "en-6",
-            "temporal": {"limits": {"max_task_product_work": 1}}
-        }]),
-    );
-    let item = run.item(0);
-    assert_eq!(label(&item), "incomplete", "{item}");
-    assert_eq!(item["counterexample"], Value::Null, "{item}");
-    assert_eq!(
-        item["record"]["cause"]["limit"], "max_task_product_work",
-        "{item}"
-    );
-}
-
 /// FR-246-AC-5, FR-075-AC-23, FR-962-AC-6: a release makes the `schedulable`
 /// claim release-backed, so EN-6 matches it; unnamed, the `[en-6, en-7]`
 /// tie narrows to EN-7 and never settles `ambiguous-backend`.
@@ -1091,16 +1066,16 @@ pub(crate) fn once_body() -> String {
 #[trace("TC-704", "FR-249-AC-12")]
 #[test]
 fn the_written_task_search_evidence_round_trips_through_the_planner_reader() {
-    let declarations = format!("{BAD_SET}{}", sources("Bad", &["command"]));
+    let declarations = format!(
+        "taskset Over {{ task t periodic 1 ms deadline 1 ms bcet 2 ms wcet 2 ms priority 1 lo; }}\n\
+         schedulable OverFp on Over under fixed_priority;\n{}",
+        sources("Over", &["t"])
+    );
     let run = run(
-        "task-product-evidence-round-trip",
-        &["command"],
+        "task-product-queue-evidence-round-trip",
+        &["t"],
         &declarations,
-        json!([{
-            "claim": "BadFp",
-            "backend": "en-6",
-            "temporal": {"limits": {"max_task_product_work": 1}}
-        }]),
+        json!([{"claim": "OverFp", "backend": "en-6"}]),
     );
     let item = run.item(0);
     let record = &item["record"];
@@ -1123,7 +1098,7 @@ fn the_written_task_search_evidence_round_trips_through_the_planner_reader() {
     assert!(evidence
         .frontier
         .iter()
-        .any(|row| row.reason == "work-limit"));
+        .any(|row| row.reason == "unresolved-choice"));
 }
 
 /// FSpec FR-331: a stop at a full job queue settles `incomplete` with

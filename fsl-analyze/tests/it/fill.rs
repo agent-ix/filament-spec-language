@@ -17,7 +17,7 @@ use std::num::NonZeroUsize;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::temporal::TemporalProfile;
-use filament_exact::Value;
+use filament_exact::{Cancel, Value};
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::model_subject::{ModelInstance, ModelSubject, ProtocolSubject, RoleBinding};
 use fsl_eval::simulation::model::{
@@ -539,7 +539,12 @@ pub(crate) fn package_source_over_local(
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|clause| {
-        fsl_forms::parse_clause_text(&context, clause, fsl_cst::SyntaxLimits::default())
+        fsl_forms::parse_clause_form(
+            &context,
+            clause,
+            fsl_cst::SyntaxLimits::default(),
+            &Cancel::new(),
+        )
     })
     .expect("the operation clauses parse");
     let graph = PackageDeclarations::assemble(
