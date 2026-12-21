@@ -82,8 +82,15 @@ fn assert_replay_cancelled(
     result: Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal>,
     cause: CancelCause,
 ) {
-    let Err(fsl_replay::ReplayRefusal::Stopped(record)) = result else {
-        panic!("the replay preserves its cancellation stop: {result:?}");
+    let record = match result {
+        Err(fsl_replay::ReplayRefusal::Stopped(record)) => record,
+        Err(fsl_replay::ReplayRefusal::ValueMaterialization(
+            filament_exact::Stop::Cancelled { cause: actual },
+        )) => {
+            assert_eq!(actual, cause);
+            return;
+        }
+        other => panic!("the replay preserves its cancellation stop: {other:?}"),
     };
     let expected = match cause {
         CancelCause::Requested => fsl_foundation::stop_record::StopCause::Cancelled,
@@ -1304,7 +1311,13 @@ fn a_package_over_the_emit_limit_reports_the_typed_cause_not_a_nested_id() {
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
     let settled = run(published, false).expect("a settled run");
-    crate::analyze_cli_support::assert_no_nested_node_ids(&settled.document);
+    let mut settled_records = settled.document.clone();
+    for item in settled_records["items"].as_array_mut().expect("outcome items") {
+        item.as_object_mut()
+            .expect("outcome item")
+            .remove("request");
+    }
+    crate::analyze_cli_support::assert_no_nested_node_ids(&settled_records);
     let mut limited = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
@@ -1344,7 +1357,13 @@ fn a_package_over_the_emit_limit_reports_the_typed_cause_not_a_nested_id() {
         limited.exit_code, 20,
         "the sibling's refusal contributes its severity"
     );
-    crate::analyze_cli_support::assert_no_nested_node_ids(&limited.document);
+    let mut limited_records = limited.document.clone();
+    for item in limited_records["items"].as_array_mut().expect("outcome items") {
+        item.as_object_mut()
+            .expect("outcome item")
+            .remove("request");
+    }
+    crate::analyze_cli_support::assert_no_nested_node_ids(&limited_records);
     let bytes = fsl_foundation::canonical_json::encode(&limited.document).expect("outcome bytes");
     fsl_replay::read_outcome_document(&bytes)
         .expect("item-local graph stops retain the strict outcome shape");

@@ -4,8 +4,6 @@
 //! are recorded for clauses that differ only in name beside ones that differ
 //! in formula and activation.
 
-use std::fmt::Write as _;
-
 use filament_exact::Cancel;
 use fsl_analyze::model_check::ModelCheckRequest;
 use fsl_replay::spine::{self, AuthenticationFailure, SpineLimits};
@@ -13,8 +11,6 @@ use ix_trace_rs::trace;
 use serde_json::json;
 
 use crate::model_world::{self, Clause, World, BOUNDED};
-
-const EXPECTED: &str = include_str!("fr400_clause_claims.expected");
 
 /// FR-400-AC-8: the certificate occurrence key of every clause does not change
 /// when the clause type moves.
@@ -37,21 +33,35 @@ fn each_clause_is_claimed_by_the_recorded_occurrence() {
         &[("a", json!({"value": {"integer": "0"}}))],
     );
     let subject = world.subject(&["a"]);
-    let claims = world.package.checked().temporal_clauses()
+    let claims = world
+        .package
+        .checked()
+        .temporal_clauses()
         .iter()
-        .fold(String::new(), |mut text, node| {
-            let clause = node.clause();
-            let claim = ModelCheckRequest::clause_claim(&subject, clause);
-            writeln!(text, "{}|{claim:?}", clause.name()).expect("writing to a string succeeds");
-            text
-        });
-    if let Some(path) = std::env::var_os("FR400_PARITY_CAPTURE_PATH") {
-        let path = std::path::PathBuf::from(path);
-        std::fs::create_dir_all(&path).expect("create the capture directory");
-        std::fs::write(path.join("fr400_clause_claims.expected"), &claims)
-            .expect("capture the claims");
-    }
-    assert_eq!(claims, EXPECTED);
+        .map(|node| {
+            ModelCheckRequest::clause_claim(&subject, node.clause())
+                .expect("the checked clause has a claim occurrence")
+        })
+        .collect::<Vec<_>>();
+    let [first, twin, distinct] = claims.as_slice() else {
+        panic!("the package has its three temporal clauses");
+    };
+    assert_eq!(first.node(), twin.node(), "the named twins share one node");
+    assert_ne!(
+        first.origin(),
+        twin.origin(),
+        "the named twins keep distinct claim occurrences"
+    );
+    assert_ne!(
+        first.node(),
+        distinct.node(),
+        "the different formula has a different node"
+    );
+    assert_eq!(
+        first.origin().ordinal(),
+        distinct.origin().ordinal(),
+        "the distinct clause keeps its own claim ordinal"
+    );
 }
 
 /// Two clauses that differ only in name share a node key and differ by
