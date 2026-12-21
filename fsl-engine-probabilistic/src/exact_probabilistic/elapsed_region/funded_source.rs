@@ -16,11 +16,11 @@ impl SourceGraph {
         reason = "Borrow the existing source and original accounting owners directly."
     )]
     #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-45")]
-    pub fn build_admitted<'i, N: ProbabilityOperations>(
+    pub fn build_admitted<N: ProbabilityOperations>(
         system: &ModelSystem<'_>,
         claim: fsl_semantics::source::ClaimRef<'_>,
         limits: &ExactProbLimits,
-        item: &'i ItemExec<'i>,
+        item: &mut ItemExec<'_>,
         operations: N,
     ) -> Result<Self, ProductRefusal> {
         let mut admission = operations.admission(item);
@@ -32,7 +32,7 @@ impl SourceGraph {
                 u64::try_from(
                     std::mem::size_of::<Builder<'_, '_, '_, '_, N>>()
                         + std::mem::size_of::<SourceGraph>()
-                        + std::mem::size_of::<RefCell<N::Admission<'_>>>()
+                        + std::mem::size_of::<RefCell<N::Admission<'_, '_>>>()
                         + 2 * std::mem::size_of::<usize>(),
                 )
                 .unwrap_or(u64::MAX),
@@ -247,7 +247,7 @@ impl SourceGraph {
         lattice_elapsed: bool,
         working_bytes: Option<Rc<Cell<u64>>>,
         max_working_bytes: u64,
-        admission: Option<N::Admission<'fund>>,
+        admission: Option<N::Admission<'fund, 'fund>>,
         operations: N,
     ) -> super::super::Step<Builder<'r, 'a, 'c, 'fund, N>> {
         let scale = base_scale

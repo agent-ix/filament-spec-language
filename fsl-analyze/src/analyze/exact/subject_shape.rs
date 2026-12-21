@@ -32,7 +32,7 @@ fn acyclic_model_graph(
     system: &ModelSystem<'_>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
-    exec: &ItemExec<'_>,
+    exec: &mut ItemExec<'_>,
 ) -> Result<bool, ProbabilityDocumentError> {
     acyclic_model_graph_with_identity(system, limits, cancel, exec, IdentityLimits::default())
 }
@@ -47,7 +47,7 @@ fn acyclic_model_graph_with_identity(
     system: &ModelSystem<'_>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
-    exec: &ItemExec<'_>,
+    exec: &mut ItemExec<'_>,
     identity: IdentityLimits,
 ) -> Result<bool, ProbabilityDocumentError> {
     let storage_bytes = limits.document.storage_bytes;
@@ -65,10 +65,8 @@ fn acyclic_model_graph_with_identity(
         expand: None,
     };
     let mut storage = 0_u64;
-    let mut context = exec.ctx_mut();
     let mut scope = Scope {
         item: exec,
-        exec: &mut context,
         storage: &mut storage,
     };
     let mut reading = RawKeys {
@@ -166,8 +164,8 @@ impl Reading for RawKeys<'_, '_> {
     ) -> Result<Vec<u8>, ProbabilityDocumentError> {
         let key = self
             .system
-            .state_key_bytes_with_budget(state, self.identity, scope.exec)
-            .map_err(|error: ModelKeyError| super::candidate::key_refusal(scope.exec, error))?;
+            .state_key_bytes_with_budget(state, self.identity, scope.item.ctx_mut())
+            .map_err(|error: ModelKeyError| super::candidate::key_refusal(scope.item.ctx(), error))?;
         // The label is retained in the graph: it counts against the reading's
         // working storage.
         self.reserve(scope, key.len())?;

@@ -33,10 +33,13 @@ mod private_probability_scenarios;
 pub(super) struct NativeProbabilityOperations;
 
 impl crate::exact_probabilistic::route::ProbabilityOperations for NativeProbabilityOperations {
-    type Admission<'a> = NativeProbabilityAdmission<'a, 'a>;
+    type Admission<'borrow, 'ctx> = NativeProbabilityAdmission<'borrow, 'ctx>;
 
     #[implements("FR-204-AC-45")]
-    fn admission<'a>(&self, item: &'a ItemExec<'a>) -> Self::Admission<'a> {
+    fn admission<'borrow, 'ctx>(
+        &self,
+        item: &'borrow mut ItemExec<'ctx>,
+    ) -> Self::Admission<'borrow, 'ctx> {
         NativeProbabilityAdmission::new(item)
     }
 }
@@ -48,7 +51,7 @@ impl crate::exact_probabilistic::route::ProbabilityOperations for NativeProbabil
 /// changes the context. A denial keeps the refusal behind it, so a stop is
 /// never read as a verdict.
 pub(super) struct NativeProbabilityAdmission<'item, 'exec> {
-    item: &'item ItemExec<'exec>,
+    item: &'item mut ItemExec<'exec>,
     leases: Vec<filament_exact::StorageLease>,
     stopped: Option<ProbabilityDocumentError>,
 }
@@ -56,7 +59,7 @@ pub(super) struct NativeProbabilityAdmission<'item, 'exec> {
 impl<'item, 'exec> NativeProbabilityAdmission<'item, 'exec> {
     /// Borrow the original item execution context.
     #[implements("FR-204-AC-45")]
-    pub(super) fn new(item: &'item ItemExec<'exec>) -> Self {
+    pub(super) fn new(item: &'item mut ItemExec<'exec>) -> Self {
         Self {
             item,
             leases: Vec::new(),
@@ -216,10 +219,14 @@ impl filament_canonical::Reservation for NativeProbabilityAdmission<'_, '_> {
     }
 }
 
-impl<'a> crate::exact_probabilistic::route::ProbabilityFunding<'a>
-    for NativeProbabilityAdmission<'a, 'a>
+impl<'borrow, 'ctx> crate::exact_probabilistic::route::ProbabilityFunding<'ctx>
+    for NativeProbabilityAdmission<'borrow, 'ctx>
 {
-    fn item(&self) -> &'a ItemExec<'a> {
+    fn item(&self) -> &ItemExec<'ctx> {
+        self.item
+    }
+
+    fn item_mut(&mut self) -> &mut ItemExec<'ctx> {
         self.item
     }
 
@@ -356,8 +363,8 @@ impl<'a> crate::exact_probabilistic::route::ProbabilityFunding<'a>
     }
 }
 
-impl<'a> crate::exact_probabilistic::route::FundedProbability<'a>
-    for NativeProbabilityAdmission<'a, 'a>
+impl<'borrow, 'ctx> crate::exact_probabilistic::route::FundedProbability<'ctx>
+    for NativeProbabilityAdmission<'borrow, 'ctx>
 {
     #[implements("FR-196-AC-28", "FR-204-AC-45")]
     fn encode_identity(
@@ -439,22 +446,26 @@ pub(super) struct CandidateBudget<'item, 'exec> {
     pub(super) retained: u64,
     storage_bound: u64,
     pub(super) identity: IdentityLimits,
-    item: &'item ItemExec<'exec>,
     admission: NativeProbabilityAdmission<'item, 'exec>,
 }
 impl<'item, 'exec> CandidateBudget<'item, 'exec> {
     #[implements("FR-203-AC-29")]
-    pub(super) fn new(limits: ProbabilityDocumentLimits, item: &'item ItemExec<'exec>) -> Self {
+    pub(super) fn new(limits: ProbabilityDocumentLimits, item: &'item mut ItemExec<'exec>) -> Self {
         Self {
             retained: 0,
             storage_bound: limits.storage_bytes,
             identity: IdentityLimits::default(),
-            item,
             admission: NativeProbabilityAdmission::new(item),
         }
     }
     pub(super) fn admission(&mut self) -> &mut NativeProbabilityAdmission<'item, 'exec> {
         &mut self.admission
+    }
+    pub(super) fn item(&self) -> &ItemExec<'exec> {
+        self.admission.item()
+    }
+    pub(super) fn item_mut(&mut self) -> &mut ItemExec<'exec> {
+        self.admission.item_mut()
     }
     pub(super) fn reserve(&mut self, bytes: usize) -> Result<(), ProbabilityDocumentError> {
         self.poll()?;
@@ -481,7 +492,7 @@ impl<'item, 'exec> CandidateBudget<'item, 'exec> {
         binding: Option<&ObjectReference>,
         raw: &[u8],
     ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
-        let context = self.item.ctx();
+        let context = self.admission.item().ctx();
         let key = keys::model_state_key_with_budget(binding, raw, self.identity, &context)
             .map_err(|error| key_refusal(&context, error))?;
         // The key is retained in the certificate rows: it counts against the
@@ -501,7 +512,7 @@ impl<'item, 'exec> CandidateBudget<'item, 'exec> {
     }
     /// Poll the route's cancellation and deadline between discrete steps.
     pub(super) fn poll(&self) -> Result<(), ProbabilityDocumentError> {
-        self.item.poll().map_err(ProbabilityDocumentError::Stopped)
+        self.admission.item().poll().map_err(ProbabilityDocumentError::Stopped)
     }
 }
 
@@ -511,7 +522,6 @@ pub(super) fn values(
     bindings: &[fsl_replay::ClaimBinding],
     values: &[ExtRational],
     budget: &mut CandidateBudget<'_, '_>,
-    exec: &ItemExec<'_>,
 ) -> Result<ExactProbabilityCertificate, ProbabilityDocumentError> {
     if product.states.len() != values.len() {
         return Err(ProbabilityDocumentError::Malformed);
@@ -530,7 +540,7 @@ pub(super) fn values(
             budget.reserve(rational_bytes(value))?;
             rows.push(ExactProbabilityValue {
                 state: budget.key(None, &state.model)?,
-                value: super::arithmetic::owned_copy(exec, value).map_err(arithmetic_error)?,
+                value: super::arithmetic::owned_copy(budget.admission.item(), value).map_err(arithmetic_error)?,
             });
         }
     } else {
@@ -572,12 +582,12 @@ pub(super) fn values(
                 budget.reserve(rational_bytes(value))?;
                 rows.push(ExactProbabilityValue {
                     state: budget.key(Some(&binding.reference), &state.model)?,
-                    value: super::arithmetic::owned_copy(exec, value).map_err(arithmetic_error)?,
+                    value: super::arithmetic::owned_copy(budget.admission.item(), value).map_err(arithmetic_error)?,
                 });
             }
         }
     }
-    sort(&mut rows, |row| &row.state, exec.cancel())?;
+    sort(&mut rows, |row| &row.state, budget.admission.cancel())?;
     let mut unique = Vec::with_capacity(rows.len());
     for row in rows {
         if let Some(previous) = unique.last() {
@@ -601,7 +611,6 @@ pub(super) fn positive_infinity_values(
     bindings: &[fsl_replay::ClaimBinding],
     values: &[ExtRational],
     budget: &mut CandidateBudget<'_, '_>,
-    exec: &ItemExec<'_>,
 ) -> Result<Vec<fsl_replay::ProbabilityProductKey>, ProbabilityDocumentError> {
     if product.states.len() != values.len() {
         return Err(ProbabilityDocumentError::Malformed);
@@ -646,7 +655,7 @@ pub(super) fn positive_infinity_values(
             }
         }
     }
-    sort(&mut keys, |key| key, exec.cancel())?;
+    sort(&mut keys, |key| key, budget.admission.cancel())?;
     keys.dedup();
     Ok(keys)
 }
@@ -656,7 +665,6 @@ pub(super) fn values_for_reference(
     binding: Option<&ObjectReference>,
     solved: &[ExtRational],
     budget: &mut CandidateBudget<'_, '_>,
-    exec: &ItemExec<'_>,
 ) -> Result<ExactProbabilityCertificate, ProbabilityDocumentError> {
     let bindings = match binding {
         None => Vec::new(),
@@ -672,7 +680,7 @@ pub(super) fn values_for_reference(
             }]
         }
     };
-    values(product, &bindings, solved, budget, exec)
+    values(product, &bindings, solved, budget)
 }
 
 // Heapsort keeps comparison work logarithmic per item without temporary rows.

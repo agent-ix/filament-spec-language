@@ -718,7 +718,7 @@ struct EarlyBoundedRefutation<'a, 'p, 'e> {
     cancel: &'a Cancel,
     subject: SubjectLimits<'a>,
     tamper: Option<&'a dyn Fn(&mut ProbabilisticCounterexample)>,
-    exec: &'a ItemExec<'e>,
+    exec: &'a mut ItemExec<'e>,
 }
 
 /// Settle a bounded-always refutation from only represented rejecting paths
@@ -1350,7 +1350,7 @@ fn settled(
 fn run_timed<'a>(
     request: ProductRequest<'a>,
     cancel: &'a Cancel,
-    exec: &'a ItemExec<'a>,
+    exec: &'a mut ItemExec<'a>,
     decided: Option<bool>,
     tamper: Option<&'a dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&'a dyn Fn(&mut ProbabilisticCounterexample)>,
@@ -2678,7 +2678,7 @@ fn mean_time_reachable_before_target(product: &ProbProduct, targets: &[bool]) ->
 fn run_timed_mean<'a>(
     request: ProductRequest<'a>,
     cancel: &'a Cancel,
-    exec: &'a ItemExec<'a>,
+    exec: &'a mut ItemExec<'a>,
     decided: Option<bool>,
     tamper: Option<&'a dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_chain: Option<&'a dyn Fn(&mut fsl_replay::TimedChain)>,
@@ -3268,7 +3268,7 @@ fn timed_mean_configuration(
 fn region_not_built<'i>(
     request: &ProductRequest<'_>,
     cancel: &Cancel,
-    exec: &'i ItemExec<'i>,
+    exec: &'i mut ItemExec<'i>,
     _accounting: &mut accounting::Capture,
 ) -> Result<Option<bool>, Box<EngineReport>> {
     // Long-run fractions own their source-specific routing. In particular,
@@ -3409,11 +3409,11 @@ fn run_accounted(
     );
     let bounds = fsl_replay_spine::route::route_bounds(value, cancel);
     let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
-    let exec = ItemExec::new(ctx, request.limits.max_state_edge_visits);
+    let mut exec = ItemExec::new(ctx, request.limits.max_state_edge_visits);
     let report = run(
         request,
         cancel,
-        &exec,
+        &mut exec,
         tamper,
         tamper_witness,
         tamper_chain,
@@ -3435,7 +3435,7 @@ fn run_accounted(
 /// item outcome (`instance_stop`); `None` when the claim has what it needs or
 /// the subject does not admit (the route's own admission then reports it).
 #[implements("FR-203-AC-20", "FR-203-AC-34", "FR-203-AC-37")]
-fn instancing_stop(request: &ProductRequest<'_>, exec: &ItemExec<'_>) -> Option<EngineReport> {
+fn instancing_stop(request: &ProductRequest<'_>, exec: &mut ItemExec<'_>) -> Option<EngineReport> {
     let system = ModelSystem::new(request.subject.simulation.clone(), exec.ctx_mut()).ok()?;
     let parameters =
         crate::engine_kernel::on_each_instancing::claim_parameters(&system, request.claim.claim());
@@ -3478,7 +3478,7 @@ fn instancing_stop(request: &ProductRequest<'_>, exec: &ItemExec<'_>) -> Option<
 fn run<'item>(
     request: ProductRequest<'item>,
     cancel: &'item Cancel,
-    exec: &'item ItemExec<'item>,
+    exec: &'item mut ItemExec<'item>,
     tamper: Option<&'item dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&'item dyn Fn(&mut ProbabilisticCounterexample)>,
     tamper_chain: Option<&'item dyn Fn(&mut fsl_replay::TimedChain)>,
@@ -3702,7 +3702,7 @@ fn run<'item>(
 fn run_product<'a>(
     request: ProductRequest<'a>,
     cancel: &'a Cancel,
-    exec: &'a ItemExec<'a>,
+    exec: &'a mut ItemExec<'a>,
     tamper: Option<&'a dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&'a dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
@@ -3712,7 +3712,7 @@ fn run_product<'a>(
         return broken();
     };
     let policy_budget = Budget::from_settings(&request.limits, cancel);
-    let cx = ProductCx {
+    let mut cx = ProductCx {
         claim: request.claim,
         claims: source_probabilistic.claims(),
         limits: request.limits,
@@ -3727,18 +3727,18 @@ fn run_product<'a>(
         Ok(shape) => shape,
         Err(report) => return *report,
     };
-    let admitted = match admit_subjects(&cx, &shape, exec) {
+    let admitted = match admit_subjects(&mut cx, &shape) {
         Ok(admitted) => admitted,
         Err(report) => return *report,
     };
     let mut candidate_budget = shape.candidate_limits.map(|limits| {
-        candidate::CandidateBudget::new(accounting::candidate(accounting, limits), exec)
+        candidate::CandidateBudget::new(accounting::candidate(accounting, limits), cx.exec)
     });
-    let built = match build_product(&cx, request, candidate_budget.as_mut(), exec, accounting) {
+    let built = match build_product(&cx, request, candidate_budget.as_mut(), cx.exec, accounting) {
         Ok(built) => built,
         Err(report) => return *report,
     };
-    let built = match resolve_build(&cx, &shape, admitted.stopped, built, exec, accounting) {
+    let built = match resolve_build(&cx, &shape, admitted.stopped, built, cx.exec, accounting) {
         Ok(built) => built,
         Err(report) => return *report,
     };
@@ -3746,7 +3746,7 @@ fn run_product<'a>(
         Ok(prepared) => prepared,
         Err(report) => return *report,
     };
-    let solution = match solve(&cx, &shape, &prep, exec, accounting) {
+    let solution = match solve(&cx, &shape, &prep, cx.exec, accounting) {
         Ok(solution) => solution,
         Err(report) => return *report,
     };
@@ -3754,7 +3754,7 @@ fn run_product<'a>(
         Ok(verdict) => verdict,
         Err(report) => return *report,
     };
-    let sys = match ClaimSystem::admit(&cx, admitted.system, exec) {
+    let sys = match ClaimSystem::admit(&mut cx, admitted.system) {
         Ok(sys) => sys,
         Err(report) => return *report,
     };
@@ -3779,12 +3779,12 @@ fn run_product<'a>(
         &at,
         interval.as_ref(),
         &mut candidate_budget,
-        exec,
+        cx.exec,
         accounting,
     ) {
         return report;
     }
-    if let Some(report) = settle_partial_lower(&at, interval.as_ref(), exec, accounting) {
+    if let Some(report) = settle_partial_lower(&at, interval.as_ref(), cx.exec, accounting) {
         return report;
     }
     if shape.fair_eventual && interval.is_none() && holds {
@@ -3796,14 +3796,14 @@ fn run_product<'a>(
             interval.as_ref(),
             monitor,
             &mut candidate_budget,
-            exec,
+            cx.exec,
             accounting,
         );
     }
     if let Some(interval) = interval {
-        return settle_interval_claim(&at, interval, monitor, exec, accounting);
+        return settle_interval_claim(&at, interval, monitor, cx.exec, accounting);
     }
-    settle_certificate(&at, monitor, &mut candidate_budget, exec, accounting)
+    settle_certificate(&at, monitor, &mut candidate_budget, cx.exec, accounting)
 }
 
 /// An early settlement: the report that ends the item before the route's
@@ -3827,7 +3827,7 @@ struct ProductCx<'a> {
     simulation: ModelSimulationRequest<'a>,
     policy_budget: Budget,
     cancel: &'a Cancel,
-    exec: &'a ItemExec<'a>,
+    exec: &'a mut ItemExec<'a>,
     tamper: Option<&'a dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&'a dyn Fn(&mut ProbabilisticCounterexample)>,
 }
@@ -3997,9 +3997,8 @@ fn temporal_profile_of(
 /// refuse a bounded formula the qualified monitor does not observe.
 #[implements("FR-201-AC-62", "FR-203-AC-23")]
 fn admit_subjects<'a>(
-    cx: &ProductCx<'a>,
+    cx: &mut ProductCx<'a>,
     shape: &Shape<'_>,
-    exec: &ItemExec<'_>,
 ) -> Step<Admitted<'a>> {
     let claim = cx.claim;
     let limits = cx.limits;
@@ -4018,15 +4017,15 @@ fn admit_subjects<'a>(
                 &limits,
                 subject,
                 Some(claim),
-                exec,
+                cx.exec,
             ));
         }
-        let admitted = ModelSystem::new(simulation.clone(), exec.ctx_mut());
+        let admitted = ModelSystem::new(simulation.clone(), cx.exec.ctx_mut());
         if let Some(cause) = cancel.tripped() {
             return stop(settled(
                 ExactProbBuildIssue::Cancelled(cause),
                 subject,
-                exec,
+                cx.exec,
             ));
         }
         let system = match admitted {
@@ -4035,7 +4034,7 @@ fn admit_subjects<'a>(
                 return stop(build_refusal(
                     ProductRefusal::Admission(error),
                     subject,
-                    exec,
+                    cx.exec,
                 ))
             }
         };
@@ -4044,7 +4043,7 @@ fn admit_subjects<'a>(
             claim,
             document_limits,
             cancel,
-            exec,
+            cx.exec,
         ) {
             match error {
                 error @ ProbabilityDocumentError::UndefinedPredicate(_) => {
@@ -4060,7 +4059,7 @@ fn admit_subjects<'a>(
                     limit: fsl_replay::ProbabilityDocumentLimit::States,
                     ..
                 } => reward_subject_stopped = Some(error),
-                error => return stop(document_failure_at_claim(error, subject, claim, exec)),
+                error => return stop(document_failure_at_claim(error, subject, claim, cx.exec)),
             }
         }
         Some(system)
@@ -4068,13 +4067,13 @@ fn admit_subjects<'a>(
         None
     };
     let state_subject_system = if state_predicate {
-        let system = match ModelSystem::new(simulation.clone(), exec.ctx_mut()) {
+        let system = match ModelSystem::new(simulation.clone(), cx.exec.ctx_mut()) {
             Ok(system) => system,
             Err(error) => {
                 return stop(build_refusal(
                     ProductRefusal::Admission(error),
                     subject,
-                    exec,
+                    cx.exec,
                 ))
             }
         };
@@ -4082,24 +4081,24 @@ fn admit_subjects<'a>(
             return stop(settled(
                 ExactProbBuildIssue::Cancelled(cause),
                 subject,
-                exec,
+                cx.exec,
             ));
         }
-        if let Err(expansion) = system.try_initial(exec.ctx_mut()) {
+        if let Err(expansion) = system.try_initial(cx.exec.ctx_mut()) {
             return stop(settled(
                 ExactProbBuildIssue::Expansion(expansion),
                 subject,
-                exec,
+                cx.exec,
             ));
         }
-        let bindings = match claim_subject::claim_bindings(&system, claim, exec) {
+        let bindings = match claim_subject::claim_bindings(&system, claim, cx.exec) {
             Ok(bindings) => bindings,
             Err(error) => {
                 return stop(document_failure_at_claim(
                     reward_admission::claim_subject_error(error),
                     subject,
                     claim,
-                    exec,
+                    cx.exec,
                 ))
             }
         };
@@ -5206,9 +5205,8 @@ impl<'a> ClaimSystem<'a> {
     /// Admit the claim's item identity, system, checker and bindings, reusing
     /// the system the form already admitted.
     fn admit(
-        cx: &ProductCx<'a>,
+        cx: &mut ProductCx<'a>,
         system: Option<ModelSystem<'a>>,
-        exec: &ItemExec<'_>,
     ) -> Step<Self> {
         let claim = cx.claim;
         let limits = cx.limits;
@@ -5223,20 +5221,20 @@ impl<'a> ClaimSystem<'a> {
                     &limits,
                     subject,
                     Some(claim),
-                    exec,
+                    cx.exec,
                 ))
             }
         };
         let admitted = match system {
             Some(system) => Ok(system),
-            None => ModelSystem::new(simulation.clone(), exec.ctx_mut()),
+            None => ModelSystem::new(simulation.clone(), cx.exec.ctx_mut()),
         };
-        let checker = check_subject(simulation, exec);
+        let checker = check_subject(simulation, cx.exec);
         if let Some(cause) = cancel.tripped() {
             return stop(settled(
                 ExactProbBuildIssue::Cancelled(cause),
                 subject,
-                exec,
+                cx.exec,
             ));
         }
         let Ok(system) = admitted else {
@@ -5245,14 +5243,14 @@ impl<'a> ClaimSystem<'a> {
         let Some(Ok(checker)) = checker else {
             return stop(broken());
         };
-        let bindings = match claim_subject::claim_bindings(&system, claim, exec) {
+        let bindings = match claim_subject::claim_bindings(&system, claim, cx.exec) {
             Ok(bindings) => bindings,
             Err(error) => {
                 return stop(document_failure_at_claim(
                     reward_admission::claim_subject_error(error),
                     subject,
                     claim,
-                    exec,
+                    cx.exec,
                 ))
             }
         };
@@ -5371,7 +5369,7 @@ fn settle_fair_proved<'s, 'exec>(
                     values.push(ExtRational::Finite(value));
                 }
                 let certificate =
-                    candidate::values(product, bindings, &values, candidate_budget, exec)?;
+                    candidate::values(product, bindings, &values, candidate_budget)?;
                 let document = proof_document::probability_proof_document(
                     system,
                     claim,
@@ -5427,7 +5425,7 @@ fn settle_fair_proved<'s, 'exec>(
         let Some(candidate_budget) = candidate_budget.as_mut() else {
             return Some(broken());
         };
-        let certificate = match candidate::values(product, bindings, values, candidate_budget, exec)
+        let certificate = match candidate::values(product, bindings, values, candidate_budget)
         {
             Ok(certificate) => certificate,
             Err(error) => return Some(document_failure_at_claim(error, subject, claim, exec)),
@@ -5957,7 +5955,7 @@ fn settle_certificate<'exec>(
             budget,
             exec,
         ),
-        (None, _, Some(budget)) => candidate::values(product, bindings, values, budget, exec),
+        (None, _, Some(budget)) => candidate::values(product, bindings, values, budget),
         (None, _, None) => certificate_of(
             product,
             reference,
@@ -5989,7 +5987,7 @@ fn settle_certificate<'exec>(
         let Some(budget) = candidate_budget.as_mut() else {
             return broken();
         };
-        match candidate::positive_infinity_values(product, bindings, values, budget, exec) {
+        match candidate::positive_infinity_values(product, bindings, values, budget) {
             Ok(values) => values,
             Err(error) => return document_failure_at_claim(error, subject, claim, exec),
         }
@@ -6073,7 +6071,7 @@ pub(super) fn model_initial_state(
     system: &ModelSystem<'_>,
     product: &ProbProduct,
     start: crate::exact_probabilistic::ProbStateId,
-    exec: &ItemExec<'_>,
+    exec: &mut ItemExec<'_>,
 ) -> Result<Option<fsl_eval::simulation::model::ModelSimState>, fsl_eval::simulation::ExpansionStop>
 {
     let Some((index, _, _)) = product
@@ -8256,7 +8254,7 @@ fn single_initial<T>(initials: &[T]) -> Option<&T> {
 /// does, and the caller settles its failure as it settles that admission's.
 pub(super) fn check_subject<'p>(
     simulation: &ModelSimulationRequest<'p>,
-    exec: &ItemExec<'_>,
+    exec: &mut ItemExec<'_>,
 ) -> Option<Result<ProbabilityCheckSubject<'p>, AdmissionFailure>> {
     let input = ProbabilitySubjectInput {
         packages: simulation.packages,
@@ -8538,7 +8536,7 @@ fn replay_timed_refutation(
     cancel: &Cancel,
     subject: SubjectLimits<'_>,
     tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
-    exec: &ItemExec<'_>,
+    exec: &mut ItemExec<'_>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     use crate::exact_probabilistic::{produce_witness_stopping, MonitorVerdict, WitnessScope};
@@ -8630,7 +8628,7 @@ fn replay_timed_paths(
     cancel: &Cancel,
     subject: SubjectLimits<'_>,
     tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
-    exec: &ItemExec<'_>,
+    exec: &mut ItemExec<'_>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     use crate::exact_probabilistic::ProductAction;

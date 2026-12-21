@@ -29,7 +29,7 @@ use ix_trace_rs::implements;
 pub(super) fn run<'item>(
     mut request: ProductRequest<'_>,
     cancel: &Cancel,
-    exec: &'item ItemExec<'item>,
+    exec: &'item mut ItemExec<'item>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
@@ -1352,7 +1352,7 @@ fn refute_mean<'item>(
     cancel: &Cancel,
     subject: SubjectLimits<'_>,
     tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
-    exec: &'item ItemExec<'item>,
+    exec: &'item mut ItemExec<'item>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let item = match crate::engine_kernel::claim_identity::claim_identity(claim) {

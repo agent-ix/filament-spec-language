@@ -29,7 +29,7 @@ use document::document;
 pub(super) fn run<'i>(
     request: ProductRequest<'_>,
     cancel: &Cancel,
-    exec: &'i ItemExec<'i>,
+    exec: &'i mut ItemExec<'i>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
@@ -607,7 +607,7 @@ fn product_key(
     state: usize,
     stage: Stage<'_>,
     candidate: &mut CandidateBudget<'_, '_>,
-    exec: &ItemExec<'_>,
+    exec: &mut ItemExec<'_>,
 ) -> Result<ProbabilityProductKey, BuildError> {
     let root = &source.states[state];
     let mut pending = None;

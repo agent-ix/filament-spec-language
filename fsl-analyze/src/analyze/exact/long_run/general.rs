@@ -42,7 +42,7 @@ fn refine_source_locks<'item: 'exec, 'exec>(
     grid: &kernel::Grid,
     needed: &[bool],
     limits: &ExactProbLimits,
-    route: &'item ItemExec<'exec>,
+    route: &'item mut ItemExec<'exec>,
 ) -> Result<bool, kernel::SourceError> {
     source.mark_ready_source_locks(
         timed,
@@ -72,7 +72,7 @@ fn complete_source_locks<'item: 'exec, 'exec>(
     grid: &kernel::Grid,
     limits: &ExactProbLimits,
     candidate: &mut CandidateBudget<'item, 'exec>,
-    route: &'item ItemExec<'exec>,
+    route: &'item mut ItemExec<'exec>,
 ) -> Result<(), Failure> {
     let count = source.product.states.len();
     let mut observed = Vec::new();
@@ -111,7 +111,7 @@ fn complete_source_locks<'item: 'exec, 'exec>(
 pub(in crate::analyze::exact) fn run<'item: 'exec, 'exec>(
     request: ProductRequest<'_>,
     cancel: &Cancel,
-    route: &'item ItemExec<'exec>,
+    route: &'item mut ItemExec<'exec>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,

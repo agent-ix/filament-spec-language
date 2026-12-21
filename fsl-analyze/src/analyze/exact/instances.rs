@@ -42,7 +42,7 @@ use super::{
 pub(super) fn run<'a>(
     request: ProductRequest<'_>,
     cancel: &Cancel,
-    exec: &'a ItemExec<'a>,
+    exec: &'a mut ItemExec<'a>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {

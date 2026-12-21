@@ -32,7 +32,7 @@ pub(super) fn run<'exec>(
     cancel: &Cancel,
     subject: SubjectLimits<'_>,
     tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
-    exec: &'exec ItemExec<'exec>,
+    exec: &'exec mut ItemExec<'exec>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     // The checked-subject undefined entry is independent of the numerical
@@ -222,7 +222,7 @@ fn materialize<'exec>(
     monitor: Option<Monitor<PropertyAutomaton>>,
     limits: &crate::exact_probabilistic::ExactProbLimits,
     cancel: &Cancel,
-    exec: &'exec ItemExec<'exec>,
+    exec: &'exec mut ItemExec<'exec>,
 ) -> Result<(ProbabilityUndefinedWitness, SpelledScheduler), ProducerFailure> {
     materialize_inner(system, claim, path, monitor, limits, cancel, exec)
         .map_err(ProducerFailure::from)
@@ -237,7 +237,7 @@ fn materialize_inner<'exec>(
     monitor: Option<Monitor<PropertyAutomaton>>,
     limits: &crate::exact_probabilistic::ExactProbLimits,
     cancel: &Cancel,
-    exec: &'exec ItemExec<'exec>,
+    exec: &'exec mut ItemExec<'exec>,
 ) -> Result<(ProbabilityUndefinedWitness, SpelledScheduler), ProbabilityWitnessError> {
     poll_materialization(&exec.ctx(), cancel)?;
     let item = claim_identity(claim).map_err(|_| ProbabilityWitnessError::Refused)?;

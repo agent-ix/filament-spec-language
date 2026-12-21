@@ -14,7 +14,7 @@ pub(super) fn refute<'exec>(
     targets: &[bool],
     request: &chain_search::Refutation<'_, '_, '_>,
     tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
-    exec: &'exec ItemExec<'exec>,
+    exec: &'exec mut ItemExec<'exec>,
 ) -> Option<EngineReport> {
     let ProbForm::MeanTime {
         bound: Bound::AtMost(threshold),

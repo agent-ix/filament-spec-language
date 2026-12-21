@@ -130,9 +130,9 @@ pub struct Source {
     pub retained_bytes: u64,
 }
 
-struct Admission<'a, 'i> {
-    limits: &'a ExactProbLimits,
-    item: &'i super::item::ItemExec<'i>,
+struct Admission<'borrow, 'ctx> {
+    limits: &'borrow ExactProbLimits,
+    item: &'borrow mut super::item::ItemExec<'ctx>,
     retained: u64,
 }
 
@@ -264,13 +264,13 @@ fn insert_point(points: &mut Vec<Q>, value: Q, item: &ItemExec<'_>) -> Result<()
 #[implements("FR-204-AC-42", "FR-204-AC-43", "FR-204-AC-44", "FR-204-AC-45")]
 #[implements("FR-480-AC-22")]
 #[implements("FR-204-AC-48")]
-pub fn source<'i, N: ProbabilityOperations>(
+pub fn source<N: ProbabilityOperations>(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
     subject: &filament_checked::model::probabilistic::ModelSubjectRef,
     limits: &ExactProbLimits,
     cancel: &Cancel,
-    item: &'i super::item::ItemExec<'i>,
+    item: &mut super::item::ItemExec<'_>,
     operations: N,
 ) -> BuildResult<Source> {
     if timed.timed_model().is_none() {
@@ -329,7 +329,7 @@ pub fn source<'i, N: ProbabilityOperations>(
         budget.step()?;
         let model = result.states[at].model.clone();
         let reset = TimedState::new(model.clone(), uniform(item, &zero, timed.places().len())?);
-        let expanded = timed.guarded_expansion(&model, &mut item.ctx_mut());
+        let expanded = timed.guarded_expansion(&model, item.ctx_mut());
         let expansion = expanded.map_err(|error| timed_error(error, item))?;
         if let Some(finding) = expansion.undefined {
             let stop = timed.undefined_stop(finding, &item.ctx());
@@ -348,7 +348,7 @@ pub fn source<'i, N: ProbabilityOperations>(
             return Err(ProductRefusal::PredicateShared(evaluation).into());
         }
         let read =
-            timed.actions_with_budget(&model, IdentityLimits::default(), &mut item.ctx_mut());
+            timed.actions_with_budget(&model, IdentityLimits::default(), item.ctx_mut());
         let actions = match read {
             Ok(actions) => {
                 actions.map_err(|error| ProductRefusal::UndecidedSuccessor(Box::new(error)))?
@@ -387,9 +387,9 @@ pub fn source<'i, N: ProbabilityOperations>(
             // an operation has no authored identity.
             return Err(BuildError::OutsideStage);
         }
-        let read = timed.invariants(&model, &mut item.ctx_mut());
+        let read = timed.invariants(&model, item.ctx_mut());
         let invariants = read.map_err(|error| timed_error(error, item))?;
-        let read = timed.is_urgent(&model, &mut item.ctx_mut());
+        let read = timed.is_urgent(&model, item.ctx_mut());
         let urgent = read.map_err(|error| timed_error(error, item))?;
         let mut points = vec![zero.clone()];
         for constraint in invariants.iter().chain(
@@ -407,7 +407,7 @@ pub fn source<'i, N: ProbabilityOperations>(
         // on only part of a source delay interval. Keep their boundaries in
         // the partition before deciding whether its clock effect is reset.
         for step in &expansion.steps {
-            let read = timed.invariants(step.post(), &mut item.ctx_mut());
+            let read = timed.invariants(step.post(), item.ctx_mut());
             for constraint in read.map_err(|error| timed_error(error, item))? {
                 if item.ge(constraint.bound(), &zero)? {
                     budget.scalar(constraint.bound())?;
@@ -528,14 +528,14 @@ pub fn source<'i, N: ProbabilityOperations>(
                 None => choice.interval.lower.clone(),
             });
         }
-        let read = timed.terminal_class(&reset, &mut item.ctx_mut());
+        let read = timed.terminal_class(&reset, item.ctx_mut());
         let terminal = read.map_err(|error| timed_error(error, item))?;
         let terminal = match terminal {
             TimedTerminalClass::TimeLock => Some(false),
             TimedTerminalClass::Quiescent(_) => Some(true),
             TimedTerminalClass::NotTerminal => None,
         };
-        let read = timed.admissible_delays(&reset, &mut item.ctx_mut());
+        let read = timed.admissible_delays(&reset, item.ctx_mut());
         let admissible_delays = read.map_err(|error| timed_error(error, item))?;
         if choices.is_empty() && admissible_delays.upper().is_some_and(|(_, closed)| !closed) {
             // Converging to an excluded invariant boundary reaches no lock.
@@ -547,10 +547,10 @@ pub fn source<'i, N: ProbabilityOperations>(
         }
         let lock = match admissible_delays.upper() {
             Some((end, true)) if terminal.is_none() => {
-                let read = timed.delay(&reset, end, &mut item.ctx_mut());
+                let read = timed.delay(&reset, end, item.ctx_mut());
                 match read.map_err(|error| timed_error(error, item))? {
                     Some(reached) => {
-                        let read = timed.terminal_class(&reached, &mut item.ctx_mut());
+                        let read = timed.terminal_class(&reached, item.ctx_mut());
                         match read.map_err(|error| timed_error(error, item))? {
                             TimedTerminalClass::TimeLock => Some(item.copy(end)?),
                             _ => None,
@@ -828,7 +828,7 @@ fn law_at<N: ProbabilityOperations>(
                     continue;
                 }
                 let reset = item.kernel(step.reset(&clocks, item.bounds(), item.storage()))?;
-                let read = timed.invariants(step.post(), &mut item.ctx_mut());
+                let read = timed.invariants(step.post(), item.ctx_mut());
                 let mut invariant_holds = true;
                 for bound in read.map_err(|error| timed_error(error, item))? {
                     let read = bound.holds(&reset, item.bounds(), item.storage());

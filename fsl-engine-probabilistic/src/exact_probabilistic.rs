@@ -92,11 +92,11 @@ pub struct TimedRoots {
 
 /// Original resource limits and the item's execution for exact probability
 /// work; the item carries the cancellation token, bounds and storage.
-pub struct ExactProbabilityControls<'limits, 'item> {
+pub struct ExactProbabilityControls<'limits, 'borrow, 'ctx> {
     /// The caller's original resource limits.
     pub limits: &'limits ExactProbLimits,
     /// The item-wide bounded execution.
-    pub item: &'item mut ItemExec<'item>,
+    pub item: &'borrow mut ItemExec<'ctx>,
 }
 
 /// Build a digital timed product from activation roots already discovered by
@@ -108,7 +108,7 @@ pub fn build_digital_from_timed_roots<N: route::ProbabilityOperations>(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     timed: fsl_eval::simulation::model::TimedSystem<'_, '_>,
     claim: fsl_semantics::source::ClaimRef<'_>,
-    controls: ExactProbabilityControls<'_, '_>,
+    controls: ExactProbabilityControls<'_, '_, '_>,
     decided: Option<bool>,
     roots: TimedRoots,
     operations: N,
@@ -135,7 +135,7 @@ pub fn build_activation_frontier<N: route::ProbabilityOperations>(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     timed: fsl_eval::simulation::model::TimedSystem<'_, '_>,
     claim: fsl_semantics::source::ClaimRef<'_>,
-    controls: ExactProbabilityControls<'_, '_>,
+    controls: ExactProbabilityControls<'_, '_, '_>,
     starts: Vec<fsl_eval::simulation::model::TimedState>,
     binding: (ModelInstance, filament_exact::ObjectReference),
     operations: N,

@@ -40,10 +40,13 @@ use super::digital;
 /// view drops. The caller never substitutes a new visit count.
 pub trait ProbabilityOperations: Copy {
     /// A native view borrowing one original item scope.
-    type Admission<'a>: FundedProbability<'a>;
+    type Admission<'borrow, 'ctx>: FundedProbability<'ctx>;
 
     /// Borrow the original item for one or more native operations.
-    fn admission<'a>(&self, item: &'a super::item::ItemExec<'a>) -> Self::Admission<'a>;
+    fn admission<'borrow, 'ctx>(
+        &self,
+        item: &'borrow mut super::item::ItemExec<'ctx>,
+    ) -> Self::Admission<'borrow, 'ctx>;
 }
 
 /// A native funding operation was denied. The view retains the first cause;
@@ -92,8 +95,11 @@ pub fn key_refusal<'a>(
 /// refusal. The producer supplies geometry and physical sums; the caller
 /// supplies their native encoding and copying operations.
 pub trait ProbabilityFunding<'a> {
-    /// The item this view borrows, independent of this mutable borrow.
-    fn item(&self) -> &'a super::item::ItemExec<'a>;
+    /// The item this view borrows, for the duration of this borrow.
+    fn item(&self) -> &super::item::ItemExec<'a>;
+
+    /// The item when an evaluator entry needs its context exclusively.
+    fn item_mut(&mut self) -> &mut super::item::ItemExec<'a>;
 
     /// The original cancellation handle.
     fn cancel(&self) -> &'a Cancel {
@@ -234,7 +240,7 @@ pub fn conditions(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
     claim: fsl_semantics::source::ClaimRef<'_>,
-    item: &super::item::ItemExec<'_>,
+    item: &mut super::item::ItemExec<'_>,
 ) -> Result<Option<RouteConditions>, fsl_eval::simulation::ExpansionStop> {
     let Some(delays) = delay_class(system, claim) else {
         return Ok(None);
@@ -663,7 +669,7 @@ fn holds_at_every_initial(
     timed: &TimedSystem<'_, '_>,
     claim: fsl_semantics::source::ClaimRef<'_>,
     from: &CheckedPredicate,
-    item: &super::item::ItemExec<'_>,
+    item: &mut super::item::ItemExec<'_>,
 ) -> Result<bool, fsl_eval::simulation::ExpansionStop> {
     let bindings = match &claim.over() {
         None => vec![None],
@@ -696,7 +702,7 @@ fn holds_at_every_initial(
             let reading = system.state_predicates(
                 initial.discrete(),
                 &[(from, binding.as_ref())],
-                &mut item.ctx_mut(),
+                item.ctx_mut(),
             );
             match reading {
                 Ok(readings)

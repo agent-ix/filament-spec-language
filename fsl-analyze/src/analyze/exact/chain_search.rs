@@ -214,7 +214,7 @@ impl Query<'_, '_, '_> {
         &self,
         delayed: &TimedState,
         action: &fsl_eval::simulation::model::Action,
-        exec: &ItemExec<'_>,
+        exec: &mut ItemExec<'_>,
     ) -> Result<Option<Vec<Outcome>>, Stop> {
         let steps = self
             .timed
@@ -319,7 +319,7 @@ impl Query<'_, '_, '_> {
         &self,
         delays: &[Q],
         work: &mut SearchWork<'_>,
-        exec: &ItemExec<'_>,
+        exec: &mut ItemExec<'_>,
     ) -> Result<Grid, Stop> {
         let mut starts = self
             .timed
@@ -802,7 +802,7 @@ fn stopped(stop: Stop) -> Search {
 }
 
 /// Search for a chain refuting the claim's bound.
-pub(super) fn search(query: &Query<'_, '_, '_>, exec: &ItemExec<'_>) -> Search {
+pub(super) fn search(query: &Query<'_, '_, '_>, exec: &mut ItemExec<'_>) -> Search {
     let mut work = SearchWork {
         spent: 0,
         limit: query.limits.max_iterations,
@@ -880,7 +880,7 @@ pub(super) struct Refutation<'r, 's, 'a> {
 #[implements("FR-922-AC-6")]
 pub(super) fn refute(
     request: &Refutation<'_, '_, '_>,
-    exec: &ItemExec<'_>,
+    exec: &mut ItemExec<'_>,
 ) -> Option<EngineReport> {
     let ProbForm::MeanTime { bound, until } = &request.claim.form() else {
         return None;

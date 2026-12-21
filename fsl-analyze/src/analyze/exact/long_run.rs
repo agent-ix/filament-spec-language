@@ -41,7 +41,7 @@ type LongRunSolution = (
 pub(super) fn run<'item: 'exec, 'exec>(
     mut request: ProductRequest<'_>,
     cancel: &Cancel,
-    exec: &'item ItemExec<'exec>,
+    exec: &'item mut ItemExec<'exec>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
@@ -1127,7 +1127,7 @@ fn fair_randomized_refutation(
     cancel: &Cancel,
     subject: SubjectLimits<'_>,
     budget: &mut CandidateBudget<'_, '_>,
-    exec: &ItemExec<'_>,
+    exec: &mut ItemExec<'_>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {

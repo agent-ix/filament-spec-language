@@ -3,7 +3,7 @@
 
 use super::*;
 
-impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
+impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, '_, N> {
     /// The source walk has no objective binding, monitor or tied lattice
     /// control. Only its private progress clock extends the ordinary region.
     #[implements("FR-196-AC-6", "FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-45")]

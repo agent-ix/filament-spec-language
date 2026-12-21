@@ -44,7 +44,7 @@ pub(super) fn timed_route(
     timed: &TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
     limits: &ExactProbLimits,
-    exec: &ItemExec<'_>,
+    exec: &mut ItemExec<'_>,
 ) -> Option<TimedRoute> {
     timed_route_with_limits(system, timed, claim, limits, exec, &mut |_, _, _| {})
 }
@@ -58,7 +58,7 @@ pub(super) fn fairness_free_route(
     timed: &TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
     limits: &ExactProbLimits,
-    exec: &ItemExec<'_>,
+    exec: &mut ItemExec<'_>,
 ) -> Option<TimedRoute> {
     route_of(system, timed, claim, limits, exec, true, &mut |_, _, _| {})
 }
@@ -70,7 +70,7 @@ pub(super) fn timed_route_with_limits(
     timed: &TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
     limits: &ExactProbLimits,
-    exec: &ItemExec<'_>,
+    exec: &mut ItemExec<'_>,
     observe: &mut dyn FnMut(&ZoneCheckLimits, u64, Option<ZoneStop>),
 ) -> Option<TimedRoute> {
     route_of(system, timed, claim, limits, exec, false, observe)
@@ -81,7 +81,7 @@ fn route_of(
     timed: &TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
     limits: &ExactProbLimits,
-    exec: &ItemExec<'_>,
+    exec: &mut ItemExec<'_>,
     fairness_free: bool,
     observe: &mut dyn FnMut(&ZoneCheckLimits, u64, Option<ZoneStop>),
 ) -> Option<TimedRoute> {
@@ -121,7 +121,7 @@ pub(super) fn region_product(
     timed: &TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
     limits: &ExactProbLimits,
-    exec: &ItemExec<'_>,
+    exec: &mut ItemExec<'_>,
 ) -> Result<bool, ProductStop> {
     region_product_with_limits(system, timed, claim, limits, exec, &mut |_, _, _| {})
 }
@@ -133,7 +133,7 @@ pub(super) fn region_product_with_limits(
     timed: &TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
     limits: &ExactProbLimits,
-    exec: &ItemExec<'_>,
+    exec: &mut ItemExec<'_>,
     observe: &mut dyn FnMut(&ZoneCheckLimits, u64, Option<ZoneStop>),
 ) -> Result<bool, ProductStop> {
     let strict = timed_region_route(timed, claim);
@@ -168,7 +168,7 @@ enum TimeLockFact {
 fn time_lock(
     timed: &TimedSystem<'_, '_>,
     limits: &ExactProbLimits,
-    exec: &ItemExec<'_>,
+    exec: &mut ItemExec<'_>,
     observe: &mut dyn FnMut(&ZoneCheckLimits, u64, Option<ZoneStop>),
 ) -> TimeLockFact {
     if exec.cancel().poll() {

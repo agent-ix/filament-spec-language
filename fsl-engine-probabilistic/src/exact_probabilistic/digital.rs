@@ -108,12 +108,12 @@ pub const ELAPSED_REWARD: &str = "qsl_elapsed_time";
 #[implements("FR-940-AC-39")]
 #[implements("FR-877-AC-7", "FR-877-AC-8", "FR-877-AC-14", "FR-877-AC-15")]
 #[implements("FR-498-AC-3")]
-pub(super) fn build<'s, 'a, 'i, N: ProbabilityOperations>(
+pub(super) fn build<'s, 'a, 'borrow, 'ctx, N: ProbabilityOperations>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
     claim: fsl_semantics::source::ClaimRef<'_>,
     limits: &ExactProbLimits,
-    item: &'i mut ItemExec<'i>,
+    item: &'borrow mut ItemExec<'ctx>,
     decided: Option<bool>,
     operations: N,
 ) -> Result<ProbBuild, ProductRefusal> {
@@ -145,11 +145,11 @@ pub(super) fn build<'s, 'a, 'i, N: ProbabilityOperations>(
 /// The probe shares the item's visit count and the symbolic walk's
 /// working-bytes cap, and a stop it hits (cancellation or a limit) is the
 /// build's stop, not a miss.
-fn lattice_undefined<'i, N: ProbabilityOperations>(
+fn lattice_undefined<'borrow, 'ctx, N: ProbabilityOperations>(
     system: &ModelSystem<'_>,
     claim: fsl_semantics::source::ClaimRef<'_>,
     limits: &ExactProbLimits,
-    item: &'i mut ItemExec<'i>,
+    item: &'borrow mut ItemExec<'ctx>,
     decided: Option<bool>,
     operations: N,
 ) -> Result<Option<ProbBuild>, ProductRefusal> {
@@ -186,11 +186,11 @@ pub(super) struct StartSeed {
 /// first activating timed state; the ordinary origin route always calls
 /// [`build`] and retains the source's complete initial set.
 #[implements("FR-204-AC-57")]
-pub(super) fn build_with_starts<'s, 'a, 'i, N: ProbabilityOperations>(
+pub(super) fn build_with_starts<'s, 'a, 'borrow, 'ctx, N: ProbabilityOperations>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
     claim: fsl_semantics::source::ClaimRef<'_>,
-    controls: super::ExactProbabilityControls<'_, 'i>,
+    controls: super::ExactProbabilityControls<'_, 'borrow, 'ctx>,
     decided: Option<bool>,
     seed: StartSeed,
     operations: N,
@@ -258,12 +258,12 @@ pub(super) struct WindowKeyProbeOptions {
 /// run both on a small stack. The claim's formula must be
 /// `always[..] eventually[..]` (occurrences 0 and 1).
 #[cfg(feature = "test-support")]
-pub(super) fn probe_window_keys<'s, 'a, 'i, N: ProbabilityOperations>(
+pub(super) fn probe_window_keys<'s, 'a, 'borrow, 'ctx, N: ProbabilityOperations>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
     claim: fsl_semantics::source::ClaimRef<'_>,
     limits: &ExactProbLimits,
-    item: &'i mut ItemExec<'i>,
+    item: &'borrow mut ItemExec<'ctx>,
     options: WindowKeyProbeOptions,
     operations: N,
 ) -> Result<WindowKeyProbe, ProductRefusal> {
@@ -319,15 +319,15 @@ pub(super) fn probe_window_keys<'s, 'a, 'i, N: ProbabilityOperations>(
     "FR-877-AC-17",
     "FR-875-AC-11"
 )]
-fn configured<'s, 'a, 'c, 'i, N: ProbabilityOperations>(
+fn configured<'s, 'a, 'c, 'borrow, 'ctx, N: ProbabilityOperations>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
     claim: fsl_semantics::source::ClaimRef<'c>,
     limits: &ExactProbLimits,
-    item: &'i mut ItemExec<'i>,
+    item: &'borrow mut ItemExec<'ctx>,
     decided: Option<bool>,
     operations: N,
-) -> Result<Builder<'s, 'a, 'c, 'i, N>, ProductRefusal> {
+) -> Result<Builder<'s, 'a, 'c, 'borrow, 'ctx, N>, ProductRefusal> {
     configured_with_starts(
         system,
         timed,
@@ -349,15 +349,15 @@ fn configured<'s, 'a, 'c, 'i, N: ProbabilityOperations>(
     "FR-877-AC-17",
     "FR-204-AC-57"
 )]
-fn configured_with_starts<'s, 'a, 'c, 'i, N: ProbabilityOperations>(
+fn configured_with_starts<'s, 'a, 'c, 'borrow, 'ctx, N: ProbabilityOperations>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
     claim: fsl_semantics::source::ClaimRef<'c>,
-    controls: super::ExactProbabilityControls<'_, 'i>,
+    controls: super::ExactProbabilityControls<'_, 'borrow, 'ctx>,
     decided: Option<bool>,
     seed: StartSeed,
     operations: N,
-) -> Result<Builder<'s, 'a, 'c, 'i, N>, ProductRefusal> {
+) -> Result<Builder<'s, 'a, 'c, 'borrow, 'ctx, N>, ProductRefusal> {
     let super::ExactProbabilityControls { limits, item } = controls;
     let StartSeed {
         states: start_states,
@@ -3022,7 +3022,7 @@ fn read_letter(kind: DeadlineKind, phase: DeadlinePhase, truths: &[bool]) -> Dea
     }
 }
 
-struct Builder<'r, 'a, 'c, 'i, N: ProbabilityOperations> {
+struct Builder<'r, 'a, 'c, 'borrow, 'ctx, N: ProbabilityOperations> {
     claim: fsl_semantics::source::ClaimRef<'c>,
     system: &'r ModelSystem<'a>,
     timed: TimedSystem<'r, 'a>,
@@ -3046,7 +3046,7 @@ struct Builder<'r, 'a, 'c, 'i, N: ProbabilityOperations> {
     max_transitions: usize,
     budget: Budget,
     /// The item's bounds, storage, cancellation and visit count.
-    item: &'i mut ItemExec<'i>,
+    item: &'borrow mut ItemExec<'ctx>,
     cancel: &'i Cancel,
     locals: SourceMap<Vec<u8>, Rc<Local>>,
     nodes: Vec<Node>,
@@ -3082,7 +3082,7 @@ struct Builder<'r, 'a, 'c, 'i, N: ProbabilityOperations> {
     source_mode: bool,
     source_graph: Option<Rc<elapsed_region::SourceGraph>>,
     working_bytes: Option<Rc<Cell<u64>>>,
-    caller_admission: Option<Rc<RefCell<N::Admission<'i>>>>,
+    caller_admission: Option<Rc<RefCell<N::Admission<'borrow, 'ctx>>>>,
     operations: N,
     source_clock_identities: Vec<Vec<u8>>,
     max_working_bytes: u64,
@@ -3130,7 +3130,7 @@ pub(super) fn source_admission_refusal(error: ProbabilityDocumentError) -> Produ
     }
 }
 
-impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
+impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, '_, N> {
     #[implements("FR-1042-AC-11", "FR-201-AC-88")]
     fn run(mut self) -> Result<ProbBuild, ProductRefusal> {
         let item = self.item;
@@ -3322,7 +3322,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
         let admitted = self.timed.actions_with_budget_and_findings(
             model,
             IdentityLimits::default(),
-            &mut self.item.ctx_mut(),
+            self.item.ctx_mut(),
         );
         let (timed, findings) = admitted
             .map_err(|error| admission_error(admission.expansion_refusal(error)))?;
@@ -3519,7 +3519,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
         let expansion = self.timed.guarded_expansion_with_budget(
             model,
             IdentityLimits::default(),
-            &mut self.item.ctx_mut(),
+            self.item.ctx_mut(),
         );
         let expansion = expansion.map_err(|error| admission_error(admission.refusal(error)))?;
         let expansion = expansion.map_err(|stop| self.source_timed_refusal(stop))?;
@@ -4401,7 +4401,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 let admitted = self.system.actions_with_budget_and_findings(
                     model,
                     IdentityLimits::default(),
-                    &mut self.item.ctx_mut(),
+                    self.item.ctx_mut(),
                 );
                 let (actions, findings) = admitted
                     .map_err(|error| admission_error(admission.expansion_refusal(error)))?;
@@ -4410,7 +4410,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             }
             None => self
                 .system
-                .actions(model, &mut self.item.ctx_mut())
+                .actions(model, self.item.ctx_mut())
                 .map_err(ProductRefusal::Expansion)?
                 .map_err(|undecided| {
                     Halt::from(ProductRefusal::UndecidedSuccessor(Box::new(undecided)))
@@ -4421,7 +4421,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             self.admitted_source_steps(model)?
         } else {
             self.timed
-                .guarded_steps(model, &mut self.item.ctx_mut())
+                .guarded_steps(model, self.item.ctx_mut())
                 .map_err(|stop| match stop {
                     // An undefined or refused guard leaves the successor relation
                     // unknown (ADR-018 UE-6 / V-6).
@@ -4468,7 +4468,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             }
             None => self
                 .timed
-                .is_urgent(model, &mut self.item.ctx_mut())
+                .is_urgent(model, self.item.ctx_mut())
                 .map_err(timed_refusal)?,
         };
         if self.caller_admission.is_some() {
@@ -4514,7 +4514,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             }
             None => self
                 .timed
-                .invariants(model, &mut self.item.ctx_mut())
+                .invariants(model, self.item.ctx_mut())
                 .map_err(timed_refusal),
         }
     }
@@ -4898,11 +4898,11 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                             valuation.clone(),
                         ),
                         &predicates,
-                        &mut self.item.ctx_mut(),
+                        self.item.ctx_mut(),
                     )
                 } else {
                     self.system
-                        .state_predicates_bound(state, &predicates, &mut self.item.ctx_mut())
+                        .state_predicates_bound(state, &predicates, self.item.ctx_mut())
                         .map(|readings| {
                             readings
                                 .into_iter()
@@ -4991,7 +4991,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             .state_predicates_bound(
                 state,
                 &[(guard, over, vec![Value::Reference(instance.clone())])],
-                &mut self.item.ctx_mut(),
+                self.item.ctx_mut(),
             )
             .map_err(|stop| Halt::Refusal(ProductRefusal::Expansion(stop)))?;
         match readings.as_slice() {

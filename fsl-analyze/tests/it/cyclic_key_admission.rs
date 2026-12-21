@@ -250,8 +250,8 @@ fn real_owner_route_preserves_storage_bounds_and_caller_cancellation() {
     ));
     let cancel = Cancel::new();
     let root = TestRoot::with_cancel(&cancel);
-    let item = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(root.exec(), limits().state_edge_visits);
-    let initial = system.try_initial(&mut item.ctx_mut())
+    let mut item = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(root.exec(), limits().state_edge_visits);
+    let initial = system.try_initial(item.ctx_mut())
         .expect("the fixture native initial domain constructs");
     let raw = system
         .state_key_bytes_with_budget(
