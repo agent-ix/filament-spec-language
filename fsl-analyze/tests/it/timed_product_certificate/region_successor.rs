@@ -6,6 +6,7 @@ use filament_exact::Cancel;
 use fsl_analyze::analyze::AnalyzeRecord;
 use fsl_analyze::exact_probabilistic::{build_product, ProbBuild};
 use fsl_replay::{ProofBasis, TerminalValue};
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 use super::{settle, PROFILES};
@@ -16,11 +17,7 @@ fn outcome(record: &AnalyzeRecord) -> String {
         Some(TerminalValue::Proved {
             basis: ProofBasis::ExactValue { value, .. },
             ..
-        }) => format!(
-            "proved {}/{}",
-            value.value().numerator().as_big(),
-            value.value().denominator().as_big()
-        ),
+        }) => format!("proved {}", value.value().fixture_to_string()),
         Some(TerminalValue::Refuted) => "refuted".to_owned(),
         Some(value) => format!("{value:?}"),
         None => format!("{record:?}"),
@@ -160,8 +157,10 @@ fn a_walk_inside_a_region_takes_no_state_or_edge_slot() {
             request.limits.model.limits.max_states = states;
             request.limits.model.limits.max_transitions = transitions;
         }
+        let item = super::bounded_monitor_profile::fixture_item(&request.limits);
         match build_product(
             request,
+            &item,
             &Cancel::new(),
             crate::prob_world::native_operations::NativeProbabilityOperations,
         ) {

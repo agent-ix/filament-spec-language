@@ -34,9 +34,10 @@ fn two_clauses() -> World {
 /// EN-6's run of `world`'s clause `index` under the obligation `kind`.
 fn run(world: &World, index: usize, kind: ObligationKind) -> Outcome {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let exec = crate::route::TestRoot::new().exec();
+    let timed = TimedSystem::new(&system, "M", &exec).expect("a timed subject");
     let node = &world.package.checked().temporal_clauses()[index];
-    let letters = system.clause_letters(node).expect("letters");
+    let letters = system.clause_letters(node, &exec).expect("letters");
     check_timed_model(
         ZoneCheckRequest {
             subject: &timed,

@@ -8,12 +8,11 @@ use fsl_replay_base::test_support::prelude::*;
 use serde_json::{json, Value};
 
 fn mixed_live_clocks(timed: &TimedSystem<'_, '_>, ctx: &EvalContext<'_>) -> TimedState {
-    let initial = timed
+    let mut initial = timed
         .initial(ctx)
         .expect("the original finite initial domain");
-    let [initial] = initial.as_slice() else {
-        panic!("one original snapshot state");
-    };
+    assert_eq!(initial.len(), 1, "one original snapshot state");
+    let initial = initial.remove(0);
     let mut values: Vec<_> = initial
         .clocks()
         .values()
@@ -40,8 +39,9 @@ fn mixed_live_clocks(timed: &TimedSystem<'_, '_>, ctx: &EvalContext<'_>) -> Time
         }
     }
     assert_eq!(selected, [3, 9], "both original live clocks are selected");
+    let (discrete, _) = initial.into_parts();
     TimedState::new(
-        initial.discrete().clone(),
+        discrete,
         ClockValuation::new(values, ctx.bounds(), ctx.builder())
             .expect("the mixed clock valuation fits fixture bounds"),
     )

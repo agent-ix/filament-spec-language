@@ -8,6 +8,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 use filament_exact::{Integer, Rational};
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 use super::walks::term_nodes;
@@ -118,7 +119,7 @@ fn term_walks_run_on_a_small_stack() {
         let truths = nots(DEPTH, symbol("true"));
         assert_eq!(sort_of(&truths, &query, &mut Vec::new()), Ok(Sort::Bool));
 
-        let total = Integer::from(i64::try_from(DEPTH).unwrap() + 1);
+        let total = fixture_integer_value(i128::from(i64::try_from(DEPTH).unwrap() + 1));
         let sum = sums(DEPTH);
         assert_eq!(evaluate_integer(&sum, &ctx).unwrap(), Some(total));
         assert_eq!(sort_of(&sum, &query, &mut Vec::new()), Ok(Sort::Int));
@@ -127,11 +128,13 @@ fn term_walks_run_on_a_small_stack() {
             .expect("an integer polynomial");
         assert_eq!(
             normal.get(&Vec::new()),
-            Some(&Integer::from(i64::try_from(DEPTH).unwrap() + 1))
+            Some(&fixture_integer_value(i128::from(
+                i64::try_from(DEPTH).unwrap() + 1
+            )))
         );
         let combination = linear(&sum, &ctx).unwrap().expect("linear");
         let expected = Rational::from_parts(
-            &Integer::from(i64::try_from(DEPTH).unwrap() + 1),
+            &fixture_integer_value(i128::from(i64::try_from(DEPTH).unwrap() + 1)),
             &Integer::one(),
             ctx.bounds(),
             ctx.builder(),

@@ -281,6 +281,7 @@ impl Run<'_, '_> {
         let certificate = crate::model_check::protocol_certificate_request(
             self.subject
                 .subject::<fsl_replay::ModelCheckSettlementError>(over.clone())?,
+            exec,
             &[],
             item,
             None,
@@ -288,6 +289,7 @@ impl Run<'_, '_> {
             None,
             None,
         )
+        .map_err(stopped)?
         .ok_or(ReplayFault::Broken)?;
         let shape = match clause {
             Some(node) => {
@@ -575,6 +577,7 @@ fn refute_package<'a>(
     };
     let certificate = crate::model_check::protocol_certificate_request(
         subject,
+        exec,
         &[],
         item,
         None,
@@ -582,6 +585,7 @@ fn refute_package<'a>(
         None,
         claim.as_ref(),
     )
+    .map_err(stopped)?
     .ok_or(ReplayFault::Broken)?;
     let outcome = ModelCheckOutcome::Violated {
         counterexample: Box::new(payload),

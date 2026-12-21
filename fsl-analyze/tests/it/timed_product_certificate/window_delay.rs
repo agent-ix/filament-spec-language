@@ -219,7 +219,7 @@ fn delay_window_on_each_preserves_original_storage_and_cancel() {
         matches!(record.terminal().map(|terminal| terminal.value()),
         Some(TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::CertificateMaxWorkingBytes, value: 1, required: Some(required),
-        })) if required > &Integer::from(1_u64)),
+        })) if fixture_integer_less(&fixture_integer_value(1), required)),
         "original on-each storage: {record:#?}"
     );
     assert!(record.exact_probabilistic.is_none() && record.probabilistic_counterexample.is_none());
@@ -265,7 +265,7 @@ fn delay_window_source_retains_actual_storage_denial_and_cancellation() {
         matches!(record.terminal().map(|terminal| terminal.value()),
         Some(TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::CertificateMaxWorkingBytes, value: 1, required: Some(required),
-        })) if required > &Integer::from(1_u64)),
+        })) if fixture_integer_less(&fixture_integer_value(1), required)),
         "{record:#?}"
     );
     assert!(record.exact_probabilistic.is_none() && record.probabilistic_counterexample.is_none());

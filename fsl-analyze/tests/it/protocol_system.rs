@@ -304,6 +304,7 @@ impl Case {
                 limits: &ModelCheckLimits::default(),
                 certificate: &fsl_analyze::model_check::protocol_certificate_request(
                     self.subject(protocol),
+                    &crate::route::TestRoot::new().exec(),
                     &[],
                     ModelCheckItem::DeadlockFreedom,
                     None,
@@ -311,6 +312,7 @@ impl Case {
                     None,
                     None,
                 )
+                .expect("certificate request stays within route bounds")
                 .expect("the protocol item names its package"),
                 cancel: &Cancel::new(),
                 clocks: fsl_replay::SettlementClockSelection::RetainedNative,
@@ -341,6 +343,7 @@ fn assert_source_provision_refusal(
     );
     let mut certificate = fsl_analyze::model_check::protocol_certificate_request(
         case.subject("Fill"),
+        &crate::route::TestRoot::new().exec(),
         &case.temporal_clock_selections,
         ModelCheckItem::Clause {
             clause: case.clause(),
@@ -351,6 +354,7 @@ fn assert_source_provision_refusal(
         None,
         None,
     )
+    .expect("certificate request stays within route bounds")
     .expect("the protocol item names its package");
     certificate.package_provision = Err(refusal);
     match certificate.package_provision.as_ref() {
@@ -475,6 +479,7 @@ fn non_clause_provision_errors_preserve_main_baseline() {
     let make_request = || {
         fsl_analyze::model_check::protocol_certificate_request(
             case.subject("Fill"),
+            &crate::route::TestRoot::new().exec(),
             &[],
             ModelCheckItem::DeadlockFreedom,
             None,
@@ -482,6 +487,7 @@ fn non_clause_provision_errors_preserve_main_baseline() {
             None,
             None,
         )
+        .expect("certificate request stays within route bounds")
         .expect("the protocol item names its package")
     };
     let settle = |outcome, request: &fsl_replay::ProtocolCertificateRequest<'_>| {
@@ -1253,6 +1259,7 @@ fn an_empty_initial_set_does_not_refuse_an_outside_over_binding() {
     ));
     let request = fsl_analyze::model_check::protocol_certificate_request(
         empty_subject(),
+        &crate::route::TestRoot::new().exec(),
         &[],
         ModelCheckItem::DeadlockFreedom,
         None,
@@ -1260,6 +1267,7 @@ fn an_empty_initial_set_does_not_refuse_an_outside_over_binding() {
         None,
         None,
     )
+    .expect("certificate request stays within route bounds")
     .expect("the deadlock-freedom item has a protocol request");
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
@@ -2165,6 +2173,7 @@ fn a_protocol_deadlock_is_spelled_with_its_blocked_list_through_analyze() {
         },
         certificate: fsl_analyze::model_check::protocol_certificate_request(
             case.subject("Fill"),
+            &crate::route::TestRoot::new().exec(),
             &[],
             ModelCheckItem::DeadlockFreedom,
             None,
@@ -2172,6 +2181,7 @@ fn a_protocol_deadlock_is_spelled_with_its_blocked_list_through_analyze() {
             None,
             None,
         )
+        .expect("certificate request stays within route bounds")
         .expect("the protocol item names its package"),
         engines: Default::default(),
         replay: Ok(case.replay_data("Fill")),
@@ -2283,6 +2293,7 @@ fn a_protocol_replay_allocation_keeps_the_actual_item_resource_evidence() {
         },
         certificate: fsl_analyze::model_check::protocol_certificate_request(
             case.subject("Fill"),
+            &crate::route::TestRoot::new().exec(),
             &[],
             ModelCheckItem::DeadlockFreedom,
             None,
@@ -2290,6 +2301,7 @@ fn a_protocol_replay_allocation_keeps_the_actual_item_resource_evidence() {
             None,
             None,
         )
+        .expect("certificate request stays within route bounds")
         .expect("the protocol item names its package"),
         engines: Default::default(),
         replay: Err(crate::model_settle_support::allocation_refusal(7332)),
@@ -3026,6 +3038,7 @@ fn analyzed(
         },
         certificate: fsl_analyze::model_check::protocol_certificate_request(
             case.subject("P"),
+            &crate::route::TestRoot::new().exec(),
             &[],
             ModelCheckItem::DeadlockFreedom,
             None,
@@ -3033,6 +3046,7 @@ fn analyzed(
             None,
             None,
         )
+        .expect("certificate request stays within route bounds")
         .expect("the protocol item names its package"),
         engines: Default::default(),
         replay: Ok(case.replay_data("P")),
@@ -3991,6 +4005,7 @@ fn the_analyzer_record_keeps_the_typed_requires_bound_of_a_protocol_item() {
         },
         certificate: fsl_analyze::model_check::protocol_certificate_request(
             case.subject("P"),
+            &crate::route::TestRoot::new().exec(),
             &[],
             ModelCheckItem::DeadlockFreedom,
             None,
@@ -3998,6 +4013,7 @@ fn the_analyzer_record_keeps_the_typed_requires_bound_of_a_protocol_item() {
             None,
             None,
         )
+        .expect("certificate request stays within route bounds")
         .expect("the protocol item names its package"),
         engines: Default::default(),
         replay: Err(ReplayRefusal::Fault(

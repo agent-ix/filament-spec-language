@@ -28,6 +28,7 @@ use fsl_analyze::provider::{
 };
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::CheckedPackage;
+use fsl_replay_base::test_support::fixture_integer_value;
 use fsl_replay::outcome::accounting::{AccountingRecord, AccountingSettlement};
 use fsl_replay::value_check::ValueTarget;
 use fsl_replay::{
@@ -733,7 +734,7 @@ fn both_entries_under(
 fn large_division_assignment() -> Vec<Value> {
     vec![
         Value::Integer(Integer::from(1_i128 << 100)),
-        Value::Integer(Integer::from(0_i64)),
+        Value::Integer(fixture_integer_value(i128::from(0_i64))),
     ]
 }
 
@@ -742,7 +743,7 @@ fn assert_division_assignment(assignment: &[Value]) {
         panic!("the two reported mathematical integers: {assignment:?}")
     };
     assert_eq!(dividend, &Integer::from(1_i128 << 100));
-    assert_eq!(divisor, &Integer::from(0_i64));
+    assert_eq!(divisor, &fixture_integer_value(i128::from(0_i64)));
 }
 
 fn assignment_counterexample(
@@ -852,8 +853,8 @@ fn process_counterexamples_require_replay_agreement_before_terminal_settlement()
     let (engines, _) = engines(
         ProviderVerdict::Refuted {
             counterexample: vec![
-                Value::Integer(Integer::from(7_i64)),
-                Value::Integer(Integer::from(2_i64)),
+                Value::Integer(fixture_integer_value(i128::from(7_i64))),
+                Value::Integer(fixture_integer_value(i128::from(2_i64))),
             ],
         },
         false,
@@ -928,8 +929,8 @@ fn a_nonviolating_external_assignment_is_never_promoted_to_refuted() {
     let (engines, calls) = engines(
         ProviderVerdict::Refuted {
             counterexample: vec![
-                Value::Integer(Integer::from(7_i64)),
-                Value::Integer(Integer::from(2_i64)),
+                Value::Integer(fixture_integer_value(i128::from(7_i64))),
+                Value::Integer(fixture_integer_value(i128::from(2_i64))),
             ],
         },
         false,

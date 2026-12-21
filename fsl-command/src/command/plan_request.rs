@@ -635,8 +635,9 @@ fn family_incomplete_member(
 #[cfg(test)]
 mod tests {
     use super::{cause_member, PlanRequest, PlanRequestCause};
-    use filament_exact::{IeeeValue, IeeeWidth, Integer, Rational};
+    use filament_exact::{IeeeValue, IeeeWidth, Rational};
     use fsl_analyze::plan_adapter::ValueForm;
+    use fsl_replay_base::test_support::prelude::fixture_integer_value;
     use ix_trace_rs::trace;
     use serde_json::{json, Value};
 
@@ -952,7 +953,7 @@ mod tests {
             "/request/synthesis",
         )
         .unwrap();
-        let half = Rational::new(Integer::from(1_i64), Integer::from(2_i64)).unwrap();
+        let half = Rational::new(fixture_integer_value(1), fixture_integer_value(2)).unwrap();
         assert_eq!(hybrid.dwell_grid, Some(half));
         assert!(hybrid.check_grammar(true, "/request/synthesis").is_ok());
         assert_eq!(
@@ -980,44 +981,49 @@ mod tests {
     #[test]
     #[trace("FSpec-FR-802-AC-5", "FSpec-FR-805-AC-3")]
     fn objective_values_are_written_in_the_typed_form() {
-        let tenth =
-            |count: i64| Rational::new(Integer::from(count), Integer::from(10_i64)).unwrap();
+        let tenth = |count: i64| {
+            Rational::new(
+                fixture_integer_value(i128::from(count)),
+                fixture_integer_value(10),
+            )
+            .unwrap()
+        };
         assert_eq!(
             ValueForm::Decimal { scale: 2 }.write(&tenth(3)),
             Some(json!({"type": "decimal", "coefficient": "30", "scale": "2"}))
         );
         assert_eq!(
-            ValueForm::Integer.write(&Rational::from_integer(Integer::from(3_i64))),
+            ValueForm::Integer.write(&Rational::from_integer(fixture_integer_value(3))),
             Some(json!({"type": "integer", "value": "3"}))
         );
         assert_eq!(
             ValueForm::Rational
-                .write(&Rational::new(Integer::from(6_i64), Integer::from(8_i64)).unwrap()),
+                .write(&Rational::new(fixture_integer_value(6), fixture_integer_value(8)).unwrap()),
             Some(json!({"type": "rational", "numerator": "3", "denominator": "4"}))
         );
         assert_eq!(
             ValueForm::Quantity {
                 unit: "min".to_owned()
             }
-            .write(&Rational::from_integer(Integer::from(60_i64))),
+            .write(&Rational::from_integer(fixture_integer_value(60))),
             Some(json!({"type": "rational", "numerator": "60", "denominator": "1", "unit": "min"}))
         );
         assert_eq!(
             ValueForm::Float {
                 width: IeeeWidth::Binary32
             }
-            .write(&Rational::from_integer(Integer::from(
+            .write(&Rational::from_integer(fixture_integer_value(i128::from(
                 IeeeValue::binary32(0x8000_0000).total_order_key(),
-            ))),
+            )))),
             Some(json!({"type":"float32", "bits":"80000000"}))
         );
         assert_eq!(
             ValueForm::Float {
                 width: IeeeWidth::Binary64
             }
-            .write(&Rational::from_integer(Integer::from(
+            .write(&Rational::from_integer(fixture_integer_value(i128::from(
                 IeeeValue::binary64(0).total_order_key(),
-            ))),
+            )))),
             Some(json!({"type":"float64", "bits":"0000000000000000"}))
         );
     }

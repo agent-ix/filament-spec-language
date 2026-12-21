@@ -10,6 +10,7 @@ use fsl_foundation::exec::Exec;
 use fsl_foundation::stop_record::StopCause;
 use fsl_replay_base::reference_budget::ReferenceResources;
 use fsl_replay_base::reference_codec::ReferenceScopeExt as _;
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 use serde_json::json;
 use serde_json::Value;
@@ -49,7 +50,7 @@ fn certificate(
 ) -> crate::certificate::zone_certificate::ZoneCertificate<()> {
     crate::certificate::zone_certificate::ZoneCertificate {
         obligation: (),
-        scale: Integer::from(3_i64),
+        scale: fixture_integer_value(3),
         lu_bounds: crate::LuBounds {
             lower: Vec::new(),
             upper: Vec::new(),

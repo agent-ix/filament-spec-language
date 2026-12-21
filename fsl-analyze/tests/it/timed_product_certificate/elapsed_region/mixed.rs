@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Mixed class kernels, complete given support and source-only progress.
 
+use super::super::witness_run::{copy_path, copy_witness};
 use super::super::{is_refuted, relabelled, settle_limited, settle_witness_tampered};
 use super::{
     document_limits, key, model, parity, quantile, ratio, refutation, set_key, settle,
@@ -20,7 +21,8 @@ use serde_json::{json, Value};
 
 fn checker_limits() -> fsl_replay::ProbabilityDocumentLimits {
     let mut limits = document_limits();
-    limits.state_edge_visits = u64::MAX;
+    limits.state_edge_visits =
+        fsl_analyze::exact_probabilistic::ExactProbLimits::default().max_state_edge_visits;
     limits
 }
 
@@ -278,16 +280,17 @@ fn mixed_elapsed_workload_retains_residual_transform_optimization() {
 #[test]
 fn omitting_one_given_branch_cannot_refute_a_mixed_elapsed_quantile() {
     let world = race(&quantile("Refuted", "0.75", "<= 1 ms"));
+    let system = world.system();
     let mut witness = refutation(&world, "Refuted", ratio(1, 2));
     assert_eq!(witness.paths.len(), 2, "the complete two-draw policy tree");
     witness.paths.pop();
     parity(&settle_witness_tampered(&world, "Refuted", |offered| {
-        *offered = witness.clone();
+        *offered = copy_witness(&system, &witness);
     }));
     let mut repeated = refutation(&world, "Refuted", ratio(1, 2));
-    repeated.paths.push(repeated.paths[0].clone());
-    let record = settle_witness_tampered(&world, "Refuted", move |offered| {
-        *offered = repeated.clone();
+    repeated.paths.push(copy_path(&system, &repeated.paths[0]));
+    let record = settle_witness_tampered(&world, "Refuted", |offered| {
+        *offered = copy_witness(&system, &repeated);
     });
     assert!(
         matches!(
@@ -331,8 +334,9 @@ fn mixed_elapsed_checker_rejects_missing_or_repeated_rows_and_forged_elapsed_val
         );
     }
     let witness = refutation(&world, "Refuted", ratio(1, 2));
+    let system = world.system();
     for repeated in [false, true] {
-        let mut changed = witness.clone();
+        let mut changed = copy_witness(&system, &witness);
         let rows = changed
             .scheduler
             .iter_mut()
@@ -349,13 +353,9 @@ fn mixed_elapsed_checker_rejects_missing_or_repeated_rows_and_forged_elapsed_val
         } else {
             rows.pop();
         }
-        structural_refusal(&settle_witness_tampered(
-            &world,
-            "Refuted",
-            move |offered| {
-                *offered = changed.clone();
-            },
-        ));
+        structural_refusal(&settle_witness_tampered(&world, "Refuted", |offered| {
+            *offered = copy_witness(&system, &changed);
+        }));
     }
 }
 

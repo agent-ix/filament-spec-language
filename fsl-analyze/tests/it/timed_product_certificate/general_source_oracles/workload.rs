@@ -306,8 +306,8 @@ fn general_workload_mixed_race_chooses_each_free_proposal_after_the_given_draw()
             .unwrap();
         assert_eq!(
             row["value"],
-            json!({"numerator":expected.numerator().to_string(),
-            "denominator":expected.denominator().to_string()})
+            json!({"numerator":expected.numerator().fixture_to_string(),
+            "denominator":expected.denominator().fixture_to_string()})
         );
         let mut forged = proof;
         let row = forged["values"]
@@ -316,8 +316,8 @@ fn general_workload_mixed_race_chooses_each_free_proposal_after_the_given_draw()
             .iter_mut()
             .find(|row| row["state"] == initial)
             .unwrap();
-        row["value"] = json!({"numerator":before_draw.numerator().to_string(),
-            "denominator":before_draw.denominator().to_string()});
+        row["value"] = json!({"numerator":before_draw.numerator().fixture_to_string(),
+            "denominator":before_draw.denominator().fixture_to_string()});
         assert!(
             !numerically_checked(&world, name, &forged),
             "a pre-draw function cannot certify the original row-factored race"
@@ -361,7 +361,7 @@ fn general_workload_waiting_physical_end_preserves_both_conditional_extrema() {
             .unwrap();
         assert_eq!(
             value["value"],
-            json!({"numerator":expected.numerator().to_string(),"denominator":expected.denominator().to_string()})
+            json!({"numerator":expected.numerator().fixture_to_string(),"denominator":expected.denominator().fixture_to_string()})
         );
         if name == "Upper" {
             assert!(proof["conditional"]["reset"]["policy"]
@@ -431,7 +431,7 @@ fn general_workload_without_a_waiting_physical_lock_keeps_the_original_chain() {
                 .unwrap();
             assert_eq!(
                 value["value"],
-                json!({"numerator":expected.numerator().to_string(),"denominator":expected.denominator().to_string()})
+                json!({"numerator":expected.numerator().fixture_to_string(),"denominator":expected.denominator().fixture_to_string()})
             );
         }
         let mut optimized = proof;
