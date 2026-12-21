@@ -2407,6 +2407,7 @@ dependencies = [
  "fsl-forms",
  "fsl-foundation",
  "fsl-proptest-policy",
+ "fsl-replay-base",
  "fsl-semantics-check",
  "fsl-semantics-library",
  "fsl-semantics-model",
@@ -2437,6 +2438,7 @@ dependencies = [
  "fsl-cst",
  "fsl-forms",
  "fsl-foundation",
+ "fsl-replay-base",
  "fsl-semantics-library",
  "fsl-semantics-model",
  "fsl-semantics-value",
@@ -2536,7 +2538,7 @@ dependencies = [
 [[package]]
 name = "fsv-failing-allocator"
 version = "0.0.0"
-source = "git+https://github.com/agent-ix/filament-semantic-value?rev=c57d072c7628ab46d50c5753d0c0f5f7040ec674#c57d072c7628ab46d50c5753d0c0f5f7040ec674"
+source = "git+https://github.com/agent-ix/filament-semantic-value?branch=track%2Fbounded-exec#3db2578d212d5f82604e75176dc9a8bd0e628705"
 
 [[package]]
 name = "futures-core"

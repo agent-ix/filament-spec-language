@@ -7,7 +7,7 @@ use filament_exact::{FieldValue, NodeKey, Value, ValueType};
 use fsl_command::checked_handoff::Corpus;
 use fsl_eval::value::{CheckedPackageEvaluation, ProtocolSlot, ProtocolSupply, SuppliedValue};
 use fsl_package::{BarePackage, BareSupply, ProtocolSlotDescriptor};
-use fsl_replay_base::test_support::prelude::fixture_rational;
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 use super::checked_handoff::{admitted, request, tree};
@@ -16,7 +16,7 @@ use fsl_command::checked_handoff::{evidence, write};
 mod checked_state_core;
 
 fn int(value: i64) -> Value {
-    Value::Integer(value.into())
+    Value::Integer(fixture_integer_value(i128::from(value)))
 }
 
 /// The recipe R handoff files and the key of its compensation `name`.
@@ -712,6 +712,7 @@ fn assert_case_arm_union(unrelated: &str) {
     .expect("the selected library");
     let limits = SpineLimits::default();
     let cancel = filament_exact::Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let parsed = spine::parse(
         &ParseRequest {
             source: &source,
@@ -723,7 +724,13 @@ fn assert_case_arm_union(unrelated: &str) {
     )
     .expect("the case-arm unit parses")
     .into_value();
-    let models = spine::select(&parsed, &packages, limits.model, &cancel)
+    let models = spine::select(
+        &parsed,
+        &packages,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
         .expect("the model is selected")
         .into_value();
     let checked = spine::check(
@@ -733,7 +740,8 @@ fn assert_case_arm_union(unrelated: &str) {
             &models,
             &dependencies,
             limits,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .expect("the genuine case-arm unit checks")
@@ -854,6 +862,7 @@ fn assert_case_arm_union(unrelated: &str) {
             ("targetFull", recipe.amount(&bare, target)),
             ("activatedFull", Value::Boolean(activated)),
         ];
+        let fixture = FixtureContext::new();
         let supply = ProtocolSupply {
             binders: values
                 .iter()
@@ -865,7 +874,15 @@ fn assert_case_arm_union(unrelated: &str) {
                         .expect("a caller source")
                         .binder()
                         .clone();
-                    (binder, SuppliedValue::Value(value.clone()).into())
+                    (
+                        binder,
+                        SuppliedValue::Value(
+                            value
+                                .checked_copy(fixture.bounds(), fixture.storage())
+                                .expect("fixture supplied value copies within bounds"),
+                        )
+                        .into(),
+                    )
                 })
                 .collect(),
             observation: None,
@@ -885,7 +902,15 @@ fn assert_case_arm_union(unrelated: &str) {
                         .expect("a caller source on the bare route")
                         .binder()
                         .clone();
-                    (binder, SuppliedValue::Value(value.clone()).into())
+                    (
+                        binder,
+                        SuppliedValue::Value(
+                            value
+                                .checked_copy(fixture.bounds(), fixture.storage())
+                                .expect("fixture supplied value copies within bounds"),
+                        )
+                        .into(),
+                    )
                 })
                 .collect(),
             observation: None,
@@ -1218,52 +1243,4 @@ fn a_repeated_source_unit_row_refuses_the_bare_route() {
         .refusal_over(vec![row.clone(), row])
         .expect("a refusal");
     assert!(refused.contains("Identity(Unknown)"), "{refused}");
-}
-
-/// FR-533 / FR-358: the unit definition read is charged to the caller's one
-/// native allowance. A work allowance that pays the identity join but not the
-/// unit read is a `UnitDefinitions` denial carrying the stage diagnostic and
-/// the `i2.work_units` setting, never an unknown witness.
-#[trace("TC-1333", "FR-533-AC-19")]
-#[test]
-fn the_unit_definition_read_is_charged_to_the_native_budget() {
-    let recipe = recipe();
-    let attempt = |work: u64| {
-        let mut budget = fsl_package::NativeJoinLimits::new(work, u64::MAX).budget();
-        BarePackage::new(&recipe.package)
-            .with_supply(
-                BareSupply {
-                    identities: &recipe.identities,
-                    equality: Some(&recipe.equality),
-                },
-                &mut budget,
-            )
-            .map(|_| ())
-    };
-    // The least allowance the whole supply needs.
-    let (mut low, mut high) = (0_u64, u64::MAX / 2);
-    while low < high {
-        let middle = low + (high - low) / 2;
-        if attempt(middle).is_ok() {
-            high = middle;
-        } else {
-            low = middle + 1;
-        }
-    }
-    let denial = (0..low)
-        .rev()
-        .find_map(|work| match attempt(work) {
-            Err(failure)
-                if matches!(
-                    failure.native(),
-                    fsl_package::NativeJoinCause::UnitDefinitions { .. }
-                ) =>
-            {
-                Some(failure)
-            }
-            _ => None,
-        })
-        .expect("an allowance pays the join but not the unit read");
-    assert_eq!(denial.setting(), Some(fsl_foundation::Setting::I2WorkUnits));
-    assert!(denial.limit().is_some(), "{denial:?}");
 }

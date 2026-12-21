@@ -15,10 +15,7 @@ use filament_checked::model::probabilistic::Event;
 use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::task::ClockOp;
 use filament_checked::model::timed::ClockId;
-use filament_exact::{
-    Cancel, NodeKey, ObjectReference, Origin, Rational, Role, ValueType,
-};
-use fsl_replay_base::test_support::prelude::*;
+use filament_exact::{Cancel, NodeKey, ObjectReference, Origin, Rational, Role, ValueType};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{
     sample_timed_from, PlaceConstraint, PredicateReading, TimedReading, TimedSample, TimedState,
@@ -31,6 +28,7 @@ use fsl_package::{AnalysisView, BarePackage, CheckedPackageV2, EmitLimits, V2Rea
 use fsl_replay::statistical::{
     Decision, IdleTailReason, StatisticalOutcome, StatisticalStop, StatisticalUnsupported,
 };
+use fsl_replay_base::test_support::prelude::*;
 use fsl_semantics::check::SemanticCheckRefusal;
 use fsl_semantics::check::{CheckCause, TemporalCause, TimedConstruct};
 use ix_trace_rs::trace;
@@ -1305,7 +1303,9 @@ fn run_and_replay(
     recorded_end: Option<SampleEnd>,
 ) -> (TimedSample, TimedReplay) {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let timed = TimedSystem::new(&system, "M", &exec).expect("a timed subject");
     let workload = world
         .package
         .checked()
@@ -1335,7 +1335,7 @@ fn run_and_replay(
         bound,
     };
     let initial = timed
-        .initial()
+        .initial(&exec)
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let at = ChoicePoint {
@@ -1344,8 +1344,18 @@ fn run_and_replay(
         step: 0,
         choice: 0,
     };
-    let run = sample_timed_from(&timed, &initial, workload, at, 64, &ms(2), &mut start, 100)
-        .expect("the run samples");
+    let run = sample_timed_from(
+        &timed,
+        &initial,
+        workload,
+        at,
+        64,
+        &ms(2),
+        &mut start,
+        100,
+        &mut exec,
+    )
+    .expect("the run samples");
     let end = recorded_end.unwrap_or_else(|| run.end.clone());
     let replayed = replay_timed_record(
         &timed,
@@ -1359,7 +1369,7 @@ fn run_and_replay(
         },
         &ms(2),
         &mut start,
-        &Cancel::new(),
+        &mut exec,
     )
     .expect("the record replays");
     (run, replayed)

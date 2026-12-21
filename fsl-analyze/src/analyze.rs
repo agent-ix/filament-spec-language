@@ -775,8 +775,14 @@ pub use fsl_replay::{checked_subject, subject_binding};
 /// [`checked_subject`] of a producer's model subject, with its proof bounds.
 pub fn checked_model_subject<'a>(
     subject: &fsl_eval::model_subject::ModelSubject<'a>,
-) -> Option<fsl_replay::CheckedSubject<'a>> {
-    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+    exec: &EvalContext<'_>,
+) -> Result<Option<fsl_replay::CheckedSubject<'a>>, filament_exact::Stop> {
+    let proof_bounds = subject
+        .proof_bounds
+        .iter()
+        .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(fsl_replay::checked_subject(&subject.simulation, proof_bounds))
 }
 
 /// The binding of each of `subjects`, in order: what a product closure
@@ -1068,8 +1074,11 @@ impl EngineBounds {
     ) -> Result<(), AnalyzeRefusal> {
         self.admit_bounds()?;
         for item in resolved {
-            if let document::ResolvedItem::SelectionStopped(stop, bound) = *item {
-                return Err(AnalyzeRefusal::ProtocolSelection { stop, bound });
+            if let document::ResolvedItem::SelectionStopped(stop, bound) = item {
+                return Err(AnalyzeRefusal::ProtocolSelection {
+                    stop: stop.clone(),
+                    bound: *bound,
+                });
             }
         }
         if let Some((position, setting)) = self
@@ -1749,7 +1758,7 @@ impl AnalyzeLimits {
             #[cfg(feature = "test-support")]
             protocol_selection_bound: None,
             diagnostics: None,
-            value: fsl_replay::spine::default_value_limits(),
+            value: fsl_foundation::default_value_limits(),
             subject: SubjectRunLimits {
                 observation: ObservationLimits::default(),
                 normalization: ModelNormalizationLimits::default(),
@@ -2023,8 +2032,8 @@ impl DocumentGraphs {
             Err(crate::provider::NotAdmitted::Refused(refusal)) => {
                 Err(AnalyzeRefusal::Package(refusal))
             }
-            Err(crate::provider::NotAdmitted::HostAllocationFailed(failure)) => {
-                Err(AnalyzeRefusal::HostAllocationFailed(failure))
+            Err(crate::provider::NotAdmitted::Stopped(stop)) => {
+                Err(AnalyzeRefusal::Binding(AdmissionFailure::Stopped(stop)))
             }
             Err(crate::provider::NotAdmitted::Other(refusal)) => match retained {
                 Some(retained) => Ok(fsl_package_base::EmissionGraph::into_parts(retained).0),
@@ -3027,9 +3036,10 @@ impl AnalyzeRefusal {
                         | TransitionCause::NullReceiver
                         | TransitionCause::InputBytes { .. } => None,
                     },
-                    ModelKeyError::Denied
-                    | ModelKeyError::SizeOverflow
-                    | ModelKeyError::Cancelled(_)
+                    ModelKeyError::Stopped(filament_exact::Stop::Physical(
+                        filament_exact::PhysicalStop::Allocation { requested_bytes },
+                    )) => Some(*requested_bytes),
+                    ModelKeyError::Stopped(_) | ModelKeyError::SizeOverflow
                     | ModelKeyError::Unsupported(_)
                     | ModelKeyError::Encoding(_)
                     | ModelKeyError::Origins(_)
@@ -3218,12 +3228,14 @@ impl AnalyzeOutcome {
 pub fn analyze_document<A>(
     records: &mut [fsl_replay_base::proof_result::TerminalStorage<A>],
     counterexamples: &[ItemCounterexample],
+    exec: &EvalContext<'_>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<OutcomeDocument, OutcomeItemError> {
     analyze_document_routed(
         records,
         counterexamples,
         &std::collections::BTreeMap::new(),
+        exec,
         output_admission,
     )
 }
@@ -3252,6 +3264,7 @@ pub fn analyze_document_routed<A>(
     records: &mut [fsl_replay_base::proof_result::TerminalStorage<A>],
     counterexamples: &[ItemCounterexample],
     routes: &std::collections::BTreeMap<RequestIndex, ItemRoute>,
+    exec: &EvalContext<'_>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<OutcomeDocument, OutcomeItemError> {
     analyze_document_routed_with_conformance(
@@ -3264,6 +3277,7 @@ pub fn analyze_document_routed<A>(
         &std::collections::BTreeMap::new(),
         &std::collections::BTreeMap::new(),
         |_| None,
+        exec,
         output_admission,
     )
 }
@@ -3289,6 +3303,7 @@ fn analyze_document_routed_with_conformance<'a, A>(
     >,
     item_diagnostics: &std::collections::BTreeMap<RequestIndex, Vec<OutcomeDiagnostic>>,
     detail_at: impl FnMut(RequestIndex) -> Option<&'a ItemDetail>,
+    exec: &EvalContext<'_>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<OutcomeDocument, OutcomeItemError> {
     analyze_document_routed_with_precomputed(
@@ -3298,6 +3313,7 @@ fn analyze_document_routed_with_conformance<'a, A>(
         shared_recording_outputs,
         item_diagnostics,
         detail_at,
+        exec,
         output_admission,
     )
 }
@@ -3319,6 +3335,7 @@ fn analyze_document_routed_with_precomputed<'a, A>(
     >,
     item_diagnostics: &std::collections::BTreeMap<RequestIndex, Vec<OutcomeDiagnostic>>,
     mut detail_at: impl FnMut(RequestIndex) -> Option<&'a ItemDetail>,
+    exec: &EvalContext<'_>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<OutcomeDocument, OutcomeItemError> {
     let RoutedRecordViews {
@@ -3334,7 +3351,7 @@ fn analyze_document_routed_with_precomputed<'a, A>(
         let index = record.request_index();
         let item = match precomputed_outcomes.remove(&index) {
             Some(item) => item?,
-            None => analyze_item(record, counterexamples, output_admission)?,
+            None => analyze_item(record, counterexamples, exec, output_admission)?,
         };
         let item = match (
             shared_recording_outputs.get(&index),
@@ -3457,6 +3474,7 @@ fn item_stage<A>(
 pub fn analyze_item<A>(
     record: &mut fsl_replay_base::proof_result::TerminalStorage<A>,
     counterexamples: &[ItemCounterexample],
+    exec: &EvalContext<'_>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<OutcomeItem, OutcomeItemError> {
     let found = counterexamples
@@ -3492,16 +3510,18 @@ pub fn analyze_item<A>(
             let Some(root) = record.protocol_analysis_root() else {
                 return Err(OutcomeItemError::CounterexampleAssociation);
             };
-            if !fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
+            if !fsl_foundation::runtime_value_path::runtime_value_path_equal(
                 root,
                 &native.separating_witness().value_path,
+                exec.bounds(),
+                exec.builder(),
                 output_admission,
             )
             .map_err(OutcomeItemError::PathComparison)?
             {
                 return Err(OutcomeItemError::CounterexampleAssociation);
             }
-            if found.wire.as_ref().map_err(Clone::clone)? != &native.to_wire()? {
+            if found.wire.as_ref().map_err(Clone::clone)? != &native.to_wire(exec)? {
                 return Err(OutcomeItemError::CounterexampleBodyMismatch);
             }
         }
@@ -5759,8 +5779,8 @@ fn undefined_cause(
     if let Some(undefined) = value.and_then(|found| found.reproduced.violation().undefined.as_ref())
     {
         return Some((
-            format!(
-                "node {}, occurrence {}/{}",
+                format!(
+                "node {:?}, occurrence {}/{}",
                 undefined.locus.node(),
                 undefined.locus.origin().role().as_str(),
                 undefined.locus.origin().ordinal()
@@ -5827,6 +5847,7 @@ pub fn analyze_items(
     engines: &Engines,
     items: Vec<AnalyzeItem<'_>>,
     cancel: &Cancel,
+    exec: &mut EvalContext<'_>,
     certification: CertificationPolicy,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<Vec<AnalyzeRecord>, AnalyzeRefusal> {
@@ -5855,6 +5876,7 @@ pub fn analyze_items(
         engines,
         items,
         cancel,
+        exec,
         certification,
         None,
         output_admission,
@@ -5872,6 +5894,7 @@ pub fn analyze_items_with_diagnostics(
     engines: &Engines,
     items: Vec<AnalyzeItem<'_>>,
     cancel: &Cancel,
+    exec: &mut EvalContext<'_>,
     certification: CertificationPolicy,
     grant: Option<DiagnosticGrant>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
@@ -5880,6 +5903,7 @@ pub fn analyze_items_with_diagnostics(
         engines,
         items,
         cancel,
+        exec,
         certification,
         grant,
         output_admission,
@@ -5891,6 +5915,7 @@ pub(crate) fn analyze_items_with_diagnostics_and_checkpoint(
     engines: &Engines,
     items: Vec<AnalyzeItem<'_>>,
     cancel: &Cancel,
+    exec: &mut EvalContext<'_>,
     certification: CertificationPolicy,
     grant: Option<DiagnosticGrant>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
@@ -5912,6 +5937,7 @@ pub(crate) fn analyze_items_with_diagnostics_and_checkpoint(
         engines,
         items,
         cancel,
+        exec,
         certification,
         context,
         output_admission,
@@ -5924,12 +5950,13 @@ fn analyze_items_with_context(
     engines: &Engines,
     items: Vec<AnalyzeItem<'_>>,
     cancel: &Cancel,
+    exec: &mut EvalContext<'_>,
     certification: CertificationPolicy,
     diagnostic: Option<DiagnosticExecution<'_>>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
     checkpoint: ItemCheckpoint<'_>,
 ) -> Result<Vec<AnalyzeRecord>, AnalyzeRefusal> {
-    let mut settled = crate::provider::settle_items(engines, &items, cancel, output_admission)
+    let mut settled = crate::provider::settle_items(engines, &items, cancel, exec, output_admission)
         .map_err(AnalyzeRefusal::ProviderOutputAdmission)?;
     let records: Vec<AnalyzeRecord> = items
         .into_iter()
@@ -7313,7 +7340,8 @@ fn settle(
                     graph.record = original;
                     terminal_record
                 }
-                Err((original, failure)) => {
+                Err(original) => {
+                    let (original, failure) = *original;
                     graph.record = original;
                     return Err(AnalyzeRefusal::GraphValueRetention {
                         original: graph,

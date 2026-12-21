@@ -9,7 +9,7 @@ use crate::negotiation::Fr290;
 use crate::package_run::{compile_graph, graph_clause, source};
 use filament_exact::{Cancel, CancelCause};
 use fsl_command::command::{self, CommandLimits, ExportSelection, RequestOverrides, RunRoute};
-use fsl_foundation::{Setting, SettingLimits, SettingName};
+use fsl_foundation::{Setting, SettingLimits};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -19,7 +19,7 @@ use std::sync::{Arc, Weak};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Phase {
     Control,
-    Limit(SettingName, u64),
+    Limit(Setting, u64),
     Before,
     During,
 }
@@ -52,17 +52,12 @@ impl Phase {
     }
 
     fn with_overrides<T>(self, run: impl FnOnce(RequestOverrides<'_>) -> T) -> T {
-        let stages;
-        let accounting;
         let mut overrides = RequestOverrides::default();
         match self {
-            Self::Limit(SettingName::Stage(key), bound) => {
-                stages = BTreeMap::from([(key, bound)]);
+            Self::Limit(key, bound) => {
+                let stages = BTreeMap::from([(key, bound)]);
                 overrides.limits = Some(&stages);
-            }
-            Self::Limit(SettingName::Accounting(key), bound) => {
-                accounting = BTreeMap::from([(key, bound)]);
-                overrides.accounting = Some(&accounting);
+                return run(overrides);
             }
             _ => {}
         }
@@ -122,8 +117,7 @@ fn guard(route: RunRoute, expected_exit: u8, mut execute: impl FnMut(Phase) -> O
     let mut phases = vec![Phase::Control];
     for name in names {
         // The same parser a caller goes through decides which counts must be positive.
-        let bound =
-            u64::from(matches!(name, SettingName::Stage(stage) if stage.is_positive_count()));
+        let bound = u64::from(name.is_positive_count());
         let operand = format!("{}={bound}", name.name());
         assert_eq!(
             fsl_foundation::setting::parse_operands([operand.as_str()]).unwrap(),
@@ -254,9 +248,7 @@ fn guard_run(route: RunRoute, path: &Path, expected_exit: u8) {
             let result = if matches!(
                 phase,
                 Phase::Limit(
-                    SettingName::Stage(
-                        Setting::PrepareCodeBytes | Setting::PrepareCompileWorkUnits
-                    ),
+                    Setting::PrepareCodeBytes | Setting::PrepareCompileWorkUnits,
                     _
                 )
             ) {
@@ -454,9 +446,7 @@ fn check() {
     guard(RunRoute::Check, 0, |phase| {
         let mut inputs = command::CheckInputs::default();
         if let Phase::Limit(name, bound) = phase {
-            let SettingName::Stage(setting) = name else {
-                panic!("unexpected accounting setting")
-            };
+            let setting = name;
             if setting == Setting::EvaluationDeadlineMs {
                 inputs.deadline_ms = bound;
             } else {
@@ -705,7 +695,7 @@ fn analyze_count_outside_exact_json_range() {
             // Native callers can install zero without parsing a CLI operand.
             assert!(caller.set_bound(setting, bound));
         } else {
-            caller.set(SettingName::Stage(setting), bound).unwrap();
+            caller.set(setting, bound).unwrap();
         }
         let negotiated = Cancel::new();
         let error = command::analyze_with_limits(

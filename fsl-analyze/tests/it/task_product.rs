@@ -727,13 +727,21 @@ fn missed_deadline_settles_only_with_a_replayed_positive_time_lasso() {
         identity: world.system().identity_limits(),
     };
     let max_clocks = fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS;
-    fsl_replay::replay_task_product_trace(&subject, &claim, max_clocks, &typed_counterexample, &mut replay_resources)
-        .expect("the typed task trace independently replays");
+    fsl_replay::replay_task_product_trace(
+        &subject,
+        &claim,
+        max_clocks,
+        &typed_counterexample,
+        &mut replay_resources,
+    )
+    .expect("the typed task trace independently replays");
     let settlement = fsl_replay::replay_task_product_counterexample(
         &subject,
         &claim,
         max_clocks,
-        &typed_counterexample, &mut replay_resources)
+        &typed_counterexample,
+        &mut replay_resources,
+    )
     .expect("the native claim's positive-time miss lasso settles");
     let fsl_replay::ModelTraceObservation::Reproduced {
         value: fsl_replay::ModelTraceValue::Truth(false),
@@ -759,7 +767,14 @@ fn missed_deadline_settles_only_with_a_replayed_positive_time_lasso() {
         closure.prefix[0].post_state =
             fsl_eval::simulation::StateKey::from_canonical_bytes(b"{}".to_vec());
         assert!(
-            fsl_replay::replay_task_product_trace(&subject, &claim, max_clocks, &closure, &mut replay_resources).is_err(),
+            fsl_replay::replay_task_product_trace(
+                &subject,
+                &claim,
+                max_clocks,
+                &closure,
+                &mut replay_resources
+            )
+            .is_err(),
             "the control: the wrong key alone refuses"
         );
         closure.closure_stutters = vec![fsl_replay::ClosureStutter {
@@ -767,7 +782,13 @@ fn missed_deadline_settles_only_with_a_replayed_positive_time_lasso() {
             post_state: closure.prefix[0].post_state.clone(),
             delay: None,
         }];
-        match fsl_replay::replay_task_product_trace(&subject, &claim, max_clocks, &closure, &mut replay_resources) {
+        match fsl_replay::replay_task_product_trace(
+            &subject,
+            &claim,
+            max_clocks,
+            &closure,
+            &mut replay_resources,
+        ) {
             Err(fsl_replay::outcome::TaskProductTraceReplayRefusal::TraceAlphabet { pointer }) => {
                 assert_eq!(pointer, format!("{}/transition/type", site.pointer()));
             }
@@ -807,7 +828,13 @@ fn missed_deadline_settles_only_with_a_replayed_positive_time_lasso() {
         final_delay: None,
         closure_stutters: Vec::new(),
     };
-    match fsl_replay::replay_task_product_trace(&subject, &claim, max_clocks, &model_alphabet, &mut replay_resources) {
+    match fsl_replay::replay_task_product_trace(
+        &subject,
+        &claim,
+        max_clocks,
+        &model_alphabet,
+        &mut replay_resources,
+    ) {
         Err(fsl_replay::outcome::TaskProductTraceReplayRefusal::TraceAlphabet { pointer }) => {
             assert_eq!(pointer, "/prefix/0/transition/type");
         }
@@ -1421,14 +1448,23 @@ fn tick_world(release_order: &[&str]) -> crate::timed_world::World {
 fn refutation_of(
     product: &TaskProductSystem<'_, '_>,
 ) -> TemporalCounterexample<TaskProductTransition> {
-    let TaskProductSearchOutcome::Refuted(refutation) =
-        check_task_product(product, TaskProductSearchLimits { max_work: 4096 })
-            .expect("task-product search is admitted")
-    else {
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let mut ctx = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
+    let TaskProductSearchOutcome::Refuted(refutation) = check_task_product(
+        product,
+        TaskProductSearchLimits { max_work: 4096 },
+        &mut ctx,
+    )
+    .expect("task-product search is admitted") else {
         panic!("the product refutes");
     };
     let trace = refutation.trace;
-    let states = product.replay_trace_states(&trace).expect("trace replays");
+    let states = product
+        .replay_trace_states(&trace, &mut ctx)
+        .expect("trace replays");
     let stutter = trace.steps.last().and_then(|step| {
         matches!(step.transition, TaskProductTransition::TerminalStutter)
             .then(|| step.delay.clone())
@@ -1442,7 +1478,7 @@ fn refutation_of(
             .map(|(step, state)| ModelStep {
                 transition: step.transition.clone().into(),
                 post_state: fsl_eval::simulation::StateKey::from_canonical_bytes(
-                    product.state_key(state).expect("replayed state key"),
+                    product.state_key(state, &ctx).expect("replayed state key"),
                 ),
                 delay: Some(step.delay.clone()),
             })
@@ -1517,7 +1553,9 @@ fn refusal_pointer(
         &subject,
         &claim,
         fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
-        counterexample, &mut replay_resources) {
+        counterexample,
+        &mut replay_resources,
+    ) {
         Err(fsl_replay::outcome::TaskProductTraceReplayRefusal::InvalidRuntimeInput {
             pointer,
             supplied,
@@ -1623,7 +1661,9 @@ fn tampered_task_steps_refuse_at_their_member() {
         &subject,
         &claim,
         fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
-        &original, &mut replay_resources)
+        &original,
+        &mut replay_resources,
+    )
     .expect("the untampered counterexample replays");
 
     let miss = original

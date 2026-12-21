@@ -55,13 +55,14 @@ unicode-normalization = "0.1.25"
 [dev-dependencies]
 fsl-semantics-model = { path = "../fsl-semantics-model", features = ["test-support"] }
 fsl-semantics-library = { path = "../fsl-semantics-library", features = ["test-support"] }
+fsl-replay-base = { workspace = true, features = ["test-support"] }
 # Tests run S1 directly (FR-091-AC-20). Shipped code reaches S1 only through
 # `fsl_forms::cst`: layer 3 has no layer-1 dependency (ADR-011 §6.1).
 fsl-cst = { path = "../fsl-cst" }
 # `test_package_input` reads each fixture's `package.identity`.
 serde = { version = "1.0.228", features = ["derive"] }
 # The owner's audited allocator fixture isolates denial to the current test thread.
-fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "c57d072c7628ab46d50c5753d0c0f5f7040ec674" }
+fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", branch = "track/bounded-exec" }
 # Source scans in the check tests parse their own crate.
 syn = { version = "2.0.119", features = ["full", "visit"] }
 proc-macro2 = { version = "1.0.107", features = ["span-locations"] }

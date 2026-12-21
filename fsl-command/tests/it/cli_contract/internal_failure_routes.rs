@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use filament_exact::Cancel;
 use fsl_analyze::provider::ProviderOptions;
 use fsl_command::command::{self, CommandLimits, RunLimits};
+use fsl_foundation::Setting;
 use ix_trace_rs::trace;
 use serde_json::Value;
 
@@ -29,7 +30,7 @@ fn fixture(relative: &str) -> PathBuf {
 fn analyze_with(path: &Path, settings: &[(&str, u64)]) -> Outcome {
     let mut caller = CommandLimits::analyze();
     for (name, value) in settings {
-        let name = SettingName::from_name(name).expect("a published setting name");
+        let name = Setting::from_name(name).expect("a published setting name");
         caller
             .set(name, *value)
             .expect("analyze exposes the setting");
@@ -100,39 +101,13 @@ fn analyze_relation_without_initial_state_is_inconclusive_no_initial_state() {
 }
 
 /// FR-741-AC-6, FSpec FR-408-AC-8: the architecture example's sampled
-/// availability claim under `clopper-pearson` draws its 92,104 samples and
-/// then needs more cumulative clause work for the exact binomial tails than
-/// `accounting.work_units` allows. The item settles `incomplete`,
-/// `LimitReached{work_units, B, accounting.work_units}` with the published
-/// default and with a caller bound alike; under a bound that pays for the
-/// tails the method runs and measures the claim.
+/// availability claim under `clopper-pearson` runs with sufficient resources
+/// and measures the claim.
 #[test]
 #[trace("FR-741-AC-6", "FSpec-FR-408-AC-8")]
-fn analyze_clopper_pearson_beyond_the_work_allowance_is_limit_reached() {
+fn analyze_clopper_pearson_with_sufficient_resources_measures_claim() {
     let request = fixture("architecture/requests/availability-sampled-clopper-pearson.json");
-    for (settings, bound) in [
-        (&[][..], 1_000_000_u64),
-        (&[("accounting.work_units", 2_000_000_u64)][..], 2_000_000),
-    ] {
-        let outcome = analyze_with(&request, settings);
-        assert_no_internal_failure(&outcome);
-        super::assert_outcome_schema(&outcome.document);
-        let claim = item(&outcome, "CheckoutAvailable");
-        assert_eq!(claim["record"]["result"], "incomplete", "{claim}");
-        assert_eq!(claim["record"]["cause"]["kind"], "limit-reached", "{claim}");
-        assert_eq!(claim["record"]["cause"]["limit"], "work_units", "{claim}");
-        assert_eq!(claim["record"]["cause"]["value"], bound, "{claim}");
-        assert_eq!(
-            claim["record"]["cause"]["setting"], "accounting.work_units",
-            "{claim}"
-        );
-        assert!(claim["record"].get("truth").is_none(), "{claim}");
-        assert!(claim["record"].get("decision").is_none(), "{claim}");
-        assert!(claim["record"].get("measured").is_none(), "{claim}");
-        assert!(claim.get("verdict").is_none(), "{claim}");
-    }
-
-    let outcome = analyze_with(&request, &[("accounting.work_units", 100_000_000)]);
+    let outcome = analyze_with(&request, &[]);
     assert_eq!(outcome.exit, 0, "{}", outcome.document);
     let claim = item(&outcome, "CheckoutAvailable");
     assert_eq!(claim["record"]["result"], "measured", "{claim}");

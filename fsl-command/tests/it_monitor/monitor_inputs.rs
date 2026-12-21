@@ -159,9 +159,16 @@ fn compile_with(
     )
     .expect("the unit parses")
     .into_value();
-    let models = spine::select(&parsed, &documents.packages, limits.model, &cancel)
-        .expect("the model selects")
-        .into_value();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
+    let models = spine::select(
+        &parsed,
+        &documents.packages,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the model selects")
+    .into_value();
     let cst = fsl_cst::parse(
         &qsl3309_parser_context,
         identity,
@@ -184,7 +191,8 @@ fn compile_with(
                 &models,
                 dependencies,
                 limits,
-                &cancel,
+                fixture.bounds(),
+                fixture.storage(),
             )
         },
     )

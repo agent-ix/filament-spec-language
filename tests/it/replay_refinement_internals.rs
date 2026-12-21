@@ -4,6 +4,7 @@
 use crate::support::refinement_cas::{self, Variant};
 use filament_exact::Cancel;
 use fsl_replay::spine::{self, DependencyInput, ParseRequest, SpineLimits, SuppliedLibrary};
+use fsl_replay_base::test_support::prelude::*;
 use fsl_replay::{
     EvaluatedValue, Identifier, InputSettlement, QualifiedName, ReplayLimits, ReplayPackage,
     ReplayRefusal, ReplayRequestWire, ReplayResult, ReplaySource, RequestTargetWire,
@@ -119,6 +120,7 @@ fn request(with_dependency: bool) -> ReplayRequestWire {
     )
     .expect("actual source compilation issues the function site");
     let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let limits = SpineLimits::default();
     let parse_request = ParseRequest {
         source: &source,
@@ -130,7 +132,14 @@ fn request(with_dependency: bool) -> ReplayRequestWire {
         .into_value();
     let admitted = spine::admit_parsed_unit_list(vec![parsed], &dependencies).unwrap();
     let packages = fsl_model_intake::package_input(documents.iter().map(Vec::as_slice)).unwrap();
-    let models = spine::select_units(&admitted, &packages, limits.model, limits.source, &cancel)
+    let models = spine::select_units(
+        &admitted,
+        &packages,
+        limits.model,
+        limits.source,
+        fixture.bounds(),
+        fixture.storage(),
+    )
         .unwrap()
         .into_value();
     let checked = spine::check_units(
@@ -142,7 +151,8 @@ fn request(with_dependency: bool) -> ReplayRequestWire {
                 &models,
                 &dependencies,
                 limits,
-                &cancel,
+                fixture.bounds(),
+                fixture.storage(),
             )
         },
     )
@@ -333,7 +343,7 @@ fn each_supplied_list_reaches_only_its_root_or_dependency_refinement() {
         internals("CasTwice", "Twice")
     );
     // The dependency must not receive the root's otherwise valid list.
-    let mut misassigned = wire.clone();
+    let mut misassigned = wire.fixture_copy();
     misassigned.dependencies[1].refinement_internals =
         Some(serde_json::from_value(internals("CasTwice", "Twice")).unwrap());
     let packages = crate::support::replay_model_packages(&misassigned);

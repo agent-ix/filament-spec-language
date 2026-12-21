@@ -54,8 +54,7 @@ fn compile_body(law: Option<Value>) -> Value {
 fn run_body(law: Option<Value>, function: &str) -> Value {
     let mut body = compile_body(law);
     body["call"] = json!({"function": function, "arguments":[
-        {"parameter":"a","value":{"type":"integer","value":"-7"}},{"parameter":"b","value":{"type":"integer","value":"3"}}],
-        "accounting":{"work_units":100_000}});
+        {"parameter":"a","value":{"type":"integer","value":"-7"}},{"parameter":"b","value":{"type":"integer","value":"3"}}]});
     body
 }
 

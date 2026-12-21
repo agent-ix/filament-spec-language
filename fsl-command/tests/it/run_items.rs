@@ -177,7 +177,6 @@ fn temporal_over_population_selector_expands_one_item_per_object() {
         directory.path(),
         "items",
         json!({"observations": observations(),
-            "accounting": {"work_units": 1000},
             "selections": [{"temporal": {"name": "Reaches",
                 "trace": {"finite": ["current"]},
                 "over": {"reference": {"each": {"population": population()}}}}}]}),
@@ -1459,23 +1458,24 @@ fn canonical_function_selection_retains_the_prepared_cancellation_handle() {
         Some(filament_exact::CancelCause::Requested)
     );
 }
-/// FR-651-AC-4: the most severe item decides the exit, and an item's budget
-/// is its own.
+/// FR-651-AC-4: the most severe item decides the exit, and each item's
+/// live-occurrence bound is applied to that item.
 #[test]
 #[trace("TC-1711", "FR-651-AC-4")]
-fn items_take_the_most_severe_exit_and_their_own_budgets() {
+fn items_take_the_most_severe_exit_and_their_own_live_occurrence_bounds() {
     let directory = tempfile::tempdir().unwrap();
     write_cases(directory.path());
     extend_unit(
         directory.path(),
         "function seven using v(): Int[0, 9] pure { 7 }\n",
     );
-    let seven = json!({"call": {"function": "seven", "arguments": []}});
+    let seven_stopped = json!({"call": {"function": "seven", "arguments": [],
+        "evaluation": {"live_occurrences": 0}}});
     let output = request(
         directory.path(),
         "items",
-        json!({"observations": observations(), "accounting": {"work_units": 0},
-            "selections": [parent_order("violating", child()), seven.clone()]}),
+        json!({"observations": observations(),
+            "selections": [parent_order("violating", child()), seven_stopped]}),
     );
     assert_eq!(output.status.code(), Some(22), "{output:?}");
     let document = items_document(&output);
@@ -1487,8 +1487,13 @@ fn items_take_the_most_severe_exit_and_their_own_budgets() {
     let output = request(
         directory.path(),
         "items",
-        json!({"observations": observations(), "accounting": {"work_units": 1000},
-            "selections": [seven.clone(), seven]}),
+        json!({"observations": observations(),
+        "selections": [
+            {"call": {"function": "seven", "arguments": [],
+                "evaluation": {"live_occurrences": 1000}}},
+            {"call": {"function": "seven", "arguments": [],
+                "evaluation": {"live_occurrences": 1000}}}
+        ]}),
     );
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let document = items_document(&output);
@@ -1497,27 +1502,27 @@ fn items_take_the_most_severe_exit_and_their_own_budgets() {
     }
 }
 
-/// FR-651-AC-4: `accounting` set to exactly the units one `seven` call
-/// consumes completes `seven` in both of two identical items, and one unit
-/// fewer leaves the first item incomplete. The units one call consumes are
-/// found by bisecting `work_units` over a request holding ONE `seven` item, so
-/// a budget shared by the two items (twice the units) would not pass.
+/// FR-651-AC-4: the exact per-item live-occurrence limit completes `seven`
+/// in two identical items, and one occurrence fewer stops each item. The
+/// threshold is found by bisecting requests containing one item.
 #[test]
 #[trace("TC-1711", "FR-651-AC-4")]
-fn items_complete_with_exactly_the_units_one_call_consumes() {
+fn items_complete_with_exactly_the_per_item_live_occurrence_limit() {
     let directory = tempfile::tempdir().unwrap();
     write_cases(directory.path());
     extend_unit(
         directory.path(),
         "function seven using v(): Int[0, 9] pure { 7 }\n",
     );
-    let seven = json!({"call": {"function": "seven", "arguments": []}});
-    let kinds = |units: u64, selections: Vec<Value>| {
+    let seven = |live_occurrences| {
+        json!({"call": {"function": "seven", "arguments": [],
+        "evaluation": {"live_occurrences": live_occurrences}}})
+    };
+    let kinds = |selections: Vec<Value>| {
         let output = request(
             directory.path(),
             "items",
-            json!({"observations": observations(), "accounting": {"work_units": units},
-                "selections": selections}),
+            json!({"observations": observations(), "selections": selections}),
         );
         let document = items_document(&output);
         document["items"]
@@ -1532,10 +1537,13 @@ fn items_complete_with_exactly_the_units_one_call_consumes() {
             })
             .collect::<Vec<_>>()
     };
-    let one_completes = |units: u64| kinds(units, vec![seven.clone()]) == ["completed"];
+    let one_completes = |bound: u64| kinds(vec![seven(bound)]) == ["completed"];
     let (mut stops, mut completes_at) = (0_u64, 1000_u64);
-    assert!(!one_completes(stops), "zero units stop the call");
-    assert!(one_completes(completes_at), "a thousand units complete it");
+    assert!(!one_completes(stops), "zero live occurrences stop the call");
+    assert!(
+        one_completes(completes_at),
+        "a thousand live occurrences complete it"
+    );
     while completes_at - stops > 1 {
         let middle = stops + (completes_at - stops) / 2;
         if one_completes(middle) {
@@ -1546,14 +1554,15 @@ fn items_complete_with_exactly_the_units_one_call_consumes() {
     }
     let just_enough = completes_at;
     assert!(just_enough > 0);
-    let twice = vec![seven.clone(), seven];
+    let twice = vec![seven(just_enough), seven(just_enough)];
     assert_eq!(
-        kinds(just_enough, twice.clone()),
+        kinds(twice.clone()),
         ["completed", "completed"],
-        "each item has its own budget of {just_enough} units"
+        "each item has its own live-occurrence bound of {just_enough}"
     );
-    let short = kinds(just_enough - 1, twice);
+    let short = kinds(vec![seven(just_enough - 1), seven(just_enough - 1)]);
     assert_eq!(short[0], "incomplete", "{short:?}");
+    assert_eq!(short[1], "incomplete", "{short:?}");
 }
 
 /// FR-652-AC-1: a `context` selection is read and reaches FR-106 admission,
@@ -1608,7 +1617,11 @@ fn context_selection_matches_in_process_for_pre_and_post() {
 fn state_machine_context_runs_pre_post_and_checks_post_frame() {
     let directory = tempfile::tempdir().unwrap();
     spine::write(directory.path(), Case::Unchanged).unwrap();
-    config_version_context::add_context_fixture(directory.path(), "spine-unit.native", spine::PACKAGE_IDENTITY);
+    config_version_context::add_context_fixture(
+        directory.path(),
+        "spine-unit.native",
+        spine::PACKAGE_IDENTITY,
+    );
     for side in ["pre", "post"] {
         let output = request(
             directory.path(),

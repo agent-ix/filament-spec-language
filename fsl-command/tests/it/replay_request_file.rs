@@ -5,6 +5,7 @@
 //! `clocks` member is refused at stage `request`, naming it.
 
 use crate::command_harness::{compile_file, run_file, Output};
+use filament_exact::ValueLimits;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::SourceIdentity;
 use fsl_inspect::{render_outcome, RenderForm};
@@ -308,14 +309,14 @@ impl Fixture {
                 refinement_internals: None,
             }],
             replay_target: RequestTargetWire::function(entry(), site.site.declaration.clone()),
-            source: ReplaySource::Input(Vec::new()),
+            source: std::sync::Arc::new(ReplaySource::Input(Vec::new())),
             invocation: Some(invocation.clone()),
             observation: Some(observation.clone()),
             source_invocation: Some(invocation.clone()),
             obligation_identity: site.site.obligation_identity().clone(),
             backend: "fr-862-ac-2".to_owned(),
             state_environment: StateEnvironment::default(),
-            accounting_limits: fsl_replay::AccountingLimits::default().0,
+            value_limits: fsl_replay_base::limits::default_value_limits(),
             stage_limits: BTreeMap::new(),
             supplied_limits: None,
             object_environment: None,
@@ -1052,14 +1053,13 @@ fn an_entry_point_refuses_the_limits_of_another_operation() {
 }
 
 /// `replay_with_limits` reads the request, replays it, and applies the caller's
-/// settings: no setting reproduces the in-process `replay.input_bytes`
-/// bounds the reader, and `accounting.work_units` reaches the replay's
-/// accounting.
+/// stage settings: the in-process result is reproduced, `replay.input_bytes`
+/// bounds the reader, and stage limits reach recompilation and emission.
 #[test]
 #[trace("TC-721", "FR-121-AC-12", "FR-255-AC-24")]
 fn replay_with_limits_applies_the_callers_settings() {
     use fsl_command::command::{CommandLimits, RunLimits};
-    use fsl_foundation::{AccountingSetting, SettingName};
+    use fsl_foundation::Setting;
     let fixture = Fixture::compile(OWN_VALUE, LIBRARY_HEAD, None);
     let path = fixture.request_file(&fixture.package);
     let settled = fsl_command::command::replay_with_limits(
@@ -1084,12 +1084,7 @@ fn replay_with_limits_applies_the_callers_settings() {
     assert_eq!(settled.value.as_value(), &json!({"results": [expected]}));
 
     let mut reader = CommandLimits::replay();
-    reader
-        .set(
-            SettingName::Stage(fsl_foundation::Setting::ReplayInputBytes),
-            1,
-        )
-        .unwrap();
+    reader.set(Setting::ReplayInputBytes, 1).unwrap();
     let error = fsl_command::command::replay_with_limits(&path, RunLimits::default(), &reader)
         .expect_err("a one-byte reader bound refuses the request");
     assert_eq!(
@@ -1097,18 +1092,8 @@ fn replay_with_limits_applies_the_callers_settings() {
         "invalid replay request: input bytes limit exceeded: required 4207, bound 1 at \"/package\""
     );
 
-    let mut accounting = CommandLimits::replay();
-    accounting
-        .set(SettingName::Accounting(AccountingSetting::WorkUnits), 0)
-        .unwrap();
-    let error = fsl_command::command::replay_with_limits(&path, RunLimits::default(), &accounting)
-        .expect_err("zero work refuses before source-observation admission");
-    assert_replay_output_work(&error);
-
     let mut stage = CommandLimits::replay();
-    stage
-        .set(SettingName::Stage(fsl_foundation::Setting::S1Tokens), 1)
-        .unwrap();
+    stage.set(Setting::S1Tokens, 1).unwrap();
     let error = fsl_command::command::replay_with_limits(&path, RunLimits::default(), &stage)
         .expect_err("one token cannot recompile the program");
     let outcome = error.outcome_document();
@@ -1129,11 +1114,8 @@ fn replay_with_limits_applies_the_callers_settings() {
 
     // The recompile emits the package under the caller's E4 bound.
     let mut emit = CommandLimits::replay();
-    emit.set(
-        SettingName::Stage(fsl_foundation::Setting::EmitOutputBytes),
-        1,
-    )
-    .expect("replay exposes the emit limit");
+    emit.set(Setting::EmitOutputBytes, 1)
+        .expect("replay exposes the emit limit");
     let error = fsl_command::command::replay_with_limits(&path, RunLimits::default(), &emit)
         .expect_err("one byte cannot hold the recompiled package");
     let outcome = error.outcome_document();
@@ -1153,13 +1135,11 @@ fn replay_with_limits_applies_the_callers_settings() {
 }
 
 /// FR-255-AC-33: a `native-replay/1` file run through `run` refuses a clocks
-/// override and an output override, naming each, and applies the caller's
-/// accounting counter.
+/// override and an output override, naming each.
 #[test]
 #[trace("FR-255-AC-33")]
 fn a_replay_run_applies_or_refuses_each_override() {
     use fsl_command::command::{run, RequestOverrides};
-    use fsl_foundation::AccountingSetting;
     let fixture = Fixture::compile(OWN_VALUE, LIBRARY_HEAD, None);
     let path = fixture.request_file(&fixture.package);
     let supplied = serde_json::value::RawValue::from_string("{}".to_owned()).unwrap();
@@ -1193,39 +1173,6 @@ fn a_replay_run_applies_or_refuses_each_override() {
         );
     }
     assert!(!output.exists());
-
-    let accounting = BTreeMap::from([(AccountingSetting::WorkUnits, 0)]);
-    let error = run(&fsl_command::command::RunRequest {
-        overrides: RequestOverrides {
-            accounting: Some(&accounting),
-            ..Default::default()
-        },
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
-    })
-    .expect_err("zero work refuses before source-observation admission");
-    assert_replay_output_work(&error);
-}
-
-fn assert_replay_output_work(error: &fsl_command::command::RunError) {
-    assert_eq!(error.category().exit_code(), 22);
-    let envelope = error.value().unwrap();
-    assert_eq!(envelope["code"], "stage_limit_exceeded", "{envelope}");
-    assert_eq!(envelope["cause"], "work-budget-exceeded", "{envelope}");
-    assert_eq!(
-        envelope["details"],
-        json!({
-            "setting": "accounting.work_units", "kind": "work-budget-exceeded",
-            "bound": "0", "actual": "1",
-        })
-    );
-    let message = envelope["message"].as_str().unwrap();
-    assert!(message.contains("accounting.work_units"), "{message}");
-    assert!(!message.contains("Work {"), "{message}");
-    let bytes =
-        fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document()).unwrap();
-    let read =
-        fsl_replay::read_outcome_document(&bytes).expect("the replay limit meets the schema");
-    assert_eq!(read.diagnostics()[0]["details"], envelope["details"]);
 }
 
 /// FR-255 Behavior 15: the caller's stage setting replaces the replay

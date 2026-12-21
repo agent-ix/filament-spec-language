@@ -9,9 +9,9 @@ use crate::route::TestRoot;
 use std::cell::Cell;
 
 use filament_exact::{Cancel, Undefined};
-use fsl_eval::context::EvalContext;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_analyze::model_check::digital::{check_digital, DigitalLimits, DigitalRequest};
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, TimedState, TimedSystem};
 use fsl_eval::simulation::StateKey;
@@ -268,21 +268,31 @@ const AT_ONE: &str = "self.y >= 2 ms and self.x <= 1 ms";
 /// with no path to `c.phase >= 2`.
 fn half_millisecond_is_trapped(world: &World) -> bool {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let timed = TimedSystem::new(&system, "M", &exec).expect("a timed subject");
     let initial = timed
-        .initial()
+        .initial(&exec)
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let delayed = timed
-        .delay(&initial, &ratio(1, 2))
+        .delay(&initial, &ratio(1, 2), &mut exec)
         .expect("a decided delay")
         .expect("half a millisecond is admissible");
-    let (_, reached): (_, TimedState) = timed.steps(&delayed).expect("decided steps").remove(0);
+    let (_, reached): (_, TimedState) = timed
+        .steps(&delayed, &mut exec)
+        .expect("decided steps")
+        .remove(0);
     (0..=16).all(|quarter| {
         timed
-            .delay(&reached, &ratio(quarter, 4))
+            .delay(&reached, &ratio(quarter, 4), &mut exec)
             .expect("a decided delay")
-            .is_none_or(|later| timed.steps(&later).expect("decided steps").is_empty())
+            .is_none_or(|later| {
+                timed
+                    .steps(&later, &mut exec)
+                    .expect("decided steps")
+                    .is_empty()
+            })
     })
 }
 
@@ -549,15 +559,19 @@ impl ModelLetters for UndefinedAt<'_> {
 fn row_3485_undefined_at_a_time_lock_routes() {
     let world = locking_branch();
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let timed = TimedSystem::new(&system, "M", &exec).expect("a timed subject");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node, &TestRoot::new().exec()).expect("clause letters");
+    let letters = system
+        .clause_letters(node, &TestRoot::new().exec())
+        .expect("clause letters");
     let initial = timed
-        .initial()
+        .initial(&exec)
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let (_, blocked) = timed
-        .steps(&initial)
+        .steps(&initial, &mut exec)
         .expect("decided steps")
         .into_iter()
         .find(|(step, _)| falsifier::named(step.operation(), "block"))

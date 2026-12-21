@@ -35,8 +35,8 @@ use fsl_package::ObligationIdentity;
 use fsl_replay::{
     assemble_measure_probability_document, ExactProbabilityCertificate, MeasureObjective,
     MeasurePayoffKind, MeasureProbabilityDocument, ProbabilityDocumentError,
-    ProbabilityDocumentLimit, ProbabilityDocumentLimits, ProbabilityObjective, ProbabilityProductKey,
-    ProbabilityRewardObjective,
+    ProbabilityDocumentLimit, ProbabilityDocumentLimits, ProbabilityObjective,
+    ProbabilityProductKey, ProbabilityRewardObjective,
 };
 use ix_trace_rs::implements;
 
@@ -372,9 +372,7 @@ fn measure_product_key<'a>(
 );
 
 /// A reservation charged to the item's shared admission.
-struct Charged<'a, 'b, 'c, 'd>(
-    &'a RefCell<&'b mut NativeProbabilityAdmission<'c, 'd>>,
-);
+struct Charged<'a, 'b, 'c, 'd>(&'a RefCell<&'b mut NativeProbabilityAdmission<'c, 'd>>);
 
 impl Reservation for Charged<'_, '_, '_, '_> {
     fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
