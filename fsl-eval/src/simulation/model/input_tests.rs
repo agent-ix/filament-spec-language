@@ -389,7 +389,8 @@ mod tests {
         let source_catalog = fsl_package::ReferenceCatalog::from_checked_model(
             &checked,
             source.reference_model(),
-            &mut joins,
+            &bounds,
+            &storage,
         )
         .unwrap();
         assert_runtime_catalog_owner(&source, &source_catalog);
@@ -409,9 +410,9 @@ mod tests {
         )
         .unwrap();
         let identities =
-            fsl_package::identity_rows(&emission, read.admitted(), &mut joins).unwrap();
+            fsl_package::identity_rows(&emission, read.admitted(), &bounds, &storage).unwrap();
         let equality =
-            fsl_package::equality_witness(&emission, read.admitted(), &mut joins).unwrap();
+            fsl_package::equality_witness(&emission, read.admitted(), &bounds, &storage).unwrap();
         let identity_bytes = identities
             .to_bytes(read.admitted(), &bounds, &storage)
             .unwrap();
@@ -467,7 +468,8 @@ mod tests {
         let admitted_catalog = fsl_package::ReferenceCatalog::from_admitted_model(
             read.admitted(),
             admitted.reference_model(),
-            &mut joins,
+            &bounds,
+            &storage,
         )
         .unwrap();
         assert_runtime_catalog_owner(&admitted, &admitted_catalog);
@@ -539,7 +541,8 @@ mod tests {
         let catalog = fsl_package::ReferenceCatalog::from_checked_model(
             &checked,
             system.reference_model(),
-            &mut joins,
+            &bounds,
+            &storage,
         )
         .unwrap();
         assert_runtime_catalog_owner(&system, &catalog);
