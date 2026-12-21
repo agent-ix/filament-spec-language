@@ -28,6 +28,18 @@ pub(crate) mod mutation;
 const SNAPSHOT: &[u8] = include_bytes!("../fixtures/link.snapshot.json");
 const VALUE_BOUNDS: &str = "filament.probability-objective/value-bounds/v1";
 
+fn fixture_completed_rational_order(
+    left: &Rational,
+    right: &Rational,
+) -> std::cmp::Ordering {
+    match super::fixture_compare_rationals(left, right) {
+        filament_exact::Outcome::Completed(order) => order,
+        filament_exact::Outcome::Stopped(stop) => {
+            panic!("fixture rational comparison stopped: {stop:?}")
+        }
+    }
+}
+
 fn domain() -> String {
     include_str!("../fixtures/reward.semantic-ir.json").replace(
         "\"typeRef\":\"ix://filament/native/Boolean\"}],\"post\"",
@@ -628,8 +640,11 @@ fn partial_chain(value: Rational) -> (Vec<Value>, AnalysisSettlement) {
                 .values
                 .iter_mut()
                 .find(|entry| {
-                    super::fixture_compare_rationals(&entry.value, &super::fixture_rational(1, 1))
-                        .is_ne()
+                    fixture_completed_rational_order(
+                        &entry.value,
+                        &super::fixture_rational(1, 1),
+                    )
+                    .is_ne()
                 })
                 .expect("the undecided initial state");
             s.value = super::fixture_copy_rational(&value);
@@ -1340,8 +1355,11 @@ fn a_partial_lower_the_analyzer_writes_over_a_whole_graph_ranks_its_named_states
                 .values
                 .iter()
                 .position(|row| {
-                    super::fixture_compare_rationals(&row.value, &super::fixture_rational(0, 1))
-                        .is_eq()
+                    fixture_completed_rational_order(
+                        &row.value,
+                        &super::fixture_rational(0, 1),
+                    )
+                    .is_eq()
                 })
                 .expect("a state of value 0");
             certificate.values.remove(unnamed);
@@ -2151,9 +2169,9 @@ fn an_at_least_quantile_certified_by_bounds_takes_the_upper_document_as_the_clai
     };
     let exact = super::fixture_rational(-17, 30);
     let zero = super::fixture_rational(0, 1);
-    assert!(super::fixture_compare_rationals(lower.value(), &exact).is_le());
-    assert!(super::fixture_compare_rationals(&exact, upper.value()).is_le());
-    assert!(super::fixture_compare_rationals(upper.value(), &zero).is_lt(), "{upper:?}");
+    assert!(fixture_completed_rational_order(lower.value(), &exact).is_le());
+    assert!(fixture_completed_rational_order(&exact, upper.value()).is_le());
+    assert!(fixture_completed_rational_order(upper.value(), &zero).is_lt(), "{upper:?}");
     assert_eq!(requests.len(), 2);
     for request in &requests {
         let kind = if request["claim_side"] == true {

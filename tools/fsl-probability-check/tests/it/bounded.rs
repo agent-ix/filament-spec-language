@@ -22,6 +22,18 @@ use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
+fn fixture_completed_rational_order(
+    left: &filament_exact::Rational,
+    right: &filament_exact::Rational,
+) -> std::cmp::Ordering {
+    match super::fixture_compare_rationals(left, right) {
+        filament_exact::Outcome::Completed(order) => order,
+        filament_exact::Outcome::Stopped(stop) => {
+            panic!("fixture rational comparison stopped: {stop:?}")
+        }
+    }
+}
+
 /// The claim named `name` with the facts the graph keeps beside it.
 pub(crate) fn claim_named<'g>(
     graph: &'g fsl_semantics::check::SourceCheckedGraph,
@@ -612,9 +624,9 @@ fn fraction_mean_documents_are_accepted_by_the_separate_checker() {
     };
     let expected = super::fixture_rational(5, 12);
     let two_fifths = super::fixture_rational(2, 5);
-    assert!(super::fixture_compare_rationals(lower_end.value(), &expected).is_le());
-    assert!(super::fixture_compare_rationals(&expected, upper_end.value()).is_le());
-    assert!(super::fixture_compare_rationals(lower_end.value(), &two_fifths).is_ge());
+    assert!(fixture_completed_rational_order(lower_end.value(), &expected).is_le());
+    assert!(fixture_completed_rational_order(&expected, upper_end.value()).is_le());
+    assert!(fixture_completed_rational_order(lower_end.value(), &two_fifths).is_ge());
     assert_eq!(document(lower)["kind"], "lower");
     assert_eq!(document(upper)["kind"], "upper");
     for request in [lower, upper] {
@@ -668,10 +680,10 @@ fn shifted_quantile_documents_are_accepted_by_the_separate_checker() {
     };
     let exact = super::fixture_rational(3, 80);
     let zero = super::fixture_rational(0, 1);
-    assert!(super::fixture_compare_rationals(lower_end.value(), &zero).is_ge());
-    assert!(super::fixture_compare_rationals(lower_end.value(), &exact).is_le());
-    assert!(super::fixture_compare_rationals(&exact, upper_end.value()).is_le());
-    assert!(super::fixture_compare_rationals(lower_end.value(), upper_end.value()).is_le());
+    assert!(fixture_completed_rational_order(lower_end.value(), &zero).is_ge());
+    assert!(fixture_completed_rational_order(lower_end.value(), &exact).is_le());
+    assert!(fixture_completed_rational_order(&exact, upper_end.value()).is_le());
+    assert!(fixture_completed_rational_order(lower_end.value(), upper_end.value()).is_le());
     let [lower, upper] = requests.as_slice() else {
         panic!("quantile interval emits exactly two lower and upper documents");
     };
