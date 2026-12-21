@@ -591,6 +591,7 @@ fn a_refuted_protocol_clause_carries_its_spelled_counterexample() {
         &Engines::fsl().expect("the linked engines register"),
         vec![item],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -645,6 +646,7 @@ fn a_protocol_clause_item_is_settled_by_en1_not_refused() {
         &Engines::fsl().expect("the linked engines register"),
         vec![item],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )

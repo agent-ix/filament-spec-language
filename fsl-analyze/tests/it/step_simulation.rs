@@ -91,7 +91,7 @@ fn settle(
             source_read: None,
             output_owner,
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
 }
 
@@ -229,7 +229,7 @@ fn genuine_initial_replay_refutes_only_the_aggregate_and_never_a_per_query_row()
                 source_read: None,
                 output_owner: output,
             },
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the original selected Initial query independently reproduces");
         assert_eq!(settled.records().len(), 8);
@@ -319,7 +319,7 @@ fn public_step_boundary_rejects_empty_rows_after_actual_request_certification() 
             &selected,
             None,
             &CertificateCheckLimits::default(),
-            &cancel,
+            &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
             owner(),
         )
         .expect("the real checked refinement emits Initial and seven rows");

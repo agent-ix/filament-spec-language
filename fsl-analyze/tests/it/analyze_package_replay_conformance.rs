@@ -393,7 +393,7 @@ fn assert_recording_predicate_parity(ws: &Workspace, bytes: &[u8], document: &Va
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(bytes, compiled.packages(), limits)
         .expect("the producer bytes admit");
-    let mut budget = limits.native_join_limits().budget();
+    let mut budget = limits.native_join_budget();
     let identities = ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).expect("identity rows"),
         &admitted,
@@ -402,7 +402,10 @@ fn assert_recording_predicate_parity(ws: &Workspace, bytes: &[u8], document: &Va
     .expect("the producer identity rows join");
     let equality = std::fs::read(ws.path(&format!("{HANDOFF}/equality.json")))
         .ok()
-        .map(|bytes| ReadEqualityRows::read(&bytes, &admitted).expect("equality rows join"));
+        .map(|bytes| {
+            ReadEqualityRows::read(&bytes, &admitted, budget.bounds(), budget.storage())
+                .expect("equality rows join")
+        });
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {
@@ -412,13 +415,11 @@ fn assert_recording_predicate_parity(ws: &Workspace, bytes: &[u8], document: &Va
             &mut budget,
         )
         .expect("the actual producer supply joins");
-    let cancel = filament_exact::Cancel::new();
     let owner = PackageModelInput::of_with_native_budget(
         &bare,
         compiled.packages(),
         ModelNormalizationLimits::default(),
-        &cancel,
-        Some(&mut budget),
+        &mut budget,
     )
     .expect("native package input admits")
     .with_reference_budget(

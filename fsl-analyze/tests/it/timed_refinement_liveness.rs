@@ -4,7 +4,8 @@
 //! concrete behaviours (ADR-026 TS-4), so only a loop with positive total
 //! delay refutes (EZ-6).
 
-use filament_exact::{Cancel, Rational};
+use crate::route::TestRoot;
+use filament_exact::Rational;
 use fsl_analyze::zone_check::{
     check_timed_refinement, TimedLivenessHalf, TimedLivenessOutcome, TimedRefinementOutcome,
     TimedRefinementUndecided, TimedSafetyOutcome, ZoneUndecided,
@@ -60,7 +61,7 @@ fn polling(guarded: bool, invariant: bool) -> Refining {
 
 /// Both halves of `world`'s one refinement.
 fn check(world: &Refining) -> TimedRefinementOutcome<serde_json::Value> {
-    check_timed_refinement(safety_request(world), &Cancel::new())
+    check_timed_refinement(safety_request(world), &mut TestRoot::new().exec())
         .expect("EN-6 takes the refinement")
 }
 
@@ -101,10 +102,7 @@ fn a_positive_delay_loop_that_never_takes_an_enabled_abstract_class_refutes() {
             )
         })
         .collect();
-    assert_eq!(
-        loop_steps,
-        [(true, Some(fixture_rational(1, 1)))]
-    );
+    assert_eq!(loop_steps, [(true, Some(fixture_rational(1, 1)))]);
     let [facts] = world.package.checker_record().refinement_facts() else {
         panic!("one refinement's facts");
     };
@@ -144,11 +142,7 @@ fn a_refinement_lasso_with_no_loop_delay_is_refused_at_replay() {
     let mut forged = *counterexample;
     forged.prefix[0].delay = Some(fixture_rational(0, 1));
     let refusal = replay_timed_refinement_trace(
-        &crate::timed_refinement::replay_request(
-            &world,
-            vec![world.abstract_initial.clone()],
-            &filament_exact::Cancel::new(),
-        ),
+        &crate::timed_refinement::replay_request(&world, vec![world.abstract_initial.clone()]),
         &forged,
         fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
         &mut crate::route::TestRoot::new().exec(),
@@ -653,10 +647,7 @@ fn timed_hidden_false_initial_has_replayable_positive_delay_unfair_lasso() {
     let world = hidden_timed_world(&[false], "weak", false);
     let counterexample = violation(check(&world));
     assert_eq!(names(&counterexample), ["poll"]);
-    assert_eq!(
-        counterexample.prefix[0].delay,
-        Some(fixture_rational(1, 1))
-    );
+    assert_eq!(counterexample.prefix[0].delay, Some(fixture_rational(1, 1)));
     assert!(matches!(
         counterexample.refinement,
         Some(RefinementFailure::HiddenUnfair { .. })
@@ -942,7 +933,7 @@ fn the_item_settles_from_its_liveness_half_once_safety_is_proved() {
         &fsl_replay::read_stored_certificate(certificate, &crate::route::TestRoot::new().exec())
             .expect("a stored zone matrix"),
         fsl_replay::CertificateCheckLimits::default(),
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     );
     assert!(
         matches!(checked, Ok(fsl_replay::ZoneCertificateVerdict::Accepted)),
@@ -975,10 +966,7 @@ fn the_item_settles_from_its_liveness_half_once_safety_is_proved() {
             )
         })
         .collect();
-    assert_eq!(
-        loop_steps,
-        [(true, Some(fixture_rational(1, 1)))]
-    );
+    assert_eq!(loop_steps, [(true, Some(fixture_rational(1, 1)))]);
     let [facts] = violated.package.checker_record().refinement_facts() else {
         panic!("one refinement's facts");
     };
@@ -1037,9 +1025,7 @@ fn the_item_keeps_the_safety_record_unless_safety_is_proved() {
         panic!("the original safety proof holds");
     };
     certificate.initials.clear();
-    let cancel = Cancel::new();
-    let replay =
-        crate::timed_refinement::replay_request(&world, world.abstract_initials.clone(), &cancel);
+    let replay = crate::timed_refinement::replay_request(&world, world.abstract_initials.clone());
     let record = settle_timed_refinement(
         &outcome,
         crate::timed_refinement::settlement_request(&world, &replay),
@@ -1416,8 +1402,8 @@ fn the_exact_loop_search_stops_at_its_budget_and_never_holds() {
         (0..=64).find_map(|spare| {
             let mut request = safety_request(&world);
             request.limits.max_symbolic_transitions = admitted + spare;
-            let outcome =
-                check_timed_refinement(request, &Cancel::new()).expect("EN-6 takes the refinement");
+            let outcome = check_timed_refinement(request, &mut TestRoot::new().exec())
+                .expect("EN-6 takes the refinement");
             match outcome.liveness {
                 Some(TimedLivenessHalf::Checked(TimedLivenessOutcome::Stopped {
                     stats, ..

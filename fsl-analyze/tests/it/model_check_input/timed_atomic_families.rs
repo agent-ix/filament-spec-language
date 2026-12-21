@@ -15,12 +15,22 @@ fn live_state(
     let [initial] = initial.as_slice() else {
         panic!("one original initial state")
     };
-    let mut values: Vec<_> = initial.clocks().values().iter()
-        .map(|value| value.checked_copy(exec.bounds(), exec.builder()).expect("the initial clock copies"))
+    let mut values: Vec<_> = initial
+        .clocks()
+        .values()
+        .iter()
+        .map(|value| {
+            value
+                .checked_copy(exec.bounds(), exec.builder())
+                .expect("the initial clock copies")
+        })
         .collect();
     let mut live = Vec::new();
     for (index, place) in timed.places().iter().enumerate() {
-        if timed.live(place, initial.discrete(), exec).expect("live-place query") {
+        if timed
+            .live(place, initial.discrete(), exec)
+            .expect("live-place query")
+        {
             let value = match place.slots() {
                 [0] => 3_i64,
                 [1] => 7_i64,
@@ -31,7 +41,11 @@ fn live_state(
         }
     }
     assert_eq!(live, if populated { vec![3, 7] } else { Vec::new() });
-    TimedState::new(initial.discrete().clone(), ClockValuation::new(values, exec.bounds(), exec.builder()).expect("fixture clock valuation"))
+    TimedState::new(
+        initial.discrete().clone(),
+        ClockValuation::new(values, exec.bounds(), exec.builder())
+            .expect("fixture clock valuation"),
+    )
 }
 
 #[trace("FR-940-AC-6", "FR-230-AC-70")]
@@ -74,7 +88,8 @@ fn admitted_atomic_each_and_some_keep_live_slot_and_empty_semantics() {
         );
         let root = crate::route::TestRoot::new();
         let mut exec = root.exec();
-        let source_system = ModelSystem::new(world.request(), &mut exec).expect("source model system");
+        let source_system =
+            ModelSystem::new(world.request(), &mut exec).expect("source model system");
         let source = TimedSystem::new(&source_system, "M", &exec).expect("original timed model");
         let source_state = live_state(&source, populated, &exec);
         let source_steps = source
@@ -88,8 +103,12 @@ fn admitted_atomic_each_and_some_keep_live_slot_and_empty_semantics() {
 
         let handoff = timed_forms::admitted(&world);
         let bare = bare(&handoff);
-        let roots = fsl_package::TimedModelNodes::from_admitted(bare.package(), exec.bounds(), exec.builder())
-            .expect("admitted atomic guard rows");
+        let roots = fsl_package::TimedModelNodes::from_admitted(
+            bare.package(),
+            exec.bounds(),
+            exec.builder(),
+        )
+        .expect("admitted atomic guard rows");
         let binders: Vec<_> = roots
             .iter()
             .flat_map(|root| &root.guards)
@@ -112,7 +131,8 @@ fn admitted_atomic_each_and_some_keep_live_slot_and_empty_semantics() {
             .find(|member| member["name"] == "name")
             .expect("parameter name");
         assert_eq!(name["value"]["value"], "e", "the authored name survives");
-        let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget()
+        let mut budget = fsl_package::V2ReadLimits::fixture()
+            .native_join_budget()
             .with_execution(exec.bounds(), exec.builder());
         let owner = PackageModelInput::of(
             &bare,

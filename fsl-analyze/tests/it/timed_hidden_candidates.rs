@@ -6,7 +6,6 @@
 //! post candidates of the rows whose guard holds, and FR-245's checker
 //! recomputes both with code of its own.
 
-use filament_exact::Cancel;
 use fsl_analyze::zone_check::{
     check_timed_refinement, TimedLivenessHalf, TimedLivenessOutcome, TimedRefinementUndecided,
     TimedSafetyOutcome, ZoneCheckLimits, ZoneUndecided,
@@ -17,8 +16,8 @@ use fsl_replay::{
     DivergentTarget, InconclusiveCause, ProofBasis, RefinementFailure, RefinementTraceSettlement,
     SilentMove, Taken, TemporalCounterexample, TerminalValue, ZoneCertificateVerdict,
 };
-use fsl_route::deadlock::ItemObligation;
 use fsl_replay_base::test_support::prelude::*;
+use fsl_route::deadlock::ItemObligation;
 use ix_trace_rs::trace;
 
 use crate::timed_refinement::{
@@ -80,7 +79,7 @@ const TRAP: &str = "time invariant Trap when { self.h } { self.y <= 0 ms }";
 fn safety_with_limits(world: &Refining) -> TimedSafetyOutcome<serde_json::Value> {
     let mut request = safety_request(world);
     request.limits = LIMITS;
-    check_timed_refinement(request, &Cancel::new())
+    check_timed_refinement(request, &mut crate::route::TestRoot::new().exec())
         .expect("EN-6 takes the refinement")
         .safety
 }
@@ -226,11 +225,11 @@ fn timed_hidden_a_failing_survivor_guard_is_refuted_with_a_counterexample() {
     ));
     let step = counterexample.prefix.first().expect("the failing send");
     let delay = step.delay.as_ref().expect("an exact delay");
-    let (one, five) = (
-        fixture_rational(1, 1),
-        fixture_rational(5, 1),
+    let (one, five) = (fixture_rational(1, 1), fixture_rational(5, 1));
+    assert!(
+        !fixture_less(delay, &one) && fixture_less(delay, &five),
+        "{delay:?}"
     );
-    assert!(!fixture_less(delay, &one) && fixture_less(delay, &five), "{delay:?}");
 }
 
 /// The KEY soundness case. The candidate with `h` set takes the send with no
@@ -308,7 +307,12 @@ fn timed_hidden_a_stutter_and_a_guarded_step_split_the_zone() {
     let mut certificate = certificate;
     let mut missing_row_rejected = false;
     for remove in 0..row_count {
-        let removed = match &mut certificate.refinement.as_mut().expect("refinement part").taken[edge] {
+        let removed = match &mut certificate
+            .refinement
+            .as_mut()
+            .expect("refinement part")
+            .taken[edge]
+        {
             Some(Taken::CandidateSteps(rows)) => rows.remove(remove),
             _ => panic!("the partitioned edge retains candidate rows"),
         };
@@ -316,7 +320,12 @@ fn timed_hidden_a_stutter_and_a_guarded_step_split_the_zone() {
             checked(&world, &certificate),
             ZoneCertificateVerdict::Rejected(_)
         );
-        match &mut certificate.refinement.as_mut().expect("refinement part").taken[edge] {
+        match &mut certificate
+            .refinement
+            .as_mut()
+            .expect("refinement part")
+            .taken[edge]
+        {
             Some(Taken::CandidateSteps(rows)) => rows.insert(remove, removed),
             _ => panic!("the partitioned edge retains candidate rows"),
         }
@@ -930,8 +939,8 @@ fn an_undelayed_failure_into_a_locked_successor_is_completeness_only() {
     let world = undelayed_failure_into_locked_successor();
     let mut request = safety_request(&world);
     request.limits = LIMITS;
-    let outcome =
-        check_timed_refinement(request, &Cancel::new()).expect("EN-6 checks the timed refinement");
+    let outcome = check_timed_refinement(request, &mut crate::route::TestRoot::new().exec())
+        .expect("EN-6 checks the timed refinement");
     assert!(
         matches!(
             outcome.safety,
@@ -942,14 +951,12 @@ fn an_undelayed_failure_into_a_locked_successor_is_completeness_only() {
         ),
         "the producer must preserve this as completeness loss: {outcome:?}"
     );
-    let cancel = Cancel::new();
-    let replay =
-        crate::timed_refinement::replay_request(&world, world.abstract_initials.clone(), &cancel);
+    let replay = crate::timed_refinement::replay_request(&world, world.abstract_initials.clone());
     let record = settle_timed_refinement(
         &outcome,
         crate::timed_refinement::settlement_request(&world, &replay),
         &mut output_admission,
-        &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -997,7 +1004,8 @@ fn timed_hidden_a_landing_lock_is_judged_after_the_delay() {
     // The undelayed landing zone: x at most 2.
     let two = fixture_integer_add(&forged.scale, &forged.scale);
     crate::timed_zone_checker::edit_zone(&mut forged.nodes[landed].zone, |zone| {
-        zone.constrain(1, 0, &two, false, &FixtureContext::new().exec()).expect("a clock");
+        zone.constrain(1, 0, &two, false, &FixtureContext::new().exec())
+            .expect("a clock");
     });
     assert!(
         matches!(
@@ -1135,7 +1143,8 @@ fn both_halves(
 ) -> fsl_analyze::zone_check::TimedRefinementOutcome<serde_json::Value> {
     let mut request = safety_request(world);
     request.limits = LIMITS;
-    check_timed_refinement(request, &Cancel::new()).expect("EN-6 takes the refinement")
+    check_timed_refinement(request, &mut crate::route::TestRoot::new().exec())
+        .expect("EN-6 takes the refinement")
 }
 
 /// The liveness half's violation beside a holding safety half.
@@ -1207,9 +1216,8 @@ fn timed_hidden_a_survivor_that_satisfies_the_claim_holds_both_halves() {
     );
     // ADR-020 CT-4: no core checker covers the liveness half.
     let outcome = both_halves(&world);
-    let cancel = Cancel::new();
     let mut replay =
-        crate::timed_refinement::replay_request(&world, world.abstract_initials.clone(), &cancel);
+        crate::timed_refinement::replay_request(&world, world.abstract_initials.clone());
     replay.limits.limits.max_states =
         usize::try_from(LIMITS.max_symbolic_states).expect("fixture state bound fits usize");
     replay.limits.limits.max_transitions = usize::try_from(LIMITS.max_symbolic_transitions)
@@ -1218,7 +1226,7 @@ fn timed_hidden_a_survivor_that_satisfies_the_claim_holds_both_halves() {
         &outcome,
         crate::timed_refinement::settlement_request(&world, &replay),
         &mut output_admission,
-        &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(

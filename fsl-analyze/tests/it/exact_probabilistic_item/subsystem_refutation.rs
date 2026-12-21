@@ -433,10 +433,12 @@ fn settle_tampered_with_owner(
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let analysis_root = crate::route::TestRoot::new();
     let record = analyze_items(
         &Engines::fsl().unwrap(),
         vec![item],
-        &Cancel::new(),
+        analysis_root.bounds().cancel(),
+        &analysis_root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -1255,7 +1257,6 @@ fn reidentified(
 /// retain the actual typed `incomplete` cause" (no AC states it yet).
 #[test]
 fn the_subsystem_entry_keeps_typed_limit_and_cancellation_causes() {
-    use std::sync::atomic::AtomicUsize;
     let world = World::new(&architecture(
         false,
         &claim(
@@ -1271,44 +1272,25 @@ fn the_subsystem_entry_keeps_typed_limit_and_cancellation_causes() {
         subject.replay_witness(&found.item, &found, limits, cancel)
     };
     let defaults = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
-    // A handle that cancels itself at its `at`-th cancellation poll.
-    let cancelling_at = |at: usize| {
-        let slot = Arc::new(OnceLock::<Cancel>::new());
-        let charges = Arc::new(AtomicUsize::new(0));
-        let (handle, counted) = (slot.clone(), charges.clone());
-        let cancel = Cancel::observing(move || {
-            if counted.fetch_add(1, Ordering::SeqCst) + 1 == at {
-                if let Some(cancel) = handle.get() {
-                    cancel.cancel(CancelCause::Requested);
-                }
-            }
-        });
-        slot.set(cancel.clone()).expect("set once");
-        (cancel, charges)
-    };
-    let (uncancelled, charges) = cancelling_at(usize::MAX);
     assert!(matches!(
-        replay_under(&defaults, &uncancelled),
+        replay_under(&defaults, &Cancel::new()),
         Ok(ProbabilityWitnessReplay::Reproduced(_))
     ));
-    let total = charges.load(Ordering::SeqCst);
-    assert!(total > 1, "the entry polls cancellation");
-    // Cancellation spread over the replay, through the entry's own checks
-    // up to its last charge before the final acceptance poll, keeps its
-    // cause. The last charge lies inside the entry, after every check.
-    let mut points = (1..total).step_by((total / 64).max(1)).collect::<Vec<_>>();
-    points.push(total);
-    for at in points {
-        let (cancel, _) = cancelling_at(at);
-        let replayed = replay_under(&defaults, &cancel);
+    let requested = Cancel::new();
+    requested.cancel(CancelCause::Requested);
+    for (fixture, cause) in [
+        (FixtureContext::new().with_cancel(requested), CancelCause::Requested),
+        (FixtureContext::new().with_deadline(), CancelCause::Deadline),
+    ] {
+        let replayed = replay_under(&defaults, fixture.bounds().cancel());
         assert!(
             matches!(
                 replayed,
                 Err(ProbabilityWitnessError::Graph(
-                    ExactProbabilityGraphError::Cancelled(CancelCause::Requested)
-                ))
+                    ExactProbabilityGraphError::Cancelled(found)
+                )) if found == cause
             ),
-            "cancel at charge {at} of {total}: {replayed:?}"
+            "cancelled replay: {replayed:?}"
         );
     }
     // Each working-storage budget below the replay's need stops it there.

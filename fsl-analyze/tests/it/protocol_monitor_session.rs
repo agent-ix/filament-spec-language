@@ -1117,77 +1117,38 @@ fn a_window_without_a_reading_is_pending_until_the_closure_makes_it_missing() {
     );
 }
 
-/// A handle that counts every poll made under it and cancels itself
-/// when the count reaches the target `trip` holds.
-fn tripping() -> (
-    Cancel,
-    std::sync::Arc<std::sync::atomic::AtomicUsize>,
-    std::sync::Arc<std::sync::atomic::AtomicUsize>,
-) {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Arc, OnceLock};
-    let polls = Arc::new(AtomicUsize::new(0));
-    let trip = Arc::new(AtomicUsize::new(usize::MAX));
-    let slot: Arc<OnceLock<Cancel>> = Arc::new(OnceLock::new());
-    let (seen, target, handle) = (polls.clone(), trip.clone(), slot.clone());
-    let cancel = Cancel::observing(move || {
-        let count = seen.fetch_add(1, Ordering::SeqCst) + 1;
-        if count == target.load(Ordering::SeqCst) {
-            if let Some(cancel) = handle.get() {
-                cancel.cancel(CancelCause::Requested);
-            }
-        }
-    });
-    assert!(slot.set(cancel.clone()).is_ok());
-    (cancel, polls, trip)
-}
-
 /// SR-003 FND-005. Trace: FR-895-AC-68.
 #[test]
 #[trace("FR-895-AC-68")]
-fn a_cancel_tripped_during_requirement_evaluation_ends_the_step_with_no_row() {
-    use std::sync::atomic::Ordering;
+fn cancellation_at_the_requirement_step_checkpoint_ends_the_step_with_no_row() {
     let case = requirement_case("");
     let observations = complete_observations();
     with_package_input(&case, "Flow", |input, _| {
-        // The handle is live before the step; count the polls the second
-        // observation's evaluation makes.
-        let polls_per_step = {
-            let (cancel, polls, _) = tripping();
-            let root = TestRoot::with_cancel(&cancel);
-            let mut exec = root.exec();
-            let mut monitor = open(input, "Flow", &mut exec, ProtocolMonitorLimits::default());
-            observation(&mut monitor, &observations[0], None, &mut exec).expect("admitted");
-            let before = polls.load(Ordering::SeqCst);
-            observation(&mut monitor, &observations[1], Some(0), &mut exec).expect("admitted");
-            polls.load(Ordering::SeqCst) - before
-        };
-        assert!(
-            polls_per_step > 2,
-            "the step evaluates requirements under the handle: {polls_per_step}"
-        );
-        for at in [2, polls_per_step / 2, polls_per_step] {
-            let (cancel, polls, trip) = tripping();
-            let root = TestRoot::with_cancel(&cancel);
-            let mut exec = root.exec();
-            let mut monitor = open(input, "Flow", &mut exec, ProtocolMonitorLimits::default());
-            observation(&mut monitor, &observations[0], None, &mut exec).expect("admitted");
-            let before = rows(&monitor.summary().assessment);
-            trip.store(polls.load(Ordering::SeqCst) + at, Ordering::SeqCst);
-            let refusal = observation(&mut monitor, &observations[1], Some(0), &mut exec)
-                .expect_err("the handle fires inside the step");
-            assert!(
-                matches!(
-                    refusal.native_prefix(),
-                    Some(fsl_replay::NativeProtocolPrefixRefusal::Stopped {
-                        stop: filament_exact::Stop::Cancelled { cause: CancelCause::Requested },
-                        ..
-                    })
-                ),
-                "poll {at}: {refusal:?}"
-            );
-            assert_eq!(rows(&monitor.summary().assessment), before, "poll {at}");
-        }
+        let cancel = Cancel::new();
+        let root = TestRoot::with_cancel(&cancel);
+        let mut exec = root.exec();
+        let mut monitor = open(input, "Flow", &mut exec, ProtocolMonitorLimits::default());
+        observation(&mut monitor, &observations[0], None, &mut exec).expect("admitted");
+        let before = rows(&monitor.summary().assessment);
+        let refusal = monitor
+            .step_with_checkpoint(
+                ProtocolRecord::Observation {
+                    observation: observations[1].clone(),
+                    correlates: Some(0),
+                },
+                &|| cancel.cancel(CancelCause::Requested),
+                &mut exec,
+            )
+            .expect_err("the checkpoint cancels before committing a step");
+        assert!(matches!(
+            refusal.native_prefix(),
+            Some(fsl_replay::NativeProtocolPrefixRefusal::Stopped {
+                stop: filament_exact::Stop::Cancelled { cause: CancelCause::Requested },
+                ..
+            })
+        ));
+        assert_eq!(cancel.cause(), Some(CancelCause::Requested));
+        assert_eq!(rows(&monitor.summary().assessment), before);
     });
 }
 

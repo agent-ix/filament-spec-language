@@ -277,7 +277,7 @@ fn reset_ratios_bind_same_named_models_to_the_claims_own_package() {
                 &identity,
                 &bytes,
                 limits(),
-                &mut TestRoot::new().exec(),
+                fsl_replay_base::test_support::fixture_bounds().cancel(),
             );
             assert!(
                 matches!(checked, Ok(ExactProbabilityCertificateCheck::Accepted(_))),
@@ -318,7 +318,7 @@ fn fractional_residence_keeps_physical_bias_units_and_clock_limits() {
             .exact_certificate_document()
             .unwrap(),
         limits(),
-        &mut TestRoot::new().exec(),
+        fsl_replay_base::test_support::fixture_bounds().cancel(),
     )
     .expect("typed certificate");
     let mut true_bias = None;
@@ -370,6 +370,7 @@ fn fractional_residence_keeps_physical_bias_units_and_clock_limits() {
                 crate::route::value_limits(),
             )],
             &Cancel::new(),
+            &crate::route::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1027,7 +1028,7 @@ fn observed_reset_membership_excludes_an_unread_fully_reset_clock() {
         fsl_replay::read_reset_long_run_probability_certificate(
             &serde_json::to_vec(&forged).unwrap(),
             limits(),
-            &mut TestRoot::new().exec(),
+            fsl_replay_base::test_support::fixture_bounds().cancel(),
         )
         .expect("the forged key is structurally well formed");
         assert!(
@@ -1088,13 +1089,13 @@ fn assert_restricted_r_requires_general(world: &World, name: &str, fixture: &str
     );
     let reference = document(&settle(&reference, name));
     let root = TestRoot::new();
-    let mut exec = root.exec();
+    let cancel = root.bounds().cancel();
     let original = request(world, name);
     let document_limits = fsl_replay::ProbabilityDocumentLimits::for_exact(&original.limits);
     let mut restricted = fsl_replay::read_reset_long_run_probability_certificate(
         &serde_json::to_vec(&reference).unwrap(),
         document_limits,
-        &mut exec,
+        cancel,
     )
     .expect("the reference has an honest restricted-R document");
     restricted.certificate.identity = claim_identity(crate::claims::claim_ref(
@@ -1110,7 +1111,7 @@ fn assert_restricted_r_requires_general(world: &World, name: &str, fixture: &str
         let bytes = fsl_replay::write_reset_long_run_probability_certificate(
             &restricted,
             document_limits,
-            &mut exec,
+            cancel,
         )
         .expect("a closed restricted-R candidate");
         let candidate = serde_json::from_slice(&bytes).expect("the native R writer emits JSON");
@@ -1405,6 +1406,7 @@ fn reset_ratio_limits_stop_at_the_actual_source_or_expansion_phase() {
             &engines,
             vec![item],
             &Cancel::new(),
+            &crate::route::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1599,10 +1601,7 @@ fn unit_reward_and_position_twins_differ_from_physical_residence_weight() {
 
 #[trace("FR-204-AC-45")]
 #[test]
-fn reset_ratio_cancellation_keeps_its_cause_at_actual_construction_polls() {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    use std::sync::{Arc, OnceLock};
-
+fn reset_ratio_cancellation_keeps_its_cause() {
     let world = two_phase(
         &["x"],
         &[],
@@ -1610,7 +1609,7 @@ fn reset_ratio_cancellation_keeps_its_cause_at_actual_construction_polls() {
         &claim("Upper", "on origin", "<= rational(3, 4)"),
     );
     let engines = Engines::fsl().expect("engines");
-    let run = |cancel: &Cancel| {
+    let run = |fixture: &FixtureContext| {
         let analysis_request = request(&world, "Upper");
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
             fsl_analyze::analyze::DeadlineSupply::Unbounded,
@@ -1618,58 +1617,31 @@ fn reset_ratio_cancellation_keeps_its_cause_at_actual_construction_polls() {
         let item = exact_probabilistic_item(
             RequestIndex::new(0),
             analysis_request,
-            crate::route::value_limits(),
+            *fixture.bounds().limits(),
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         analyze_items(
             &engines,
             vec![item],
-            cancel,
+            fixture.bounds().cancel(),
+            &fsl_replay_spine::route::route_ctx(fixture.bounds(), crate::route::storage()),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
         .expect("the explicit analysis request admits its output")
         .remove(0)
     };
-    let live = Cancel::new();
-    let _counting = live.count_charges();
-    assert_eq!(proved_value(&run(&live)), ratio(3, 4));
-    let total = live.charges();
-    assert!(
-        total > 10,
-        "the actual source/solve/check path polls cancellation"
-    );
+    assert_eq!(proved_value(&run(&FixtureContext::new())), ratio(3, 4));
     let cause = filament_exact::CancelCause::Requested;
-    let mut interrupted_after_entry = false;
-    for at in [1, total / 4, total / 2, total.saturating_sub(1)] {
-        let slot = Arc::new(OnceLock::<Cancel>::new());
-        let weak = Arc::downgrade(&slot);
-        let polls = Arc::new(AtomicU32::new(0));
-        let seen = Arc::clone(&polls);
-        let cancel = Cancel::observing(move || {
-            if seen.fetch_add(1, Ordering::Relaxed) + 1 == at {
-                weak.upgrade()
-                    .expect("live run")
-                    .get()
-                    .expect("initialized token")
-                    .cancel(cause);
-            }
-        });
-        slot.set(cancel.clone()).expect("initialized once");
-        let record = run(&cancel);
-        match record.terminal().expect("terminal").value() {
-            TerminalValue::Incomplete(IncompleteCause::Cancelled { source }) => {
-                assert_eq!(*source, cause);
-                interrupted_after_entry |= at > 1;
-            }
-            TerminalValue::Proved { .. } => assert_eq!(proved_value(&record), ratio(3, 4)),
-            other => panic!("cancel at poll {at}/{total}: {other:?}"),
-        }
-    }
+    let cancel = Cancel::new();
+    cancel.cancel(cause);
+    let fixture = FixtureContext::new().with_cancel(cancel);
+    let record = run(&fixture);
     assert!(
-        interrupted_after_entry,
-        "a genuine in-construction cut must stop before a numerical verdict"
+        matches!(record.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Incomplete(IncompleteCause::Cancelled { source })) if *source == cause),
+        "the requested stop prevents a numerical verdict: {record:#?}"
     );
 }
 

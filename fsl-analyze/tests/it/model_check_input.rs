@@ -1692,7 +1692,7 @@ fn the_model_checker_decides_a_package_form_clause_as_its_source_form() {
                 smt_run: Default::default(),
                 reductions: Default::default(),
             },
-            &filament_exact::Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .map(|outcome| format!("{outcome:?}"))
         .map_err(|refusal| format!("{refusal:?}"))
@@ -1776,7 +1776,7 @@ fn the_model_checker_decides_deadlock_freedom_over_the_package_route_as_over_sou
                     smt_run: Default::default(),
                     reductions: Default::default(),
                 },
-                &filament_exact::Cancel::new(),
+                &mut TestRoot::new().exec(),
             )
             .map(|outcome| format!("{outcome:?}"))
             .map_err(|refusal| format!("{refusal:?}"))
@@ -2028,7 +2028,7 @@ fn deadlock_parity_with_terminal_variant(
     );
     assert_eq!(source_check.exploration(), package_check.exploration());
 
-    let outcome = fsl_analyze::model_check::check_model(source_item().request, &Cancel::new())
+    let outcome = fsl_analyze::model_check::check_model(source_item().request, &mut TestRoot::new().exec())
         .expect("checked");
     let fsl_replay::ModelCheckOutcome::Violated { counterexample, .. } = outcome else {
         assert!(

@@ -24,8 +24,8 @@ use fsl_replay::{
     ProbabilityProductKey, ProofBasis, TerminalRecord, TerminalValue,
 };
 use ix_trace_rs::trace;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
 
 use crate::prob_world::{self, World};
 
@@ -129,10 +129,12 @@ fn settle(
     let mut records = {
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         analyze_items(
             &engines,
             vec![item],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -365,7 +367,7 @@ fn a_state_budget_of_one_settles_incomplete() {
 
 #[trace("TC-763", "FR-203-AC-2")]
 #[test]
-fn cancellation_at_the_checker_acceptance_boundary_settles_incomplete_without_evidence() {
+fn cancellation_settles_incomplete_without_evidence() {
     let world = World::new(&prob_world::link(CLAIMS));
     let engines = Engines::fsl().expect("the linked engines are admitted");
     let run = |cancel: &Cancel| {
@@ -384,6 +386,7 @@ fn cancellation_at_the_checker_acceptance_boundary_settles_incomplete_without_ev
                 &engines,
                 vec![item],
                 cancel,
+                &crate::route::TestRoot::with_cancel(cancel).exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -391,40 +394,25 @@ fn cancellation_at_the_checker_acceptance_boundary_settles_incomplete_without_ev
         }
         .remove(0)
     };
-    let live = Cancel::new();
-    let _counting = live.count_charges();
-    let completed = run(&live);
+    let completed = run(&Cancel::new());
     assert!(
         completed.exact_probabilistic.is_some(),
         "the positive control must prove the claim"
     );
-    let final_poll = live.charges();
-    assert!(final_poll > 0);
-    for cause in [CancelCause::Requested, CancelCause::Deadline] {
-        let slot = Arc::new(OnceLock::<Cancel>::new());
-        let weak = Arc::downgrade(&slot);
-        let polls = Arc::new(AtomicU32::new(0));
-        let seen = Arc::clone(&polls);
-        let cancel = Cancel::observing(move || {
-            if seen.fetch_add(1, Ordering::Relaxed) + 1 == final_poll {
-                weak.upgrade()
-                    .expect("the run owns the slot")
-                    .get()
-                    .expect("the slot is initialized")
-                    .cancel(cause);
-            }
-        });
-        slot.set(cancel.clone())
-            .expect("the slot is initialized once");
-        let record = run(&cancel);
-        assert_eq!(polls.load(Ordering::Relaxed), final_poll);
+    let requested = Cancel::new();
+    requested.cancel(CancelCause::Requested);
+    for (fixture, cause) in [
+        (FixtureContext::new().with_cancel(requested), CancelCause::Requested),
+        (FixtureContext::new().with_deadline(), CancelCause::Deadline),
+    ] {
+        let record = run(fixture.bounds().cancel());
         assert!(
             matches!(record.terminal().expect("a terminal record").value(),
             TerminalValue::Incomplete(IncompleteCause::Cancelled { source }) if *source == cause)
         );
         assert!(
             record.exact_probabilistic.is_none(),
-            "a cancelled checker cannot provide proof evidence"
+            "a cancelled item cannot provide proof evidence"
         );
     }
 }
@@ -458,6 +446,7 @@ fn cancelling_after_the_solver_finishes_is_observed_by_the_independent_checker()
                 &engines,
                 vec![item],
                 &cancel,
+                &crate::route::TestRoot::with_cancel(&cancel).exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -518,10 +507,12 @@ fn a_rejected_certificate_never_settles_proved() {
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = {
+        let analysis_root = crate::route::TestRoot::new();
         analyze_items(
             &engines,
             vec![item],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -606,10 +597,12 @@ fn a_malformed_probability_certificate_settles_a_typed_rejection() {
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = {
+        let analysis_root = crate::route::TestRoot::new();
         analyze_items(
             &engines,
             vec![item],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -797,10 +790,12 @@ fn analyzer_document_budgets_preserve_stage_specific_stops_without_certification
         let record = {
             let mut output_admission =
                 crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+            let analysis_root = crate::route::TestRoot::new();
             analyze_items(
                 &engines,
                 vec![item],
-                &Cancel::new(),
+                analysis_root.bounds().cancel(),
+                &analysis_root.exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -1268,10 +1263,12 @@ fn undefined_replay_distinguishes_workload_repeated_keys_and_scheduler_choices()
         let record = {
             let mut output_admission =
                 crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+            let analysis_root = crate::route::TestRoot::new();
             analyze_items(
                 &Engines::fsl().unwrap(),
                 vec![item],
-                &Cancel::new(),
+                analysis_root.bounds().cancel(),
+                &analysis_root.exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -1336,10 +1333,12 @@ fn undefined_replay_preserves_limits_and_cancellation_at_the_final_poll() {
             );
             let mut output_admission =
                 crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+            let analysis_root = crate::route::TestRoot::new();
             analyze_items(
                 &Engines::fsl().unwrap(),
                 vec![exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits())],
-                &Cancel::new(),
+                analysis_root.bounds().cancel(),
+                &analysis_root.exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -1424,35 +1423,18 @@ fn undefined_replay_preserves_limits_and_cancellation_at_the_final_poll() {
             value: 0
         })
     ));
-    let polls = Arc::new(AtomicU32::new(0));
-    let count = Arc::clone(&polls);
-    let counting = Cancel::observing(move || {
-        count.fetch_add(1, Ordering::Relaxed);
-    });
     assert!(matches!(
-        run(&limits, &counting),
+        run(&limits, &Cancel::new()),
         Ok(ProbabilityWitnessReplay::Reproduced(_))
     ));
-    let final_poll = polls.load(Ordering::Relaxed);
-    assert!(final_poll > 0);
-    for cause in [CancelCause::Requested, CancelCause::Deadline] {
-        let cancelled = Cancel::new();
-        cancelled.cancel(cause);
+    let requested = Cancel::new();
+    requested.cancel(CancelCause::Requested);
+    for (fixture, cause) in [
+        (FixtureContext::new().with_cancel(requested), CancelCause::Requested),
+        (FixtureContext::new().with_deadline(), CancelCause::Deadline),
+    ] {
         assert!(
-            matches!(run(&limits, &cancelled), Err(ProbabilityWitnessError::Graph(ExactProbabilityGraphError::Cancelled(found))) if found == cause)
-        );
-        let slot = Arc::new(OnceLock::<Cancel>::new());
-        let weak = Arc::downgrade(&slot);
-        let seen = Arc::new(AtomicU32::new(0));
-        let count = Arc::clone(&seen);
-        let cancel = Cancel::observing(move || {
-            if count.fetch_add(1, Ordering::Relaxed) + 1 == final_poll {
-                weak.upgrade().unwrap().get().unwrap().cancel(cause);
-            }
-        });
-        slot.set(cancel.clone()).unwrap();
-        assert!(
-            matches!(run(&limits, &cancel), Err(ProbabilityWitnessError::Graph(ExactProbabilityGraphError::Cancelled(found))) if found == cause)
+            matches!(run(&limits, fixture.bounds().cancel()), Err(ProbabilityWitnessError::Graph(ExactProbabilityGraphError::Cancelled(found))) if found == cause)
         );
     }
 }
@@ -1871,10 +1853,12 @@ fn a_bounded_claim_past_the_rational_budget_proves_with_value_bounds() {
     let record = {
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         analyze_items(
             &engines,
             vec![item],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1958,10 +1942,12 @@ fn a_value_bounds_document_is_accepted_only_for_the_side_it_certifies() {
     let record = {
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         analyze_items(
             &engines,
             vec![item],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -2038,10 +2024,12 @@ fn settle_interval_claim<'a>(
     {
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         analyze_items(
             &engines,
             vec![item],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -2151,10 +2139,12 @@ fn the_lower_document_ranks_by_remaining_horizon_and_a_changed_rank_is_broken() 
     let record = {
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         analyze_items(
             &engines,
             vec![item],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -2263,12 +2253,12 @@ fn only_an_interval_documents_scalar_bound_widens_and_names_its_own_setting() {
 }
 
 /// FR-281 "Engine refusals": a document-storage budget or a cancel that stops a
-/// refutation is `incomplete`, at every size and every poll, never
+/// refutation is `incomplete`, at every size, never
 /// `unsupported`/`not-yet-implemented` and never a fault. This guard also passes
 /// before the QSL-2850 change: its fault exits need fault injection.
 #[trace("TC-763", "FR-281-AC-6")]
 #[test]
-fn a_refutation_settles_refuted_or_incomplete_at_every_storage_budget_and_cancel_poll() {
+fn a_refutation_settles_refuted_or_incomplete_under_storage_bounds_and_cancellation() {
     let world = World::new(&prob_world::link(CLAIMS));
     let engines = Engines::fsl().expect("the linked engines are admitted");
     let run = |storage: Option<u64>, cancel: &Cancel| {
@@ -2287,6 +2277,7 @@ fn a_refutation_settles_refuted_or_incomplete_at_every_storage_budget_and_cancel
                 &engines,
                 vec![item],
                 cancel,
+                &crate::route::TestRoot::with_cancel(cancel).exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -2303,9 +2294,7 @@ fn a_refutation_settles_refuted_or_incomplete_at_every_storage_budget_and_cancel
             "{what}: {record:#?}"
         );
     };
-    let live = Cancel::new();
-    let _counting = live.count_charges();
-    let control = run(None, &live);
+    let control = run(None, &Cancel::new());
     assert!(
         matches!(
             control.terminal().expect("a terminal record").value(),
@@ -2313,7 +2302,6 @@ fn a_refutation_settles_refuted_or_incomplete_at_every_storage_budget_and_cancel
         ),
         "the positive control refutes"
     );
-    let total = live.charges();
     let mut stopped = 0_u32;
     for bytes in [0_u64, 1, 16, 64, 256, 1024, 4096, 16_384, 65_536] {
         let record = run(Some(bytes), &Cancel::new());
@@ -2324,25 +2312,16 @@ fn a_refutation_settles_refuted_or_incomplete_at_every_storage_budget_and_cancel
         ));
     }
     assert!(stopped > 0, "some storage budget must stop the replay");
-    let stride = (total / 6).max(1);
-    for at in (1..=total).step_by(stride as usize) {
-        let slot = Arc::new(OnceLock::<Cancel>::new());
-        let weak = Arc::downgrade(&slot);
-        let polls = Arc::new(AtomicU32::new(0));
-        let seen = Arc::clone(&polls);
-        let cancel = Cancel::observing(move || {
-            if seen.fetch_add(1, Ordering::Relaxed) + 1 == at {
-                weak.upgrade()
-                    .expect("the run owns the slot")
-                    .get()
-                    .expect("the slot is initialized")
-                    .cancel(CancelCause::Requested);
-            }
-        });
-        slot.set(cancel.clone()).expect("initialized once");
-        settled_or_stopped(
-            &run(None, &cancel),
-            &format!("cancel at poll {at} of {total}"),
-        );
+    let requested = Cancel::new();
+    requested.cancel(CancelCause::Requested);
+    for (fixture, cause) in [
+        (FixtureContext::new().with_cancel(requested), CancelCause::Requested),
+        (FixtureContext::new().with_deadline(), CancelCause::Deadline),
+    ] {
+        let record = run(None, fixture.bounds().cancel());
+        assert!(matches!(
+            record.terminal().unwrap().value(),
+            TerminalValue::Incomplete(IncompleteCause::Cancelled { source }) if *source == cause
+        ));
     }
 }

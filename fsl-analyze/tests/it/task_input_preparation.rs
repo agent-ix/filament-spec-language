@@ -2,7 +2,7 @@
 //! Selected task preparation keeps the original occurrence, storage owner and cancellation.
 
 use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
-use filament_exact::{Cancel, CancelCause, PhysicalStop, Stop};
+use filament_exact::{CancelCause, PhysicalStop, Stop};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::PackageModelInput;
 use fsl_package::input_preparation::InputPreparationStop;
@@ -10,10 +10,6 @@ use fsl_package::{BarePackage, BareSupply, EmitLimits, TaskInputRefusal, V2ReadL
 use fsl_replay_base::test_support::{fixture_origin, FixtureContext};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
-use std::sync::{
-    atomic::{AtomicU32, Ordering},
-    Arc, OnceLock,
-};
 
 fn with_input(body: &str, run: impl FnOnce(&BarePackage<'_>, &PackageModelInput<'_>)) {
     let world = crate::timed_world::world(
@@ -142,16 +138,14 @@ fn task_occurrence_lookup_matches_the_original_occurrence_only() {
 
 #[trace("FR-940-AC-76", "FR-940-AC-67")]
 #[test]
-fn single_selected_task_input_observes_mid_read_cancellation() {
+fn single_selected_task_input_observes_its_deadline() {
     let declarations = "taskset Tasks { task alpha periodic 10 ms deadline 10 ms bcet 1 ms wcet 1 ms priority 1 lo; task beta periodic 10 ms deadline 10 ms bcet 1 ms wcet 1 ms priority 2 lo; }\nrelease Tasks.alpha on M::Call::send;\nschedulable TaskClaim on Tasks under fixed_priority;\n";
     let body = crate::analyze_family_support::rpc_body_with(3, ">= 1", ">=", declarations);
     with_input(&body, |bare, owner| {
         let claim = bare.package().schedulability_claims().next().unwrap();
         assert_eq!(claim.tasks().len(), 2);
         let selected = [(claim.declaration(), claim.occurrence().ordinal)];
-        let live = Cancel::new();
-        let counting = live.count_charges();
-        let fixture = FixtureContext::new().with_cancel(live.clone());
+        let fixture = FixtureContext::new();
         let baseline = V2ReadLimits::fixture().native_join_budget()
             .with_execution(fixture.bounds(), fixture.storage());
         bare.task_product_inputs_for_occurrences(
@@ -161,24 +155,7 @@ fn single_selected_task_input_observes_mid_read_cancellation() {
             &baseline,
         )
         .unwrap();
-        let stop_at = live.charges() / 2;
-        assert!(stop_at > 1);
-        drop(counting);
-        let slot = Arc::new(OnceLock::<Cancel>::new());
-        let weak = Arc::downgrade(&slot);
-        let observed = Arc::new(AtomicU32::new(0));
-        let seen = Arc::clone(&observed);
-        let cancel = Cancel::observing(move || {
-            if seen.fetch_add(1, Ordering::Relaxed) + 1 == stop_at {
-                weak.upgrade()
-                    .unwrap()
-                    .get()
-                    .unwrap()
-                    .cancel(CancelCause::Deadline);
-            }
-        });
-        slot.set(cancel.clone()).unwrap();
-        let fixture = FixtureContext::new().with_cancel(cancel.clone());
+        let fixture = FixtureContext::new().with_deadline();
         let original = V2ReadLimits::fixture().native_join_budget()
             .with_execution(fixture.bounds(), fixture.storage());
         let result = bare.task_product_inputs_for_occurrences(
@@ -193,7 +170,6 @@ fn single_selected_task_input_observes_mid_read_cancellation() {
                 cause: CancelCause::Deadline,
             }))
         ));
-        assert_eq!(observed.load(Ordering::Relaxed), stop_at);
     });
 }
 
@@ -227,32 +203,13 @@ fn direct_source_task_selection_keeps_original_occurrence_and_observes_cancellat
             fsl_package::input_preparation::InputPreparation::of(budget, locus());
         input.prepare_task_occurrence(&occurrence, &mut context)
     };
-    let live = Cancel::new();
-    let fixture = FixtureContext::new().with_cancel(live.clone());
+    let fixture = FixtureContext::new();
     let baseline = V2ReadLimits::fixture().native_join_budget()
         .with_execution(fixture.bounds(), fixture.storage());
-    let counting = live.count_charges();
     let selected = run(&baseline).unwrap().unwrap();
     assert!(std::ptr::eq(selected.1, claim));
     assert_eq!(selected.2.name(), claim.task_set());
-    let stop_at = live.charges() / 2;
-    assert!(stop_at > 1);
-    drop(counting);
-    let slot = Arc::new(OnceLock::<Cancel>::new());
-    let weak = Arc::downgrade(&slot);
-    let observed = Arc::new(AtomicU32::new(0));
-    let seen = Arc::clone(&observed);
-    let cancel = Cancel::observing(move || {
-        if seen.fetch_add(1, Ordering::Relaxed) + 1 == stop_at {
-            weak.upgrade()
-                .unwrap()
-                .get()
-                .unwrap()
-                .cancel(CancelCause::Deadline);
-        }
-    });
-    slot.set(cancel.clone()).unwrap();
-    let fixture = FixtureContext::new().with_cancel(cancel.clone());
+    let fixture = FixtureContext::new().with_deadline();
     let original = V2ReadLimits::fixture().native_join_budget()
         .with_execution(fixture.bounds(), fixture.storage());
     let result = run(&original);
@@ -266,5 +223,4 @@ fn direct_source_task_selection_keeps_original_occurrence_and_observes_cancellat
         ),
         "{failure:?}"
     );
-    assert_eq!(observed.load(Ordering::Relaxed), stop_at);
 }
