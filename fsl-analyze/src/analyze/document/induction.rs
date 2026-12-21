@@ -8,11 +8,15 @@ use filament_semantic_value::location::ExpressionOwner;
 pub(super) fn value_clause_occurrence(
     package: &CheckedPackage,
     node: &filament_exact::NodeKey,
-) -> Option<OccurrenceKey> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Option<OccurrenceKey>, filament_exact::Stop> {
     let graph = package.checker_record();
-    let body = graph.semantic_graph().node(node.clone())?.function_body()?;
-    graph
-        .occurrences()
+    let Some(body) = graph.semantic_graph().node(node.clone()).and_then(|node| node.function_body()) else {
+        return Ok(None);
+    };
+    Ok(graph
+        .occurrences(bounds, storage)?
         .filter(|(key, origin, _)| {
             *key == body && matches!(origin.role().as_str(), "claim" | "declaration")
         })
@@ -26,7 +30,7 @@ pub(super) fn value_clause_occurrence(
                     .is_some_and(|function| function.identity() == node)
             })
         })
-        .find(|clause| crate::claim_family::boolean_expression(graph, clause))
+        .find(|clause| crate::claim_family::boolean_expression(graph, clause)))
 }
 
 /// Equal predicate bodies may share a structural node. The source occurrence

@@ -817,7 +817,7 @@ fn with_package_settlement<R>(
     let explicit_items = items.is_some();
     let defaults = items
         .is_none()
-        .then(|| default_selections(package, &binding, &subject, &limits, &mut budget))
+        .then(|| default_selections(package, &binding, &subject, &limits, &mut budget, &mut exec))
         .transpose()?;
     let items: &[ItemSelection] = items.or(defaults.as_deref()).unwrap_or_default();
     let hybrid_reader = package.hybrid_reader();
@@ -1304,7 +1304,10 @@ fn with_package_settlement<R>(
                         continue;
                     }
                     let key = match held {
-                        Some(wire) => Some(wire.key(&row.claim, bounds, storage).map_err(stopped)?),
+                        Some(wire) => Some(
+                            wire.key(&row.claim, bounds, storage)
+                                .map_err(|_| AnalyzeDocumentError::Fault)?,
+                        ),
                         None => owner
                             .node_key(&row.claim, bounds, storage)
                             .map_err(stopped)?,
@@ -1412,6 +1415,7 @@ fn with_package_settlement<R>(
             });
             let work = WorkInputs {
                 engines,
+                exec: &exec,
                 admitted,
                 input,
                 package_bytes,
@@ -1450,7 +1454,7 @@ fn with_package_settlement<R>(
         }
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
+                work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
                 output_bytes: fsl_package_base::internal::emit_limit_values(&limits.subject.emit).0,
             },
         );
@@ -2645,7 +2649,11 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
         );
         let temporal = selection.temporal.clone().unwrap_or_default();
         let mut form = temporal_settings(&temporal);
-        if let Err(member) = subject.bind_abstract_protocol(&mut form) {
+        if let Err(member) = subject.bind_abstract_protocol(
+            &mut form,
+            self.exec.bounds(),
+            self.exec.builder(),
+        ) {
             let refused = super::invalid_member(index, name, member.path());
             return Ok(Resolution::Settled(refused));
         }
@@ -2756,8 +2764,11 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
                 max_depth: form.max_depth,
                 max_candidates: form.max_candidates,
             },
+            self.exec.bounds(),
+            self.exec.builder(),
         )
         .map_err(|refusal| match refusal {
+            ClauseItemRefusal::Stopped(stop) => self.stopped(stop),
             ClauseItemRefusal::Use(refusal) => {
                 PackageRunError::from(AnalyzeDocumentError::ReferenceOutput(Box::new(
                     fsl_replay::ReferenceOutputError::UseForm(Box::new(refusal)),
@@ -3912,6 +3923,8 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
             self.binding.clone(),
             self.limits,
             &claim,
+            self.exec.bounds(),
+            self.exec.builder(),
         )
         .map_err(|refusal| {
             PackageRunError::Pending(Box::new(PendingPackageFamily {
@@ -4300,6 +4313,8 @@ fn tie(
 /// What every package-route analysis item reads.
 struct WorkInputs<'w, 'a> {
     engines: &'w Engines,
+    /// The package route context retained for item-local bounded reads.
+    exec: &'w EvalContext<'w>,
     composition_budget:
         &'w std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
     /// The admitted bytes a provider's request carries, held when a provider
@@ -4474,7 +4489,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
             (Some(ItemForm::Probabilistic(form)), Some(Route::Probability))
                 if item.kind == Capability::ProbabilisticSatisfaction =>
             {
-                probability::item(self.input, self.binding, &self.limits, item, form)
+                probability::item(self.input, self.binding, &self.limits, item, form, self.exec)
             }
             (Some(ItemForm::Temporal(form)), Some(Route::Refinement(subject)))
                 if item.kind == Capability::TemporalSatisfaction
@@ -4494,13 +4509,34 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                 if item.kind == Capability::FiniteReplay =>
             {
                 let reference = item.options.trace.as_ref();
-                let trace = admit_trace(&self.limits, cancel, self.binding, reference);
+                let trace = admit_trace(self.exec, self.binding, reference);
+                let replay_limits = match crate::protocol_analysis::finite_replay_limits(
+                    self.limits,
+                    self.exec.bounds(),
+                    self.exec.builder(),
+                ) {
+                    Ok(limits) => limits,
+                    Err(stop) => {
+                        return AnalyzeItem::new(
+                            item.request_index,
+                            item.kind,
+                            family,
+                            fsl_route::Mode::Bounded,
+                            crate::protocol_analysis::manifest::BACKEND_ID,
+                            move |_| {
+                                crate::analyze::EngineReport::Refused(
+                                    crate::analyze::items::kernel_stop_refusal(stop),
+                                )
+                            },
+                        )
+                    }
+                };
                 crate::protocol_analysis::package_finite_replay_item(
                     item.request_index,
                     || crate::protocol_analysis::finite_replay::PackageFiniteReplay {
                         package: self.input,
                         binding: self.binding,
-                        limits: crate::protocol_analysis::finite_replay_limits(self.limits),
+                        limits: replay_limits,
                         bytes: self.package_bytes,
                         supply: self.supply,
                         invocation: self.invocation.cloned(),
@@ -4561,6 +4597,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                                     }
                                     _ => crate::analyze::request::RecordingCompensationLimits::default(),
                                 },
+                                value_limits: self.limits.value,
                             },
                         )
                     }
@@ -4733,7 +4770,6 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     result_bound,
                     record,
                 } = *value;
-                let target = target.with_limits(fsl_replay::AccountingLimits(self.limits.value));
                 let backend = negotiated.disposition.target().filter(|backend| {
                     self.engines
                         .get(backend.id())
@@ -4765,6 +4801,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                             routed,
                             emit: self.limits.subject.emit,
                             read: self.limits.read,
+                            value: self.limits.value,
                             target,
                         },
                     )
@@ -4845,17 +4882,28 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
             ExtentClassification::Unbounded { .. } => fsl_route::Mode::Unbounded,
         };
         // FR-940: the source route's decision itself, not a copy of it.
+        let unbounded_name = package_operation_contract_unbounded_name(
+            self.input.package(),
+            self.input.input().types,
+            self.operation_contract_type_aliases,
+            &item.claim,
+            (self.exec.bounds(), self.exec.builder()),
+        );
         built = super::super::request::contract_checker_bound(
             built,
             item,
-            package_operation_contract_unbounded_name(
-                self.input.package(),
-                self.input.input().types,
-                self.operation_contract_type_aliases,
-                &item.claim,
-            ),
+            unbounded_name.as_ref().ok().and_then(|name| name.clone()),
             &negotiated.disposition,
         );
+        if let Err(stop) = unbounded_name {
+            built.work = Some(super::super::ItemWork::Engine(Box::new(
+                move |_, _, _, _, _| {
+                    Ok(super::super::EngineReport::Refused(
+                        super::super::items::kernel_stop_refusal(stop),
+                    ))
+                },
+            )));
+        }
         built.required(item.options.required).disposed(
             negotiated.disposition.clone(),
             negotiated.diagnostic.clone(),
@@ -5243,6 +5291,7 @@ fn default_selections(
     subject: &SubjectSelection,
     limits: &AnalyzeLimits,
     budget: &mut filament_contract_model::NativeJoinBudget,
+    exec: &mut EvalContext<'_>,
 ) -> Result<Vec<ItemSelection>, PackageRunError> {
     use filament_contract_model::CheckedSourceRegion;
 
@@ -5286,7 +5335,9 @@ fn default_selections(
         let kinds = if is_component_composition(view, &row.declaration) {
             // FR-1044: a component composition is a default item; FSpec
             // FR-491 selects an `assume-guarantee` declaration by name only.
-            let assume_guarantee = view.composition(&row.declaration).is_ok_and(|composition| {
+            let assume_guarantee = view
+                .composition(&row.declaration, exec.bounds(), exec.builder())
+                .is_ok_and(|composition| {
                 fsl_semantics::check::CompositionRule::from_spelling(composition.rule())
                     == Some(fsl_semantics::check::CompositionRule::AssumeGuarantee)
             });
@@ -5334,6 +5385,7 @@ fn default_selections(
             subject,
             limits,
             budget,
+            exec,
             &selected.protocol,
             &mut items,
         )?;
@@ -5357,6 +5409,7 @@ fn append_protocol_defaults(
     subject: &SubjectSelection,
     limits: &AnalyzeLimits,
     budget: &mut filament_contract_model::NativeJoinBudget,
+    exec: &mut EvalContext<'_>,
     protocol: &str,
     items: &mut Vec<ItemSelection>,
 ) -> Result<(), PackageRunError> {
@@ -5383,15 +5436,20 @@ fn append_protocol_defaults(
         }),
         ..ItemSelection::default()
     };
-    let terminal_any = form
+    let terminal_any = match form
         .protocol
         .terminal()
         .and_then(|id| view.package().term(id))
         .and_then(|term| protocol_member(term, "mode"))
-        .and_then(|term| term.literal_read())
-        .is_some_and(|literal| {
-            matches!(literal.value, fsl_package::CheckedLiteralValue::Text("any"))
-        });
+    {
+        Some(term) => term
+            .literal_read(exec.bounds(), exec.builder())
+            .map_err(|stop| super::stopped(exec, stop))?
+            .is_some_and(|literal| {
+                matches!(literal.value, fsl_package::CheckedLiteralValue::Text("any"))
+            }),
+        None => false,
+    };
     if !terminal_any {
         items.push(derived(
             protocol.to_owned(),
@@ -5408,6 +5466,7 @@ fn append_protocol_defaults(
             binding,
             limits,
             &protocol,
+            exec,
         )
     };
     let candidate = has_race_candidate().transpose().map_err(|(stop, bound)| {

@@ -300,21 +300,19 @@ fn settle_model_item_inner(
     let checked = if claim_context.is_some() {
         check_model_retaining_system_with_accounting(
             request,
-            cancel,
-            &mut exec,
             stutter_closure,
             &retained,
             &mut accounting,
+            &mut exec,
         )
         .map(|run| (run.outcome, run.system))
     } else {
         check_model_with_stutter_closure_with_accounting(
             request,
-            cancel,
-            &mut exec,
             stutter_closure,
             &retained,
             &mut accounting,
+            &mut exec,
         )
         .map(|outcome| (outcome, None))
     };
@@ -326,13 +324,17 @@ fn settle_model_item_inner(
                     reading: None,
                     certificate: &certificate,
                     limits: &limits,
-                    cancel,
                     replay,
                 };
                 let record = if stutter_closure {
-                    fsl_replay::settle_model_check_over_stutter_closure(outcome, settlement, owner)
+                    fsl_replay::settle_model_check_over_stutter_closure(
+                        outcome,
+                        settlement,
+                        owner,
+                        &mut exec,
+                    )
                 } else {
-                    fsl_replay::settle_model_check(outcome, settlement, owner)
+                    fsl_replay::settle_model_check(outcome, settlement, owner, &mut exec)
                 };
                 let record = match record {
                     Ok(record) => record,
@@ -1247,6 +1249,9 @@ pub fn statistical_item<'a>(
 #[implements("FR-621-AC-40")]
 fn counterexample_wire_refusal(error: fsl_replay::CounterexampleWireError) -> Refusal {
     let detail = match error {
+        fsl_replay::CounterexampleWireError::Stopped(stop) => {
+            return kernel_stop_refusal(stop);
+        }
         fsl_replay::CounterexampleWireError::Unspelled(member) => {
             serde_json::Map::from_iter([("member".to_owned(), member.into())])
         }
@@ -1325,11 +1330,11 @@ fn run_zone_item<'a>(
 /// bytes and need no source emission.
 #[implements("FR-1051-AC-4")]
 pub(super) fn zone_certificate_with_provision<'a>(
-    mut request: ZoneCertificateRequest<'a>,
+    request: &ZoneCertificateRequest<'a>,
     cancel: &Cancel,
-) -> Result<ZoneCertificateRequest<'a>, fsl_package::ImportViewRefusal> {
+) -> Result<Option<fsl_replay::PackageProvision>, fsl_package::ImportViewRefusal> {
     if let SubjectPackage::Source { package, .. } = request.subject.package {
-        request.package_provision = crate::provider::package_provision_for_analysis(
+        return crate::provider::package_provision_for_analysis(
             package,
             &super::clause_item::model_selections(package),
             cancel,
@@ -1337,7 +1342,7 @@ pub(super) fn zone_certificate_with_provision<'a>(
         )
         .map(Some);
     }
-    Ok(request)
+    Ok(None)
 }
 
 /// The EN-6 run of `item` and its settlement (FR-235): the zone search,
@@ -1363,7 +1368,7 @@ pub(super) fn settle_zone_item_with_claim(
         value,
     } = item;
     let root = super::RouteRoot::new(value, cancel);
-    let exec = root.exec();
+    let mut exec = root.exec();
     let obligation = request.obligation.clone();
     let mut accounting = fsl_replay::outcome::accounting::ItemAccounting::new(
         index,
@@ -1379,7 +1384,7 @@ pub(super) fn settle_zone_item_with_claim(
         _ => None,
     };
     let report = (|| -> Result<EngineReport, AnalyzeRefusal> {
-        Ok(match check_timed_model(request, cancel) {
+        Ok(match check_timed_model(request, &mut exec) {
             Ok(outcome) => {
                 let record = match settle_zone_check(
                     ZoneItem::Outcome(&outcome),
@@ -1390,9 +1395,9 @@ pub(super) fn settle_zone_item_with_claim(
                         obligation,
                         limits: certificate_limits,
                         replay,
-                        cancel,
                     },
                     owner,
+                    &mut exec,
                 ) {
                     Ok(record) => record,
                     Err(refusal) => {
@@ -1549,7 +1554,7 @@ pub enum DerivedItemMismatch {
     /// node of its obligation identity (FSpec FR-368, ADR-013 O-09): the
     /// run answers another subject's item.
     #[error(
-        "stale_dependency/content-mismatch: no model_root of the run's package anchors request item {index:?} at {occurrence}"
+        "stale_dependency/content-mismatch: no model_root of the run's package anchors request item {index:?} at {occurrence:?}"
     )]
     OtherAnchor {
         /// The request item's index.
@@ -2060,7 +2065,7 @@ pub fn timed_refinement_item<'a>(
                 value,
             } = item;
             let root = super::RouteRoot::new(value, cancel);
-            let exec = root.exec();
+            let mut exec = root.exec();
             let obligation = request.obligation.clone();
             let mut accounting = fsl_replay::outcome::accounting::ItemAccounting::new(
                 index,
@@ -2071,7 +2076,7 @@ pub fn timed_refinement_item<'a>(
             });
             let checked = std::cell::Cell::new(false);
             let report = (|| -> Result<EngineReport, AnalyzeRefusal> {
-                let mut run = match check_timed_refinement_retaining_systems(request, cancel) {
+                let mut run = match check_timed_refinement_retaining_systems(request, &mut exec) {
                     Ok(run) => run,
                     Err(refusal) => {
                         return Ok(EngineReport::Refused(timed_refinement_refusal(refusal)?))
@@ -2095,6 +2100,7 @@ pub fn timed_refinement_item<'a>(
                         clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                     },
                     owner,
+                    &mut exec,
                 );
                 let record = match record {
                     Ok(record) => record,
@@ -2265,6 +2271,7 @@ pub(crate) fn admission(failure: &AdmissionFailure) -> Refusal {
         AdmissionFailure::Incomplete(record) => {
             declined(ProofRefusalCause::IncompleteInput, record)
         }
+        AdmissionFailure::Stopped(stop) => kernel_stop_refusal(stop.clone()),
         AdmissionFailure::Fault(fault) => Refusal::Failed(fault.catalog_code()),
     }
 }
@@ -2743,15 +2750,12 @@ pub(super) fn preparation_refusal(
     failure: &fsl_package::input_preparation::InputPreparationFailure,
 ) -> Refusal {
     use fsl_package::input_preparation::InputPreparationStop as Stop;
-    if let Some(
-        Stop::Cancelled(source)
-        | Stop::Native(filament_contract_model::CheckedTraversalBudgetError::Cancelled {
-            cause: source,
-            ..
-        }),
-    ) = failure.stop()
-    {
-        return Refusal::Incomplete(fsl_replay::IncompleteCause::Cancelled { source });
+    if let Some(Stop::Cancelled { cause }) = failure.stop() {
+        return if *cause == filament_exact::CancelCause::Deadline {
+            Refusal::Incomplete(fsl_replay::IncompleteCause::TimedOut)
+        } else {
+            Refusal::Incomplete(fsl_replay::IncompleteCause::Cancelled { source: *cause })
+        };
     }
     if let Some(limit) = failure.limit() {
         let detail = limit
