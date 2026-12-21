@@ -249,7 +249,7 @@ fn certification_refreshes_the_precomputed_item_and_moves_its_stream_once() {
     let root = AnalyzeLimits::published(DeadlineSupply::Unbounded).route_root(&cancel);
     let exec = root.exec();
     let record = record
-        .require_certified(exec.bounds(), exec.builder())
+        .require_certified(&exec)
         .expect("the caller's proof-retention allowance admits the policy settlement");
     let terminal = record.terminal_holder().expect("same terminal owner");
     assert!(terminal.load_buffering_diagnostics().is_none());

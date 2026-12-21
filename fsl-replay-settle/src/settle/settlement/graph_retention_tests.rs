@@ -4,17 +4,13 @@
 use super::TerminalRecordSettlement;
 use crate::model_check::settle::{Execution, ResultLabel, Truth, EXPLICIT_STATE};
 use crate::TerminalRecord;
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay_base::proof_result::*;
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use ix_trace_rs::trace;
 
-fn owner(bytes: u64) -> OutputAdmission {
-    OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 1024,
-        output_bytes: bytes,
-    })
+fn storage(bytes: u64) -> filament_exact::StorageBudget {
+    filament_exact::StorageBudget::new(filament_exact::StorageClass::Retained, bytes)
 }
 
 fn report(value: TerminalValue) -> crate::model_check::graph_settle::StateGraphRecord {
@@ -95,20 +91,25 @@ fn source_buffer(value: &TerminalValue) -> *const u8 {
 fn graph_retaining_denial_returns_original_native_value_and_all_metadata() {
     let original = report(dynamic_value());
     let buffer = source_buffer(&original.value);
-    let mut output = owner(0);
+    let output = storage(0);
     let (original, failure) = *TerminalRecord::of_state_graph(
         RequestIndex::new(5),
         BackendId::new("graph"),
         original,
-        &mut output,
+        fsl_replay_base::test_support::fixture_bounds(),
+        &output,
     )
     .unwrap_err();
     assert_eq!(source_buffer(&original.value), buffer);
     assert!(matches!(original.value, TerminalValue::Unsupported(_)));
-    assert!(
-        matches!(failure, OutputAdmissionFailure::OutputBytes { limit: 0, consumed: 0, requested } if requested > 0)
-    );
-    assert_eq!(output.output_bytes(), 0);
+    assert!(matches!(
+        failure,
+        filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit {
+            class: filament_exact::StorageClass::Retained,
+            bound: 0,
+            ..
+        })
+    ));
     assert_metadata(&original);
 }
 
@@ -117,12 +118,13 @@ fn graph_retaining_denial_returns_original_native_value_and_all_metadata() {
 fn graph_retaining_preserves_one_source_and_reuses_actual_owner() {
     let original = report(dynamic_value());
     let buffer = source_buffer(&original.value);
-    let mut output = owner(65536);
+    let output = storage(65536);
     let (terminal, original) = TerminalRecord::of_state_graph(
         RequestIndex::new(5),
         BackendId::new("graph"),
         original,
-        &mut output,
+        fsl_replay_base::test_support::fixture_bounds(),
+        &output,
     )
     .unwrap();
     assert_eq!(source_buffer(terminal.value()), buffer);
@@ -134,16 +136,14 @@ fn graph_retaining_preserves_one_source_and_reuses_actual_owner() {
     assert_eq!(terminal.request_index(), RequestIndex::new(5));
     assert_eq!(terminal.backend().unwrap().as_str(), "graph");
     assert_metadata(&original);
-    let used = output.output_bytes();
-    assert!(used > 0);
     let (second, original) = TerminalRecord::of_state_graph(
         RequestIndex::new(6),
         BackendId::new("graph"),
         original,
-        &mut output,
+        fsl_replay_base::test_support::fixture_bounds(),
+        &output,
     )
     .unwrap();
-    assert_eq!(output.output_bytes(), used);
     assert!(std::ptr::eq(terminal.value(), second.value()));
     assert_metadata(&original);
 }
@@ -151,16 +151,16 @@ fn graph_retaining_preserves_one_source_and_reuses_actual_owner() {
 #[test]
 #[trace("FSpec-FR-331-AC-87")]
 fn graph_retaining_fixed_value_stays_inline_without_admission() {
-    let mut output = owner(0);
+    let output = storage(0);
     let (terminal, original) = TerminalRecord::of_state_graph(
         RequestIndex::new(5),
         BackendId::new("graph"),
         report(TerminalValue::Failed),
-        &mut output,
+        fsl_replay_base::test_support::fixture_bounds(),
+        &output,
     )
     .unwrap();
     assert!(matches!(terminal.value(), TerminalValue::Failed));
     assert!(matches!(original.value, TerminalValue::Failed));
-    assert_eq!(output.output_bytes(), 0);
     assert_metadata(&original);
 }

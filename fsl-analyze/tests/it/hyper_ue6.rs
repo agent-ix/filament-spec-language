@@ -1252,9 +1252,7 @@ fn of_two_stopped_partners_the_earlier_stop_settles_whichever_is_listed_first() 
     }
 }
 
-/// The body's `holds` atom stops on every state of the wrapped
-/// execution (the stand-in for a body whose evaluation stops where the
-/// evaluator reports no position).
+/// The body's `holds` atom is cancelled on the wrapped execution.
 struct IncompleteOn<'w> {
     seams: crate::hyper_world::Seams<'w>,
     states: &'w [fsl_eval::simulation::model::ModelSimState],
@@ -1282,9 +1280,9 @@ impl fsl_eval::hyper::HyperLetters for IncompleteOn<'_> {
     }
 }
 
-/// FR-177 "Ranking findings": a body stop at no reported position ranks at 0,
-/// so it leaves the tuple `Undecided` against an undefined partner at
-/// position 2, whichever is listed first, and is never a refutation.
+/// FR-177 "Ranking findings": the body's cancellation is retained when it
+/// ranks ahead of an undefined partner at position 2, whichever is listed
+/// first, and is never a refutation.
 fn body_stop_before_later_undefined(stopped_first: bool) -> String {
     use fsl_eval::hyper::search_partner;
     let world = World::new_with_kernel_function(
@@ -1335,7 +1333,8 @@ fn a_body_stop_ranks_first_and_never_yields_to_a_later_undefined_partner() {
     for stopped_first in [true, false] {
         let settled = body_stop_before_later_undefined(stopped_first);
         assert!(
-            settled.starts_with("Stopped(Incomplete"),
+            settled.starts_with("Stopped(")
+                && settled.contains("Cancelled { cause: Requested }"),
             "{stopped_first}: {settled}"
         );
     }

@@ -1053,10 +1053,19 @@ fn settle(
         Ok(wire) => {
             let packages = crate::replay_packages::package_input_for_wire(&wire);
             let limits = ReplayLimits::default();
+            let bounds = fsl_replay_base::test_support::fixture_bounds();
+            let mut eval = fsl_eval::context::EvalContext::route_root(
+                bounds,
+                fsl_eval::StorageLimits::default(),
+                fsl_eval::context::StorageSettings {
+                    builder: "storage.builder_bytes",
+                    pending: "storage.pending_bytes",
+                },
+            );
+            let storage = fsl_replay_base::test_support::fixture_storage();
             let mut output = fsl_foundation::budget::OutputAdmission::new(
                 fsl_foundation::budget::OutputAdmissionLimits {
-                    work_units: 1_000_000,
-                    output_bytes: u64::MAX,
+                    projected_nodes: 1_000_000,
                 },
             );
             let request = fsl_replay_certificate_check::request::decoder::decode(wire, limits);
@@ -1067,8 +1076,9 @@ fn settle(
                     request,
                     &packages,
                     limits,
-                    fsl_replay_base::test_support::fixture_bounds().cancel(),
+                    &mut eval,
                     &mut output,
+                    storage,
                 ),
             )
         }
@@ -1113,11 +1123,10 @@ fn tc_774_function_contract_and_application_items_replay() {
     assert!(wire.object_environment.is_none());
     assert_eq!(wire.byte_provision.len(), 1);
     assert_eq!(wire.byte_provision[0].2, SOURCE.as_bytes());
-    let replayed =
-        crate::replay_packages::replay_with_fixture_packages(
-            wire.fixture_copy(),
-            ReplayLimits::default(),
-        );
+    let replayed = crate::replay_packages::replay_with_fixture_packages(
+        wire.fixture_copy(),
+        ReplayLimits::default(),
+    );
     let Ok(ReplayResult::Input(arm)) = &replayed else {
         panic!("expected an input replay, got {replayed:?}");
     };
@@ -1338,12 +1347,8 @@ fn tc_774_an_undefined_application_item_is_refuted() {
 #[test]
 fn tc_774_limits_flow_into_the_request_and_refusals_are_ordered() {
     let fixture = fixture();
-    let limits = CallerLimits::from_operands([
-        "s1.tokens=200000",
-        "library.definitions=9000",
-        "accounting.work_units=5000",
-    ])
-    .unwrap();
+    let limits =
+        CallerLimits::from_operands(["s1.tokens=200000", "library.definitions=9000"]).unwrap();
     let defaults = CallerLimits::default();
     let context = context(&fixture, limits);
     let (p, p_x) = declaration(&fixture, "p");
@@ -1351,7 +1356,6 @@ fn tc_774_limits_flow_into_the_request_and_refusals_are_ordered() {
     assert_eq!(wire.stage_limits["s1.tokens"], 200_000);
     assert_eq!(wire.stage_limits["library.definitions"], 9000);
     assert!(!wire.stage_limits.contains_key("replay.input_bytes"));
-    assert!(!wire.stage_limits.contains_key("format.output_bytes"));
     assert!(!wire
         .stage_limits
         .contains_key("certificate_check.max_certificate_bytes"));
@@ -1360,7 +1364,7 @@ fn tc_774_limits_flow_into_the_request_and_refusals_are_ordered() {
         let name = setting.name();
         if matches!(
             name,
-            "s1.tokens" | "library.definitions" | "replay.input_bytes" | "format.output_bytes"
+            "s1.tokens" | "library.definitions" | "replay.input_bytes"
         ) {
             continue;
         }
@@ -1465,7 +1469,7 @@ fn tc_774_the_request_carries_the_emit_limit_and_replay_emits_under_it() {
         wire.fixture_copy(),
         ReplayLimits::default(),
     )
-        .expect("the raised limit replays");
+    .expect("the raised limit replays");
 
     wire.stage_limits.insert("emit.output_bytes".to_owned(), 1);
     let replayed =

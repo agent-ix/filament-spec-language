@@ -392,8 +392,7 @@ impl Input {
             .into_value();
         let bytes = emitted.package().bytes();
         let limits = V2ReadLimits::bounded(16_777_216);
-        let bounds = filament_exact::Bounds::new(limits.value_limits(), cancel);
-        let mut budget = limits.native_join_budget(&bounds);
+        let (bounds, storage) = limits.execution_resources(&cancel);
         let evidence =
             checked_package_evidence(inputs, &BTreeMap::new()).expect("selected model evidence");
         let read = admit_checked_package_with_catalog(
@@ -401,7 +400,8 @@ impl Input {
             &evidence,
             &DefinitionCatalog::default(),
             limits,
-            &mut budget,
+            &bounds,
+            &storage,
         )
         .unwrap_or_else(|e| panic!("emitted protocol did not read: {e:?}\n{}", self.source));
         let reference = read_evaluation_package(

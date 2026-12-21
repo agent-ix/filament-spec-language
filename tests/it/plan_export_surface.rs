@@ -3150,11 +3150,24 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
         &abstract_binding,
         &limits,
     );
+    let wire_bounds = filament_exact::Bounds::new(
+        fsl_replay_base::limits::default_value_limits(),
+        fsl_replay::Cancel::new(),
+    );
+    let wire_storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        limits.subject.emit.storage_bytes,
+    );
     let key = |item: &ResolvedItem, subject: &SubjectSelection| {
         let ResolvedItem::Claim(claim) = item else {
             panic!("the fixture resolves a claim")
         };
-        read_premise_item(&claim.item.request_item_wire(subject).unwrap())
+        read_premise_item(
+            &claim
+                .item
+                .request_item_wire(subject, &wire_bounds, &wire_storage)
+                .unwrap_or_else(|stop| panic!("bounded request item wire: {stop:?}")),
+        )
             .unwrap()
             .key
     };
