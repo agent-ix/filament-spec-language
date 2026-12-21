@@ -48,6 +48,10 @@ pub enum ValueRefusal {
     Unsupported(ClaimForm, ValueCheckUnsupported),
     /// A broken invariant.
     Fault(InternalFault),
+    /// A nonportable kernel stop that cannot be represented as the value
+    /// outcome's portable stop record. The original stop remains available to
+    /// the caller rather than being converted into an invariant fault.
+    KernelStop(filament_exact::Stop),
 }
 
 /// The complete native service the producer's higher selection owner supplies.
@@ -437,11 +441,8 @@ fn halted<E>(halt: Halt, ctx: &EvalContext<'_>) -> Result<ValueOutcome<E>, Value
         Halt::Stop(stop) => ctx
             .portable_stop(stop, None)
             .map(|record| ValueOutcome::Stopped(Stop::Stopped(record)))
-            .map_err(|_| {
-                ValueRefusal::Fault(InternalFault::new(
-                    "FR-255",
-                    "a-domain-copy-stops-only-on-a-bound-or-cancellation",
-                ))
+            .map_err(|fsl_foundation::stop_record::NotAStop(stop)| {
+                ValueRefusal::KernelStop(stop)
             }),
         Halt::Fault(fault) => Err(ValueRefusal::Fault(fault)),
     }
