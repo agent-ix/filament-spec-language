@@ -2,7 +2,7 @@
 //! FSpec FR-819: source-derived hybrid models for native plan proofs.
 
 use filament_checked::model::capability::Capability;
-use filament_exact::{CancelCause, Integer, Rational};
+use filament_exact::{CancelCause, Rational};
 use fsl_analyze::analyze::document::{ItemSelection, SettledRun, SubjectSelection};
 use fsl_analyze::hybrid_plan_adapter as adapter;
 use fsl_analyze::hybrid_plan_rendering::{self as rendering, ScheduledTransition};
@@ -268,7 +268,10 @@ fn proved_with_sound_method(settled: &SettledRun) -> bool {
 
 #[implements("FSpec-FR-819-AC-1", "FSpec-FR-819-AC-2")]
 #[implements("FR-1021-AC-1")]
-fn proved_result(input: PlanResultInput<'_>) -> super::RunResult {
+fn proved_result(
+    input: PlanResultInput<'_>,
+    ctx: &fsl_eval::context::EvalContext<'_>,
+) -> super::Result<super::RunResult> {
     let PlanResultInput {
         package,
         declaration,
@@ -286,34 +289,44 @@ fn proved_result(input: PlanResultInput<'_>) -> super::RunResult {
     };
     let item = settled.items.first().cloned().unwrap_or(Value::Null);
     let certificate = item.get("certificate").cloned().unwrap_or(Value::Null);
-    let objective_value = schedule.map(|steps| {
-        let elapsed = steps
-            .iter()
-            .fold(Rational::from_integer(Integer::zero()), |total, step| {
-                total.add(step.dwell())
-            });
-        json!({
-            "type": "rational",
-            "numerator": elapsed.numerator().to_string(),
-            "denominator": elapsed.denominator().to_string(),
-        })
-    });
-    let plan = schedule.map(|steps| {
-        json!({
-            "length": steps.len(),
-            "steps": steps.iter().enumerate().map(|(index, step)| json!({
-                "index": index,
-                "operation": step.operation(),
-                "arguments": [],
-                "delay": {
-                    "type": "rational",
-                    "numerator": step.dwell().numerator().to_string(),
-                    "denominator": step.dwell().denominator().to_string(),
+    let objective_value = schedule
+        .map(|steps| {
+            let zero = Rational::from_parts("0", "1", ctx.bounds(), ctx.builder())
+                .map_err(|stop| super::ctx_stop(ctx, stop))?;
+            let elapsed = steps.iter().try_fold(zero, |total, step| {
+                match filament_exact::evaluate_rational_arithmetic(
+                    filament_exact::RationalArithmetic::Add(&total, step.dwell()),
+                    None,
+                    ctx.bounds(),
+                    ctx.builder(),
+                ) {
+                    filament_exact::Outcome::Completed(value) => Ok(value),
+                    filament_exact::Outcome::Stopped(stop) => Err(super::ctx_stop(ctx, stop)),
                 }
-            })).collect::<Vec<_>>(),
-            "states": states
+            })?;
+            super::plan_request::rational(&elapsed, ctx)
+                .map_err(|stop| super::ctx_stop(ctx, stop))
         })
-    });
+        .transpose()?;
+    let plan = schedule
+        .map(|steps| {
+            let mut rendered_steps = Vec::with_capacity(steps.len());
+            for (index, step) in steps.iter().enumerate() {
+                rendered_steps.push(json!({
+                    "index": index,
+                    "operation": step.operation(),
+                    "arguments": [],
+                    "delay": super::plan_request::rational(step.dwell(), ctx)
+                        .map_err(|stop| super::ctx_stop(ctx, stop))?,
+                }));
+            }
+            Ok::<_, super::RunCause>(json!({
+                "length": steps.len(),
+                "steps": rendered_steps,
+                "states": states
+            }))
+        })
+        .transpose()?;
     let document = json!({
         "format": "filament.plan-outcome/v1",
         "package": package,
@@ -329,7 +342,7 @@ fn proved_result(input: PlanResultInput<'_>) -> super::RunResult {
         "limits": request.limits.by_setting().into_iter().map(|(setting, value)| (setting.to_owned(), json!(value))).collect::<serde_json::Map<_, _>>(),
         "cause": Value::Null,
     });
-    super::RunResult {
+    Ok(super::RunResult {
         exit_code: match disposition {
             PlanDisposition::Feasible => 0,
             PlanDisposition::Infeasible => 10,
@@ -338,7 +351,7 @@ fn proved_result(input: PlanResultInput<'_>) -> super::RunResult {
         outcome: None,
         requirements: None,
         sources,
-    }
+    })
 }
 
 #[implements("FR-1021-AC-1")]
@@ -415,7 +428,10 @@ fn provider_validates_final_mode_candidate(
 }
 
 #[implements("FR-1010-AC-3", "FR-1011-AC-1", "FR-1021-AC-1")]
-fn incomplete_result(input: IncompleteResultInput<'_>) -> super::RunResult {
+fn incomplete_result(
+    input: IncompleteResultInput<'_>,
+    ctx: &fsl_eval::context::EvalContext<'_>,
+) -> super::Result<super::RunResult> {
     let IncompleteResultInput {
         package,
         declaration,
@@ -443,11 +459,8 @@ fn incomplete_result(input: IncompleteResultInput<'_>) -> super::RunResult {
         }),
         IncompleteCause::GridExhausted(dwell_grid) => json!({
             "type": "grid-exhausted",
-            "dwell_grid": {
-                "type": "rational",
-                "numerator": dwell_grid.numerator().to_string(),
-                "denominator": dwell_grid.denominator().to_string(),
-            },
+            "dwell_grid": super::plan_request::rational(&dwell_grid, ctx)
+                .map_err(|stop| super::ctx_stop(ctx, stop))?,
         }),
     };
     let document = json!({
@@ -465,13 +478,13 @@ fn incomplete_result(input: IncompleteResultInput<'_>) -> super::RunResult {
         "limits": request.limits.by_setting().into_iter().map(|(setting, value)| (setting.to_owned(), json!(value))).collect::<serde_json::Map<_, _>>(),
         "cause": cause,
     });
-    super::RunResult {
+    Ok(super::RunResult {
         exit_code: 22,
         value: super::output::NativeResult::synthesis_document(json!({"synthesis": document})),
         outcome: None,
         requirements: None,
         sources,
-    }
+    })
 }
 
 #[implements("FR-1010-AC-3", "FR-1011-AC-1")]
@@ -491,14 +504,14 @@ fn stopped_result(
         SearchStop::GridExhausted(grid) => IncompleteCause::GridExhausted(grid),
         SearchStop::Stopped(stop) => return Err(super::ctx_stop(ctx, stop)),
     };
-    Ok(incomplete_result(IncompleteResultInput {
+    incomplete_result(IncompleteResultInput {
         package,
         declaration,
         request,
         sources,
         counts,
         cause,
-    }))
+    }, ctx)
 }
 
 #[implements("FR-1021-AC-1")]
@@ -671,7 +684,7 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
             let Some(initial) = initial else {
                 return Err(super::RunCause::AnalyzeFault);
             };
-            return Ok(proved_result(PlanResultInput {
+            return proved_result(PlanResultInput {
                 package,
                 declaration: synthesis.name(),
                 request: &request,
@@ -681,21 +694,21 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
                 disposition: PlanDisposition::Feasible,
                 counts,
                 sources: make_sources(),
-            }));
+            }, &ctx);
         }
         HybridCandidateSearch::Feasible {
             value: Err(cause),
             counts,
             ..
         } => {
-            return Ok(incomplete_result(IncompleteResultInput {
+            return incomplete_result(IncompleteResultInput {
                 package,
                 declaration: synthesis.name(),
                 request: &request,
                 sources: make_sources(),
                 counts,
                 cause: IncompleteCause::Cancelled(cause),
-            }));
+            }, &ctx);
         }
         HybridCandidateSearch::Stopped { counts, cause } => {
             return stopped_result(
@@ -715,7 +728,7 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
             .limits
             .get(fsl_analyze::plan_search::PlanLimit::MaxWork)
     {
-        return Ok(incomplete_result(IncompleteResultInput {
+        return incomplete_result(IncompleteResultInput {
             package,
             declaration: synthesis.name(),
             request: &request,
@@ -727,7 +740,7 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
                     .limits
                     .get(fsl_analyze::plan_search::PlanLimit::MaxWork),
             },
-        }));
+        }, &ctx);
     }
     let counts = counts.with_work(counts.work() + 1);
     let Some(space) = rendering::infeasibility_source(
@@ -736,27 +749,31 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
         synthesis.form(),
         synthesis.goal(),
     ) else {
-        return Ok(incomplete_result(IncompleteResultInput {
+        return incomplete_result(IncompleteResultInput {
             package,
             declaration: synthesis.name(),
             request: &request,
             sources: make_sources(),
             counts,
-            cause: IncompleteCause::GridExhausted(grid.clone()),
-        }));
+            cause: IncompleteCause::GridExhausted(
+                grid.checked_copy(ctx.bounds(), ctx.builder())
+                    .map_err(|stop| super::ctx_stop(&ctx, stop))?,
+            ),
+        }, &ctx);
     };
     if request
         .deadline_ms
         .is_some_and(|limit| deadline_reached(limit, started.elapsed()))
     {
-        return Ok(stopped_result(
+        return stopped_result(
             package,
             synthesis.name(),
             &request,
             counts,
             SearchStop::Deadline,
             make_sources(),
-        ));
+            &ctx,
+        );
     }
     let claim = adapter::fresh_claim_name(source.source().text(), synthesis.name());
     if let Some(settled) = settle_generated_claim(
@@ -779,17 +796,18 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
             .deadline_ms
             .is_some_and(|limit| deadline_reached(limit, started.elapsed()))
         {
-            return Ok(stopped_result(
+            return stopped_result(
                 package,
                 synthesis.name(),
                 &request,
                 counts,
                 SearchStop::Deadline,
                 make_sources(),
-            ));
+                &ctx,
+            );
         }
         if proved_with_sound_method(&settled) {
-            return Ok(proved_result(PlanResultInput {
+            return proved_result(PlanResultInput {
                 package,
                 declaration: synthesis.name(),
                 request: &request,
@@ -799,17 +817,20 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
                 disposition: PlanDisposition::Infeasible,
                 counts,
                 sources: make_sources(),
-            }));
+            }, &ctx);
         }
     }
-    Ok(incomplete_result(IncompleteResultInput {
+    incomplete_result(IncompleteResultInput {
         package,
         declaration: synthesis.name(),
         request: &request,
         sources: make_sources(),
         counts,
-        cause: IncompleteCause::GridExhausted(grid.clone()),
-    }))
+        cause: IncompleteCause::GridExhausted(
+            grid.checked_copy(ctx.bounds(), ctx.builder())
+                .map_err(|stop| super::ctx_stop(&ctx, stop))?,
+        ),
+    }, &ctx)
 }
 
 #[implements("FSpec-FR-819-AC-3")]

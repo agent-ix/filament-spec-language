@@ -38,6 +38,8 @@ pub(super) fn execute(prepared: PreparedTransfer, settle: &Settle<'_>) -> Result
         limits,
     } = prepared;
     let limits = *limits;
+    let bounds = fsl_replay_spine::route::route_bounds(limits.value, settle.cancel);
+    let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let wire::Request {
         models,
         program,
@@ -226,6 +228,9 @@ impl Transfer<'_> {
                                     cause: "established-invariant-broken", code: Code::RuntimeInvariant,
                                     message: format!("{}: {}", fault.stage(), fault.invariant()), details: Map::new(),
                                 },
+                                fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
+                                    super::ctx_stop(&ctx, stop)
+                                }
                             },
                             fsl_replay::planner::TransferSettlementRefusal::SelectedUniverse { side, source } => RunCause::TransferSelection {
                                 stage: "admit", member: format!("/refinement_transfer/{side}/universes"),
@@ -243,6 +248,9 @@ impl Transfer<'_> {
                             },
                             fsl_replay::planner::TransferSettlementRefusal::Key(_) => RunCause::AnalyzeFault,
                             fsl_replay::planner::TransferSettlementRefusal::Subject(source) => RunCause::Output(source),
+                            fsl_replay::planner::TransferSettlementRefusal::Stopped(stop) => {
+                                super::ctx_stop(&ctx, stop)
+                            }
                             fsl_replay::planner::TransferSettlementRefusal::Universe(source) => {
                                 let message = source.to_string();
                                 let (population, declarations) = fsl_replay::AmbiguousUniversePopulation::into_parts(source);
@@ -262,6 +270,9 @@ impl Transfer<'_> {
                     }
                     fsl_analyze::transfer_adapter::TransferExecutionFailure::Fault => {
                         RunCause::AnalyzeFault
+                    }
+                    fsl_analyze::transfer_adapter::TransferExecutionFailure::Stopped(stop) => {
+                        super::ctx_stop(&ctx, stop)
                     }
                     fsl_analyze::transfer_adapter::TransferExecutionFailure::InvalidSelection(
                         reason,

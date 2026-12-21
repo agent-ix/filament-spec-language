@@ -419,9 +419,32 @@ impl GeneratePackageInputs {
                     self.limits.subject.normalization,
                     &mut self.native_join_budget,
                 )
-                .map_err(|error| GeneratePackageItemError::ModelInputRefused {
-                    row_index,
-                    reason: error.to_string(),
+                .map_err(|error| match error {
+                    fsl_eval::simulation::model::PendingPackageForm::Preparation(failure) => {
+                        match *failure {
+                            fsl_package_read::input_preparation::InputPreparationFailure::Stop(
+                                stop,
+                            ) => GeneratePackageItemError::Stopped(stop),
+                            failure => GeneratePackageItemError::ModelInputRefused {
+                                row_index,
+                                reason: failure.to_string(),
+                            },
+                        }
+                    }
+                    fsl_eval::simulation::model::PendingPackageForm::PlanProjection(
+                        fsl_package_read::bare_synthesis::PlanSynthesisReadFailure::Input(
+                            fsl_package_read::input_preparation::InputPreparationFailure::Stop(
+                                stop,
+                            ),
+                        ),
+                    ) => GeneratePackageItemError::Stopped(stop),
+                    fsl_eval::simulation::model::PendingPackageForm::Model(
+                        fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
+                    ) => GeneratePackageItemError::Stopped(stop),
+                    error => GeneratePackageItemError::ModelInputRefused {
+                        row_index,
+                        reason: error.to_string(),
+                    },
                 })?,
             )
         } else {

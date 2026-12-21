@@ -219,6 +219,8 @@ pub(super) fn run(
     );
     let mut ctx =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let render_ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let request =
         read_request(member, checked, &ctx).map_err(super::synthesis::after_package_read)?;
     if checked.is_hybrid_plan() {
@@ -341,7 +343,13 @@ pub(super) fn run(
             None,
         ),
         |system, rules, result| {
-            render(Some(package.checked().scope()), system, rules, result, &ctx)
+            render(
+                Some(package.checked().scope()),
+                system,
+                rules,
+                result,
+                &render_ctx,
+            )
         },
     )
     .or_else(|failure| {
@@ -389,6 +397,9 @@ pub(super) fn run(
                 fsl_analyze::plan_adapter::PlanModelError::Admission(
                     fsl_semantics::model::observation::AdmissionFailure::Fault(_),
                 ) => method_failure("initial snapshot admission violated its invariant"),
+                fsl_analyze::plan_adapter::PlanModelError::Admission(
+                    fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
+                ) => super::ctx_stop(&ctx, stop),
             },
             fsl_analyze::plan_adapter::PlanExecutionError::Policy {
                 position,
@@ -456,6 +467,7 @@ fn stopped_result(
         explored: Default::default(),
         cause: Some(cause),
         negative_step: None,
+        stopped_at: None,
     }
 }
 
@@ -655,6 +667,10 @@ pub(super) fn run_package(
                     ),
             },
         };
+        let render_ctx = fsl_replay_spine::route::route_ctx(
+            ctx.bounds(),
+            filament_eval::StorageLimits::default(),
+        );
         let (result, rendered) = execute_package_plan_with(
             &owner,
             &claim.declaration,
@@ -671,8 +687,8 @@ pub(super) fn run_package(
                 #[cfg(not(feature = "test-support"))]
                 fault: None,
             },
-            &mut ctx,
-            |system, rules, result| render(None, system, rules, result, &ctx),
+            ctx,
+            |system, rules, result| render(None, system, rules, result, &render_ctx),
         )
         .or_else(|error| match error {
             PlanRenderFailure::Render(original) => Err(original),
@@ -850,7 +866,7 @@ fn run_hybrid_plan(
                             .into_iter()
                             .map(|step: fsl_analyze::hybrid_plan_adapter::HybridPlanStep| {
                                 let (operation, delay) = step.into_parts();
-                                Ok(RenderedStep {
+                                Ok::<RenderedStep, RunCause>(RenderedStep {
                                     operation,
                                     arguments: Vec::new(),
                                     receiver: None,
@@ -862,7 +878,7 @@ fn run_hybrid_plan(
                                 })
                             })
                             .collect::<Result<Vec<_>, RunCause>>()?;
-                        Ok(RenderedPlan {
+                        Ok::<_, RunCause>(RenderedPlan {
                             steps,
                             states: vec![
                                 json!({"mode": initial_mode}),
@@ -932,8 +948,12 @@ fn source_failure(
         PlanReaderError::NotAPlan(_)
         | PlanReaderError::UnknownOperation(_)
         | PlanReaderError::PackageInput(_)
-        | PlanReaderError::PackageUnsupported(_) => {
+        | PlanReaderError::PackageUnsupported(_)
+        | PlanReaderError::Policy(_) => {
             return method_failure(&error.to_string());
+        }
+        PlanReaderError::Stopped(stop) => {
+            return super::stop_cause(stop, |stop| intake.exec().stop_record(stop));
         }
         PlanReaderError::ConflictingIdentity(conflict) => {
             return match conflict.admission_failure() {
@@ -1211,7 +1231,7 @@ fn render<'a, T: fsl_eval::value::PlanTerms<'a>>(
                         let mut delay = super::plan_request::rational(delay, ctx)
                             .map_err(|stop| super::ctx_stop(ctx, stop))?;
                         delay["unit"] = json!(unit);
-                        Ok(delay)
+                        Ok::<Json, RunCause>(delay)
                     })
                     .transpose()?,
                 receiver: step.receiver().map(rendered_argument).transpose()?,
