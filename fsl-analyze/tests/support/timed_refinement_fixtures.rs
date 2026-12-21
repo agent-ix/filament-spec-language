@@ -146,10 +146,20 @@ pub(crate) fn refinement_provisions(
     let admitted_package = admitted
         .package(&identity)
         .expect("the abstract package is admitted");
-    let mut join_budget = limits.read_limits().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
-    let identities = fsl_package::identity_rows(emission, admitted_package, &mut join_budget)
+    let join_budget = limits.read_limits().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let identities = fsl_package::identity_rows(
+        emission,
+        admitted_package,
+        join_budget.bounds(),
+        join_budget.storage(),
+    )
         .expect("the abstract package identity rows read");
-    let equality = fsl_package::equality_witness(emission, admitted_package, &mut join_budget)
+    let equality = fsl_package::equality_witness(
+        emission,
+        admitted_package,
+        join_budget.bounds(),
+        join_budget.storage(),
+    )
         .expect("the abstract package equality rows read");
     let supply = fsl_replay::AbstractModelJoinSupply {
         identities,

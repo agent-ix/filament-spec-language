@@ -799,12 +799,12 @@ fn fixture_action(
         .expect("the fixture declares this operation");
     let identity = fsl_eval::simulation::model::ScheduledIdentity {
         operation: operation.to_owned(),
-        receiver: witness
-            .binding
-            .as_ref()
-            .expect("this fixture binds the Call receiver")
-            .checked_copy(fixture_bounds(), fixture_storage())
-            .expect("fixture binding fits"),
+        receiver: super::copy_object_reference(
+            witness
+                .binding
+                .as_ref()
+                .expect("this fixture binds the Call receiver"),
+        ),
         arguments: Vec::new(),
     };
     ProductAction::Identity(

@@ -29,7 +29,7 @@ use fsl_replay::{
     ResultLabel, RunStats, SettlementBasis, SmtEncodingLimits, TemporalCertificateCheck,
     TerminalValue,
 };
-use fsl_replay_base::test_support::prelude::*;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -594,7 +594,8 @@ fn a_backward_edge_rejection_is_written_in_the_fspec_locus_form() {
             fsl_foundation::RequestIndex::new(0),
             fsl_foundation::BackendId::new("en-1"),
             Box::new(record),
-            &mut output_admission,
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the original owner retains the actual hyper rejection");
     assert_backward_edge_at(

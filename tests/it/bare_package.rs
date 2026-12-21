@@ -1192,10 +1192,11 @@ fn the_supplied_identity_rows_project_a_record_typed_capture_on_the_bare_route()
     let rows = fsl_package::identity_rows(
         &built.emission,
         read.admitted(),
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
+        evidence_context.bounds(),
+        evidence_context.storage(),
     )
     .expect("final identity rows");
-    let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget(evidence_context.bounds());
     let bare = BarePackage::new(read.admitted())
         .with_canonical_bytes(read.canonical_bytes())
         .with_supply(
@@ -2024,11 +2025,11 @@ fn the_view_the_constructors_and_the_writer_refuse_a_budget_one_short() {
 }
 
 /// FR-531-AC-24 (writer half, TC-1331): a handoff request whose native join
-/// limits cannot pay for the complete identity materialization pass is refused
+/// storage cannot pay for the complete identity materialization pass is refused
 /// with the typed denial and writes no directory; exact limits write it.
 #[trace("TC-1331", "FR-531-AC-24")]
 #[test]
-fn the_writer_refuses_native_join_limits_that_cannot_pay_for_the_identity_join() {
+fn the_writer_refuses_native_join_storage_that_cannot_pay_for_the_identity_join() {
     use filament_contract_model::ExactTypeProjectionErrorCode as Code;
     use fsl_command::checked_handoff::{Error, ErrorCode};
     let scratch = tempfile::tempdir().expect("tempdir");
@@ -2052,13 +2053,23 @@ fn the_writer_refuses_native_join_limits_that_cannot_pay_for_the_identity_join()
     let materialize_dependencies = |budget: &mut filament_contract_model::NativeJoinBudget| {
         let mut files = Vec::new();
         for (index, (_, emission, package)) in dependencies.iter().enumerate() {
-            let identities = fsl_package::identity_rows(&emission, package, budget)
+            let identities = fsl_package::identity_rows(
+                &emission,
+                package,
+                budget.bounds(),
+                budget.storage(),
+            )
                 .expect("the allowance pays for dependency identities");
             files.push((
                 format!("dependencies/{index}/identities.json"),
                 identities.to_bytes(package).expect("dependency identities"),
             ));
-            let equality = fsl_package::equality_witness(&emission, package, budget)
+            let equality = fsl_package::equality_witness(
+                &emission,
+                package,
+                budget.bounds(),
+                budget.storage(),
+            )
                 .expect("the allowance pays for dependency equality");
             files.push((
                 format!("dependencies/{index}/equality.json"),
@@ -2070,24 +2081,27 @@ fn the_writer_refuses_native_join_limits_that_cannot_pay_for_the_identity_join()
     let mut measure = filament_contract_model::NativeJoinBudget::new(1 << 30, 1 << 30);
     let dependency_files = materialize_dependencies(&mut measure);
     let dependency_need = measure.consumed();
-    let identities = fsl_package::identity_rows(&built.emission, read.admitted(), &mut measure)
+    let identities = fsl_package::identity_rows(
+        &built.emission,
+        read.admitted(),
+        measure.bounds(),
+        measure.storage(),
+    )
         .expect("measure the same final emission join the writer performs");
     let need = measure.consumed();
-    assert!(need.work > dependency_need.work && need.storage > dependency_need.storage);
-    for (limits, code) in [
-        (
-            fsl_package::NativeJoinLimits::new(need.work - 1, need.storage),
-            Code::ExhaustedWork,
-        ),
-        (
-            fsl_package::NativeJoinLimits::new(need.work, need.storage - 1),
-            Code::ExhaustedStorage,
-        ),
-    ] {
+    assert!(need.storage > dependency_need.storage);
+    let limits = fsl_package::NativeJoinLimits::new(1 << 30, need.storage - 1);
+    let code = Code::ExhaustedStorage;
+    {
         let mut oracle = limits.budget();
         let _ = materialize_dependencies(&mut oracle);
         let IdentityFileRefusal::Rows(expected) =
-            fsl_package::identity_rows(&built.emission, read.admitted(), &mut oracle)
+            fsl_package::identity_rows(
+                &built.emission,
+                read.admitted(),
+                oracle.bounds(),
+                oracle.storage(),
+            )
                 .expect_err("one-short root-identity allowance refuses its final copy")
         else {
             panic!("the root-identity denial retains its compact row cause");
@@ -2113,11 +2127,7 @@ fn the_writer_refuses_native_join_limits_that_cannot_pay_for_the_identity_join()
                 assert_eq!(*native, expected, "resource, amount, locus and full bound");
                 assert_eq!(
                     native.code(),
-                    if code == Code::ExhaustedWork {
-                        fsl_package::NativeRowErrorCode::WorkLimit
-                    } else {
-                        fsl_package::NativeRowErrorCode::StorageLimit
-                    }
+                    fsl_package::NativeRowErrorCode::StorageLimit
                 );
                 assert_eq!(
                     native.locus(),
@@ -2128,17 +2138,9 @@ fn the_writer_refuses_native_join_limits_that_cannot_pay_for_the_identity_join()
                 );
                 assert_eq!(
                     denial.limit.setting().name(),
-                    if code == Code::ExhaustedWork {
-                        "i2.work_units"
-                    } else {
-                        "i2.native_join_storage"
-                    }
+                    "i2.native_join_storage"
                 );
-                let bound = if code == Code::ExhaustedWork {
-                    limits.work
-                } else {
-                    limits.storage
-                };
+                let bound = limits.storage;
                 assert_eq!(denial.limit.configured_bound(), bound);
                 assert_eq!(native.configured_bound(), Some(bound));
                 assert!(denial.limit.actual() > u128::from(bound));
@@ -2150,30 +2152,36 @@ fn the_writer_refuses_native_join_limits_that_cannot_pay_for_the_identity_join()
     }
     // The complete writer continues from identities into equality on this
     // same ledger, including when no equality applications were emitted.
-    let equality = fsl_package::equality_witness(&built.emission, read.admitted(), &mut measure)
+    let equality = fsl_package::equality_witness(
+        &built.emission,
+        read.admitted(),
+        measure.bounds(),
+        measure.storage(),
+    )
         .expect("measure the writer's equality materialization after identities");
     let complete_need = measure.consumed();
-    assert!(complete_need.work > need.work);
     assert!(complete_need.storage > need.storage);
-    for (work, storage, code, setting) in [
-        (
-            complete_need.work - 1,
-            complete_need.storage,
-            fsl_package::NativeRowErrorCode::WorkLimit,
-            "i2.work_units",
-        ),
-        (
-            complete_need.work,
-            complete_need.storage - 1,
-            fsl_package::NativeRowErrorCode::StorageLimit,
-            "i2.native_join_storage",
-        ),
-    ] {
+    for (work, storage, code, setting) in [(
+        1 << 30,
+        complete_need.storage - 1,
+        fsl_package::NativeRowErrorCode::StorageLimit,
+        "i2.native_join_storage",
+    )] {
         let mut oracle = filament_contract_model::NativeJoinBudget::new(work, storage);
         let _ = materialize_dependencies(&mut oracle);
-        fsl_package::identity_rows(&built.emission, read.admitted(), &mut oracle)
+        fsl_package::identity_rows(
+            &built.emission,
+            read.admitted(),
+            oracle.bounds(),
+            oracle.storage(),
+        )
             .expect("the complete-writer boundary still pays for identities");
-        let expected = fsl_package::equality_witness(&built.emission, read.admitted(), &mut oracle)
+        let expected = fsl_package::equality_witness(
+            &built.emission,
+            read.admitted(),
+            oracle.bounds(),
+            oracle.storage(),
+        )
             .expect_err("one-short complete allowance refuses during equality");
         assert_eq!(expected.code(), code);
         assert_eq!(expected.denied(), oracle.first_unpaid());
@@ -2203,9 +2211,8 @@ fn the_writer_refuses_native_join_limits_that_cannot_pay_for_the_identity_join()
     let target = scratch.path().join("written");
     let mut exact = request("event_position", Corpus::None);
     exact.emit.package_name = package_name;
-    exact.native_join =
-        fsl_package::NativeJoinLimits::new(complete_need.work, complete_need.storage);
-    write(&exact, &target).expect("exact complete work and storage write the directory");
+    exact.native_join = fsl_package::NativeJoinLimits::new(1 << 30, complete_need.storage);
+    write(&exact, &target).expect("the complete storage allowance writes the directory");
     assert_eq!(
         std::fs::read(target.join("identities.json")).expect("written identity file"),
         identities

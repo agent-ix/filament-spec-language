@@ -378,12 +378,6 @@ impl World {
         universes: Vec<PopulationUniverse>,
         limits: ModelCheckLimits,
     ) -> Result<fsl_analyze::model_check::StateGraphRun, ModelCheckRefusal> {
-        let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut graph_output_owner =
-            crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
-
         let body = format!("possible Reach using v over (x: M::{over}) {{ true }}\n");
         let graph = declarations_in(PACKAGE, &self.documents.document, &body)
             .check(
@@ -412,7 +406,6 @@ impl World {
                 seed: None,
                 retained: None,
             },
-            &mut graph_output_owner,
             &mut root.exec(),
         )?;
         Ok(run)
@@ -1719,13 +1712,15 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
         let identities = fsl_package::identity_rows(
             &emission,
             &admitted,
-            &mut V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("authentic identity rows");
         let equality = fsl_package::equality_witness(
             &emission,
             &admitted,
-            &mut V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("authentic equality rows");
         let bare = BarePackage::new(&admitted)
@@ -2654,7 +2649,6 @@ fn hyper_instances_are_the_admitted_keys_of_the_overlapping_populations() {
             max_depth: None,
             seed: None,
         },
-        &mut graph_output_owner,
         &mut root.exec(),
     )
     .expect("the HP-5 run is not refused");

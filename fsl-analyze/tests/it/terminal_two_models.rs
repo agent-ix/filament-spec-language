@@ -381,7 +381,6 @@ fn package_state_graph_value(
             seed: None,
             retained: None,
         },
-        output_owner,
         &mut TestRoot::new().exec(),
     )
     .unwrap_or_else(|error| panic!("direct package state-graph check failed: {error:?}"));
@@ -470,7 +469,7 @@ fn source_state_graph_run(
         seed: None,
         retained: None,
     };
-    check_state_graph(request, output_owner, &mut TestRoot::new().exec())
+    check_state_graph(request, &mut TestRoot::new().exec())
         .expect("the source state graph runs")
 }
 
@@ -965,10 +964,19 @@ fn bare_terminal_keys(
         V2ReadLimits::fixture(),
     )
     .expect("the strict reader admits the package");
-    let mut budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
-    let identities =
-        fsl_package::identity_rows(&emission, &admitted, &mut budget).expect("the identity rows");
-    let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget)
+    let identities = fsl_package::identity_rows(
+        &emission,
+        &admitted,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("the identity rows");
+    let equality = fsl_package::equality_witness(
+        &emission,
+        &admitted,
+        fixture_bounds(),
+        fixture_storage(),
+    )
         .expect("the equality rows");
     let mut budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let bare = BarePackage::new(&admitted)

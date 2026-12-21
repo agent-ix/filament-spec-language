@@ -207,9 +207,9 @@ fn admitted_task_input_preserves_original_cancellation_and_live_storage() {
     )
     .expect("admit emitted task package");
     let mut original = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
-    let identities = fsl_package::identity_rows(&emission, &admitted, &mut original)
+    let identities = fsl_package::identity_rows(&emission, &admitted, original.bounds(), original.storage())
         .expect("admitted identity rows");
-    let equality = fsl_package::equality_witness(&emission, &admitted, &mut original)
+    let equality = fsl_package::equality_witness(&emission, &admitted, original.bounds(), original.storage())
         .expect("admitted equality rows");
     let bare = BarePackage::new(&admitted)
         .with_supply(
@@ -220,11 +220,12 @@ fn admitted_task_input_preserves_original_cancellation_and_live_storage() {
             &mut original,
         )
         .expect("authentic task identity supply");
-    let owner = PackageModelInput::of(
+    let owner = PackageModelInput::of_bounded(
         &bare,
         source.packages,
         ModelNormalizationLimits::default(),
-        &mut original,
+        original.bounds(),
+        original.storage(),
     )
     .expect("task model input");
     let input = owner.input();
@@ -251,7 +252,8 @@ fn admitted_task_input_preserves_original_cancellation_and_live_storage() {
             owner.refinement_model(),
             input.operations,
             &selected,
-            &stopped,
+            stopped.bounds(),
+            stopped.storage(),
         );
         assert!(
             matches!(refusal, Err(fsl_package::TaskInputRefusal::Preparation(Stop::Cancelled { cause: actual })) if actual == cause)
@@ -267,7 +269,8 @@ fn admitted_task_input_preserves_original_cancellation_and_live_storage() {
             owner.refinement_model(),
             input.operations,
             &selected,
-            &original,
+            original.bounds(),
+            original.storage(),
         )
         .expect("same retained task input under the original allowance");
     for collection in &tasks {
@@ -287,7 +290,8 @@ fn admitted_task_input_preserves_original_cancellation_and_live_storage() {
         owner.refinement_model(),
         input.operations,
         &selected,
-        &original,
+        original.bounds(),
+        original.storage(),
     );
     assert!(
         matches!(refusal, Err(fsl_package::TaskInputRefusal::Preparation(
@@ -301,7 +305,8 @@ fn admitted_task_input_preserves_original_cancellation_and_live_storage() {
             owner.refinement_model(),
             input.operations,
             &selected,
-            &original,
+            original.bounds(),
+            original.storage(),
         )
         .expect("released storage admits the same original tasks");
     assert_eq!(retried, tasks);

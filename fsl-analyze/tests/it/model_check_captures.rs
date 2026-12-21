@@ -670,13 +670,14 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
         let bare = handoff.bare();
         let source = world.subject(&["c"]);
         let fixture = fsl_replay_base::test_support::FixtureContext::new();
-        let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds())
-            .with_execution(fixture.bounds(), fixture.storage());
-        let input = PackageModelInput::of(&bare, source.simulation.packages,
-            ModelNormalizationLimits::default(), &mut budget).expect("the package model input");
-        let native_budget = std::sync::Arc::new(std::sync::Mutex::new(budget));
-        let input = input.with_reference_budget(native_budget.clone(),
-            filament_semantic_value::identity_limits::IdentityLimits::default());
+        let input = PackageModelInput::of_bounded(
+            &bare,
+            source.simulation.packages,
+            ModelNormalizationLimits::default(),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the package model input");
         let mut bytes = world.subject(&["c"]);
         bytes.simulation.input = input.input();
         assert!(bytes.simulation.source_package().is_none());
@@ -767,7 +768,7 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
                     ModelCheckOutcome::HoldsReduced { .. })));
             }
         }
-        let storage = native_budget.lock().expect("native budget").storage().clone();
+        let storage = bytes_exec.builder().clone();
         let bound = storage.bound();
         let held = storage.reserve(bound - storage.live()).expect("hold the remaining native storage");
         let bytes_state = &bytes_system.initial_states(&bytes_exec).expect("the fixture native initial domain constructs")[0];

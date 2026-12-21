@@ -3254,8 +3254,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
     for checks in [0, 1] {
         let mut owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: 1024,
-                output_bytes: 65_536,
+                projected_nodes: 1024,
             },
         );
         let (shared, _) = fsl_replay::TerminalRecord::proved(
@@ -3966,8 +3965,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
     );
     let mut owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1024,
-            output_bytes: 65_536,
+            projected_nodes: 1024,
         },
     );
     let (refinement_record, _) = native
