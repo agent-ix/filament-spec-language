@@ -153,9 +153,9 @@ fn with_dense_package(
     let admitted =
         fsl_package::admit_checked_package(emission.package().bytes(), packages, limits).unwrap();
     let mut witness_budget = limits.native_join_budget();
-    let identities = fsl_package::identity_rows(&emission, &admitted, &mut witness_budget).unwrap();
-    let equality =
-        fsl_package::equality_witness(&emission, &admitted, &mut witness_budget).unwrap();
+    let (bounds, storage) = kernel();
+    let identities = fsl_package::identity_rows(&emission, &admitted, &bounds, &storage).unwrap();
+    let equality = fsl_package::equality_witness(&emission, &admitted, &bounds, &storage).unwrap();
     let bare = BarePackage::new(&admitted)
         .with_supply(
             fsl_package::BareSupply {
