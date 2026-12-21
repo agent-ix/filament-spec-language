@@ -28,6 +28,14 @@ use crate::native_scalars::family_text;
 use crate::support::kernel::{self, bounds, built, storage};
 use crate::support::route;
 
+fn native_join_budget() -> fsl_package::NativeJoinBudget {
+    let limits = fsl_package::V2ReadLimits::fixture();
+    let bounds = route::bounds();
+    let storage = route::builder(limits.storage);
+    fsl_package::NativeJoinBudget::new(limits.work, limits.storage)
+        .with_execution(&bounds, &storage)
+}
+
 const F64: &str = "Float64[nearest-even]";
 
 /// One route's outcome (its value rendered by [`family_text`]), loss records,
@@ -1044,7 +1052,7 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
     )
     .expect("the bytes-only reader admits the emitted package");
     let admitted = read.admitted();
-    let mut supply_budget = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let mut supply_budget = native_join_budget();
     let identities = fsl_package::identity_rows(&emission, admitted, &mut supply_budget)
         .expect("the source identity rows materialize");
     let bare = fsl_package::BarePackage::new(admitted)
@@ -1130,7 +1138,7 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
         .expect("the source-owned receiver admits in the bare world"),
     );
     let evaluate_bytes = |bounds: &filament_exact::Bounds| {
-        let mut native_budget = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+        let mut native_budget = native_join_budget();
         fsl_eval::value::evaluate_bare_source_operation_clause(
             &bare,
             &anchor,
@@ -1143,7 +1151,7 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
             &mut native_budget,
         )
     };
-    let mut projection_budget = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let mut projection_budget = native_join_budget();
     let debug_projection = bare
         .project_source_operation_clause(
             &anchor,
@@ -1175,7 +1183,7 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
     let source_refusal = evaluate_source_clause("rootCall", &route::bounds())
         .expect_err("rootCall is a precondition of probe, not of size");
     let refusal_bounds = route::bounds();
-    let mut refusal_budget = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let mut refusal_budget = native_join_budget();
     let Err(fsl_eval::value::BareSourceOperationEvaluationFailure::Call(package_refusal)) =
         fsl_eval::value::evaluate_bare_source_operation_clause(
             &bare,
@@ -1378,7 +1386,7 @@ fn probe_a_source_field_read_on_both_routes() {
     )
     .expect("the strict reader admits the emitted package");
     let admitted = read.admitted();
-    let mut native_budget = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let mut native_budget = native_join_budget();
     let identities = fsl_package::identity_rows(&emission, admitted, &mut native_budget)
         .expect("source-object identity rows materialize");
     let bare = fsl_package::BarePackage::new(admitted)
@@ -1488,7 +1496,7 @@ fn bare_operation_selection_uses_a_finite_caller_budget_and_keeps_its_typed_stop
     )
     .expect("the checked bytes are admitted");
     let admitted = read.admitted();
-    let mut supply_budget = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let mut supply_budget = native_join_budget();
     let identities = fsl_package::identity_rows(&emission, admitted, &mut supply_budget)
         .expect("the source identity rows materialize");
     let bare = fsl_package::BarePackage::new(admitted)
