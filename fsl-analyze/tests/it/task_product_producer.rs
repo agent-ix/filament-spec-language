@@ -271,13 +271,15 @@ fn clockful_no_release_transport_preserves_context_and_rejects_tampering() {
     );
     let mut wrong_clock = wire.clone();
     wrong_clock["bounds"][0]["clock"] = json!("not-the-source-clock");
-    assert!(ZoneCertificate::from_wire_with_source(
-        &wrong_clock,
-        built.obligation.clone(),
-        product.source(),
-        &exec,
-    )
-    .is_err());
+    assert!(matches!(
+        ZoneCertificate::from_wire_with_source(
+            &wrong_clock,
+            built.obligation.clone(),
+            product.source(),
+            &exec,
+        ),
+        Err(fsl_replay::ZoneCertificateWireError::Shape(_))
+    ));
     let mut fragment = wire.clone();
     fragment["edges"][0]["part"] = json!(999);
     assert!(matches!(
@@ -341,13 +343,15 @@ fn clockful_no_release_transport_preserves_context_and_rejects_tampering() {
         .expect("edges")
         .last_mut()
         .expect("delay")["part"] = json!(0);
-    assert!(ZoneCertificate::from_wire_with_source(
-        &delay_part,
-        built.obligation.clone(),
-        product.source(),
-        &exec,
-    )
-    .is_err());
+    assert!(matches!(
+        ZoneCertificate::from_wire_with_source(
+            &delay_part,
+            built.obligation.clone(),
+            product.source(),
+            &exec,
+        ),
+        Err(fsl_replay::ZoneCertificateWireError::Shape(_))
+    ));
     assert!(matches!(
         verdict(&world, "NFp", &read, CertificateCheckLimits::default()),
         Ok(ZoneCertificateVerdict::Rejected(_))

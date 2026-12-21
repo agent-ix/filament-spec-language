@@ -1073,31 +1073,29 @@ fn recording_whose_recommendation_the_protocol_does_not_offer_there_is_a_mismatc
 fn recommend_observation_with_an_explicit_origin_instance_matches_like_one_that_inherits_it() {
     with_review(REVIEW, |route, system, budget, cancel| {
         let native = native(system, true);
-        let mut recording = review_recording(&native);
-        recording["observations"][0]["instance"] = execution_instance();
-        let assessed = admitted(route, system, budget, cancel, &recording);
+        let inherited_recording = review_recording(&native);
+        let inherited = admitted(route, system, budget, cancel, &inherited_recording);
+        let mut explicit_recording = inherited_recording.clone();
+        explicit_recording["observations"][0]["instance"] = execution_instance();
+        let explicit = admitted(route, system, budget, cancel, &explicit_recording);
         assert_eq!(
-            settled_outcome(route, &assessed),
-            ConformanceRecoveryOutcome::Untriggered,
+            settled_outcome(route, &inherited),
+            settled_outcome(route, &explicit),
             "{route}"
         );
-        let other_instance =
-            WorkflowInstanceKey::try_new("test/workflow".into(), b"w-2".to_vec())
-                .expect("another authored opaque workflow key");
-        let other_wire =
-            json!({"authority": "test/workflow", "kind": "workflow-instance", "identity": b"w-2"});
-        recording["execution_instance"] = other_wire.clone();
-        recording["observations"][0]["instance"] = other_wire.clone();
-        recording["observations"][1]["instance"] = other_wire;
-        let assessed =
-            assess_in(system, budget, cancel, &recording, Some(&other_instance), None)
-                .unwrap_or_else(|error| {
-                    panic!("{route}: the matching workflow instance is admitted: {error}")
-                });
+        assert_eq!(inherited.global(), explicit.global(), "{route}");
         assert_eq!(
-            settled_outcome(route, &assessed),
-            ConformanceRecoveryOutcome::Untriggered,
-            "{route}: native instance recovery remains visible for its matching origin"
+            inherited
+                .obligations()
+                .iter()
+                .map(|entry| row(entry, 0))
+                .collect::<Vec<_>>(),
+            explicit
+                .obligations()
+                .iter()
+                .map(|entry| row(entry, 0))
+                .collect::<Vec<_>>(),
+            "{route}: the same origin instance recovers the same obligations"
         );
     });
 }

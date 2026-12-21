@@ -871,9 +871,14 @@ fn each_timed_verdict_row_settles_as_stated() {
         fixture.bounds().cancel(),
     );
     assert!(
-        matches!(&cancelled, Err(fsl_analyze::zone_check::ZoneCheckRefusal::Stopped(
-            fsl_analyze::zone_check::ZoneStop::Cancelled
-        ))),
+        matches!(
+            &cancelled,
+            Err(crate::zone_search::ZoneFixtureFailure::Check(
+                fsl_analyze::zone_check::ZoneCheckRefusal::Stopped(
+                    fsl_analyze::zone_check::ZoneStop::Cancelled
+                )
+            ))
+        ),
         "the typed cancellation reaches the fixture caller: {cancelled:?}"
     );
 
