@@ -724,10 +724,16 @@ mod candidate_admission_tests {
     #[trace("FSpec-FR-819-AC-1")]
     #[test]
     fn candidate_admission_rejects_non_package_bytes() {
+        let read_limits = fsl_package_base::V2ReadLimits::fixture();
+        let bounds = filament_exact::Bounds::new(
+            read_limits.value_limits(),
+            filament_exact::Cancel::new(),
+        );
         let failure = admit_candidate(
             b"not a checked package",
             &fsl_semantics::model::intake::ModelPackageInput::default(),
-            fsl_package_base::V2ReadLimits::fixture(),
+            read_limits,
+            &bounds,
         )
         .expect_err("invalid bytes are rejected by checked-package admission");
 
