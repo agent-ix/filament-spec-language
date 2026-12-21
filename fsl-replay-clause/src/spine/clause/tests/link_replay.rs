@@ -266,13 +266,7 @@ fn replay_rehome(modifies: &[String], change: ClaimedChange) -> FrameReplayResul
         .expect("operation frame lookup completes")
         .expect("RehomePost names the operation");
     let (anchor, frame_node) = (wire(frame.anchor()), wire(frame.frame()));
-    let occurrence = OccurrenceKey::new(
-        frame_node.clone(),
-        frame.frame_origin().clone(),
-        fixture.bounds(),
-        fixture.storage(),
-    )
-    .expect("the fixture occurrence is bounded");
+    let occurrence = OccurrenceKey::new(frame_node.clone(), frame.frame_origin().clone());
     let target = fsl_replay_base::target::ReplayTarget::FrameOperation(FrameOperation {
         object: fsl_foundation::QualifiedName::new(vec![identifier("Orders"), identifier("Pump")])
             .unwrap(),

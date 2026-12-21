@@ -974,7 +974,7 @@ mod tests {
         let ValueType::Composite(key) = &counter else {
             unreachable!("Counter is a record")
         };
-        let samples = [0, 1, 2].map(|level| sample(key.clone(), level)).to_vec();
+        let samples = Vec::from([0, 1, 2].map(|level| sample(key.clone(), level)));
 
         let insufficient = run_trace_subject_clause(request("A", copy_type(&counter), copy_values(&samples)))
             .expect("valid input reports");
@@ -1013,7 +1013,7 @@ mod tests {
         assert!(decisive.aggregate.is_some());
         assert_eq!(decisive.position, Some(0));
 
-        let each_samples = [0, 1, 2].map(|level| sample(key.clone(), level)).to_vec();
+        let each_samples = Vec::from([0, 1, 2].map(|level| sample(key.clone(), level)));
         let each = run_trace_subject_clause(request("Each", copy_type(&counter), copy_values(&each_samples)))
             .expect("valid on-each input reports");
         assert!(matches!(
@@ -1143,13 +1143,13 @@ mod tests {
         let ValueType::Composite(key) = &counter else {
             unreachable!("Counter is a record")
         };
-        let valid = [0, 1, 2].map(|level| sample(key.clone(), level)).to_vec();
+        let valid = Vec::from([0, 1, 2].map(|level| sample(key.clone(), level)));
         let ValueType::Composite(other_key) = &other else {
             unreachable!("Other is a record")
         };
         let other_samples = [0, 1, 2]
             .map(|level| sample(other_key.clone(), level))
-            .to_vec();
+            .into();
         let requests = [
             request("A", copy_type(&counter), Vec::new()),
             request("A", copy_type(&counter), vec![Value::Boolean(true)]),
@@ -1187,7 +1187,7 @@ mod tests {
         let ValueType::Composite(key) = &counter else {
             unreachable!("Counter is a record")
         };
-        let samples = [1, 2, 3].map(|level| sample(key.clone(), level)).to_vec();
+        let samples = Vec::from([1, 2, 3].map(|level| sample(key.clone(), level)));
         let report = run_trace_subject_clause(request("Plain", counter, samples))
             .expect("valid record trace reports");
         assert!(matches!(
