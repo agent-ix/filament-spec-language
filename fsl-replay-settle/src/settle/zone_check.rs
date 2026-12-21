@@ -1250,22 +1250,33 @@ fn timed_stopped(cause: TimedRefinementStop, ctx: &EvalContext<'_>) -> ZoneCheck
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fsl_foundation::budget::{OutputAdmissionFailure, OutputAdmissionLimits};
     use fsl_replay_base::proof_result::certificate_locus::CertificateLocus;
     use fsl_replay_base::proof_result::certificate_rule::CertificateRule;
     use ix_trace_rs::trace;
 
+    fn eval(builder_bytes: u64) -> EvalContext<'static> {
+        let bounds = fsl_replay_base::test_support::fixture_bounds();
+        EvalContext::route_root(
+            bounds,
+            filament_eval::StorageLimits {
+                pending_bytes: 1 << 20,
+                builder_bytes,
+            },
+            fsl_eval::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        )
+    }
+
     #[test]
     #[trace("FR-235-AC-2")]
     fn an_unsupported_certificate_refusal_is_a_failure_without_evidence() {
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 1024,
-            output_bytes: 1024,
-        });
+        let context = eval(1024);
         let record = certified::<()>(
             Err(ZoneCertificateRefusal::UnsupportedItem),
             None,
-            &mut owner,
+            &context,
         )
         .expect("the private refusal map needs no retained witness");
         assert!(matches!(
@@ -1279,10 +1290,7 @@ mod tests {
     #[test]
     #[trace("FR-235-AC-2", "FR-430-AC-8")]
     fn rejected_and_stopped_checks_keep_their_exact_locus_and_bound() {
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 1024,
-            output_bytes: 1024,
-        });
+        let context = eval(1024);
         for at in [
             CertificateLocus::Entry { index: 0 },
             CertificateLocus::ZoneNode { node: 0 },
@@ -1293,7 +1301,7 @@ mod tests {
                 at,
             });
             let record =
-                certified::<()>(Ok(verdict), None, &mut owner).expect("retained rejection");
+                certified::<()>(Ok(verdict), None, &context).expect("retained rejection");
             let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }) =
                 record.value.native_value()
             else {
@@ -1317,7 +1325,7 @@ mod tests {
             value: 9,
             required: None,
         });
-        let record = certified::<()>(Ok(stop), None, &mut owner).expect("retained stop");
+        let record = certified::<()>(Ok(stop), None, &context).expect("retained stop");
         assert!(matches!(
             record.value.incomplete_cause(),
             Some(IncompleteCause::LimitReached {
@@ -1326,46 +1334,6 @@ mod tests {
                 required: None,
             })
         ));
-    }
-
-    #[test]
-    fn replay_materialization_denial_keeps_its_native_owner_failure() {
-        let owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
-        });
-        let original = OutputAdmissionFailure::Work {
-            limit: 0,
-            consumed: 0,
-            requested: 1,
-        };
-        let refusal = replay_refusal(ReplayRefusal::OutputAdmission(original))
-            .expect_err("replay materialization cannot become an inconclusive verdict");
-        let ZoneSettleRefusal::ReplayMaterialization(original) = refusal else {
-            panic!("the original replay failure must reach the request boundary");
-        };
-        let original = *original;
-        let ReplayRefusal::OutputAdmission(original_failure) = &original else {
-            panic!("the original typed owner refusal must remain available before projection");
-        };
-        let original_pointer = std::ptr::from_ref(original_failure);
-        assert_eq!((owner.work_units(), owner.output_bytes()), (0, 0));
-        let ReplayRefusal::OutputAdmission(after_settlement) = &original else {
-            panic!("settlement must retain the original typed owner refusal");
-        };
-        assert!(std::ptr::eq(
-            original_pointer,
-            std::ptr::from_ref(after_settlement)
-        ));
-        assert!(matches!(
-            after_settlement,
-            OutputAdmissionFailure::Work {
-                limit: 0,
-                consumed: 0,
-                requested: 1,
-            }
-        ));
-        assert_eq!((owner.work_units(), owner.output_bytes()), (0, 0));
     }
 
     #[test]
@@ -1396,16 +1364,13 @@ mod tests {
                 Code::ResourceExhausted,
             ),
         ];
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
-        });
+        let context = eval(0);
         for (original, expected_code) in cases {
             let original_kind = std::mem::discriminant(&original);
             let refusal = certified::<()>(
                 Err(ZoneCertificateRefusal::SourceKey(original)),
                 None,
-                &mut owner,
+                &context,
             )
             .expect_err("source-key refusal retains its original native data");
             let ZoneSettleRefusal::Check(ZoneCheckRefusal::SourceKey { original, code }) = refusal
@@ -1429,28 +1394,21 @@ mod tests {
                 }
                 _ => panic!("fixture must preserve the exact original variant"),
             }
-            assert_eq!(owner.work_units(), 0);
-            assert_eq!(owner.output_bytes(), 0);
         }
-        assert_eq!(owner.work_units(), 0);
-        assert_eq!(owner.output_bytes(), 0);
     }
 
     #[test]
     fn certificate_locus_retention_denial_returns_the_original_rejection() {
         let key = fsl_eval::simulation::StateKey::from_canonical_bytes(b"{\"state\":7}".to_vec());
         let original_bytes = key.as_bytes().as_ptr();
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 16,
-            output_bytes: 0,
-        });
+        let context = eval(0);
         let refusal = certified::<()>(
             Ok(ZoneCertificateVerdict::Rejected(CertificateRejection {
                 rule: CertificateRule::ShapeMismatch,
                 at: CertificateLocus::ModelKey(key),
             })),
             None,
-            &mut owner,
+            &context,
         )
         .expect_err("the actual output owner denies retaining this locus");
         let ZoneSettleRefusal::CertificateRetention { rejection, failure } = refusal else {
@@ -1462,10 +1420,6 @@ mod tests {
         };
         assert!(std::ptr::eq(key.as_bytes().as_ptr(), original_bytes));
         assert_eq!(key.as_bytes(), b"{\"state\":7}");
-        assert!(matches!(failure,
-            OutputAdmissionFailure::OutputBytes { limit: 0, consumed: 0, requested }
-                if requested > 0));
-        assert_eq!(owner.output_bytes(), 0);
-        assert_eq!(owner.work_units(), 0);
+        assert!(matches!(failure, filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit { class: filament_exact::StorageClass::Builder, bound: 0, .. })));
     }
 }

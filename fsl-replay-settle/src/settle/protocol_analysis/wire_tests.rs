@@ -271,8 +271,7 @@ fn each_protocol_analysis_result_round_trips_as_its_record() {
             if decisive {
                 let mut owner = fsl_foundation::budget::OutputAdmission::new(
                     fsl_foundation::budget::OutputAdmissionLimits {
-                        work_units: 100_000,
-                        output_bytes: 100_000,
+                        projected_nodes: 100_000,
                     },
                 );
                 assert!(back
@@ -482,7 +481,6 @@ fn shared_protocol_settlement_rows_preserve_the_native_wire() {
 #[test]
 #[trace("FR-529-AC-12", "FSpec-FR-492-AC-8", "FSpec-FR-352-AC-14")]
 fn capped_protocol_settlement_preserves_effective_certification_and_source() {
-    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
     use std::sync::Arc;
 
     for key in [projection(), realizability()] {
@@ -500,10 +498,6 @@ fn capped_protocol_settlement_preserves_effective_certification_and_source() {
         let source = Arc::new(TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Certified,
-        });
-        let owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
         });
         for sharing in 0..3 {
             let capped = TerminalValue::Shared(Arc::clone(&source)).cap_certification_from_bytes();
@@ -541,17 +535,11 @@ fn capped_protocol_settlement_preserves_effective_certification_and_source() {
                 source.proof_view().unwrap().0
             ));
         }
-        assert_eq!(owner.work_units(), 0);
-        assert_eq!(owner.output_bytes(), 0);
     }
 
     let unsupported_basis = Arc::new(TerminalValue::Proved {
         basis: ProofBasis::Checks { success_checks: 1 },
         certification: Certification::Certified,
-    });
-    let _owner = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 0,
-        output_bytes: 0,
     });
     let capped = TerminalValue::Shared(unsupported_basis).cap_certification_from_bytes();
     assert!(matches!(

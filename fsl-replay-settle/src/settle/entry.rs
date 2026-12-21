@@ -2119,11 +2119,14 @@ mod byte_certification_tests {
                 Some(Certification::Certified)
             );
             let source = if shared {
-                let mut owner =
+                let owner =
                     fsl_replay_base::proof_result::read_proof_cap_fixtures::owner(65_536);
                 let (record, source) = entry
                     .record
-                    .try_share_value(&mut owner)
+                    .try_share_value(
+                        fsl_replay_base::test_support::fixture_bounds(),
+                        &owner,
+                    )
                     .expect("share proof");
                 entry.record = record;
                 Some(source)

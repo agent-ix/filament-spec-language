@@ -1053,11 +1053,18 @@ fn settle(
         Ok(wire) => {
             let packages = crate::replay_packages::package_input_for_wire(&wire);
             let limits = ReplayLimits::default();
-            let mut output = fsl_foundation::budget::OutputAdmission::new(
-                fsl_foundation::budget::OutputAdmissionLimits {
-                    work_units: 1_000_000,
-                    output_bytes: u64::MAX,
+            let bounds = fsl_replay_base::test_support::fixture_bounds();
+            let mut eval = fsl_eval::context::EvalContext::route_root(
+                bounds,
+                fsl_eval::StorageLimits::default(),
+                fsl_eval::context::StorageSettings {
+                    builder: "storage.builder_bytes",
+                    pending: "storage.pending_bytes",
                 },
+            );
+            let storage = fsl_replay_base::test_support::fixture_storage();
+            let mut output = fsl_foundation::budget::OutputAdmission::new(
+                fsl_foundation::budget::OutputAdmissionLimits { projected_nodes: 1_000_000 },
             );
             let request = fsl_replay_certificate_check::request::decoder::decode(wire, limits);
             plugin_counterexample_record(
@@ -1067,8 +1074,9 @@ fn settle(
                     request,
                     &packages,
                     limits,
-                    fsl_replay_base::test_support::fixture_bounds().cancel(),
+                    &mut eval,
                     &mut output,
+                    storage,
                 ),
             )
         }

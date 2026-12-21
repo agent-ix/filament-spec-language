@@ -289,7 +289,7 @@ mod tests {
             part: fsl_replay_base::proof_result::certificate_locus::QueryPart::Step { row: None },
         };
         let fixture = fsl_replay_base::test_support::FixtureContext::new();
-        let at = SharedCertificateLocus::try_new(locus, fixture.bounds(), fixture.builder())
+        let at = SharedCertificateLocus::try_new(locus, fixture.bounds(), fixture.storage())
             .expect("the fixture admits the shared locus");
         let settled = settle_step_simulation(StepBackendOutcome::Holds {
             certificate: BackendCertificate::Rejected {

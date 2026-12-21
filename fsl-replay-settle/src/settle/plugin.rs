@@ -86,17 +86,11 @@ mod retained_cause_tests {
     use fsl_replay_base::proof_result::vocabulary::{FslOnlyCause, PluginResultRefusal};
     use fsl_replay_base::proof_result::ProofBasis;
     use super::*;
-    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
     use ix_trace_rs::trace;
 
     #[trace("FR-1052-AC-4", "FSpec-FR-331-AC-87")]
     #[test]
     fn plugin_refuses_the_policy_cause_and_returns_its_original_proof() {
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 64,
-            output_bytes: 65_536,
-        });
-        owner.admit_work(3).unwrap();
         let proof = TerminalRecord::from_plugin_proof(
             RequestIndex::new(0),
             BackendId::new("plugin"),
@@ -111,7 +105,6 @@ mod retained_cause_tests {
             panic!("the policy must retain the original native proof");
         };
         let original_basis = std::ptr::from_ref(original.basis());
-        let prefix = (owner.work_units(), owner.output_bytes());
         let refused = TerminalRecord::from_plugin_inconclusive(
             RequestIndex::new(0),
             BackendId::new("plugin"),
@@ -131,7 +124,6 @@ mod retained_cause_tests {
             ProofBasis::BoundedComplete { depth: 3 }
         ));
         assert_eq!(actual.certification(), fsl_replay_base::proof_result::Certification::Trusted);
-        assert_eq!((owner.work_units(), owner.output_bytes()), prefix);
     }
 
     #[trace("FR-1052-AC-4", "FSpec-FR-331-AC-87")]

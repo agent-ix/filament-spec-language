@@ -402,19 +402,11 @@ mod tests {
     #[trace("FR-192-AC-1", "FR-529-AC-12", "FSpec-FR-492-AC-8")]
     fn byte_read_proof_remains_nonmeasurement() {
         use fsl_replay_base::proof_result::{Certification, ProofBasis};
-        use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
-
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 10,
-            output_bytes: 4096,
-        });
-        owner.admit_work(2).unwrap();
         let value = TerminalValue::Proved {
             basis: ProofBasis::BoundedComplete { depth: 3 },
             certification: Certification::Certified,
         }
         .cap_certification_from_bytes();
-        let prefix = (owner.work_units(), owner.output_bytes());
         let record = statistical_record_of(value);
         assert_eq!(record.measured(), None);
         assert_eq!(record.category(), Category::Success);
@@ -422,7 +414,6 @@ mod tests {
             record.value.certification(),
             Some(Certification::Uncertified)
         );
-        assert_eq!((owner.work_units(), owner.output_bytes()), prefix);
     }
 
 }
