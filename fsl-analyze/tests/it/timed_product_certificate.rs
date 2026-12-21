@@ -894,7 +894,6 @@ fn workload_infinite_mean_checker_keeps_mixed_shapes_on_the_region_route() {
             .and_then(|terminal| terminal.exact_certificate_document())
             .expect("the source claim retains its certificate");
         let root = crate::route::TestRoot::new();
-        let mut exec = root.exec();
         let mut typed = fsl_replay::read_probability_certificate(source_bytes, limits(), root.bounds().cancel())
             .expect("source certificate parses");
         let target_claim =
@@ -902,7 +901,7 @@ fn workload_infinite_mean_checker_keeps_mixed_shapes_on_the_region_route() {
         typed.identity = claim_identity(target_claim).expect("target identity");
         typed.targets.clear();
         let doc: Value = serde_json::from_slice(
-            &fsl_replay::write_probability_certificate(&typed, limits(), &mut exec)
+            &fsl_replay::write_probability_certificate(&typed, limits(), root.bounds().cancel())
                 .expect("rewritten source certificate"),
         )
         .expect("rewritten document parses");
@@ -1178,7 +1177,11 @@ fn cap_two_no_operation_oracle_replays_finite_lower_certificate() {
         .expect("the witness carries its finite Lower subsystem")
         .as_bytes();
     let root = crate::route::TestRoot::new();
-        fsl_replay::read_value_bounds_probability_proof_document(lower, limits(), root.bounds().cancel())
+    let decoded = fsl_replay::read_value_bounds_probability_proof_document(
+        lower,
+        limits(),
+        root.bounds().cancel(),
+    )
             .expect("the witness retains its admitted Lower document");
     assert_eq!(decoded.side, fsl_replay::SubsystemBoundKind::Lower);
     assert_eq!(
@@ -1355,7 +1358,10 @@ fn deadline_at_995_refutes_with_two_losses_at_the_horizon() {
         "after the second loss at 4 ms, the witness advances past the horizon"
     );
     assert_eq!(elapsed, ratio(5, 1));
-    let (_, counterexamples) = fsl_analyze::analyze::split_records(vec![record], &world.package);
+    let root = crate::route::TestRoot::new();
+    let exec = root.exec();
+    let (_, counterexamples) =
+        fsl_analyze::analyze::split_records(vec![record], &world.package, &exec);
     let wire = counterexamples[0]
         .wire
         .as_ref()
@@ -3401,7 +3407,7 @@ fn a_given_draw_product_over_the_edge_limit_is_refused() {
             edges: 3,
             ..limits()
         },
-        &mut crate::route::TestRoot::new().exec(),
+        crate::route::TestRoot::new().bounds().cancel(),
     );
     match refused {
         Err(ProbabilityDocumentError::Limit {
@@ -3734,7 +3740,7 @@ fn an_every_scheduler_race_without_ties_is_one_choice() {
     let fsl_analyze::exact_probabilistic::FhResult::Exact { values, .. } = solved else {
         panic!("an exact value: {solved:?}");
     };
-    assert_eq!(values[high.initial[0].2.index()], ratio(3, 4));
+    assert_eq!(values[high.initial[0].2.index()].as_ref(), &ratio(3, 4));
     let refuted = settle(&world, "RaceHigh");
     assert!(is_refuted(&refuted), "{refuted:#?}");
     let counterexample = refuted
@@ -4487,7 +4493,7 @@ fn certificate_route(
             scalar_bits: 128,
             state_edge_visits: ExactProbLimits::default().max_state_edge_visits,
         },
-        &mut crate::route::TestRoot::new().exec(),
+        crate::route::TestRoot::new().bounds().cancel(),
     )
 }
 

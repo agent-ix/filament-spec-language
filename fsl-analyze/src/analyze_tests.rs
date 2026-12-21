@@ -227,12 +227,19 @@ mod tests {
             memory: Vec::new(),
             effective: Vec::new(),
         };
-        let claim = filament_semantic_value::provenance::OccurrenceKey::declaration(
+        let root = crate::test_context::TestRoot::new();
+        let exec = root.exec();
+        let claim = match filament_semantic_value::provenance::OccurrenceKey::declaration(
             package
                 .checker_record()
                 .function_identity("marker")
                 .expect("fixture function identity"),
-        );
+            exec.bounds(),
+            exec.builder(),
+        ) {
+            Ok(claim) => claim,
+            Err(stop) => std::panic::panic_any(stop),
+        };
         let mut temporal = request::TemporalItem::default();
         temporal.item_kind = fsl_route::request::ItemKind::RaceFreedom;
         temporal.protocol = Some(protocol.clone());
@@ -248,9 +255,6 @@ mod tests {
             options: request::ItemOptions::default(),
             form: Some(request::ItemForm::Temporal(temporal)),
         };
-
-        let root = crate::test_context::TestRoot::new();
-        let exec = root.exec();
 
         assert!(matches!(
             protocol_item::model_subject_replay_route(
@@ -413,6 +417,8 @@ mod tests {
         let point = function.body().location().clone();
         let path = serde_json::to_value(point.path()).expect("native point path");
         let engine = Engine::model_check().expect("the original EN-1 manifest registers");
+        let route_root = crate::test_context::TestRoot::new();
+        let exec = route_root.exec();
         for atom in [false, true] {
             for location in [None, Some(point.clone())] {
                 let located = location.is_some();
@@ -423,6 +429,7 @@ mod tests {
                 let refusal = if atom {
                     items::model_refusal(
                         crate::model_check::refusal::ModelCheckRefusal::AtomRefused(original),
+                        &exec,
                     )
                 } else {
                     items::native_evaluation(original)
@@ -870,6 +877,8 @@ mod tests {
             panic!("the conformance report settles with a terminal record");
         };
         let mut records = [*settled];
+        let route_root = crate::test_context::TestRoot::new();
+        let exec = route_root.exec();
         let document = analyze_document_routed_with_conformance(
             RoutedRecordViews {
                 records: &mut records,
@@ -880,6 +889,7 @@ mod tests {
             &shared,
             &std::collections::BTreeMap::new(),
             |_| None,
+            &exec,
             &mut output_admission,
         )
         .unwrap();
@@ -952,6 +962,8 @@ mod tests {
                 output_bytes: 1_000_000,
             },
         );
+        let route_root = crate::test_context::TestRoot::new();
+        let exec = route_root.exec();
         let document = analyze_document_routed_with_conformance(
             RoutedRecordViews {
                 records: &mut [terminal],
@@ -962,6 +974,7 @@ mod tests {
             &std::collections::BTreeMap::new(),
             &std::collections::BTreeMap::new(),
             |_| None,
+            &exec,
             &mut output_admission,
         )
         .expect("the settled item serializes");
@@ -997,6 +1010,8 @@ mod tests {
                 output_bytes: 1_000_000,
             },
         );
+        let route_root = crate::test_context::TestRoot::new();
+        let exec = route_root.exec();
         let document = analyze_document_routed_with_conformance(
             RoutedRecordViews {
                 records: &mut [terminal],
@@ -1007,6 +1022,7 @@ mod tests {
             &std::collections::BTreeMap::new(),
             &std::collections::BTreeMap::new(),
             |_| None,
+            &exec,
             &mut output_admission,
         )
         .expect("the declined item serializes");
@@ -1989,6 +2005,8 @@ mod tests {
         engines
             .with(engine("test-a", Capability::OperationContract))
             .expect("first");
+        let route_root = crate::test_context::TestRoot::new();
+        let route_exec = route_root.exec();
         let mut write = |available| {
             let item = refusing(|| Refusal::RequiresBound).operation_contract_extent(
                 Capability::OperationContract,
@@ -2011,6 +2029,7 @@ mod tests {
             let document = analyze_document(
                 std::slice::from_mut(&mut record),
                 &[],
+                &route_exec,
                 &mut output_admission,
             )
             .expect("the disposed analyzer record serializes");
@@ -2113,6 +2132,8 @@ mod tests {
         engines
             .with(engine("test-a", Capability::OperationContract))
             .expect("first");
+        let route_root = crate::test_context::TestRoot::new();
+        let route_exec = route_root.exec();
         let diagnostic = unsupported_kind(Capability::OperationContract);
         let item = refusing(|| {
             Refusal::Failed(CatalogCode::new(
@@ -2136,6 +2157,7 @@ mod tests {
         let document = analyze_document(
             std::slice::from_mut(&mut record),
             &[],
+            &route_exec,
             &mut output_admission,
         )
         .expect("the negotiated disposition serializes");
@@ -2292,10 +2314,12 @@ mod tests {
             .with(engine("test-a", Capability::OperationContract))
             .expect("first");
         let expected = bound.clone();
+        let root = crate::test_context::TestRoot::new();
+        let exec = root.exec();
         let refused = move || {
             items::protocol_refusal(crate::model_check::ModelCheckRefusal::RequiresBound(
                 expected.clone(),
-            ))
+            ), &exec)
         };
         let records = analyze_items(
             &engines,
@@ -2693,6 +2717,8 @@ mod tests {
             &unit.selections().models,
             &packages,
             limits.subject.normalization,
+            context.bounds(),
+            context.builder(),
         )
         .expect("fixture declares no model imports");
         let graph = fsl_semantics::check::PackageDeclarations::assemble(
@@ -2701,6 +2727,8 @@ mod tests {
             unit,
             models,
             Vec::new(),
+            context.bounds(),
+            context.builder(),
         )
         .expect("fixture assembles")
         .check(

@@ -90,7 +90,9 @@ fn one_time_lock_freedom_item_per_timed_subject() {
     );
     assert_eq!(obligation.kind, ObligationKind::TimeLockFreedom);
     assert_ne!(*obligation, deadlock[0].1);
-    assert!(both.iter().all(|item| item.obligation() != *obligation));
+    assert!(both
+        .iter()
+        .all(|item| item.obligation().kind != obligation.kind));
 
     let mixed = [
         ModelTemporalItem {

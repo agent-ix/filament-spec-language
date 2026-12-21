@@ -198,7 +198,8 @@ fn a_model_replay_acquisition_allocation_keeps_the_actual_item_resource_evidence
         )
         .expect("the declared analysis output allowance admits this request")
     };
-    let (mut records, found) = split_records(records, case.checked());
+    let root = TestRoot::new();
+    let (mut records, found) = split_records(records, case.checked(), &root.exec());
     assert!(found.is_empty());
     assert_allocation_outcome(&mut records, 7331, &mut output_admission);
 }
@@ -1212,7 +1213,8 @@ fn a_one_byte_retention_allowance_stops_before_the_first_stored_state() {
             )
             .expect("the declared analysis output allowance admits this request")
         };
-        let (mut records, found) = split_records(records, case.checked());
+        let root = TestRoot::new();
+        let (mut records, found) = split_records(records, case.checked(), &root.exec());
         assert_eq!(records.len(), 1);
         (records.remove(0), found.len())
     };

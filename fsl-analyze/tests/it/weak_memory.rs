@@ -1655,7 +1655,11 @@ struct NeverOne;
 impl ModelLetters for NeverOne {
     crate::units::unguarded!();
 
-    fn reads(&self, _atom: FormulaNodeId) -> crate::units::Reads {
+    fn reads(
+        &self,
+        _atom: FormulaNodeId,
+        _ctx: &EvalContext<'_>,
+    ) -> crate::units::Reads {
         crate::units::unread()
     }
 
@@ -1684,7 +1688,11 @@ struct R1NeverZero;
 impl ModelLetters for R1NeverZero {
     crate::units::unguarded!();
 
-    fn reads(&self, _atom: FormulaNodeId) -> crate::units::Reads {
+    fn reads(
+        &self,
+        _atom: FormulaNodeId,
+        _ctx: &EvalContext<'_>,
+    ) -> crate::units::Reads {
         crate::units::unread()
     }
 
@@ -2354,7 +2362,11 @@ pub(crate) struct Forbid(pub(crate) fn(&ModelSimState, &str) -> bool);
 impl ModelLetters for Forbid {
     crate::units::unguarded!();
 
-    fn reads(&self, _atom: FormulaNodeId) -> crate::units::Reads {
+    fn reads(
+        &self,
+        _atom: FormulaNodeId,
+        _ctx: &EvalContext<'_>,
+    ) -> crate::units::Reads {
         crate::units::unread()
     }
 
@@ -3281,7 +3293,11 @@ fn multi_location_read_modify_write_is_locked_under_tso_and_ra() {
     impl ModelLetters for FieldsEqual {
         crate::units::unguarded!();
 
-        fn reads(&self, _atom: FormulaNodeId) -> crate::units::Reads {
+        fn reads(
+            &self,
+            _atom: FormulaNodeId,
+            _ctx: &EvalContext<'_>,
+        ) -> crate::units::Reads {
             crate::units::unread()
         }
 

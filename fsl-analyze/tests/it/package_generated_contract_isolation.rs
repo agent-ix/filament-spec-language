@@ -139,7 +139,7 @@ impl ExternalProvider for CheckerCalls {
                 request,
                 std::iter::repeat_with(|| ProviderVerdict::Proved)
                     .take(request.items().len())
-                    .collect(),
+                    .collect::<Vec<_>>(),
             )
         })
     }

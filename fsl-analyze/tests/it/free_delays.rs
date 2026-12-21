@@ -1910,14 +1910,12 @@ fn loop_witness_reaches_b_through_the_exit() {
         unreachable!("asserted above");
     };
     let race = stated_race(&world, &built, &[("A", &[2])], &[("B", &[1, 2])]);
-    assert_eq!(
-        admit(
+    let admitted = admit(
             &race,
             ReplayProductAction::FreeDelays(body_of(&world, rows))
         )
-        .expect("the exit admits"),
-        *rows
-    );
+        .expect("the exit admits");
+    assert_eq!(admitted.as_slice(), rows.as_slice());
     assert_eq!(rows[0].given[0].1, 2, "the end-component exit uses A at 2");
     assert_eq!(
         rows[0].free[0].1,

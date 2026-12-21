@@ -516,7 +516,7 @@ fn a_failing_workload_long_run_fraction_is_refuted_by_its_replayed_long_run_cert
     ));
     let (down, up) = keys(&world, "Fails");
     let record = refuted(&world, "Fails");
-    let found = evidence(&world, &record);
+    let found = evidence(&at_target, &record);
     assert!(found.scheduler.is_empty());
     assert!(found.paths.is_empty());
     assert_eq!(found.initial_key, down);

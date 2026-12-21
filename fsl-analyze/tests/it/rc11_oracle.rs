@@ -9,6 +9,7 @@ use std::num::NonZeroUsize;
 use filament_semantic_value::memory::MemoryModelName;
 use fsl_eval::simulation::protocol::{ProtocolSystem, Ra, Sc, Tso};
 use fsl_eval::simulation::{StateKey, SubjectSystem, TransitionSystem};
+use fsl_replay_base::test_support::prelude::FixtureNumberExt;
 use ix_trace_rs::trace;
 
 use crate::fill::{reachable, reachable_with_workers, Explored};
@@ -230,7 +231,7 @@ fn lt16_collected_sc_predecessors_still_constrain_the_sc_load() {
                 .iter()
                 .map(|name| register(model, "core", name))
                 .eq([2, 3, 3, 0])
-                && matches!(model.cell(x), Some(Value::Integer(value)) if value.to_string() == "1")
+                && matches!(model.cell(x), Some(Value::Integer(value)) if value.fixture_to_string() == "1")
         }));
 }
 

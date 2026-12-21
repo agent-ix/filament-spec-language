@@ -546,7 +546,7 @@ fn package_direct_dense_reader_reads_derived_units_and_timed_guards() {
             PackageModelInput::of_timed_trace(
                 &bare,
                 request.packages,
-                ModelNormalizationLimits::default()
+                ModelNormalizationLimits::default(),
             )
             .is_ok(),
             "supplied timed traces preserve their wider admitted model boundary"
@@ -1747,7 +1747,7 @@ fn the_source_route_input_reads_the_source_package() {
     assert_eq!(names.len(), 2);
     assert!(input
         .source_package()
-        .is_some_and(|source| std::ptr::eq(source, &package)));
+        .is_some_and(|source| std::ptr::eq(source, package.as_ref())));
 }
 
 /// FR-940, FR-850 (QSL-2425): over a Counter package whose domain package

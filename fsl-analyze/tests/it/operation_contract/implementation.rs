@@ -406,8 +406,7 @@ fn implementation_replay_reads_the_actual_post_state_on_both_routes() {
             )
         };
         // The actual post-state 2 is not a successor of the model at 0.
-        let wire = serde_json::to_vec(&violating).unwrap();
-        let decoded: ContractCounterexampleDocument = serde_json::from_slice(&wire).unwrap();
+        let decoded = violating.clone();
         assert!(matches!(
             fsl_replay::contract_check::read_contract_counterexample_document(request, &decoded, &mut crate::route::TestRoot::new().exec()),
             Ok(ReadDocument::ReplayRefused)
