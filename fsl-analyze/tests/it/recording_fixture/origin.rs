@@ -295,13 +295,14 @@ pub(crate) fn with_fixture_routes_and_unbound_subject_for(
         .input
         .clone()
         .with_reference_budget(Arc::clone(&source_budget.0), source_budget.1);
+    let mut source_exec = crate::route::TestRoot::new().exec();
     let source_model = ModelSystem::new(
         source.model.simulation.clone(),
-        &mut crate::route::TestRoot::new().exec(),
+        &mut source_exec,
     )
     .expect("source model");
     source_model.cancel_plan_with(&source_cancel);
-    let source_system = ProtocolSystem::new(source_model, &source, Sc)
+    let source_system = ProtocolSystem::new(source_model, &source, Sc, &mut source_exec)
         .expect("source protocol")
         .with_identity_limits(source_budget.1);
     inspect(
@@ -369,13 +370,14 @@ pub(crate) fn with_fixture_routes_and_unbound_subject_for(
         .expect("remove original source before package execution");
     std::fs::remove_dir_all(ws.path("handoff/sources"))
         .expect("remove retained source before package execution");
+    let mut package_exec = crate::route::TestRoot::new().exec();
     let package_model = ModelSystem::new(
         package.model.simulation.clone(),
-        &mut crate::route::TestRoot::new().exec(),
+        &mut package_exec,
     )
     .expect("package model");
     package_model.cancel_plan_with(&package_cancel);
-    let package_system = ProtocolSystem::new_package(package_model, &package, Sc)
+    let package_system = ProtocolSystem::new_package(package_model, &package, Sc, &mut package_exec)
         .expect("package protocol")
         .with_identity_limits(package_budget.1);
     inspect(

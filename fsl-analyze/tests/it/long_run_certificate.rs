@@ -3,10 +3,10 @@
 
 use crate::long_run_support::limits;
 use crate::prob_world::{self, Model, Operation, World};
-use filament_exact::{Cancel, CancelCause, Rational};
-use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
-use fsl_analyze::analyze::{claim_binding, claim_identity};
 use crate::route::TestRoot;
+use filament_exact::{Cancel, CancelCause, Rational};
+use fsl_analyze::analyze::{analyze_items, claim_identity, exact_probabilistic_item, Engines};
+use fsl_analyze::exact_probabilistic::{ItemExec, Q};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::RequestIndex;
@@ -16,10 +16,11 @@ use fsl_replay::{
     LongRunProbabilityDocument, ModelCheckLimit, ModelCheckLimits, ProbabilityDocumentError,
     ProbabilityDocumentLimits, TerminalValue,
 };
+use fsl_replay_base::test_support::prelude::{fixture_add, fixture_rational, FixtureCheckedCopy, FixtureContext};
 use ix_trace_rs::trace;
 
 fn ratio(n: i64, d: i64) -> Rational {
-    fsl_replay_base::test_support::prelude::fixture_rational(n, d)
+    fixture_rational(n, d)
 }
 fn claim(name: &str, predicate: &str, bound: &str) -> String {
     format!("probabilistic {name} using inf on M over (s: M::Server) under Steady on origin {{ long_run_fraction holds({predicate}) {bound} }}\n")
@@ -56,7 +57,6 @@ fn assert_long_run_dense_limit(name: &str) {
         build_product_with_key_budget, decide_long_run_mdp, decide_long_run_workload, ProbBuild,
         UnboundedError, UnboundedObjective,
     };
-    use fsl_replay::ProbabilityKeyAdmission;
 
     const PACKAGE: &str = "test/longrun-dense";
     let bits = [
@@ -138,14 +138,24 @@ fn assert_long_run_dense_limit(name: &str) {
     let cancel = Cancel::new();
     let product_request = world.request(name, ModelCheckLimits::default());
     let mut limits = product_request.limits;
-    let mut working_bytes = 0;
     let root = TestRoot::with_cancel(&cancel);
-    let mut exec = root.exec();
-    let mut admission = ProbabilityKeyAdmission::new(&mut exec, &mut working_bytes, u64::MAX);
+    let rows = 1_u64 << bits.len();
+    let dense_bytes = rows * (rows + 1) * std::mem::size_of::<Q>() as u64;
+    let bound = dense_bytes / 2;
+    let item = ItemExec::new(
+        fsl_replay_spine::route::route_ctx(
+            root.bounds(),
+            filament_eval::StorageLimits {
+                pending_bytes: bound,
+                builder_bytes: bound,
+            },
+        ),
+        limits.max_state_edge_visits,
+    );
     let ProbBuild::Built(product) = build_product_with_key_budget(
         product_request,
         IdentityLimits::default(),
-        &mut admission,
+        &item,
         &cancel,
         crate::prob_world::native_operations::NativeProbabilityOperations,
     )
@@ -153,22 +163,10 @@ fn assert_long_run_dense_limit(name: &str) {
         panic!("the long-run product must build");
     };
     assert_eq!(product.states.len(), 1 << bits.len());
-    let rows = product.states.len() as u64;
-    let cell_bytes =
-        (std::mem::size_of::<Rational>() + std::mem::size_of::<num_bigint::BigInt>()) as u64;
-    let dense_bytes = rows * (rows + 1) * cell_bytes;
-    let bound = working_bytes
-        .checked_add(1)
-        .expect("the measured key storage fits");
-    assert!(
-        bound < dense_bytes,
-        "{name}: key admission needs {working_bytes} bytes and the dense system needs {dense_bytes}",
-    );
-    eprintln!("{name}: key admission {working_bytes} bytes; request bound {bound} bytes; dense system {dense_bytes} bytes");
     limits.document.storage_bytes = bound;
     let predicate: Vec<_> = product.labels.iter().map(|labels| labels[0]).collect();
     let solve = if name == "Workload" {
-        decide_long_run_workload(&product, &predicate, None, &limits, &cancel).map(|_| ())
+        decide_long_run_workload(&product, &predicate, None, &limits, &item).map(|_| ())
     } else {
         decide_long_run_mdp(
             &product,
@@ -176,14 +174,13 @@ fn assert_long_run_dense_limit(name: &str) {
             None,
             UnboundedObjective::Min,
             &limits,
-            &cancel,
-            &mut exec,
+            &item,
         )
         .map(|_| ())
     };
     assert!(
         matches!(solve, Err(UnboundedError::MaxWorkingBytes)),
-        "{name} needs more than the {working_bytes} bytes used by key admission: {solve:?}",
+        "{name} builds within {bound} bytes and the dense system needs {dense_bytes}: {solve:?}",
     );
 
     let mut request = world.request(name, ModelCheckLimits::default());
@@ -202,6 +199,7 @@ fn assert_long_run_dense_limit(name: &str) {
                 crate::route::value_limits(),
             )],
             &Cancel::new(),
+            &TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -251,6 +249,7 @@ pub(super) fn produce(world: &World, name: &str) -> Vec<u8> {
                 crate::route::value_limits(),
             )],
             &Cancel::new(),
+            &TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -305,13 +304,13 @@ fn availability_proofs_preserve_original_transitions_and_gain_bias() {
         );
         assert!(accepted(&world, name, &doc));
         for mutation in 0..4 {
-            let mut bad = doc.clone();
+            let mut bad = read_long_run_probability_certificate(&bytes, limits(), &Cancel::new()).unwrap();
             match mutation {
                 0 => bad.components[0].bias[1].value = ratio(2001, 1801),
                 1 => bad.components[0].gain = ratio(0, 1),
                 2 => {
                     for row in &mut bad.components[0].bias {
-                        row.value = row.value.add(&ratio(1, 1));
+                        row.value = fixture_add(&row.value, &ratio(1, 1));
                     }
                 }
                 _ => {
@@ -350,6 +349,7 @@ fn fair_long_run_holds_with_an_independently_checked_component_document() {
                 crate::route::value_limits(),
             )],
             &Cancel::new(),
+            &TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -415,6 +415,7 @@ fn long_run_zero_weight_component() {
                 crate::route::value_limits(),
             )],
             &Cancel::new(),
+            &TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -497,18 +498,18 @@ fn independent_components_fix_terminal_values_transients_and_periodic_classes() 
                 assert!(doc.values.iter().any(|r| r.value == v));
             }
         }
-        let mut missing = doc.clone();
+        let mut missing = read_long_run_probability_certificate(&bytes, limits(), &Cancel::new()).unwrap();
         missing.components.pop();
         assert!(!accepted(&world, "Fraction", &missing));
         if !periodic {
-            let mut merged = doc.clone();
+            let mut merged = read_long_run_probability_certificate(&bytes, limits(), &Cancel::new()).unwrap();
             let extra = merged.components.pop().unwrap();
             merged.components[0].bias.extend(extra.bias);
             merged.components[0]
                 .bias
                 .sort_by(|a, b| a.state.cmp(&b.state));
             assert!(!accepted(&world, "Fraction", &merged));
-            let mut bad = doc.clone();
+            let mut bad = read_long_run_probability_certificate(&bytes, limits(), &Cancel::new()).unwrap();
             bad.values
                 .iter_mut()
                 .find(|r| r.value == ratio(1, 3))
@@ -608,9 +609,8 @@ fn phase_observed_cancellation_uses_the_actual_checker_control() {
 fn valid_long_run_equations_still_require_the_checked_initial_threshold() {
     let world = availability();
     let bytes = produce(&world, "Lower");
-    let original = read_long_run_probability_certificate(&bytes, limits(), &Cancel::new()).unwrap();
     for name in ["TooHigh", "TooLow"] {
-        let mut document = original.clone();
+        let mut document = read_long_run_probability_certificate(&bytes, limits(), &Cancel::new()).unwrap();
         document.identity = claim_identity(world.claim(name)).unwrap();
         let bytes =
             write_long_run_probability_certificate(&document, limits(), &Cancel::new()).unwrap();
@@ -633,6 +633,7 @@ fn reachable_undefined_predicate_retains_its_family_cause() {
     let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
     let item = claim_identity(world.claim("Dropped")).unwrap();
     let root = TestRoot::new();
+    let exec = ItemExec::new(root.exec(), limits().state_edge_visits);
     let result = fsl_analyze::analyze::long_run_document(
         &system,
         world.claim("Dropped"),
@@ -641,7 +642,7 @@ fn reachable_undefined_predicate_retains_its_family_cause() {
         vec![],
         limits(),
         &Cancel::new(),
-        &mut root.exec(),
+        &exec,
     );
     assert!(
         matches!(result,Err(ProbabilityDocumentError::UndefinedPredicate(fsl_eval::temporal::UndefinedCause::Family(ref cause))) if cause.reason==filament_semantic_value::catalog::UndefinedReason::AbsentKey)
@@ -673,6 +674,7 @@ fn an_event_position_workload_claim_settles_as_its_infinite_trace_twin_does() {
                     crate::route::value_limits(),
                 )],
                 &Cancel::new(),
+                &TestRoot::new().exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -735,6 +737,7 @@ fn every_scheduler_long_run_claims_settle_instead_of_unsupported() {
                 crate::route::value_limits(),
             )],
             &Cancel::new(),
+            &TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -771,6 +774,7 @@ fn no_bound_instance_produces_no_document_or_fabricated_probability() {
                 crate::route::value_limits(),
             )],
             &Cancel::new(),
+            &TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1191,14 +1195,41 @@ fn product_key(
     state: &fsl_eval::simulation::model::ModelSimState,
 ) -> fsl_replay::ProbabilityProductKey {
     let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
-    let binding = claim_binding(&system, world.claim(name)).unwrap().unwrap();
+    let fixture = FixtureContext::new();
+    let claim = world.claim(name);
+    let (_, over) = claim.over().expect("the claim binds one reference");
+    let filament_exact::ValueType::Reference(object) = over else {
+        panic!("the claim binds a reference type");
+    };
+    let instances = system
+        .claim_instances(over, fixture.bounds(), fixture.storage())
+        .expect("the claim instances fit");
+    let [instance] = instances.as_slice() else {
+        panic!("the fixture binds one instance");
+    };
+    let owner = object
+        .checked_owner_effective_type(fixture.bounds(), fixture.storage())
+        .expect("the reference owner fits");
+    let declared = filament_exact::EffectiveId::construct(
+        owner.as_ref(),
+        object.original().clone(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the reference type fits");
+    let binding = system
+        .written_reference(declared, instance, fixture.bounds(), fixture.storage())
+        .expect("the written reference fits")
+        .expect("the fixture instance has a reference");
     let raw = system
         .state_key(
             state,
-            filament_semantic_value::identity_limits::IdentityLimits::default(), &TestRoot::new().exec())
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &TestRoot::new().exec(),
+        )
         .unwrap()
         .0;
-    fsl_replay::model_state_product_key(Some(&binding.reference), &raw).unwrap()
+    fsl_replay::model_state_product_key(Some(&binding), &raw).unwrap()
 }
 
 /// One claimed component: its states, value, bias per state and policy.
@@ -1233,13 +1264,13 @@ fn forged(
             rows.sort_by(|a, b| a.0.cmp(&b.0));
             fsl_replay::LongRunProbabilityComponent {
                 zero_weight: None,
-                value: claimed.rho.clone(),
+                value: claimed.rho.fixture_copy(),
                 gain: claimed.rho,
                 bias: rows
                     .iter()
                     .map(|(state, bias, _)| fsl_replay::ExactProbabilityValue {
                         state: state.clone(),
-                        value: bias.clone(),
+                        value: bias.fixture_copy(),
                     })
                     .collect(),
                 policy: Some(
@@ -1255,6 +1286,7 @@ fn forged(
         .collect::<Vec<_>>();
     components.sort_by(|a, b| a.bias[0].state.cmp(&b.bias[0].state));
     let root = TestRoot::new();
+    let exec = ItemExec::new(root.exec(), limits().state_edge_visits);
     let document = fsl_analyze::analyze::long_run_document(
         &system,
         world.claim(name),
@@ -1263,7 +1295,7 @@ fn forged(
         components,
         limits(),
         &Cancel::new(),
-        &mut root.exec(),
+        &exec,
     )
     .unwrap();
     let bytes =
@@ -1299,6 +1331,7 @@ fn refuted_by_analysis(world: &World, name: &str) -> bool {
                 crate::route::value_limits(),
             )],
             &Cancel::new(),
+            &TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1343,17 +1376,17 @@ fn a_component_state_may_leave_for_a_better_component_and_a_pinned_value_is_reje
         &world,
         "Max",
         vec![
-            (key("Max", &zero_state), zero.clone()),
-            (key("Max", &one_state), one.clone()),
+            (key("Max", &zero_state), zero.fixture_copy()),
+            (key("Max", &one_state), one.fixture_copy()),
         ],
         vec![
             Claimed {
-                rho: zero.clone(),
-                rows: vec![(key("Max", &zero_state), zero.clone(), stay0.clone())],
+                rho: zero.fixture_copy(),
+                rows: vec![(key("Max", &zero_state), zero.fixture_copy(), stay0.clone())],
             },
             Claimed {
-                rho: one.clone(),
-                rows: vec![(key("Max", &one_state), zero.clone(), stay.clone())],
+                rho: one.fixture_copy(),
+                rows: vec![(key("Max", &one_state), zero.fixture_copy(), stay.clone())],
             },
         ],
     );
@@ -1364,17 +1397,17 @@ fn a_component_state_may_leave_for_a_better_component_and_a_pinned_value_is_reje
         &world,
         "Min",
         vec![
-            (key("Min", &zero_state), one.clone()),
-            (key("Min", &one_state), one.clone()),
+            (key("Min", &zero_state), one.fixture_copy()),
+            (key("Min", &one_state), one.fixture_copy()),
         ],
         vec![
             Claimed {
-                rho: zero.clone(),
-                rows: vec![(key("Min", &zero_state), zero.clone(), stay0)],
+                rho: zero.fixture_copy(),
+                rows: vec![(key("Min", &zero_state), zero.fixture_copy(), stay0)],
             },
             Claimed {
-                rho: one.clone(),
-                rows: vec![(key("Min", &one_state), zero.clone(), stay)],
+                rho: one.fixture_copy(),
+                rows: vec![(key("Min", &one_state), zero.fixture_copy(), stay)],
             },
         ],
     );
@@ -1517,13 +1550,9 @@ fn pair_settles_ge_three_quarters_refuted_and_le_three_quarters_proved() {
     let bytes = produce(&world, "Le");
     let proof = read_long_run_probability_certificate(&bytes, limits(), &Cancel::new()).unwrap();
     assert_eq!(proof.components.len(), 2);
-    let mut values = proof
-        .components
-        .iter()
-        .map(|component| component.value.clone())
-        .collect::<Vec<_>>();
-    values.sort();
-    assert_eq!(values, vec![ratio(1, 2), ratio(3, 4)]);
+    for expected in [ratio(1, 2), ratio(3, 4)] {
+        assert!(proof.components.iter().any(|component| component.value == expected));
+    }
     assert!(matches!(
         check(&world, "Le", &bytes, &Cancel::new(), limits()).unwrap(),
         ExactProbabilityCertificateCheck::Accepted(_)

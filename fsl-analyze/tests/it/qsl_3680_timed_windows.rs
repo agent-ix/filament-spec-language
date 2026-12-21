@@ -176,7 +176,9 @@ fn subsystem_value(record: &AnalyzeRecord) -> Option<Rational> {
         .find(|root| root["initial"] == initial)?;
     let row = &root["reset"]["value"];
     let integer = |name: &str| -> Option<Integer> {
-        Some(Integer::from(row[name].as_str()?.parse::<i64>().ok()?))
+        Some(fixture_integer_value(i128::from(
+            row[name].as_str()?.parse::<i64>().ok()?,
+        )))
     };
     Rational::from_parts(
         &integer("numerator")?,

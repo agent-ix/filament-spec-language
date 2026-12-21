@@ -12,7 +12,7 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::probabilistic::Event;
 use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::ProbScheduler;
-use filament_exact::{Cancel, Integer, Rational, Value};
+use filament_exact::{Cancel, Integer, Rational, StorageBox, Value};
 use filament_semantic_value::catalog::UndefinedReason;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_analyze::statistical::{
@@ -30,13 +30,15 @@ use fsl_foundation::diagnostic::Code;
 use fsl_replay::settle::{settle_statistical, settle_statistical_refusal};
 use fsl_replay::statistical::SubjectLimits;
 use fsl_replay::statistical::{
-    replay_sampled_witness, Decision, MeasureValue, SampledParity, SampledWitnessReplay,
+    replay_sampled_witness, Decision, MeasureHorizon, MeasureValue, SampledParity, SampledWitnessReplay,
     StatisticalConfidence, StatisticalLimit, StatisticalLimits, StatisticalMethod,
     StatisticalOutcome, StatisticalRefusal, StatisticalStop, StatisticalUnsupported,
     StatisticalVerdict, WitnessReplay, WitnessValue,
 };
 use fsl_replay::SymmetryRefusal;
 use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
+use fsl_engine_statistical::statistical::Numbers;
+use crate::route::TestRoot;
 use fsl_replay::{ClaimPredicate, TerminalValue, UndefinedLocus};
 use fsl_replay::{
     IncompleteCause, ModelCheckLimit, StatisticalRequestRefusal, UnavailabilityCause,
@@ -195,6 +197,75 @@ fn ratio(numerator: i64, denominator: i64) -> Rational {
     fsl_replay_base::test_support::prelude::fixture_rational(numerator, denominator)
 }
 
+fn numbers() -> Numbers<'static> {
+    Numbers::under(fixture_bounds(), fixture_storage())
+}
+
+fn held(value: Rational) -> StorageBox<Rational> {
+    StorageBox::admitted(value, fixture_bounds(), fixture_storage())
+        .expect("the fixture's exact scalar is admitted")
+}
+
+fn copy_witness(
+    witness: &fsl_replay::statistical::SampledWitness,
+) -> fsl_replay::statistical::SampledWitness {
+    fsl_replay::statistical::SampledWitness {
+        test: witness.test,
+        trace: witness.trace,
+        steps: witness.steps.clone(),
+        end: witness.end.clone(),
+        path_probability: witness.path_probability.fixture_copy(),
+        value: match &witness.value {
+            WitnessValue::Event(value) => WitnessValue::Event(*value),
+            WitnessValue::Fraction(value) => WitnessValue::Fraction(value.fixture_copy()),
+            WitnessValue::Measure(MeasureValue::Value(value)) => {
+                WitnessValue::Measure(MeasureValue::Value(value.fixture_copy()))
+            }
+            WitnessValue::Measure(MeasureValue::Censored { horizon }) => {
+                WitnessValue::Measure(MeasureValue::Censored {
+                    horizon: horizon.as_ref().map(|horizon| match horizon {
+                        MeasureHorizon::Steps(steps) => MeasureHorizon::Steps(*steps),
+                        MeasureHorizon::Time { value, unit } => MeasureHorizon::Time {
+                            value: value.fixture_copy(),
+                            unit: unit.clone(),
+                        },
+                    }),
+                })
+            }
+            WitnessValue::Undefined(evaluation) => WitnessValue::Undefined(
+                evaluation
+                    .copy_within(fixture_bounds(), fixture_storage())
+                    .expect("the fixture undefined evaluation fits"),
+            ),
+        },
+        wire: witness.wire.clone(),
+    }
+}
+
+fn copy_provenance(
+    provenance: &fsl_replay::statistical::StatisticalProvenance,
+) -> fsl_replay::statistical::StatisticalProvenance {
+    use fsl_replay_base::statistical::verdict::TestProvenance;
+    fsl_replay::statistical::StatisticalProvenance {
+        seed: provenance.seed,
+        sampler: provenance.sampler.clone(),
+        timed_horizon: provenance.timed_horizon.as_ref().map(FixtureCheckedCopy::fixture_copy),
+        delay_grid_bits: provenance.delay_grid_bits,
+        max_sample_steps: provenance.max_sample_steps,
+        tests: provenance.tests.iter().map(|test| TestProvenance {
+            index: test.index,
+            initial: test.initial,
+            binding: test.binding.clone(),
+            reference: test.reference.as_ref().map(|reference| {
+                reference.checked_copy(fixture_bounds(), fixture_storage())
+                    .expect("the fixture's test reference copies")
+            }),
+            binding_wire: test.binding_wire.clone(),
+            traces: test.traces,
+        }).collect(),
+    }
+}
+
 fn sampler() -> DefinitionRef {
     DefinitionRef::new("agent-ix", "filament.simulation.sampler/v1").expect("a valid DefinitionRef")
 }
@@ -260,6 +331,7 @@ impl BehaviourSampler for CandidateStopSampler {
     ) -> Result<Drawn, SampleHalt> {
         Err(SampleHalt::Expansion(fsl_eval::simulation::ExpansionStop {
             allocation_requested: None,
+            kernel: None,
             cause: filament_semantic_value::catalog::CatalogCode::new(
                 "resource_exhausted",
                 "insufficient-next-charge",
@@ -463,10 +535,11 @@ impl BehaviourSampler for TraceSampler {
 
 fn sampled_p95() -> StatisticalClaim {
     StatisticalClaim::quantile(
-        ratio(1, 2),
+        held(ratio(1, 2)),
         QuantileComparison::AtMost,
-        ratio(5, 1),
+        held(ratio(5, 1)),
         StatisticalConfidence::new(ratio(1, 10), ratio(1, 10), ratio(1, 10)).expect("confidence"),
+        &numbers(),
     )
     .expect("a valid quantile claim")
 }
@@ -501,6 +574,7 @@ fn a_candidate_stop_and_a_cancelled_request_settle_incomplete() {
         expansion: ExpansionLimits {
             max_candidates: 1_000_000,
         },
+        meter: fixture_bounds().limits(),
     };
     let local_candidate_bound = 17;
     let local_claim = sampled_p95();
@@ -520,7 +594,7 @@ fn a_candidate_stop_and_a_cancelled_request_settle_incomplete() {
             StatisticalLimits::default(),
         ),
         &mut CandidateStopSampler,
-        &Cancel::new(),
+        &numbers(),
     )
     .expect("the sampler's candidate stop is returned");
     assert!(matches!(
@@ -538,8 +612,9 @@ fn a_candidate_stop_and_a_cancelled_request_settle_incomplete() {
         expansion: ExpansionLimits {
             max_candidates: local_candidate_bound,
         },
+        meter: fixture_bounds().limits(),
     };
-    let local_record = settle_statistical(local_candidate, local_limits)
+    let local_record = settle_statistical(local_candidate, local_limits, TestRoot::new().exec().route())
         .expect("the fixture native construction succeeds");
     assert_incomplete_terminal_fields(
         local_record.value(),
@@ -573,7 +648,7 @@ fn a_candidate_stop_and_a_cancelled_request_settle_incomplete() {
             StatisticalLimits::default(),
         ),
         &mut TraceSampler::new(TracePattern::AlwaysHolds),
-        &cancel,
+        &Numbers::under(TestRoot::with_cancel(&cancel).bounds(), fixture_storage()),
     )
     .expect("the cancelled request retains its cause");
     assert!(matches!(
@@ -584,7 +659,7 @@ fn a_candidate_stop_and_a_cancelled_request_settle_incomplete() {
         }
     ));
     let cancelled_record =
-        settle_statistical(cancelled, limits).expect("the fixture native construction succeeds");
+        settle_statistical(cancelled, limits, TestRoot::new().exec().route()).expect("the fixture native construction succeeds");
     assert_incomplete_terminal_fields(
         cancelled_record.value(),
         &(TerminalValue::Incomplete(IncompleteCause::Cancelled {
@@ -624,10 +699,10 @@ fn sampled_seven_reproduces_a_stopped_prefix_and_seed_eight_changes_it() {
         StatisticalLimits::default(),
     );
     let mut first_sampler = TraceSampler::new(TracePattern::PrefixAroundBoundary);
-    let first = check_sampled(default, &mut first_sampler, &Cancel::new())
+    let first = check_sampled(default, &mut first_sampler, &numbers())
         .expect("the deterministic sampled run completes");
     let mut repeated_sampler = TraceSampler::new(TracePattern::PrefixAroundBoundary);
-    let repeated = check_sampled(default, &mut repeated_sampler, &Cancel::new())
+    let repeated = check_sampled(default, &mut repeated_sampler, &numbers())
         .expect("the repeated sampled run completes");
     assert_statistical_outcome_fields(&(first), &(repeated), &mut comparison_owner);
     assert_eq!(
@@ -649,7 +724,7 @@ fn sampled_seven_reproduces_a_stopped_prefix_and_seed_eight_changes_it() {
         limited,
     );
     let mut stopped_sampler = TraceSampler::new(TracePattern::PrefixAroundBoundary);
-    let stopped = check_sampled(stopped_request, &mut stopped_sampler, &Cancel::new())
+    let stopped = check_sampled(stopped_request, &mut stopped_sampler, &numbers())
         .expect("the requested sample limit is an outcome");
     let StatisticalOutcome::Stopped {
         stop:
@@ -700,7 +775,7 @@ fn sampled_seven_reproduces_a_stopped_prefix_and_seed_eight_changes_it() {
         StatisticalLimits::default(),
     );
     let mut reseeded_sampler = TraceSampler::new(TracePattern::PrefixAroundBoundary);
-    let reseeded = check_sampled(reseeded_request, &mut reseeded_sampler, &Cancel::new())
+    let reseeded = check_sampled(reseeded_request, &mut reseeded_sampler, &numbers())
         .expect("seed 8 is the same claim under another seed");
     assert_eq!(claim.verdict_bound(), sampled_p95().verdict_bound());
     assert!(reseeded_sampler.draws.iter().any(|draw| {
@@ -821,7 +896,7 @@ fn worker_counts_preserve_model_results_and_cumulative_order() {
     );
     concurrent_request.workers = 4;
     let mut concurrent_sampler = TraceSampler::new(TracePattern::PrefixAroundBoundary);
-    let concurrent = check_sampled(concurrent_request, &mut concurrent_sampler, &Cancel::new())
+    let concurrent = check_sampled(concurrent_request, &mut concurrent_sampler, &numbers())
         .expect("the concurrent deterministic sampler completes");
     let mut serial_sampler = TraceSampler::new(TracePattern::PrefixAroundBoundary);
     let serial = check_sampled(
@@ -830,7 +905,7 @@ fn worker_counts_preserve_model_results_and_cumulative_order() {
             ..concurrent_request
         },
         &mut serial_sampler,
-        &Cancel::new(),
+        &numbers(),
     )
     .expect("the serial deterministic sampler completes");
     assert_statistical_outcome_fields(&(concurrent), &(serial), &mut comparison_owner);
@@ -914,7 +989,7 @@ fn a_worker_error_beyond_the_decision_is_discarded() {
                     symmetry: Vec::new(),
                     timed_sampling: fsl_replay::statistical::TimedSampling::default(),
                 },
-                &Cancel::new(),
+                &mut TestRoot::new().exec(),
                 move |trace, event| {
                     if trace == decision_draws
                         && event == fsl_analyze::statistical::ModelSampleEvent::Started
@@ -1016,7 +1091,7 @@ fn warm_model_sample_finishes_while_earlier_result_is_held() {
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
         move |trace, event| {
             use fsl_analyze::statistical::ModelSampleEvent;
             let (order, changed) = &*observed_order;
@@ -1108,7 +1183,7 @@ fn warm_model_sample_observes_cancellation_before_its_cached_read() {
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
         },
-        &cancel,
+        &mut TestRoot::with_cancel(&cancel).exec(),
         move |trace, event| match (trace, event) {
             (1, ModelSampleEvent::Evaluating) => {
                 // Trace 0 populated the predicate cache. The zero-horizon
@@ -1216,7 +1291,7 @@ fn model_worker_request_is_capped_to_available_parallelism() {
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
         move |_, event| match event {
             fsl_analyze::statistical::ModelSampleEvent::Started => {
                 let active = observed_active.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
@@ -1272,7 +1347,7 @@ fn model_route_overlaps_four_owned_sample_evaluators() {
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
         move |_, event| match event {
             fsl_analyze::statistical::ModelSampleEvent::Started => {
                 let now = observed_active.fetch_add(1, Ordering::SeqCst) + 1;
@@ -1322,7 +1397,7 @@ fn parallel_model_workers_are_reused_across_sample_batches() {
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
         move |_, event| {
             if matches!(event, fsl_analyze::statistical::ModelSampleEvent::Started) {
                 let mut starts = observed_starts.lock().expect("sample observer lock");
@@ -1368,7 +1443,7 @@ fn model_worker_panic_terminates_the_ordered_batch() {
                 symmetry: Vec::new(),
                 timed_sampling: fsl_replay::statistical::TimedSampling::default(),
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
             |trace, event| {
                 if trace == 0
                     && matches!(event, fsl_analyze::statistical::ModelSampleEvent::Started)
@@ -1437,7 +1512,7 @@ fn late_worker_loss_preserves_the_prefix_and_stops_the_next_binding() {
                 symmetry: Vec::new(),
                 timed_sampling: fsl_replay::statistical::TimedSampling::default(),
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
             move |trace, event| {
                 if trace == decision_draws * 2
                     && event == fsl_analyze::statistical::ModelSampleEvent::Started
@@ -1498,7 +1573,7 @@ fn model_worker_cancellation_keeps_the_one_worker_prefix() {
                 symmetry: Vec::new(),
                 timed_sampling: fsl_replay::statistical::TimedSampling::default(),
             },
-            &cancel,
+            &mut TestRoot::with_cancel(&cancel).exec(),
             move |trace, event| {
                 if trace == 0 && event == fsl_analyze::statistical::ModelSampleEvent::Finished {
                     observed_cancel.cancel(filament_exact::CancelCause::Requested);
@@ -1543,7 +1618,7 @@ fn zero_workers_refuses_without_drawing_a_sample() {
     request.workers = 0;
     let mut sampler = TraceSampler::new(TracePattern::AlwaysHolds);
     assert!(matches!(
-        check_sampled(request, &mut sampler, &Cancel::new()),
+        check_sampled(request, &mut sampler, &numbers()),
         Err(StatisticalRefusal::Workers)
     ));
     assert!(sampler.draws.is_empty());
@@ -1598,7 +1673,7 @@ fn concurrent_cancellation_discards_unmerged_higher_traces() {
     let concurrent = check_sampled(
         concurrent_request,
         &mut concurrent_sampler,
-        &concurrent_cancel,
+        &Numbers::under(TestRoot::with_cancel(&concurrent_cancel).bounds(), fixture_storage()),
     )
     .expect("the cancellation is a stopped outcome");
 
@@ -1611,7 +1686,7 @@ fn concurrent_cancellation_discards_unmerged_higher_traces() {
             ..concurrent_request
         },
         &mut serial_sampler,
-        &serial_cancel,
+        &Numbers::under(TestRoot::with_cancel(&serial_cancel).bounds(), fixture_storage()),
     )
     .expect("the serial cancellation is a stopped outcome");
     assert_statistical_outcome_fields(&(concurrent), &(serial), &mut comparison_owner);
@@ -1692,7 +1767,7 @@ fn sampled_two_test_provenance_keeps_bindings_and_method() {
     let StatisticalOutcome::Completed(okamoto) = check_sampled(
         request(StatisticalMethod::Okamoto),
         &mut okamoto_sampler,
-        &Cancel::new(),
+        &numbers(),
     )
     .expect("Okamoto completes") else {
         panic!("Okamoto completion expected");
@@ -1719,7 +1794,7 @@ fn sampled_two_test_provenance_keeps_bindings_and_method() {
     let StatisticalOutcome::Completed(sprt) = check_sampled(
         request(StatisticalMethod::Sprt),
         &mut sprt_sampler,
-        &Cancel::new(),
+        &numbers(),
     )
     .expect("SPRT completes") else {
         panic!("SPRT completion expected");
@@ -1925,7 +2000,7 @@ pub(crate) fn decided(world: &World, claim: &str, method: StatisticalMethod) -> 
 
 fn integer_of(value: &Value) -> i64 {
     match value {
-        Value::Integer(integer) => integer.to_string().parse().expect("small"),
+        Value::Integer(integer) => integer.fixture_to_string().parse().expect("small"),
         other => panic!("not an integer: {other:?}"),
     }
 }
@@ -2102,7 +2177,7 @@ fn elapsed_measure_reads_the_sampled_timestamp_difference() {
         WitnessValue::Measure(MeasureValue::Value(ratio(1, 1)))
     );
     assert_eq!(witness.steps.len(), 1);
-    assert_eq!(witness.steps[0].delay.as_ref(), Some(&ratio(1, 1)));
+    assert_eq!(witness.steps[0].delay.as_deref(), Some(&ratio(1, 1)));
     let workload_name = match &claim.scheduler() {
         ProbScheduler::Workload(name) => name,
         ProbScheduler::Every => panic!("the claim names its workload"),
@@ -2114,24 +2189,24 @@ fn elapsed_measure_reads_the_sampled_timestamp_difference() {
         .workload(workload_name)
         .expect("the workload checks");
     let cancel = Cancel::new();
-    let mut reader = witness_reader(&system, &world.package, claim, &sampler(), &cancel)
+    let root = TestRoot::with_cancel(&cancel);
+    let mut reader = witness_reader(&system, &world.package, claim, &sampler(), root.exec())
         .expect("the timed claim is readable");
     let replay = WitnessReplay {
         system: &system,
         timed: Some(&timed),
         workload,
         provenance: &verdict.provenance,
-        cancel: &cancel,
     };
     assert_eq!(
-        (replay_sampled_witness(&replay, witness, &mut reader))
+        (replay_sampled_witness(&replay, witness, &mut reader, &mut root.exec()))
             .expect("the sampled witness is readable"),
         fsl_replay::statistical::SampledWitnessReplay::Reproduced
     );
-    let mut altered = witness.clone();
-    altered.steps[0].delay = Some(ratio(2, 1));
+    let mut altered = copy_witness(witness);
+    altered.steps[0].delay = Some(held(ratio(2, 1)));
     assert!(matches!(
-        replay_sampled_witness(&replay, &altered, &mut reader),
+        replay_sampled_witness(&replay, &altered, &mut reader, &mut root.exec()),
         Ok(fsl_replay::statistical::SampledWitnessReplay::Inconclusive(
             _
         ))
@@ -2224,6 +2299,7 @@ fn timed_event_sampling_is_reproducible_and_replays_exact_grid_delays() {
         .workload(workload_name)
         .expect("the workload checks");
     let cancel = Cancel::new();
+    let root = TestRoot::with_cancel(&cancel);
     let mut reader = witness_reader_with_timed_sampling(
         &system,
         &quantized_world.package,
@@ -2233,7 +2309,7 @@ fn timed_event_sampling_is_reproducible_and_replays_exact_grid_delays() {
             q: 8,
             max_sample_steps: 100,
         },
-        &cancel,
+        root.exec(),
     )
     .expect("the timed claim is readable");
     let replay = WitnessReplay {
@@ -2241,17 +2317,16 @@ fn timed_event_sampling_is_reproducible_and_replays_exact_grid_delays() {
         timed: Some(&timed),
         workload,
         provenance: &quantized.provenance,
-        cancel: &cancel,
     };
     assert_eq!(
-        (replay_sampled_witness(&replay, witness, &mut reader))
+        (replay_sampled_witness(&replay, witness, &mut reader, &mut root.exec()))
             .expect("the sampled witness is readable"),
         fsl_replay::statistical::SampledWitnessReplay::Reproduced
     );
-    let mut altered = witness.clone();
-    altered.steps[0].delay = Some(ratio(999, 1));
+    let mut altered = copy_witness(witness);
+    altered.steps[0].delay = Some(held(ratio(999, 1)));
     assert!(matches!(
-        replay_sampled_witness(&replay, &altered, &mut reader),
+        replay_sampled_witness(&replay, &altered, &mut reader, &mut root.exec()),
         Ok(fsl_replay::statistical::SampledWitnessReplay::Inconclusive(
             _
         ))
@@ -2608,7 +2683,7 @@ fn an_elapsed_witness_replays_over_the_window_that_starts_at_a() {
     let delays: Vec<_> = witness
         .steps
         .iter()
-        .map(|step| step.delay.as_ref().map(FixtureCheckedCopy::fixture_copy))
+        .map(|step| step.delay.as_ref().map(|delay| delay.as_ref().fixture_copy()))
         .collect();
     assert_eq!(delays, [Some(ratio(5, 1)), Some(ratio(3, 1))]);
     let system = world.system();
@@ -2621,24 +2696,24 @@ fn an_elapsed_witness_replays_over_the_window_that_starts_at_a() {
         .workload("Even")
         .expect("the workload checks");
     let cancel = Cancel::new();
-    let mut reader = witness_reader(&system, &world.package, claim, &sampler(), &cancel)
+    let root = TestRoot::with_cancel(&cancel);
+    let mut reader = witness_reader(&system, &world.package, claim, &sampler(), root.exec())
         .expect("the timed claim is readable");
     let replay = WitnessReplay {
         system: &system,
         timed: Some(&timed),
         workload,
         provenance: &verdict.provenance,
-        cancel: &cancel,
     };
     assert_eq!(
-        (replay_sampled_witness(&replay, witness, &mut reader))
+        (replay_sampled_witness(&replay, witness, &mut reader, &mut root.exec()))
             .expect("the sampled witness is readable"),
         SampledWitnessReplay::Reproduced
     );
-    let mut altered = witness.clone();
-    altered.steps[1].delay = Some(ratio(2, 1));
+    let mut altered = copy_witness(witness);
+    altered.steps[1].delay = Some(held(ratio(2, 1)));
     assert_eq!(
-        (replay_sampled_witness(&replay, &altered, &mut reader))
+        (replay_sampled_witness(&replay, &altered, &mut reader, &mut root.exec()))
             .expect("the sampled witness is readable"),
         SampledWitnessReplay::Inconclusive(SampledParity::Draw(SampledDisagreement::Step {
             step: 1
@@ -2676,7 +2751,7 @@ fn the_two_ms_claim_keeps_its_first_violating_behaviours() {
     for witness in &verdict.witnesses {
         match &witness.value {
             WitnessValue::Measure(MeasureValue::Value(latency)) => {
-                assert!(*latency > ratio(2, 1), "{latency:?}");
+                assert!(fixture_less(&ratio(2, 1), latency), "{latency:?}");
             }
             WitnessValue::Measure(MeasureValue::Censored { .. }) => {}
             other => panic!("a measured witness: {other:?}"),
@@ -2689,10 +2764,10 @@ fn the_two_ms_claim_keeps_its_first_violating_behaviours() {
         let [request, attempt, ..] = &witness.steps[..] else {
             panic!("a request and an attempt: {:?}", witness.steps);
         };
-        assert_eq!(request.probability, ratio(1, 1));
+        assert_eq!(request.probability.as_ref(), &ratio(1, 1));
         if integer_of(&attempt.random[0]) == 3 && matches!(attempt.random[1], Value::Boolean(true))
         {
-            assert_eq!(attempt.probability, ratio(343, 5000));
+            assert_eq!(attempt.probability.as_ref(), &ratio(343, 5000));
             three_ok += 1;
         }
     }
@@ -2996,7 +3071,7 @@ fn a_draw_above_the_range_is_unsupported() {
     let StatisticalUnsupported::TotalAboveDrawRange { total } = cause else {
         panic!("the draw range was exceeded: {cause:?}")
     };
-    let total_text = total.to_string();
+    let total_text = total.fixture_to_string();
     let trace_count = provenance.tests[0].traces.count;
     let record = settle_statistical(
         StatisticalOutcome::Unsupported {
@@ -3007,7 +3082,9 @@ fn a_draw_above_the_range_is_unsupported() {
             expansion: ExpansionLimits {
                 max_candidates: 1_000_000,
             },
+            meter: fixture_bounds().limits(),
         },
+        TestRoot::new().exec().route(),
     )
     .expect("the fixture native construction succeeds");
     let TerminalValue::Unsupported(cause) = record.value() else {
@@ -3063,7 +3140,7 @@ fn exact_only_claims_are_refused_before_any_sample() {
             )
         ));
         let record =
-            settle_statistical_refusal(refusal).expect("a gate refusal has a terminal settlement");
+            settle_statistical_refusal(refusal, TestRoot::new().exec().route()).expect("a gate refusal has a terminal settlement");
         let TerminalValue::Unsupported(cause) = record.value() else {
             panic!("an exact-only gate refusal settles unsupported: {record:?}");
         };
@@ -3095,7 +3172,7 @@ fn a_subject_without_an_initial_binding_pair_is_inconclusive() {
     )
     .expect_err("there is no test to sample");
     assert!(matches!(refusal, StatisticalRefusal::NoTest));
-    let record = settle_statistical_refusal(refusal).expect("NoTest settles");
+    let record = settle_statistical_refusal(refusal, TestRoot::new().exec().route()).expect("NoTest settles");
     assert!(matches!(
         record.value().native_value(),
         TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInitialState)
@@ -3121,7 +3198,7 @@ fn a_statistical_claim_over_no_admitted_key_is_inconclusive_no_instance() {
     )
     .expect_err("there is no instance to sample");
     assert!(matches!(refusal, StatisticalRefusal::NoInstance));
-    let record = settle_statistical_refusal(refusal).expect("NoInstance settles");
+    let record = settle_statistical_refusal(refusal, TestRoot::new().exec().route()).expect("NoInstance settles");
     assert!(matches!(
         record.value().native_value(),
         TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInstance)
@@ -3253,7 +3330,7 @@ fn two_symmetric_servers_run_one_test() {
         refusal,
         StatisticalRefusal::Symmetry(SymmetryRefusal::NotSymmetric { declaration: 0, .. })
     ));
-    assert!(settle_statistical_refusal(refusal).is_err());
+    assert!(settle_statistical_refusal(refusal, TestRoot::new().exec().route()).is_err());
 }
 
 /// Checks FR-189-AC-3's symmetry clause under each workload: workload
@@ -4162,7 +4239,7 @@ fn exact_outcome(world: &crate::timed_world::World, name: &str) -> String {
     .remove(0);
     let outcome = serde_json::to_value(
         record
-            .outcome_item(&world.package, &mut output_admission)
+            .outcome_item(&world.package, &TestRoot::new().exec(), &mut output_admission)
             .expect("a terminal record")
             .expect("the outcome item is written"),
     )
@@ -4764,7 +4841,7 @@ fn served_over(
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("a terminal record")
 }
@@ -4958,7 +5035,7 @@ fn two_laws_over_points_draw_independently() {
             let (estimate, decision) = measured_at_grid(&world, q);
             let estimate = estimate.expect("an estimate");
             assert!(
-                estimate > ratio(7, 10) && estimate < ratio(4, 5),
+                fixture_less(&ratio(7, 10), &estimate) && fixture_less(&estimate, &ratio(4, 5)),
                 "{law} at q = {q}: {estimate:?}"
             );
             assert_eq!(decision, Decision::Accepted, "{law} at q = {q}");
@@ -4973,12 +5050,12 @@ fn two_laws_over_points_draw_independently() {
                 let indices: Vec<_> = step.draws.iter().map(|draw| draw.choice).collect();
                 match indices.as_slice() {
                     [Some(0), Some(1)] => {
-                        assert_eq!(step.probability, ratio(1, 4), "{law} {trace}");
-                        assert_eq!(step.delay, ratio(1, 1), "{law} {trace}");
+                        assert_eq!(step.probability.as_ref(), &ratio(1, 4), "{law} {trace}");
+                        assert_eq!(step.delay.as_ref(), &ratio(1, 1), "{law} {trace}");
                         seen[0] = true;
                     }
                     [Some(0), Some(1), Some(2)] => {
-                        assert_eq!(step.probability, ratio(1, 8), "{law} {trace}");
+                        assert_eq!(step.probability.as_ref(), &ratio(1, 8), "{law} {trace}");
                         seen[1] = true;
                     }
                     other => panic!("{law} {trace}: choices {other:?}"),
@@ -5029,10 +5106,10 @@ fn a_two_racer_step_records_both_delays_at_consecutive_indices() {
             panic!("q = {q}: two delay draws: {:?}", step.draws);
         };
         assert_ne!(first, second, "q = {q}");
-        assert_eq!(*first_delay, ratio(3, 1), "q = {q}");
-        assert_eq!(*second_delay, ratio(1, 1), "q = {q}");
+        assert_eq!(first_delay.as_ref(), &ratio(3, 1), "q = {q}");
+        assert_eq!(second_delay.as_ref(), &ratio(1, 1), "q = {q}");
         assert_eq!(step.transition, *second, "q = {q}");
-        assert_eq!(step.delay, ratio(1, 1), "q = {q}");
+        assert_eq!(step.delay.as_ref(), &ratio(1, 1), "q = {q}");
 
         let race = first_race(&world, 1, q);
         let [step] = &race.steps[..] else {
@@ -5057,8 +5134,8 @@ fn a_two_racer_step_records_both_delays_at_consecutive_indices() {
             panic!("q = {q}: two delay draws and a tie-break: {:?}", step.draws);
         };
         assert_ne!(first, second, "q = {q}");
-        assert_eq!(*first_delay, ratio(1, 1), "q = {q}");
-        assert_eq!(*second_delay, ratio(1, 1), "q = {q}");
+        assert_eq!(first_delay.as_ref(), &ratio(1, 1), "q = {q}");
+        assert_eq!(second_delay.as_ref(), &ratio(1, 1), "q = {q}");
         assert_eq!(
             *tie,
             Draw {
@@ -5092,10 +5169,10 @@ fn a_law_over_one_delay_consumes_no_choice() {
     );
     for q in [0, 64] {
         let race = first_race(&world, 0, q);
-        assert_eq!(race.steps[0].delay, ratio(2, 1), "q = {q}");
+        assert_eq!(race.steps[0].delay.as_ref(), &ratio(2, 1), "q = {q}");
         let indices: Vec<_> = race.steps[0].draws.iter().map(|draw| draw.choice).collect();
         assert_eq!(indices, [None, None, Some(0)], "q = {q}");
-        assert_eq!(race.steps[0].probability, ratio(1, 2), "q = {q}");
+        assert_eq!(race.steps[0].probability.as_ref(), &ratio(1, 2), "q = {q}");
     }
 }
 
@@ -5126,17 +5203,17 @@ fn a_witness_over_two_point_laws_replays() {
         .workload("Even")
         .expect("the workload checks");
     let cancel = Cancel::new();
-    let mut reader = witness_reader(&system, &world.package, claim, &sampler(), &cancel)
+    let root = TestRoot::with_cancel(&cancel);
+    let mut reader = witness_reader(&system, &world.package, claim, &sampler(), root.exec())
         .expect("the timed claim is readable");
     let replay = WitnessReplay {
         system: &system,
         timed: Some(&timed),
         workload,
         provenance: &verdict.provenance,
-        cancel: &cancel,
     };
     assert_eq!(
-        (replay_sampled_witness(&replay, witness, &mut reader))
+        (replay_sampled_witness(&replay, witness, &mut reader, &mut root.exec()))
             .expect("the sampled witness is readable"),
         SampledWitnessReplay::Reproduced
     );
@@ -5204,16 +5281,16 @@ fn replay_recorded(
         .workload("Even")
         .expect("the workload checks");
     let cancel = Cancel::new();
-    let mut reader = witness_reader(&system, &world.package, claim, &sampler(), &cancel)
+    let root = TestRoot::with_cancel(&cancel);
+    let mut reader = witness_reader(&system, &world.package, claim, &sampler(), root.exec())
         .expect("the timed claim is readable");
     let replay = WitnessReplay {
         system: &system,
         timed: Some(&timed),
         workload,
         provenance,
-        cancel: &cancel,
     };
-    replay_sampled_witness(&replay, witness, &mut reader)
+    replay_sampled_witness(&replay, witness, &mut reader, &mut root.exec())
 }
 
 fn parity(
@@ -5245,12 +5322,12 @@ fn with_delay(
     draw: usize,
     delay: Rational,
 ) -> fsl_replay::statistical::SampledWitness {
-    let mut changed = witness.clone();
+    let mut changed = copy_witness(witness);
     if let DrawValue::Delay {
         delay: recorded, ..
     } = &mut changed.steps[0].draws[draw].value
     {
-        *recorded = delay;
+        *recorded = held(delay);
     }
     changed
 }
@@ -5275,13 +5352,19 @@ fn with_delay(
 fn a_timed_witness_replays_from_its_draws_and_one_changed_draw_is_parity() {
     let world = race_world("");
     let verdict = one_witness(&world, "Early", 64, 7);
-    let before = verdict.clone();
+    let wire_limits = fsl_foundation::identity_text::WireLimits::new(fixture_bounds(), fixture_storage());
+    let spell = |verdict: &StatisticalVerdict| {
+        fsl_replay_base::statistical::wire::statistical_verdict_wire(verdict, &wire_limits)
+            .expect("the verdict fits the fixture limits")
+            .expect("the native verdict spells")
+    };
+    let before = spell(&verdict);
     assert_eq!(verdict.decision, Decision::Rejected);
     let witness = &verdict.witnesses[0];
     assert_eq!(witness.value, WitnessValue::Event(true));
     assert_eq!(witness.end, Some(SampleEnd::DenseIdleTail));
     let step = &witness.steps[0];
-    assert_eq!(step.delay, Some(ratio(1, 1)));
+    assert_eq!(step.delay.as_deref(), Some(&ratio(1, 1)));
     let [first, second] = &step.draws[..] else {
         panic!("two delay draws: {:?}", step.draws);
     };
@@ -5303,7 +5386,7 @@ fn a_timed_witness_replays_from_its_draws_and_one_changed_draw_is_parity() {
     assert_eq!(delay_of(&step.draws[a]).0, taken);
     assert_eq!(*delay_of(&step.draws[a]).1, ratio(1, 1));
     let lost = delay_of(&step.draws[b]).1.fixture_copy();
-    assert!(lost >= ratio(2, 1) && lost < ratio(3, 1), "{lost:?}");
+    assert!(!fixture_less(&lost, &ratio(2, 1)) && fixture_less(&lost, &ratio(3, 1)), "{lost:?}");
 
     assert_eq!(
         (replay_recorded(&world, "Early", &verdict.provenance, witness))
@@ -5336,14 +5419,14 @@ fn a_timed_witness_replays_from_its_draws_and_one_changed_draw_is_parity() {
         .expect("the sampled witness is readable"),
         (parity(0, Some(index(a)))).expect("the authored replay expectation succeeds")
     );
-    let mut moved = witness.clone();
+    let mut moved = copy_witness(witness);
     moved.steps[0].draws[a].choice = Some(5);
     assert_eq!(
         (replay_recorded(&world, "Early", &verdict.provenance, &moved))
             .expect("the sampled witness is readable"),
         (parity(0, Some(5))).expect("the authored replay expectation succeeds")
     );
-    assert_eq!(verdict, before, "a replay leaves the verdict unchanged");
+    assert_eq!(spell(&verdict), before, "a replay leaves the verdict unchanged");
 }
 
 /// The record checker does not reproduce the sampler's choice allocation:
@@ -5370,17 +5453,17 @@ fn a_record_drawn_under_another_choice_allocation_is_parity_at_its_first_draw() 
             .find(|window| window.transition.transition() == identity)
             .expect("the identity races");
         (
-            window.distribution.clone().expect("a delay law"),
-            window.intervals.clone(),
+            timed.delay_law(window).expect("a delay law"),
+            window.intervals.as_slice(),
         )
     };
-    let mut swapped = witness.clone();
+    let mut swapped = copy_witness(witness);
     for (draw, choice) in swapped.steps[0].draws.iter_mut().zip([1_u32, 0]) {
         let (identity, _) = delay_of(draw);
         let (distribution, intervals) = law(identity);
         let drawn = fsl_eval::simulation::draw_timed_delay(
-            &distribution,
-            &intervals,
+            distribution,
+            intervals,
             fsl_eval::simulation::ChoicePoint {
                 seed: verdict.provenance.seed,
                 trace: witness.trace,
@@ -5388,6 +5471,7 @@ fn a_record_drawn_under_another_choice_allocation_is_parity_at_its_first_draw() 
                 choice,
             },
             64,
+            &TestRoot::new().exec(),
         )
         .expect("the law draws in its window");
         assert!(drawn.consumed_choice);
@@ -5423,29 +5507,36 @@ fn a_timed_witness_checks_its_reward_list_at_replay() {
         SampledWitnessReplay::Reproduced
     );
     let with_rewards = |rewards: Vec<(filament_exact::Identifier, Value)>| {
-        let mut changed = witness.clone();
-        changed.steps[0].rewards = rewards;
+        let mut changed = copy_witness(witness);
+        changed.steps[0].rewards =
+            StorageBox::admitted(rewards, fixture_bounds(), fixture_storage())
+                .expect("the forged reward list fits");
         replay_recorded(&world, "Early", &verdict.provenance, &changed)
     };
-    let (cost, units) = (rewards[0].clone(), rewards[1].clone());
+    let reward = |index: usize| {
+        let (name, value) = &rewards[index];
+        (fsl_replay_base::test_support::fixture_identifier(name.as_str()),
+         value.checked_copy(fixture_bounds(), fixture_storage()).expect("the reward value copies"))
+    };
     for list in [
-        vec![units.clone(), cost.clone()],
-        vec![cost.clone(), cost.clone(), units.clone()],
-        vec![cost.clone()],
+        vec![reward(1), reward(0)],
+        vec![reward(0), reward(0), reward(1)],
+        vec![reward(0)],
     ] {
-        let refusal = with_rewards(list.clone()).expect_err("the list is malformed");
+        let detail = format!("{list:?}");
+        let refusal = with_rewards(list).expect_err("the list is malformed");
         assert_eq!(
             refusal.catalog_code(),
             Some(filament_semantic_value::catalog::CatalogCode::new(
                 "invalid_runtime_input",
                 "invalid-value"
             )),
-            "{list:?}"
+            "{detail}"
         );
     }
-    let doubled = (cost.0.clone(), Value::Integer(fixture_integer_value(2)));
+    let doubled = (fsl_replay_base::test_support::fixture_identifier(rewards[0].0.as_str()), Value::Integer(fixture_integer_value(2)));
     assert_eq!(
-        (with_rewards(vec![doubled, units])).expect("the sampled witness is readable"),
+        (with_rewards(vec![doubled, reward(1)])).expect("the sampled witness is readable"),
         SampledWitnessReplay::Inconclusive(SampledParity::Draw(SampledDisagreement::Step {
             step: 0
         }))
@@ -5470,7 +5561,7 @@ fn a_uniform_delay_witness_replays_from_its_recorded_grid_draw() {
     let Some(SampleEnd::Crossing(step)) = &witness.end else {
         panic!("the run crosses the window: {:?}", witness.end);
     };
-    assert_eq!(step.delay, Some(ratio(2, 1)));
+    assert_eq!(step.delay.as_deref(), Some(&ratio(2, 1)));
     let [draw] = &step.draws[..] else {
         panic!("one delay draw: {:?}", step.draws);
     };
@@ -5480,13 +5571,13 @@ fn a_uniform_delay_witness_replays_from_its_recorded_grid_draw() {
             .expect("the sampled witness is readable"),
         SampledWitnessReplay::Reproduced
     );
-    let mut later = witness.clone();
+    let mut later = copy_witness(witness);
     let Some(SampleEnd::Crossing(step)) = &mut later.end else {
         unreachable!("the witness crosses");
     };
-    step.delay = Some(ratio(3, 1));
+    step.delay = Some(held(ratio(3, 1)));
     if let DrawValue::Delay { delay, .. } = &mut step.draws[0].value {
-        *delay = ratio(3, 1);
+        *delay = held(ratio(3, 1));
     }
     assert_eq!(
         (replay_recorded(&world, "Probe", &verdict.provenance, &later))
@@ -5506,7 +5597,7 @@ fn a_uniform_delay_witness_replays_from_its_recorded_grid_draw() {
     };
     let derive = |seed: u64, q: u32| {
         fsl_eval::simulation::draw_timed_delay(
-            window.distribution.as_ref().expect("a delay law"),
+            timed.delay_law(window).expect("a delay law"),
             &window.intervals,
             fsl_eval::simulation::ChoicePoint {
                 seed,
@@ -5515,34 +5606,35 @@ fn a_uniform_delay_witness_replays_from_its_recorded_grid_draw() {
                 choice: 0,
             },
             q,
+            &TestRoot::new().exec(),
         )
         .expect("the law draws")
     };
     let recorded = derive(424_242, 2);
     assert_eq!(
         (recorded.delay, recorded.consumed_choice),
-        (ratio(2, 1), true)
+        (held(ratio(2, 1)), true)
     );
     let reseeded_draw = derive(424_243, 2);
     assert_eq!(
         (reseeded_draw.delay, reseeded_draw.consumed_choice),
-        (ratio(0, 1), true),
+        (held(ratio(0, 1)), true),
         "k = 0 at seed 424243"
     );
     let coarse_draw = derive(424_242, 0);
     assert_eq!(
         (coarse_draw.delay, coarse_draw.consumed_choice),
-        (ratio(0, 1), false),
+        (held(ratio(0, 1)), false),
         "u = 0 at q 0, with no choice index"
     );
-    let mut reseeded = verdict.provenance.clone();
+    let mut reseeded = copy_provenance(&verdict.provenance);
     reseeded.seed = 424_243;
     assert_eq!(
         (replay_recorded(&world, "Probe", &reseeded, witness))
             .expect("the sampled witness is readable"),
         (parity(0, Some(0))).expect("the authored replay expectation succeeds")
     );
-    let mut coarse = verdict.provenance.clone();
+    let mut coarse = copy_provenance(&verdict.provenance);
     coarse.delay_grid_bits = Some(0);
     assert_eq!(
         (replay_recorded(&world, "Probe", &coarse, witness))
@@ -5578,7 +5670,7 @@ fn a_windowless_timed_witness_refuses_timed_unsupported() {
     let world = race_world("");
     let verdict = one_witness(&world, "Early", 64, 7);
     let witness = &verdict.witnesses[0];
-    let mut windowless = verdict.provenance.clone();
+    let mut windowless = copy_provenance(&verdict.provenance);
     windowless.timed_horizon = None;
     let refusal = replay_recorded(&world, "Early", &windowless, witness)
         .expect_err("the walk is not replayed");
@@ -5658,8 +5750,7 @@ fn tie_run(
             choice: 0,
         },
         64,
-        &ratio(5, 1),
-        100,
+        (&ratio(5, 1), 100),
         &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the run samples")
@@ -5728,8 +5819,8 @@ fn a_tie_across_two_taken_steps_records_every_race_draw_on_its_first_step() {
     let [first, second] = &run.steps[..] else {
         panic!("both tied steps are taken: {:?}", run.steps);
     };
-    assert_eq!(first.delay, Some(ratio(1, 1)));
-    assert_eq!(second.delay, Some(ratio(0, 1)));
+    assert_eq!(first.delay.as_deref(), Some(&ratio(1, 1)));
+    assert_eq!(second.delay.as_deref(), Some(&ratio(0, 1)));
     let delays: Vec<_> = first.draws.iter().take(2).map(|draw| draw.choice).collect();
     assert_eq!(delays, [None, None], "one-point laws draw no index");
     assert_eq!(first.draws.len(), 3, "{:?}", first.draws);
@@ -5778,11 +5869,17 @@ fn a_tie_across_two_taken_steps_records_every_race_draw_on_its_first_step() {
     assert_eq!(names(&run.steps[a_step]), ["cost"]);
     assert!(run.steps[b_step].rewards.is_empty());
     let mut zero_filled = run.steps.clone();
-    zero_filled[b_step].rewards = run.steps[a_step]
+    let rewards = run.steps[a_step]
         .rewards
         .iter()
-        .map(|(name, _)| (name.clone(), Value::Integer(fixture_integer_value(0))))
+        .map(|(name, _)| (
+            fsl_replay_base::test_support::fixture_identifier(name.as_str()),
+            Value::Integer(fixture_integer_value(0)),
+        ))
         .collect();
+    zero_filled[b_step].rewards =
+        StorageBox::admitted(rewards, fixture_bounds(), fixture_storage())
+            .expect("the forged reward list fits");
     let refusal = tie_replay(&world, 0, &zero_filled, &run.end).expect_err("b declares no reward");
     match refusal {
         fsl_eval::simulation::SampledReplayRefusal::Rewards { step } => {
@@ -5864,8 +5961,7 @@ fn a_discrete_racer_at_q_zero_keeps_its_choice_index() {
         workload,
         at,
         0,
-        &ratio(4, 1),
-        100,
+        (&ratio(4, 1), 100),
         &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the run samples");
@@ -5880,7 +5976,7 @@ fn a_discrete_racer_at_q_zero_keeps_its_choice_index() {
         [(Some(0), ratio(3, 1)), (Some(1), ratio(1, 1))],
         "both discrete draws keep their index at q 0"
     );
-    assert_eq!(first.delay, Some(ratio(1, 1)));
+    assert_eq!(first.delay.as_deref(), Some(&ratio(1, 1)));
     let replayed = fsl_eval::simulation::replay_timed_record(
         &timed,
         &initial,
@@ -5994,9 +6090,9 @@ mod time_window_exact {
             .iter()
             .find(|row| row["state"] == initial)?;
         let part = |name: &str| -> Option<Integer> {
-            Some(Integer::from(
+            Some(fixture_integer_value(i128::from(
                 row["value"][name].as_str()?.parse::<i64>().ok()?,
-            ))
+            )))
         };
         let context = fsl_replay_base::test_support::prelude::FixtureContext::new();
         let numerator = part("numerator")?;
@@ -6041,7 +6137,7 @@ mod time_window_exact {
         };
         let outcome = serde_json::to_value(
             record
-                .outcome_item(&world.package, &mut _record_output_owner)
+                .outcome_item(&world.package, &TestRoot::new().exec(), &mut _record_output_owner)
                 .expect("the original native terminal writes an outcome")
                 .expect("the outcome is spelled"),
         )
@@ -6261,7 +6357,7 @@ mod time_window_exact {
             record
                 .probabilistic_counterexample
                 .as_ref()
-                .and_then(|token| token.mass().cloned()),
+                .and_then(|token| token.mass().map(FixtureCheckedCopy::fixture_copy)),
             Some(ratio(1, 1))
         );
     }
@@ -6291,7 +6387,12 @@ mod time_window_exact {
             subject.replay_undefined(&undefined.path.item, undefined, &limits, &Cancel::new()),
             Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
         ));
-        let mut forged = undefined.clone();
+        let mut forged = fsl_replay::ProbabilityUndefinedWitness {
+            path: crate::state_probabilistic_replay::copy_witness_with_system(&world.system(), &undefined.path),
+            evaluation: undefined.evaluation.copy_within(fixture_bounds(), fixture_storage())
+                .expect("the undefined evaluation copies"),
+            product_state: undefined.product_state.clone(),
+        };
         let point = forged
             .evaluation
             .site
@@ -6394,6 +6495,7 @@ mod time_window_exact {
             states: 4096,
             edges: 65_536,
             scalar_bits: 1 << 20,
+            state_edge_visits: fsl_replay::ExactProbLimits::default().max_state_edge_visits,
         };
         let check = |bytes: &[u8]| {
             world.checker().check_document(
@@ -6533,13 +6635,11 @@ mod time_window_exact {
         );
     }
 
-    /// QSL-3842's unchanged model and default limits must stop the positive-
-    /// reward `finish` loop at the default product byte budget before the
-    /// process cap is exhausted.
+    /// The positive-reward `finish` loop stops at its route's finite builder
+    /// storage ceiling, before it can exhaust process memory.
     #[trace("TC-3248", "FR-1053-AC-2")]
     #[test]
-    #[ignore = "QSL-3842: digital product byte-meter implementation is pending"]
-    fn default_limits_stop_the_positive_reward_timed_loop_before_memory_exhaustion() {
+    fn builder_storage_stops_the_positive_reward_timed_loop_before_memory_exhaustion() {
         let world = timed_world_with(
             &[
                 ("send", &["phase"]),
@@ -6566,29 +6666,31 @@ mod time_window_exact {
             ),
         );
 
-        let (record, mut _record_output_owner) = settle(&world);
-        assert!(
-            matches!(
-                record.terminal().map(|terminal| terminal.value()),
-                Some(&TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::ExactProbMaxStates,
-                    value: 1_073_741_824,
-                    required: None,
-                }))
-            ),
-            "the product stops with the default byte ceiling instead of OOM/no record: {record:#?}"
+        use fsl_analyze::exact_probabilistic::{build_product, ItemExec, ProductRefusal, ProductStop};
+        use fsl_foundation::stop_record::StopCause;
+        let bound = 1 << 20;
+        let root = TestRoot::new();
+        let ctx = fsl_replay_spine::route::route_ctx(
+            root.bounds(),
+            filament_eval::StorageLimits {
+                builder_bytes: bound,
+                pending_bytes: crate::route::STORAGE_BYTES,
+            },
         );
-        let item = record
-            .outcome_item(&world.package, &mut _record_output_owner)
-            .expect("a terminal outcome item")
-            .expect("the outcome item spells");
-        let wire = serde_json::to_value(item).expect("the outcome serializes");
-        assert_eq!(wire["cause"]["limit"], "max_states", "{wire:#?}");
-        assert_eq!(wire["cause"]["value"], 1_073_741_824, "{wire:#?}");
-        assert_eq!(
-            wire["cause"]["setting"], "exact_prob.max_product_working_bytes",
-            "{wire:#?}"
+        let request = request(&world);
+        let item = ItemExec::new(ctx, request.limits.max_state_edge_visits);
+        let result = build_product(
+            request,
+            &item,
+            &Cancel::new(),
+            crate::prob_world::native_operations::NativeProbabilityOperations,
         );
+        let Err(ProductRefusal::Stopped(ProductStop::Record(stop))) = result else {
+            panic!("the product must stop at its builder bound: {result:?}");
+        };
+        assert_eq!(stop.cause, StopCause::StorageLimit);
+        assert_eq!(stop.setting, Some("storage.builder_bytes"));
+        assert_eq!(stop.bound, Some(bound));
     }
 
     /// FR-1053-AC-1: state-count exhaustion keeps the existing typed
@@ -6598,7 +6700,6 @@ mod time_window_exact {
     /// request field.
     #[trace("TC-3248", "FR-1053-AC-1")]
     #[test]
-    #[ignore = "QSL-3842: byte-meter request setting and cause detail await implementation"]
     fn state_count_exhaustion_reports_its_configured_limit() {
         let world = timed_world_with(
             &[
@@ -6646,7 +6747,7 @@ mod time_window_exact {
             "the product stops at the configured state count: {record:#?}"
         );
         let item = record
-            .outcome_item(&world.package, &mut _record_output_owner)
+            .outcome_item(&world.package, &TestRoot::new().exec(), &mut _record_output_owner)
             .expect("a terminal outcome item")
             .expect("the outcome item spells");
         let wire = serde_json::to_value(item).expect("the outcome serializes");
@@ -6994,7 +7095,7 @@ mod time_window_exact {
             .unwrap_or_else(|| panic!("a witness: {record:#?}"))
             .mass()
             .expect("replayed path-set mass")
-            .clone()
+            .fixture_copy()
     }
 
     fn refuted_by_paths() -> (String, Option<Rational>) {
@@ -7142,8 +7243,15 @@ mod time_window_exact {
     }
 
     fn product_of(world: &crate::timed_world::World) -> ProbProduct {
+        let request = request(world);
+        let root = TestRoot::new();
+        let item = fsl_analyze::exact_probabilistic::ItemExec::new(
+            root.exec(),
+            request.limits.max_state_edge_visits,
+        );
         match fsl_analyze::exact_probabilistic::build_product(
-            request(world),
+            request,
+            &item,
             &Cancel::new(),
             crate::prob_world::native_operations::NativeProbabilityOperations,
         ) {
@@ -7438,9 +7546,11 @@ mod time_window_exact {
         let (send, member) = schedule_at(&looping, &product, 0, "send");
         assert!(retry_loops(&product).contains(&member), "a loop member");
         let (retry, _) = schedule_at(&looping, &product, member, "retry");
-        let mut rows = vec![row_of(&product, 0, &send), row_of(&product, member, &retry)];
-        rows.sort_by(|left, right| left.0.cmp(&right.0));
-        let record = tampered(&looping, |witness| witness.scheduler = rows.clone());
+        let record = tampered(&looping, |witness| {
+            let mut rows = vec![row_of(&product, 0, &send), row_of(&product, member, &retry)];
+            rows.sort_by(|left, right| left.0.cmp(&right.0));
+            witness.scheduler = rows;
+        });
         assert!(replay_parity(&record), "{record:#?}");
         // The honest certificate restated as an upper bound is on the wrong
         // side of a `<=` claim.

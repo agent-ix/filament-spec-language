@@ -74,7 +74,7 @@ fn build_document(world: &World, edges: usize) -> Result<(), fsl_replay::Probabi
         states: 128,
         edges: 1024,
         scalar_bits: 128,
-        state_edge_visits: u64::MAX,
+        state_edge_visits: fsl_analyze::exact_probabilistic::ExactProbLimits::default().max_state_edge_visits,
     };
     let cancel = Cancel::new();
     let objective = fsl_analyze::analyze::measure_objective(
@@ -171,10 +171,10 @@ fn a_mean_ceiling_certified_by_bounds_takes_the_upper_document_as_the_claim() {
         panic!("{record:?}");
     };
     let exact = ratio(10_999, 11_000);
-    assert!(lower.value() <= &exact, "{lower:?}");
+    assert!(!fixture_less(&exact, lower.value()), "{lower:?}");
     let fsl_replay::ExactBound::Finite(upper) = upper else {
         panic!("{upper:?}");
     };
-    assert!(upper.value() >= &exact, "{upper:?}");
-    assert!(upper.value() <= &ratio(99_999, 100_000), "{upper:?}");
+    assert!(!fixture_less(upper.value(), &exact), "{upper:?}");
+    assert!(!fixture_less(&ratio(99_999, 100_000), upper.value()), "{upper:?}");
 }

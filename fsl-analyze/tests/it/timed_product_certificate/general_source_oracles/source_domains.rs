@@ -278,8 +278,8 @@ fn assert_concrete_continuation(
                 .into_iter()
                 .find(|(name, _, _)| name == bound_clock)
                 .expect("the bounding clock stays live");
-            let duration = ratio(1, 2).sub(&x.2);
-            assert!(duration > ratio(0, 1));
+            let duration = fixture_sub(&ratio(1, 2), &x.2);
+            assert!(fixture_less(&ratio(0, 1), &duration));
             let next = wait(timed, &state, &duration, exec);
             state = take(timed, &next, "pulse", exec);
             let x = live_clocks(timed, &state, exec)
@@ -305,7 +305,7 @@ fn assert_concrete_continuation(
         } else {
             ratio(1, 4)
         };
-        let after = if duration.is_zero() {
+        let after = if duration == ratio(0, 1) {
             take(timed, start, "pulse", exec)
         } else {
             let waited = wait(timed, start, &duration, exec);
@@ -315,7 +315,7 @@ fn assert_concrete_continuation(
             .into_iter()
             .find(|(name, _, _)| name == bound_clock)
             .expect("x");
-        assert_eq!(x_after.2, x_before.2.add(&duration));
+        assert_eq!(x_after.2, fixture_add(&x_before.2, &duration));
     }
 }
 

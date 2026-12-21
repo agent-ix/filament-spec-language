@@ -46,7 +46,7 @@ fn request(identity: filament_exact::NodeKey, limits: &fsl_analyze::analyze::Ana
         profile: filament_semantic_value::selection::DefinitionRef::new("agent-ix", "filament.simulation.sampler/v1").unwrap(),
         seed: 7, max_cases: 20, max_trace_length: None,
         max_steps: limits.simulation.max_steps, max_value_bits: None, subject: None,
-        expansion: limits.subject.expansion, accounting: limits.subject.meter,
+        expansion: limits.subject.expansion,
         normalization: limits.subject.normalization, observation: limits.subject.observation,
         emit: limits.subject.emit, exploration: fsl_eval::simulation::ExplorationLimits::default(),
         position_limit: limits.position_limit,

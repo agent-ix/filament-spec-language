@@ -264,8 +264,11 @@ fn protocol_request_with_provision<'a>(
     max_live_instances: Option<u64>,
     claim: Option<&'a OccurrenceKey>,
 ) -> fsl_replay::ProtocolCertificateRequest<'a> {
+    let root = TestRoot::new();
+    let exec = root.exec();
     let request = fsl_analyze::model_check::protocol_certificate_request(
         subject,
+        &exec,
         &case.temporal_clock_selections,
         item,
         max_store_buffer,
@@ -273,6 +276,7 @@ fn protocol_request_with_provision<'a>(
         max_live_instances,
         claim,
     )
+    .expect("the protocol certificate route remains bounded")
     .expect("the protocol item names its package");
     crate::model_intake_support::with_protocol_certificate_provision(
         request,
@@ -487,6 +491,8 @@ impl Case {
         protocol: &str,
         letters: &'a dyn ModelLetters,
     ) -> ProtocolItem<'a> {
+        let root = TestRoot::new();
+        let exec = root.exec();
         let item = || ModelCheckItem::Clause {
             clause: self.clause(),
             letters,
@@ -512,6 +518,7 @@ impl Case {
             },
             certificate: fsl_analyze::model_check::protocol_certificate_request(
                 self.subject(protocol),
+                &exec,
                 &self.temporal_clock_selections,
                 item(),
                 None,
@@ -519,6 +526,7 @@ impl Case {
                 None,
                 None,
             )
+            .expect("the protocol certificate route remains bounded")
             .expect("the protocol item names its package"),
             engines: Default::default(),
             replay: Err(ReplayRefusal::Fault(
@@ -1708,8 +1716,11 @@ fn closure_check_bounded(
     limits: &ModelCheckLimits,
     (max_store_buffer, max_messages, max_live_instances): (Option<u64>, Option<u64>, Option<u64>),
 ) -> TemporalCertificateCheck {
+    let root = TestRoot::new();
+    let exec = root.exec();
     let mut request = fsl_analyze::model_check::protocol_certificate_request(
         case.subject(protocol),
+        &exec,
         &case.temporal_clock_selections,
         ModelCheckItem::Clause {
             clause: case.clause(),
@@ -1720,6 +1731,7 @@ fn closure_check_bounded(
         max_live_instances,
         None,
     )
+    .expect("the protocol certificate route remains bounded")
     .expect("the protocol item names its package");
     request.package_provision = Ok(Some(crate::model_intake_support::package_provision(
         &case.checked,
@@ -4221,9 +4233,12 @@ fn the_closure_checker_bounds_an_on_each_protocol_on_both_routes() {
         || case.subject("Charge"),
         "Charge",
         |source, package, clocks| {
+            let root = TestRoot::new();
+            let exec = root.exec();
             for route in [source, package] {
                 let request = fsl_analyze::model_check::protocol_certificate_request(
                     crate::package_protocol_forms::copied_subject(route),
+                    &exec,
                     if route.model.simulation.source_package().is_some() {
                         clocks
                     } else {
@@ -4235,6 +4250,7 @@ fn the_closure_checker_bounds_an_on_each_protocol_on_both_routes() {
                     None,
                     None,
                 )
+                .expect("the protocol certificate route remains bounded")
                 .expect("the protocol item names its package");
                 let mut certificate = ClosureCertificate { states: Vec::new() };
                 let settled = loop {

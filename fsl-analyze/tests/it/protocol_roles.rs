@@ -236,12 +236,15 @@ impl World {
             occurrence,
             &[],
         );
+        let root = TestRoot::new();
+        let exec = root.exec();
         settle_protocol_check(
             outcome,
             fsl_replay::ProtocolSettlementRequest {
                 limits: &ModelCheckLimits::default(),
                 certificate: &fsl_analyze::model_check::protocol_certificate_request(
                     self.subject(),
+                    &exec,
                     &selections,
                     item,
                     None,
@@ -249,6 +252,7 @@ impl World {
                     max_live_instances,
                     None,
                 )
+                .expect("the protocol certificate route remains bounded")
                 .expect("the protocol item names its package"),
                 clocks: fsl_replay::SettlementClockSelection::Configured(selections.clone()),
                 replay: Ok(replay),
@@ -305,12 +309,15 @@ impl World {
             occurrence,
             &[],
         );
+        let root = TestRoot::new();
+        let exec = root.exec();
         settle_protocol_check(
             outcome,
             fsl_replay::ProtocolSettlementRequest {
                 limits: &ModelCheckLimits::default(),
                 certificate: &fsl_analyze::model_check::protocol_certificate_request(
                     subject,
+                    &exec,
                     &[],
                     ModelCheckItem::DeadlockFreedom,
                     None,
@@ -318,6 +325,7 @@ impl World {
                     None,
                     None,
                 )
+                .expect("the protocol certificate route remains bounded")
                 .expect("the protocol item names its package"),
                 clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                 replay: Ok(replay),
@@ -2039,6 +2047,8 @@ fn a_protocol_derived_items_max_live_instances_reaches_the_run_and_the_check() {
         };
         let temporal_clock_selections =
             crate::fill::tcb_01_event_position_selection(&world.package);
+        let root = TestRoot::new();
+        let exec = root.exec();
         let item = ProtocolItem {
             clocks: fsl_replay::SettlementClockSelection::Configured(
                 temporal_clock_selections.clone(),
@@ -2060,6 +2070,7 @@ fn a_protocol_derived_items_max_live_instances_reaches_the_run_and_the_check() {
             },
             certificate: fsl_analyze::model_check::protocol_certificate_request(
                 world.subject(),
+                &exec,
                 &temporal_clock_selections,
                 ModelCheckItem::DeadlockFreedom,
                 None,
@@ -2067,6 +2078,7 @@ fn a_protocol_derived_items_max_live_instances_reaches_the_run_and_the_check() {
                 None,
                 None,
             )
+            .expect("the protocol certificate route remains bounded")
             .expect("the protocol item names its package"),
             engines: Default::default(),
             replay: Err(ReplayRefusal::Fault(
@@ -3010,8 +3022,11 @@ fn a_conformance_counterexample_replays_under_the_runs_instance_budget() {
         closure_stutters: Vec::new(),
     };
     let payload = ConformanceCounterexample::Protocol(Box::new(found));
+    let root = TestRoot::new();
+    let exec = root.exec();
     let certificate = fsl_analyze::model_check::protocol_certificate_request(
         crate::package_protocol_forms::copied_subject(&subject),
+        &exec,
         &[],
         ModelCheckItem::DeadlockFreedom,
         None,
@@ -3019,6 +3034,7 @@ fn a_conformance_counterexample_replays_under_the_runs_instance_budget() {
         Some(5),
         None,
     )
+    .expect("the protocol certificate route remains bounded")
     .expect("original checked protocol owner");
     let (_, claim) = protocol_anchor(&world.package, "R");
     let limits = ModelCheckLimits::default();

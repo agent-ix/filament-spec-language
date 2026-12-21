@@ -11,6 +11,7 @@ use fsl_engine_zone::schedulability::{analyze, ScheduleLimits};
 use fsl_engine_zone::task_admission::schedule::{
     analysis as closed_form_analysis, subject as admit_schedule_subject, task_set as admit_task_set,
 };
+use fsl_replay_base::test_support::fixture_integer_value;
 use fsl_replay::{
     task_set_refusal_cause, task_set_refusal_code, AmcEvidence, Certification, ClosedFormAnalysis,
     ClosedFormCheck, ClosedFormDisagreement, ClosedFormEvidence, ClosedFormOutcome,
@@ -24,7 +25,11 @@ use ix_trace_rs::trace;
 mod false_claim;
 
 fn r(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("a nonzero divisor")
+    Rational::new(
+        fixture_integer_value(i128::from(numerator)),
+        fixture_integer_value(i128::from(denominator)),
+    )
+    .expect("a nonzero divisor")
 }
 
 fn n(value: i64) -> Rational {

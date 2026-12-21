@@ -394,7 +394,7 @@ fn execute<M: fsl_eval::simulation::protocol::MemoryModel + 'static>(
         first = false;
         let required = full && assessment.global().label == "refuted";
         let mut checked = None;
-        let mut check = |ctx: &mut fsl_eval::context::EvalContext<'_>| {
+        let mut check = |context: &mut fsl_eval::context::EvalContext<'_>| {
             if !required {
                 return true;
             }
@@ -407,7 +407,7 @@ fn execute<M: fsl_eval::simulation::protocol::MemoryModel + 'static>(
                         root,
                         selection,
                         native,
-                        ctx,
+                        context,
                     ),
                     None => Err(RecordingRefusal::fault(
                         "recording-original-root",

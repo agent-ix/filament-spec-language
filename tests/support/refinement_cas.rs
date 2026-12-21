@@ -20,7 +20,7 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{Integer, Value};
+use filament_exact::Value;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
@@ -28,6 +28,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_foundation::SourceIdentity;
 use fsl_package_base::CheckedPackage;
+use fsl_replay_base::test_support::prelude::fixture_integer_value;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -1063,7 +1064,7 @@ impl World {
 }
 
 fn integer(value: i64) -> Value {
-    Value::Integer(Integer::from(value))
+    Value::Integer(fixture_integer_value(i128::from(value)))
 }
 
 fn stored(value: Value) -> filament_exact::StorageBox<Value> {

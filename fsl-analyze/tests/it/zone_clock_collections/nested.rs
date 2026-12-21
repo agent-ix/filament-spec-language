@@ -297,7 +297,7 @@ fn nested_zone_clock_argument_names_the_later_occupant() {
     assert_eq!(slots(row), ["2", "0"]);
     assert_eq!(
         certificate.lu_bounds.lower[0],
-        Some(filament_exact::Integer::from(5_i64))
+        Some(fixture_integer_value(i128::from(5_i64)))
     );
     assert!(
         certificate.edges.iter().any(|edge| {
