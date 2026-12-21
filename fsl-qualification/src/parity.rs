@@ -801,17 +801,12 @@ fn record_unprepared_unit(
     seed: u64,
     max_reported: usize,
     kind: &FindingKind,
-    reference: Option<&CallFailure>,
-) {
-    let functions = unit.functions.iter().map(|function| {
-        let arguments = function.arguments.first().cloned().unwrap_or_default();
-        (&function.name, arguments)
-    });
-    let clauses = unit
-        .clauses
-        .iter()
-        .map(|clause| (&clause.name, clause_arguments(&clause.observations)));
-    for (entry, arguments) in functions.chain(clauses) {
+    reference: Option<&filament_semantic_value::catalog::InternalFault>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<(), ParityRefusal> {
+    for function in &unit.functions {
+        let source_arguments = function.arguments.first().map_or(&[][..], Vec::as_slice);
         for report in reports.iter_mut() {
             record_finding(
                 report,
@@ -822,15 +817,40 @@ fn record_unprepared_unit(
                     seed,
                     unit.finding_unit(),
                     FindingCall {
-                        entry: entry.clone(),
-                        arguments: arguments.clone(),
-                        reference: reference.map(|failure| Err(failure.clone())),
+                        entry: function.name.clone(),
+                        arguments: copy_values(source_arguments, bounds, storage)
+                            .map_err(ParityRefusal::Stopped)?,
+                        reference: reference.map(|fault| Err(CallFailure::Fault(fault.clone()))),
                         ..FindingCall::default()
                     },
                 ),
             );
         }
     }
+    for clause in &unit.clauses {
+        let source_arguments = clause_arguments(&clause.observations, bounds, storage)
+            .map_err(ParityRefusal::Stopped)?;
+        for report in reports.iter_mut() {
+            record_finding(
+                report,
+                max_reported,
+                make_finding(
+                    kind.clone(),
+                    report.backend,
+                    seed,
+                    unit.finding_unit(),
+                    FindingCall {
+                        entry: clause.name.clone(),
+                        arguments: copy_values(&source_arguments, bounds, storage)
+                            .map_err(ParityRefusal::Stopped)?,
+                        reference: reference.map(|fault| Err(CallFailure::Fault(fault.clone()))),
+                        ..FindingCall::default()
+                    },
+                ),
+            );
+        }
+    }
+    Ok(())
 }
 
 #[implements(
@@ -852,12 +872,21 @@ fn compare_unit(
     reports: &mut [BackendReport],
 ) -> Result<(), ParityRefusal> {
     let package = unit.package.package();
-    let selections = selected_entries(unit);
+    let coverage_bounds = fsl_replay_spine::route::route_bounds(limits.value_limits, cancel);
+    let coverage_ctx = fsl_replay_spine::route::route_ctx(
+        &coverage_bounds,
+        filament_eval::StorageLimits::default(),
+    );
+    let selections = selected_entries(unit, coverage_ctx.bounds(), coverage_ctx.builder())
+        .map_err(ParityRefusal::Stopped)?;
     let reference_prepared =
         match reference.prepare_entries(package, &selections, &limits.prepare, cancel) {
             Ok(prepared) => prepared,
             Err(PrepareFailure::Cancelled(_)) => {
                 return Err(ParityRefusal::Cancelled);
+            }
+            Err(PrepareFailure::Stopped(stop)) => {
+                return Err(ParityRefusal::Stopped(stop));
             }
             Err(PrepareFailure::Limit(limit)) => {
                 check_cancel(cancel)?;
@@ -868,7 +897,9 @@ fn compare_unit(
                     limits.max_reported,
                     &FindingKind::ReferencePrepareLimit(limit),
                     None,
-                );
+                    coverage_ctx.bounds(),
+                    coverage_ctx.builder(),
+                )?;
                 return Ok(());
             }
             Err(PrepareFailure::Fault(fault)) => {
@@ -879,19 +910,16 @@ fn compare_unit(
                     seed,
                     limits.max_reported,
                     &FindingKind::ReferenceFault,
-                    Some(&CallFailure::Fault(fault)),
-                );
+                    Some(&fault),
+                    coverage_ctx.bounds(),
+                    coverage_ctx.builder(),
+                )?;
                 return Ok(());
             }
         };
     let call_limits = CallLimits {
         session: Default::default(),
     };
-    let coverage_bounds = fsl_replay_spine::route::route_bounds(limits.value_limits, cancel);
-    let coverage_ctx = fsl_replay_spine::route::route_ctx(
-        &coverage_bounds,
-        filament_eval::StorageLimits::default(),
-    );
     let environment = &unit.environment;
 
     // Find oracle faults before considering any backend's unsupported list.
@@ -899,10 +927,16 @@ fn compare_unit(
     // one which would otherwise skip it as unsupported.
     let mut reference_faults = std::collections::BTreeMap::new();
     for (function_index, function) in unit.functions.iter().enumerate() {
-        let Some(name) = QualifiedName::unqualified(&function.name).ok() else {
+        let Some(name) = qualified_name(
+            &function.name,
+            coverage_ctx.bounds(),
+            coverage_ctx.builder(),
+        )
+        .map_err(ParityRefusal::Stopped)?
+        else {
             continue;
         };
-        for arguments in &function.arguments {
+        for (argument_index, arguments) in function.arguments.iter().enumerate() {
             check_cancel(cancel)?;
             let expected = call(
                 reference_prepared.as_ref(),
@@ -916,17 +950,20 @@ fn compare_unit(
             if matches!(expected, Err(CallFailure::Cancelled(_))) || cancel.cause().is_some() {
                 return Err(ParityRefusal::Cancelled);
             }
-            if let Err(fault @ CallFailure::Fault(_)) = expected {
+            if let Err(CallFailure::Fault(fault)) = expected {
                 reference_faults
                     .entry(function_index)
-                    .or_insert_with(|| (fault, arguments.clone()));
+                    .or_insert((fault, argument_index));
                 break;
             }
         }
     }
     let mut reference_clause_faults = std::collections::BTreeMap::new();
     for (clause_index, clause) in unit.clauses.iter().enumerate() {
-        let Some(name) = QualifiedName::unqualified(&clause.name).ok() else {
+        let Some(name) =
+            qualified_name(&clause.name, coverage_ctx.bounds(), coverage_ctx.builder())
+                .map_err(ParityRefusal::Stopped)?
+        else {
             continue;
         };
         check_cancel(cancel)?;
@@ -940,7 +977,7 @@ fn compare_unit(
         if matches!(expected, Err(CallFailure::Cancelled(_))) || cancel.cause().is_some() {
             return Err(ParityRefusal::Cancelled);
         }
-        if let Err(fault @ CallFailure::Fault(_)) = expected {
+        if let Err(CallFailure::Fault(fault)) = expected {
             reference_clause_faults.insert(clause_index, fault);
         }
     }
@@ -954,12 +991,30 @@ fn compare_unit(
             Err(PrepareFailure::Cancelled(_)) => {
                 return Err(ParityRefusal::Cancelled);
             }
+            Err(PrepareFailure::Stopped(stop)) => {
+                return Err(ParityRefusal::Stopped(stop));
+            }
             Err(failure) => {
                 if cancel.cause().is_some() {
                     return Err(ParityRefusal::Cancelled);
                 }
                 let first = unit.functions.first();
                 let first_clause = unit.clauses.first();
+                let arguments = match first.and_then(|function| function.arguments.first()) {
+                    Some(arguments) => {
+                        copy_values(arguments, coverage_ctx.bounds(), coverage_ctx.builder())
+                            .map_err(ParityRefusal::Stopped)?
+                    }
+                    None => match first_clause {
+                        Some(clause) => clause_arguments(
+                            &clause.observations,
+                            coverage_ctx.bounds(),
+                            coverage_ctx.builder(),
+                        )
+                        .map_err(ParityRefusal::Stopped)?,
+                        None => Vec::new(),
+                    },
+                };
                 let mut finding = make_finding(
                     FindingKind::PrepareFailed,
                     *choice,
@@ -970,13 +1025,7 @@ fn compare_unit(
                             || first_clause.map_or_else(String::new, |clause| clause.name.clone()),
                             |function| function.name.clone(),
                         ),
-                        arguments: first
-                            .and_then(|function| function.arguments.first())
-                            .cloned()
-                            .or_else(|| {
-                                first_clause.map(|clause| clause_arguments(&clause.observations))
-                            })
-                            .unwrap_or_default(),
+                        arguments,
                         ..FindingCall::default()
                     },
                 );
@@ -993,7 +1042,9 @@ fn compare_unit(
             report.unsupported.push(UnsupportedRecord {
                 unit: unit.id.clone(),
                 entry: entry.clone(),
-                reason: reason.clone(),
+                reason: reason
+                    .checked_copy(coverage_ctx.bounds(), coverage_ctx.builder())
+                    .map_err(ParityRefusal::Stopped)?,
             });
             if let (Some(coverage), UnsupportedCause::Untranslatable { .. }) =
                 (coverage, &reason.cause)
@@ -1046,12 +1097,22 @@ fn compare_unit(
             reference_faults: &reference_faults,
             call_limits: &call_limits,
             environment,
+            bounds: coverage_ctx.bounds(),
+            storage: coverage_ctx.builder(),
         })?;
         for (clause_index, clause) in unit.clauses.iter().enumerate() {
-            let Some(name) = QualifiedName::unqualified(&clause.name).ok() else {
+            let Some(name) =
+                qualified_name(&clause.name, coverage_ctx.bounds(), coverage_ctx.builder())
+                    .map_err(ParityRefusal::Stopped)?
+            else {
                 continue;
             };
-            let clause_arguments = clause_arguments(&clause.observations);
+            let clause_arguments = clause_arguments(
+                &clause.observations,
+                coverage_ctx.bounds(),
+                coverage_ctx.builder(),
+            )
+            .map_err(ParityRefusal::Stopped)?;
             if let Some(fault) = reference_clause_faults.get(&clause_index) {
                 record_finding(
                     report,
@@ -1064,7 +1125,7 @@ fn compare_unit(
                         FindingCall {
                             entry: clause.name.clone(),
                             arguments: clause_arguments,
-                            reference: Some(Err(fault.clone())),
+                            reference: Some(Err(CallFailure::Fault(fault.clone()))),
                             ..FindingCall::default()
                         },
                     ),
@@ -1121,7 +1182,12 @@ fn compare_unit(
                         unit.finding_unit(),
                         FindingCall {
                             entry: clause.name.clone(),
-                            arguments: clause_arguments.clone(),
+                            arguments: copy_values(
+                                &clause_arguments,
+                                coverage_ctx.bounds(),
+                                coverage_ctx.builder(),
+                            )
+                            .map_err(ParityRefusal::Stopped)?,
                             reference: Some(first),
                             result: Some(second),
                         },
@@ -1153,22 +1219,40 @@ fn compare_unit(
 }
 
 #[implements("FR-295-AC-1", "FR-295-AC-2", "FR-295-AC-3", "FR-295-AC-4")]
-fn selected_entries(unit: &ParityUnit) -> Vec<EntrySelection> {
-    let mut selections = unit
-        .functions
-        .iter()
-        .filter_map(|function| {
-            QualifiedName::unqualified(&function.name)
-                .ok()
-                .map(EntrySelection::function)
-        })
-        .collect::<Vec<_>>();
-    selections.extend(unit.clauses.iter().filter_map(|clause| {
-        QualifiedName::unqualified(&clause.name)
-            .ok()
-            .map(EntrySelection::clause)
-    }));
-    selections
+fn qualified_name(
+    spelling: &str,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<QualifiedName>, Stop> {
+    match QualifiedName::unqualified(spelling, bounds, storage) {
+        Ok(name) => Ok(Some(name)),
+        Err(fsl_foundation::qualified_name::QualifiedNameError::Invalid(_)) => Ok(None),
+        Err(fsl_foundation::qualified_name::QualifiedNameError::Stopped(stop)) => Err(stop),
+    }
+}
+
+fn selected_entries(
+    unit: &ParityUnit,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Vec<EntrySelection>, Stop> {
+    let capacity = unit.functions.len().saturating_add(unit.clauses.len());
+    let requested_bytes = capacity.saturating_mul(std::mem::size_of::<EntrySelection>());
+    let mut selections = Vec::new();
+    selections.try_reserve_exact(capacity).map_err(|_| {
+        Stop::Physical(filament_exact::PhysicalStop::Allocation { requested_bytes })
+    })?;
+    for function in &unit.functions {
+        if let Some(name) = qualified_name(&function.name, bounds, storage)? {
+            selections.push(EntrySelection::function(name));
+        }
+    }
+    for clause in &unit.clauses {
+        if let Some(name) = qualified_name(&clause.name, bounds, storage)? {
+            selections.push(EntrySelection::clause(name));
+        }
+    }
+    Ok(selections)
 }
 
 struct FunctionComparison<'a> {
@@ -1180,9 +1264,14 @@ struct FunctionComparison<'a> {
     limits: &'a ParityLimits,
     cancel: &'a Cancel,
     report: &'a mut BackendReport,
-    reference_faults: &'a std::collections::BTreeMap<usize, (CallFailure, Vec<Value>)>,
+    reference_faults: &'a std::collections::BTreeMap<
+        usize,
+        (filament_semantic_value::catalog::InternalFault, usize),
+    >,
     call_limits: &'a CallLimits,
     environment: &'a ObjectEnvironment,
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
 }
 
 #[implements(
@@ -1205,16 +1294,24 @@ fn compare_functions(request: FunctionComparison<'_>) -> Result<(), ParityRefusa
         reference_faults,
         call_limits,
         environment,
+        bounds,
+        storage,
     } = request;
     for (function_index, function) in unit.functions.iter().enumerate() {
-        let Some(name) = QualifiedName::unqualified(&function.name).ok() else {
+        let Some(name) =
+            qualified_name(&function.name, bounds, storage).map_err(ParityRefusal::Stopped)?
+        else {
             continue;
         };
         let unsupported = prepared.unsupported().iter().any(|(selection, _)| {
             selection.kind() == fsl_eval::execution::EntryKind::Function
                 && selection.name() == Some(&name)
         });
-        if let Some((fault, fault_arguments)) = reference_faults.get(&function_index) {
+        if let Some((fault, fault_argument_index)) = reference_faults.get(&function_index) {
+            let fault_arguments = function
+                .arguments
+                .get(*fault_argument_index)
+                .map_or(&[][..], Vec::as_slice);
             record_finding(
                 report,
                 limits.max_reported,
@@ -1225,8 +1322,9 @@ fn compare_functions(request: FunctionComparison<'_>) -> Result<(), ParityRefusa
                     unit.finding_unit(),
                     FindingCall {
                         entry: function.name.clone(),
-                        arguments: fault_arguments.clone(),
-                        reference: Some(Err(fault.clone())),
+                        arguments: copy_values(fault_arguments, bounds, storage)
+                            .map_err(ParityRefusal::Stopped)?,
+                        reference: Some(Err(CallFailure::Fault(fault.clone()))),
                         ..FindingCall::default()
                     },
                 ),
@@ -1286,7 +1384,8 @@ fn compare_functions(request: FunctionComparison<'_>) -> Result<(), ParityRefusa
                         unit.finding_unit(),
                         FindingCall {
                             entry: function.name.clone(),
-                            arguments: arguments.clone(),
+                            arguments: copy_values(arguments, bounds, storage)
+                                .map_err(ParityRefusal::Stopped)?,
                             reference: Some(first),
                             result: Some(second),
                         },
@@ -1305,7 +1404,8 @@ fn compare_functions(request: FunctionComparison<'_>) -> Result<(), ParityRefusa
                         unit.finding_unit(),
                         FindingCall {
                             entry: function.name.clone(),
-                            arguments: arguments.clone(),
+                            arguments: copy_values(arguments, bounds, storage)
+                                .map_err(ParityRefusal::Stopped)?,
                             reference: Some(expected),
                             result: Some(first),
                         },
@@ -1334,11 +1434,15 @@ fn call(
     value_limits: ValueLimits,
     cancel: &Cancel,
 ) -> Result<Evaluation, CallFailure> {
-    let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
-        .map_err(CallFailure::Supplied)?;
     let bounds = fsl_replay_spine::route::route_bounds(value_limits, cancel);
     let mut ctx =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let mut run = SuppliedRun::new(
+        SuppliedLimits::default(),
+        bounds.clone(),
+        ctx.builder().clone(),
+    )
+    .map_err(CallFailure::Supplied)?;
     prepared.call(fsl_eval::execution::PreparedCall {
         entry,
         arguments,
@@ -1363,19 +1467,59 @@ fn evaluate_clause(
     prepared.evaluate(clause, observations, &mut ctx, cancel)
 }
 
-fn clause_arguments(observations: &AdmittedObservations) -> Vec<Value> {
-    let mut arguments = Vec::with_capacity(observations.parameters.len() + 2);
-    arguments.push(Value::Reference(observations.self_object.clone()));
-    arguments.extend(
-        observations
-            .parameters
-            .iter()
-            .map(|(_, value)| value.clone()),
-    );
-    if let Some(result) = &observations.result {
-        arguments.push(result.clone());
+fn copy_values(
+    values: &[Value],
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Vec<Value>, Stop> {
+    let requested_bytes = values.len().saturating_mul(std::mem::size_of::<Value>());
+    let mut copied = Vec::new();
+    copied.try_reserve_exact(values.len()).map_err(|_| {
+        Stop::Physical(filament_exact::PhysicalStop::Allocation { requested_bytes })
+    })?;
+    for value in values {
+        copied.push(value.checked_copy(bounds, storage)?);
     }
-    arguments
+    Ok(copied)
+}
+
+fn clause_arguments(
+    observations: &AdmittedObservations,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Vec<Value>, Stop> {
+    let capacity = observations.parameters.len().saturating_add(2);
+    let requested_bytes = capacity.saturating_mul(std::mem::size_of::<Value>());
+    let mut arguments = Vec::new();
+    arguments.try_reserve_exact(capacity).map_err(|_| {
+        Stop::Physical(filament_exact::PhysicalStop::Allocation { requested_bytes })
+    })?;
+    let self_object = &observations.self_object;
+    let universe = filament_exact::UniverseId::construct(
+        fsl_foundation::node_wire::node_key_from_view(
+            self_object.universe().root_type().view(),
+            bounds,
+            storage,
+        )?,
+        bounds,
+        storage,
+    )?;
+    let object_type = self_object.object_type().checked_copy(bounds, storage)?;
+    let object = filament_exact::ObjectId::construct(
+        self_object.object().as_str().to_owned(),
+        bounds,
+        storage,
+    )?;
+    arguments.push(Value::Reference(
+        filament_exact::ObjectReference::construct(universe, object_type, object, bounds, storage)?,
+    ));
+    for (_, value) in &observations.parameters {
+        arguments.push(value.checked_copy(bounds, storage)?);
+    }
+    if let Some(result) = &observations.result {
+        arguments.push(result.checked_copy(bounds, storage)?);
+    }
+    Ok(arguments)
 }
 
 fn difference(
@@ -1911,7 +2055,8 @@ fn finish_call(
         .functions()
         .callable(function)
         .ok_or_else(|| UnbuildableCause::UnknownFunction(function.to_owned()))?;
-    let population_limits = fsl_semantics::model::population::PopulationAdmissionLimits::default();
+    let population_limits =
+        fsl_semantics_model::model::population::PopulationAdmissionLimits::default();
     // A call may supply a leading part of the parameters: both sides are then
     // called with that prefix.
     let arguments = argument_values
@@ -1961,7 +2106,11 @@ fn materialize_composite_arguments(
                 *argument = match value_type {
                     filament_exact::ValueType::Composite(declaration) => {
                         fsl_eval::value::stop::into_stop(filament_exact::from_admitted_slots(
-                            declaration.key(),
+                            fsl_foundation::node_wire::node_key_from_view(
+                                declaration.view(),
+                                bounds,
+                                storage,
+                            )?,
                             vec![filament_exact::FieldValue::Present(element)].into_boxed_slice(),
                             bounds,
                             storage,
@@ -2010,7 +2159,7 @@ impl CompileStop {
             StageFailure::Refused(refusal) => Self::of_code(refusal.code()),
             StageFailure::RefusedWithPayload(refusal, _) => Self::of_code(refusal.code()),
             StageFailure::Limit(_) | StageFailure::LimitWithPayload(..) => Self::Refused,
-            StageFailure::Cancelled(cause) => Self::Stopped(Stop::Cancelled(cause)),
+            StageFailure::Cancelled(cause) => Self::Stopped(Stop::Cancelled { cause }),
             StageFailure::Fault(_) => Self::Fault,
         }
     }
@@ -2071,7 +2220,7 @@ fn compile_sources_with_mode(
         route_ctx.builder(),
     )
     .map_err(|failure| match failure {
-        fsl_model_intake::ReadFailure::Refused(refusal) => CompileStop::of_code(refusal.code()),
+        fsl_model_intake::ReadFailure::Refused(refusal) => CompileStop::of_code(refusal.code),
         fsl_model_intake::ReadFailure::Stopped(stop) => CompileStop::Stopped(stop),
     })?;
     let admitted_models: AdmittedModels = select_units(
@@ -2223,7 +2372,7 @@ fn corpus_input_value(
     compiled: &CompiledSources,
     observations: &[Vec<u8>],
     environment: &mut ObjectEnvironment,
-    population_limits: &fsl_semantics::model::population::PopulationAdmissionLimits,
+    population_limits: &fsl_semantics_model::model::population::PopulationAdmissionLimits,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Value, ArgumentStop> {
@@ -2241,7 +2390,7 @@ fn corpus_input_value(
             .and_then(|spelling| {
                 Integer::parse_canonical(spelling, bounds, storage)
                     .map(Value::Integer)
-                    .map_err(ArgumentStop::Stopped)
+                    .map_err(|stop| ArgumentStop::Stopped(std::sync::Arc::new(stop)))
             }),
         Some("population") => {
             let name = value
@@ -2303,7 +2452,7 @@ fn corpus_input_value(
                     bounds,
                     storage,
                 )
-                .map_err(ArgumentStop::Stopped)?;
+                .map_err(|stop| ArgumentStop::Stopped(std::sync::Arc::new(stop)))?;
                 if admitted_type == object_type {
                     return Ok(Value::Reference(reference.clone()));
                 }
@@ -2331,7 +2480,7 @@ fn wire_argument_stop(error: fsl_package_base::wire_id::WireGraphError) -> Argum
             ArgumentStop::Stopped(std::sync::Arc::new(stop))
         }
         WireGraphError::Cancelled(cause) => {
-            ArgumentStop::Stopped(std::sync::Arc::new(Stop::Cancelled(cause)))
+            ArgumentStop::Stopped(std::sync::Arc::new(Stop::Cancelled { cause }))
         }
         _ => ArgumentStop::Undecodable,
     }
@@ -2346,11 +2495,11 @@ fn admit_population(
     compiled: &CompiledSources,
     observations: &[Vec<u8>],
     environment: &mut ObjectEnvironment,
-    population_limits: &fsl_semantics::model::population::PopulationAdmissionLimits,
+    population_limits: &fsl_semantics_model::model::population::PopulationAdmissionLimits,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<(), ArgumentStop> {
-    use fsl_semantics::model::population::BoundedAdmissionOutcome;
+    use fsl_semantics_model::model::population::{admit_binding_bounded, BoundedAdmissionOutcome};
     use ArgumentStop::Undecodable;
     let population_key = fsl_semantics::model::key::PopulationKey::decode(name.to_owned());
     let node = environment
@@ -2396,7 +2545,7 @@ fn admit_population(
         storage,
     )
     .map_err(ArgumentStop::of_admission)?;
-    let binding = match fsl_semantics::model::population::admit_binding_bounded(
+    let binding = match admit_binding_bounded(
         &model.view,
         &document,
         declaration,
@@ -2528,20 +2677,20 @@ impl ProgramGenerator {
             ),
             5 => (
                 format!("function {typed_name} using v(): Pair pure {{ Pair{{x: 1}} }}\n"),
-                vec![Vec::new(); 4],
+                (0..4).map(|_| Vec::new()).collect(),
             ),
             _ => (
                 format!(
                     "function {typed_name} using v(): Sequence<Int[0, 1]>[0, 2] pure {{ sequence[0, 1] }}\n"
                 ),
-                vec![Vec::new(); 4],
+                (0..4).map(|_| Vec::new()).collect(),
             ),
         };
         source.push_str(&typed_declaration);
         let mut functions = vec![
             ParityFunction {
                 name: helper.clone(),
-                arguments: vec![Vec::new(); 4],
+                arguments: (0..4).map(|_| Vec::new()).collect(),
             },
             ParityFunction {
                 name: typed_name,
