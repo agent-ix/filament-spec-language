@@ -2,7 +2,7 @@
 //! The sampled witnesses a `measured` item writes (FSpec FR-410 "Sampled
 //! witness"; FSL FR-193 "Keeping witnesses"; FSL FR-621 "Item notes").
 
-use filament_exact::{Cancel, Rational};
+use filament_exact::Rational;
 use fsl_analyze::statistical::provider::{serve_items, RoutedItem};
 use fsl_analyze::statistical::StatisticalRequest;
 use fsl_eval::model_subject::ModelSubject;
@@ -49,7 +49,7 @@ fn item(world: &World, claim: &str, max_witnesses: u32) -> Value {
                 timed_sampling: TimedSampling::default(),
             },
         }],
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .remove(0)
     .expect("the item settles a record");
@@ -83,7 +83,7 @@ fn timed_item(world: &crate::timed_world::World, claim_name: &str, max_witnesses
                 timed_sampling: TimedSampling::default(),
             },
         }],
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .remove(0)
     .expect("the item settles a record");

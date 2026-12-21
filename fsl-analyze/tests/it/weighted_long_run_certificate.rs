@@ -545,6 +545,7 @@ fn reachable_zero_weight_components_take_their_unweighted_fraction() {
             output_limits.value,
         )],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -584,8 +585,7 @@ fn weighted_phase_controls_preserve_actual_cancellation_and_limits() {
         Phase::Arithmetic,
     ] {
         let mut probe = PhaseProbe::watching();
-        let baseline_root = TestRoot::new();
-        let mut baseline = baseline_root.exec();
+        let baseline = FixtureContext::new();
         assert!(matches!(
             subject
                 .check_long_run_observing(
@@ -593,7 +593,7 @@ fn weighted_phase_controls_preserve_actual_cancellation_and_limits() {
                     &identity,
                     &bytes,
                     limits(),
-                    &mut baseline,
+                    baseline.bounds().cancel(),
                     &mut probe
                 )
                 .unwrap(),
@@ -601,9 +601,7 @@ fn weighted_phase_controls_preserve_actual_cancellation_and_limits() {
         ));
         assert!(probe.has_reached(phase), "{phase:?}");
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
-            let cancel = Cancel::new();
-            let cancelled_root = TestRoot::with_cancel(&cancel);
-            let mut cancelled = cancelled_root.exec();
+            let cancelled = FixtureContext::new();
             let mut probe = PhaseProbe::stopping_at(phase, cause);
             assert!(matches!(
                 subject.check_long_run_observing(
@@ -611,7 +609,7 @@ fn weighted_phase_controls_preserve_actual_cancellation_and_limits() {
                     &identity,
                     &bytes,
                     limits(),
-                    &mut cancelled,
+                    cancelled.bounds().cancel(),
                     &mut probe
                 ),
                 Err(ProbabilityDocumentError::Cancelled(actual)) if actual == cause
@@ -620,15 +618,13 @@ fn weighted_phase_controls_preserve_actual_cancellation_and_limits() {
         }
     }
     // The row-sum phase must be observed after component membership, rather
-    // than the earlier expected-weight arithmetic that uses the same meter.
+    // than the earlier expected-weight arithmetic that uses the same bounds.
     for cause in [
         None,
         Some(CancelCause::Requested),
         Some(CancelCause::Deadline),
     ] {
-        let cancel = Cancel::new();
-        let cancelled_root = TestRoot::with_cancel(&cancel);
-        let mut cancelled = cancelled_root.exec();
+        let cancelled = FixtureContext::new();
         let mut probe = match cause {
             Some(cause) => PhaseProbe::stopping_after(Phase::Membership, Phase::Arithmetic, cause),
             None => PhaseProbe::watching(),
@@ -638,7 +634,7 @@ fn weighted_phase_controls_preserve_actual_cancellation_and_limits() {
             &identity,
             &bytes,
             limits(),
-            &mut cancelled,
+            cancelled.bounds().cancel(),
             &mut probe,
         );
         let reached = probe.has_reached_after(Phase::Membership, Phase::Arithmetic);
@@ -768,6 +764,7 @@ fn global_negative_admission_precedes_proofs_and_zero_binding_invents_nothing() 
                 output_limits.value,
             )],
             &Cancel::new(),
+            &crate::route::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -798,6 +795,7 @@ fn global_negative_admission_precedes_proofs_and_zero_binding_invents_nothing() 
             output_limits.value,
         )],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -896,6 +894,7 @@ fn admitted_object_parameter_draws_do_not_coerce_negative_weight_to_zero() {
                 output_limits.value,
             )],
             &Cancel::new(),
+            &crate::route::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -939,6 +938,7 @@ fn undefined_actual_weights_and_predicates_preserve_typed_nonacceptance() {
                 output_limits.value,
             )],
             &Cancel::new(),
+            &crate::route::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )

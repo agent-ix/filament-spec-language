@@ -63,14 +63,12 @@ fn check(
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let subject = world.checker();
     let item = claim_identity(world.claim("Cost")).unwrap();
-    let root = TestRoot::with_cancel(control);
-    let mut exec = root.exec();
     subject.check_document(
         world.package.checked().probabilistic_model().claims(),
         &item,
         bytes,
         limits,
-        &mut exec,
+        control,
     )
 }
 fn doc(world: &World) -> (Vec<u8>, ProbabilityCertificateDocument) {
@@ -228,6 +226,7 @@ fn zero_reward_still_requires_properness_and_initial_target_is_zero() {
                 output_limits.value,
             )],
             &Cancel::new(),
+            &crate::route::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -371,9 +370,15 @@ fn actual_cyclic_reward_cancellation_causes_remain_typed() {
     let world = World::new(&model("1", 0, "x.phase = 1", "<= 2", true));
     let (bytes, _) = doc(&world);
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
-        let control = Cancel::new();
-        control.cancel(cause);
-        assert_cancelled(check(&world, &bytes, &control, limits()), cause);
+        let fixture = match cause {
+            CancelCause::Requested => {
+                let cancel = Cancel::new();
+                cancel.cancel(CancelCause::Requested);
+                FixtureContext::new().with_cancel(cancel)
+            }
+            CancelCause::Deadline => FixtureContext::new().with_deadline(),
+        };
+        assert_cancelled(check(&world, &bytes, fixture.bounds().cancel(), limits()), cause);
     }
 }
 
@@ -404,8 +409,7 @@ fn phase_observed_stops_use_original_token_in_every_cyclic_reward_pass() {
         P::Arithmetic,
     ] {
         let mut probe = PhaseProbe::watching();
-        let baseline_root = TestRoot::new();
-        let baseline = baseline_root.exec();
+        let baseline = FixtureContext::new();
         assert!(matches!(
             subject
                 .check_cyclic_reward_observing(
@@ -413,7 +417,7 @@ fn phase_observed_stops_use_original_token_in_every_cyclic_reward_pass() {
                     &item,
                     &bytes,
                     limits(),
-                    &baseline,
+                    baseline.bounds().cancel(),
                     &mut probe
                 )
                 .unwrap(),
@@ -421,16 +425,14 @@ fn phase_observed_stops_use_original_token_in_every_cyclic_reward_pass() {
         ));
         assert!(probe.has_reached(phase), "baseline must reach {phase:?}");
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
-            let cancel = Cancel::new();
-            let cancelled_root = TestRoot::with_cancel(&cancel);
-            let cancelled = cancelled_root.exec();
+            let cancelled = FixtureContext::new();
             let mut probe = PhaseProbe::stopping_at(phase, cause);
             let result = subject.check_cyclic_reward_observing(
                 world.package.checked().probabilistic_model().claims(),
                 &item,
                 &bytes,
                 limits(),
-                &cancelled,
+                cancelled.bounds().cancel(),
                 &mut probe,
             );
             assert!(
@@ -659,9 +661,7 @@ fn mixed_infinity_dtmc_rows_keep_finite_properness_and_original_progress() {
     let claims = world.package.checked().probabilistic_model().claims();
     let item = claim_identity(world.claim("Cost")).unwrap();
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
-        let cancel = Cancel::new();
-        let cancelled_root = TestRoot::with_cancel(&cancel);
-        let cancelled = cancelled_root.exec();
+        let cancelled = FixtureContext::new();
         let mut probe = fsl_replay::PhaseProbe::stopping_at(
             fsl_replay::RewardProbabilityPhase::Progress,
             cause,
@@ -672,7 +672,7 @@ fn mixed_infinity_dtmc_rows_keep_finite_properness_and_original_progress() {
                 &item,
                 &bytes,
                 limits(),
-                &cancelled,
+                cancelled.bounds().cancel(),
                 &mut probe,
             ),
             cause,

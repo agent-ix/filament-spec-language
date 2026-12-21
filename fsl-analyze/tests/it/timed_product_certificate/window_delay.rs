@@ -22,7 +22,7 @@ fn check_with_limits(
     .expect("original identity");
     world.checker().check_document(
         claims,
-        &mut crate::route::TestRoot::new().exec(),
+        &identity,
         &serde_json::to_vec(document).expect("certificate JSON"),
         limits,
         &Cancel::new(),
@@ -206,6 +206,7 @@ fn delay_window_on_each_preserves_original_storage_and_cancel() {
                 crate::route::value_limits(),
             )],
             cancel,
+            &crate::route::TestRoot::with_cancel(cancel).exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -223,9 +224,8 @@ fn delay_window_on_each_preserves_original_storage_and_cancel() {
         "original on-each storage: {record:#?}"
     );
     assert!(record.exact_probabilistic.is_none() && record.probabilistic_counterexample.is_none());
-    let cancel = Cancel::new();
-    cancel.cancel(filament_exact::CancelCause::Deadline);
-    let record = run(request(&world, "Claim"), &cancel);
+    let fixture = FixtureContext::new().with_deadline();
+    let record = run(request(&world, "Claim"), fixture.bounds().cancel());
     assert!(matches!(
         record.terminal().expect("cancelled").value(),
         TerminalValue::Incomplete(IncompleteCause::Cancelled {
@@ -256,6 +256,7 @@ fn delay_window_source_retains_actual_storage_denial_and_cancellation() {
             crate::route::value_limits(),
         )],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -269,8 +270,7 @@ fn delay_window_source_retains_actual_storage_denial_and_cancellation() {
         "{record:#?}"
     );
     assert!(record.exact_probabilistic.is_none() && record.probabilistic_counterexample.is_none());
-    let cancel = Cancel::new();
-    cancel.cancel(filament_exact::CancelCause::Deadline);
+    let fixture = FixtureContext::new().with_deadline();
     let analysis_request = request(&world, "Claim");
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
@@ -284,7 +284,8 @@ fn delay_window_source_retains_actual_storage_denial_and_cancellation() {
             analysis_request,
             crate::route::value_limits(),
         )],
-        &cancel,
+        fixture.bounds().cancel(),
+        &fsl_replay_spine::route::route_ctx(fixture.bounds(), crate::route::storage()),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )

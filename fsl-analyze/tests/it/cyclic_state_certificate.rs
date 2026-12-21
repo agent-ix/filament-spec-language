@@ -113,6 +113,7 @@ fn settle(
             &Engines::fsl().unwrap(),
             vec![exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits())],
             &Cancel::new(),
+            &crate::route::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -138,7 +139,7 @@ fn check_with(
         &item,
         bytes,
         bound,
-        &mut TestRoot::new().exec(),
+        &Cancel::new(),
     )
 }
 
@@ -624,6 +625,7 @@ fn cancelling_the_cyclic_subject_check_past_the_rational_budget_keeps_its_cause(
                 &engines,
                 vec![item],
                 cancel,
+                &crate::route::TestRoot::with_cancel(&cancel).exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -632,9 +634,8 @@ fn cancelling_the_cyclic_subject_check_past_the_rational_budget_keeps_its_cause(
         .remove(0)
     };
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
-        let cancel = Cancel::new();
-        cancel.cancel(cause);
-        let record = run(&cancel);
+        let fixture = cancelled_fixture(cause);
+        let record = run(fixture.bounds().cancel());
         let TerminalValue::Incomplete(IncompleteCause::Cancelled { source }) =
             record.terminal().expect("a terminal record").value()
         else {
@@ -642,6 +643,17 @@ fn cancelling_the_cyclic_subject_check_past_the_rational_budget_keeps_its_cause(
         };
         assert_eq!(*source, cause);
         assert!(record.exact_probabilistic.is_none());
+    }
+}
+
+fn cancelled_fixture(cause: CancelCause) -> FixtureContext {
+    match cause {
+        CancelCause::Requested => {
+            let cancel = Cancel::new();
+            cancel.cancel(CancelCause::Requested);
+            FixtureContext::new().with_cancel(cancel)
+        }
+        CancelCause::Deadline => FixtureContext::new().with_deadline(),
     }
 }
 
@@ -844,11 +856,9 @@ fn cancellation_and_limits_keep_their_cause_across_every_cyclic_state_stage() {
         let item = claim_identity(world.claim("Likely")).unwrap();
         let claims = world.package.checked().probabilistic_model().claims();
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
-            let cancel = Cancel::new();
-            cancel.cancel(cause);
-            let cancelled = TestRoot::with_cancel(&cancel);
+            let fixture = cancelled_fixture(cause);
             assert_cancelled(
-                subject.check_document(claims, &item, &bytes, limits(), &mut cancelled.exec()),
+                subject.check_document(claims, &item, &bytes, limits(), fixture.bounds().cancel()),
                 cause,
             );
             if !with_b {
@@ -863,14 +873,14 @@ fn cancellation_and_limits_keep_their_cause_across_every_cyclic_state_stage() {
                 P::ActionSums,
                 P::Progress,
             ] {
-                let root = TestRoot::new();
+                let fixture = FixtureContext::new();
                 let mut probe = PhaseProbe::stopping_at(phase, cause);
                 let result = subject.check_cyclic_mdp_observing(
                     claims,
                     &item,
                     &bytes,
                     limits(),
-                    &mut root.exec(),
+                    fixture.bounds().cancel(),
                     &mut probe,
                 );
                 assert!(probe.has_reached(phase), "{phase:?}");
@@ -1880,13 +1890,13 @@ fn run_with(
     let subject = world.checker();
     let item = claim_identity(world.claim("Ge")).unwrap();
     let mut probe = PhaseProbe::watching();
-    let root = TestRoot::new();
+    let fixture = FixtureContext::new();
     let result = subject.check_cyclic_mdp_observing(
         world.package.checked().probabilistic_model().claims(),
         &item,
         bytes,
         bound,
-        &mut root.exec(),
+        fixture.bounds().cancel(),
         &mut probe,
     );
     (result, probe.reached().last().copied())
@@ -2264,6 +2274,7 @@ fn refuted_witness(world: &World) -> fsl_replay::ProbabilisticCounterexample {
         &Engines::fsl().unwrap(),
         vec![item],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )

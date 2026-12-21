@@ -265,7 +265,7 @@ fn general_each_refutation_preserves_the_original_failing_instance() {
             &witness.item,
             witness,
             &ExactProbLimits::default(),
-            &mut TestRoot::new().exec()
+            fixture_bounds().cancel()
         ),
         Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
     ));
@@ -455,7 +455,7 @@ pub(super) fn general_check(
         &identity,
         &serde_json::to_vec(proof).expect("candidate bytes"),
         fsl_replay::ProbabilityDocumentLimits::for_exact(&original.limits),
-        &mut TestRoot::new().exec(),
+        fixture_bounds().cancel(),
     )
 }
 
@@ -542,7 +542,7 @@ fn general_refutation_with_initial_key(
         &evidence.item,
         evidence,
         &ExactProbLimits::default(),
-        &mut TestRoot::new().exec(),
+        fixture_bounds().cancel(),
     );
     assert!(
         matches!(
@@ -706,7 +706,7 @@ fn timed_profile_persistent_offset_replays_both_directional_refutations() {
         let decoded = fsl_replay::read_general_long_run_probability_certificate(
             &serde_json::to_vec(&proof).expect("retained General envelope"),
             limits,
-            &mut TestRoot::new().exec(),
+            fixture_bounds().cancel(),
         )
         .expect("the shared General document owner");
         let initial = decoded
@@ -1179,7 +1179,7 @@ fn clock_predicate_general_rejects_a_positive_gain_from_unobserved_waiting() {
     let typed = fsl_replay::read_general_long_run_probability_certificate(
         &serde_json::to_vec(&lower).expect("General document"),
         fsl_replay::ProbabilityDocumentLimits::for_exact(&original.limits),
-        &mut TestRoot::new().exec(),
+        fixture_bounds().cancel(),
     )
     .expect("shared General certificate owner");
     assert!(!typed.certificate.values.is_empty());
@@ -1235,11 +1235,11 @@ fn timer_return_general_certifies_unit_initial_envelope_through_observing_cover(
     let original = request(&world, "Upper");
     let document_limits = fsl_replay::ProbabilityDocumentLimits::for_exact(&original.limits);
     let root = TestRoot::new();
-    let mut exec = root.exec();
+    let cancel = root.bounds().cancel();
     let mut honest = read_general_long_run_probability_certificate(
         &serde_json::to_vec(&proof).expect("retained General envelope document"),
         document_limits,
-        &mut exec,
+        cancel,
     )
     .expect("the shared General evidence owner");
     assert_eq!(
@@ -1264,9 +1264,9 @@ fn timer_return_general_certifies_unit_initial_envelope_through_observing_cover(
         "the unit envelope has a transported gain-optimal component"
     );
 
-    let mut wire = |document: &fsl_replay::GeneralLongRunDocument| -> Value {
+    let wire = |document: &fsl_replay::GeneralLongRunDocument| -> Value {
         serde_json::from_slice(
-            &write_general_long_run_probability_certificate(document, document_limits, &mut exec)
+            &write_general_long_run_probability_certificate(document, document_limits, cancel)
                 .expect("the altered document retains the declared General wire shape"),
         )
         .expect("General JSON")
@@ -1514,7 +1514,7 @@ fn general_each_keeps_over_binding_distinct_from_the_activation_instance() {
             &witness.item,
             witness,
             &ExactProbLimits::default(),
-            &mut TestRoot::new().exec()
+            fixture_bounds().cancel()
         ),
         Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
     ));
@@ -1530,7 +1530,7 @@ fn general_each_keeps_over_binding_distinct_from_the_activation_instance() {
                 &swapped.item,
                 &swapped,
                 &ExactProbLimits::default(),
-                &mut TestRoot::new().exec(),
+                fixture_bounds().cancel(),
             ),
             Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
         ),
@@ -1681,6 +1681,7 @@ fn general_each_reset_rows_keep_both_original_roots_after_waiting_histories_conv
         &engines,
         vec![item],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -1828,6 +1829,7 @@ fn general_each_limits_stop_at_the_original_paid_source_prefix_without_numeric_e
                 crate::route::value_limits(),
             )],
             &Cancel::new(),
+            &crate::route::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1909,7 +1911,7 @@ fn general_each_zero_given_activation_keeps_original_history_and_lock_payoff() {
             &witness.item,
             witness,
             &ExactProbLimits::default(),
-            &mut TestRoot::new().exec()
+            fixture_bounds().cancel()
         ),
         Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
     ));
@@ -2112,7 +2114,7 @@ fn general_each_bounded_positive_races_keep_later_activation_and_source_lock_pay
             &evidence.item,
             evidence,
             &ExactProbLimits::default(),
-            &mut TestRoot::new().exec()
+            fixture_bounds().cancel()
         ),
         Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
     ));
@@ -2300,7 +2302,7 @@ fn general_actual_race_post_preserves_the_undefined_predicate_refutation() {
             &undefined.path.item,
             undefined,
             &limits,
-            &mut TestRoot::new().exec()
+            fixture_bounds().cancel()
         ),
         Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
     ));
@@ -2321,7 +2323,7 @@ fn general_actual_race_post_preserves_the_undefined_predicate_refutation() {
                     &changed.path.item,
                     &changed,
                     &limits,
-                    &mut TestRoot::new().exec()
+                    fixture_bounds().cancel()
                 ),
                 Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
             ),
@@ -2542,7 +2544,7 @@ fn general_actual_race_post_preserves_the_undefined_predicate_refutation() {
             &original.path.item,
             &original,
             &limits,
-            &mut TestRoot::new().exec()
+            fixture_bounds().cancel()
         ),
         Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
     ));
@@ -2554,7 +2556,7 @@ fn general_actual_race_post_preserves_the_undefined_predicate_refutation() {
                 &impossible.path.item,
                 &impossible,
                 &limits,
-                &mut TestRoot::new().exec()
+                fixture_bounds().cancel()
             ),
             Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
         ),
