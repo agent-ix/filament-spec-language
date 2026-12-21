@@ -321,7 +321,7 @@ where
         // every delay must be free.
         return Err(BuildError::OutsideStage);
     }
-    let mut budget = Admission {
+    let mut budget: Admission<'call, 'ctx> = Admission {
         limits,
         funding: budget_owner,
         retained: 0,

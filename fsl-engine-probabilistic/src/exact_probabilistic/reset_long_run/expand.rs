@@ -352,13 +352,16 @@ fn wire_key(key: &ProbKey) -> BuildResult<&ProbabilityProductKey> {
 }
 
 #[implements("FR-204-AC-45")]
-fn admit(
+fn admit<'borrow, 'ctx, Funding>(
     product: &mut ProbProduct,
     key: ProbabilityProductKey,
     binding: Option<ModelInstance>,
     held: bool,
-    budget: &mut Admission<'_, '_>,
-) -> BuildResult<ProbStateId> {
+    budget: &mut Admission<'borrow, 'ctx, Funding>,
+) -> BuildResult<ProbStateId>
+where
+    Funding: crate::exact_probabilistic::route::ProbabilityFundingCore<'ctx> + ?Sized,
+{
     let count = u64::try_from(product.states.len())
         .unwrap_or(u64::MAX)
         .saturating_add(1);
@@ -401,13 +404,16 @@ struct EdgeLabel {
 }
 
 #[implements("FR-204-AC-45")]
-fn edge(
+fn edge<'borrow, 'ctx, Funding>(
     product: &mut ProbProduct,
     ends: EdgeEnds,
     choice: ProductAction,
     label: EdgeLabel,
-    budget: &mut Admission<'_, '_>,
-) -> BuildResult<()> {
+    budget: &mut Admission<'borrow, 'ctx, Funding>,
+) -> BuildResult<()>
+where
+    Funding: crate::exact_probabilistic::route::ProbabilityFundingCore<'ctx> + ?Sized,
+{
     let EdgeEnds { from, to } = ends;
     let EdgeLabel {
         probability,
