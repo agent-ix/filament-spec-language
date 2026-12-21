@@ -319,7 +319,10 @@ pub fn behaviour_valuations(
             },
         )
         .map_err(|failure| match failure {
-            fsl_eval::simulation::model::NotSimulated::Stopped(stop) => {
+            fsl_eval::simulation::NotSimulated::Stopped(stop)
+            | fsl_eval::simulation::NotSimulated::Extent(
+                fsl_semantics::family::ClassifyFailure::Stopped(stop),
+            ) => {
                 fsl_replay_certificate_check::model_check::replay::stop_refusal(ctx, stop)
             }
             _ => fault("behaviour-enumeration-is-simulated"),
