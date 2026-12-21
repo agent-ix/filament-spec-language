@@ -3608,13 +3608,15 @@ mod tests {
         let rows = fsl_package_read::source_read::identity_rows(
             read.emission(),
             read.admitted(),
-            &mut fsl_package_base::V2ReadLimits::fixture().native_join_budget(),
+            &fixture_bounds,
+            &fixture_storage,
         )
         .expect("rows");
         let equality = fsl_package_read::source_read::equality_witness(
             read.emission(),
             read.admitted(),
-            &mut fsl_package_base::V2ReadLimits::fixture().native_join_budget(),
+            &fixture_bounds,
+            &fixture_storage,
         )
         .expect("the actual emitted source-unit equality witness");
         let bare = BarePackage::new(read.admitted())
@@ -4154,11 +4156,11 @@ mod tests {
         )
         .expect("the package emits and its bytes are admitted");
         let admitted = read.admitted();
-        let mut rows_budget = fsl_package_base::V2ReadLimits::fixture().native_join_budget();
         let rows = fsl_package_read::source_read::identity_rows(
             read.emission(),
             admitted,
-            &mut rows_budget,
+            &model_bounds,
+            &model_storage,
         )
         .expect("identity rows join the package");
         let mut join_budget = fsl_package_base::V2ReadLimits::fixture().native_join_budget();
@@ -4285,11 +4287,12 @@ mod tests {
             fsl_package_read::source_read::SourceWitnessSupplier::new(&emission),
         )
         .expect("the checked package with nested-population type nodes admits");
-        let mut rows_budget = limits.native_join_budget();
+        let (bounds, storage) = crate::test_support::context();
         let rows = fsl_package_read::source_read::identity_rows(
             admitted.emission(),
             admitted.admitted(),
-            &mut rows_budget,
+            &bounds,
+            &storage,
         )
         .expect("identity rows join the admitted bytes");
         let mut join_budget = limits.native_join_budget();
@@ -4366,11 +4369,12 @@ mod tests {
             fsl_package_read::source_read::SourceWitnessSupplier::new(&emission),
         )
         .expect("the population-collection fixture admits");
-        let mut rows_budget = limits.native_join_budget();
+        let (bounds, storage) = crate::test_support::context();
         let rows = fsl_package_read::source_read::identity_rows(
             admitted.emission(),
             admitted.admitted(),
-            &mut rows_budget,
+            &bounds,
+            &storage,
         )
         .expect("identity rows join the fixture");
         let mut join_budget = limits.native_join_budget();

@@ -116,17 +116,20 @@ fn fixture() -> Fixture {
             V2ReadLimits::fixture(),
         )
         .expect("the checked package admits");
-    let mut join_budget = V2ReadLimits::fixture().native_join_budget();
+    let root = crate::exec_fixture::Root::new();
+    let exec = root.exec();
     let identities = fsl_package_read::source_read::identity_rows(
         compiled.emission(),
         &package,
-        &mut join_budget,
+        exec.bounds(),
+        exec.storage().budget(),
     )
     .expect("identity rows");
     let equality = fsl_package_read::source_read::equality_witness(
         compiled.emission(),
         &package,
-        &mut join_budget,
+        exec.bounds(),
+        exec.storage().budget(),
     )
     .expect("equality rows");
     Fixture {
@@ -176,17 +179,20 @@ fn source_fixture(source: &str) -> (Fixture, Vec<Vec<fsl_package_base::SourceObj
             V2ReadLimits::fixture(),
         )
         .expect("the compiled package admits");
-    let mut join_budget = V2ReadLimits::fixture().native_join_budget();
+    let root = crate::exec_fixture::Root::new();
+    let exec = root.exec();
     let identities = fsl_package_read::source_read::identity_rows(
         compiled.emission(),
         &package,
-        &mut join_budget,
+        exec.bounds(),
+        exec.storage().budget(),
     )
     .expect("identity rows");
     let equality = fsl_package_read::source_read::equality_witness(
         compiled.emission(),
         &package,
-        &mut join_budget,
+        exec.bounds(),
+        exec.storage().budget(),
     )
     .expect("equality rows");
     let members = compiled.emission().source_object_member_facts().to_vec();

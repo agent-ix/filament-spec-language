@@ -45,10 +45,13 @@ pub(super) fn caller_limits() -> CommandLimits {
         fsl_foundation::Setting::I2NativeJoinStorage,
         fsl_foundation::Setting::I2ReadStorageBytes,
     ] {
+        let bound = setting
+            .default_bound()
+            .expect("the test setting has a finite published bound");
         assert!(fsl_foundation::SettingLimits::set_bound(
             &mut caller,
             setting,
-            1_000_000_000,
+            bound,
         ));
     }
     caller
@@ -368,7 +371,12 @@ fn storage_probe(bound: u64) -> StorageProbe {
 #[trace("FR-255-AC-67")]
 fn a_recording_storage_refusal_reports_the_native_join_budget_consumed_storage() {
     let storage = fsl_foundation::Setting::I2NativeJoinStorage;
-    let (mut low, mut high) = (0_u64, 1_u64 << 40);
+    let (mut low, mut high) = (
+        0_u64,
+        storage
+            .default_bound()
+            .expect("the native storage setting has a finite bound"),
+    );
     assert!(matches!(storage_probe(high), StorageProbe::Read));
     while high - low > 1 {
         let middle = low + (high - low) / 2;

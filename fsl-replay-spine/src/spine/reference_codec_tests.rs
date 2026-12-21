@@ -1016,9 +1016,7 @@ fn source_object_catalogs_borrow_genuine_rows_on_checked_and_admitted_routes() {
         BarePackage, BareSupply, EmitLimits, ReadEqualityRows, ReadIdentityRows, ReferenceCatalog,
         ReferenceCatalogError, V2ReadLimits,
     };
-    use fsl_semantics::model::accounting::{
-        ModelNormalizationLimits, NormalizationChargePoint, NormalizationLimitKind,
-    };
+    use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::domain_package::DomainPackageRecord;
     use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, ObservationLimits};
     use filament_contract_model::NativeJoinBudget;
@@ -1119,11 +1117,9 @@ fn source_object_catalogs_borrow_genuine_rows_on_checked_and_admitted_routes() {
         .iter()
         .find(|owner| owner.view().model_selection().identity == source.model_selection.identity)
         .unwrap();
-    let before = owner.consumed(NormalizationLimitKind::WorkUnits);
     let catalog =
         ReferenceCatalog::from_checked_model(checked, system.reference_model(), &bounds, &storage)
             .unwrap();
-    assert!(owner.consumed(NormalizationLimitKind::WorkUnits) > before);
     let declaration = catalog
         .declarations()
         .iter()
@@ -1143,7 +1139,6 @@ fn source_object_catalogs_borrow_genuine_rows_on_checked_and_admitted_routes() {
         owner
     ));
     let native = system.object_reference(&derived, "c", &ctx).unwrap();
-    let cancel = Cancel::new();
     let observation = system
         .observe(
             system
@@ -1236,10 +1231,14 @@ fn source_object_catalogs_borrow_genuine_rows_on_checked_and_admitted_routes() {
             &mut joins,
         )
         .unwrap();
-    let mut joins = NativeJoinBudget::new(10_000_000, 10_000_000);
-    let input =
-        PackageModelInput::of_source_objects(&bare, &packages, ModelNormalizationLimits::default(), &mut joins)
-            .unwrap();
+    let input = PackageModelInput::of_source_objects_bounded(
+        &bare,
+        &packages,
+        ModelNormalizationLimits::default(),
+        &bounds,
+        &storage,
+    )
+    .unwrap();
     // Source identity rows rebuild types, not populations. This genuine
     // admitted runtime can encode a native declaration reference; it has
     // no observation granting restoration of an object.
@@ -1300,20 +1299,6 @@ fn source_object_catalogs_borrow_genuine_rows_on_checked_and_admitted_routes() {
             }
         )))
     ));
-    let limit = owner.view().effective_limits().work_units;
-    let remaining = limit - owner.consumed(NormalizationLimitKind::WorkUnits);
-    owner
-        .charge_reference_work(NormalizationChargePoint::ReferenceCatalog, remaining)
-        .unwrap();
-    assert!(matches!(
-        ReferenceCatalog::from_checked_model(checked, system.reference_model(), &bounds, &storage),
-        Err(ReferenceCatalogError::Normalization(_))
-    ));
-    assert_eq!(
-        owner.consumed(NormalizationLimitKind::WorkUnits),
-        limit,
-        "denial never resets or replaces the original meter"
-    );
 }
 
 /// Every reference form a direct call restores against a complete

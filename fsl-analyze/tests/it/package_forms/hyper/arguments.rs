@@ -65,7 +65,6 @@ fn read<T>(
     let limits = fsl_package::V2ReadLimits::fixture();
     let admitted =
         fsl_package::admit_checked_package(&bytes, &packages, limits).expect("strict graph");
-    let mut budget = limits.native_join_budget();
     let identities = fsl_package::identity_rows(
         &emission,
         &admitted,
@@ -80,6 +79,7 @@ fn read<T>(
         fixture_storage(),
     )
     .expect("equality");
+    let mut budget = limits.native_join_budget();
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {

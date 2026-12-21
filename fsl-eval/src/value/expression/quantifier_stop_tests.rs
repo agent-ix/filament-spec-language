@@ -54,13 +54,15 @@ fn source_and_package_stops(clause: &str, body: &str) -> bool {
     let identities = fsl_package::identity_rows(
         read.emission(),
         read.admitted(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        source_context.bounds(),
+        source_context.builder(),
     )
     .expect("identity rows");
     let equality = fsl_package::equality_witness(
         read.emission(),
         read.admitted(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        source_context.bounds(),
+        source_context.builder(),
     )
     .expect("equality witness");
     let bare = BarePackage::new(read.admitted())

@@ -28,20 +28,26 @@ fn original_native_terminal_moves_inline_without_losing_analysis_or_projection_f
     let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-            output_bytes: output_limits.subject.emit.output_bytes,
+            projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         },
     );
-    let expected_wire = OutcomeItem::wire_from_terminal_using(&terminal, &mut output_owner)
+    let wire_cancel = Cancel::new();
+    let wire_root = output_limits.route_root(&wire_cancel);
+    let wire_exec = wire_root.exec();
+    let wire_limits = fsl_foundation::identity_text::WireLimits::new(
+        wire_exec.bounds(),
+        wire_exec.builder(),
+    );
+    let expected_wire = OutcomeItem::wire_from_terminal_using(&terminal, &mut output_owner, &wire_limits)
         .expect("the declared output owner admits the original wire schema");
-    let outcome = OutcomeItem::from_terminal_using(&mut terminal, &mut output_owner)
+    let outcome = OutcomeItem::from_terminal_using(&mut terminal, &mut output_owner, &wire_limits)
         .expect("prepare the original outcome before diagnostic production");
     let expected_label = outcome.result();
     let expected_category = outcome.category();
     let expected_index = outcome.request_index();
     let expected_certification = outcome.certification();
     let expected_clause = outcome.clause().map(str::to_owned);
-    let output_usage = (output_owner.work_units(), output_owner.output_bytes());
+    let output_usage = output_owner.projected_nodes();
     let record = AnalyzeRecord::of(index, AnalysisSettlement::Terminal(Box::new(terminal)));
     let request = Cancel::new();
     let owner = DiagnosticBudget::new(
@@ -199,7 +205,7 @@ fn original_native_terminal_moves_inline_without_losing_analysis_or_projection_f
     assert_eq!(item.certification(), expected_certification);
     assert_eq!(item.clause(), expected_clause.as_deref());
     assert_eq!(
-        (output_owner.work_units(), output_owner.output_bytes()),
+        output_owner.projected_nodes(),
         output_usage
     );
     assert_eq!(owner.usage().retained_bytes, 0);
@@ -239,15 +245,11 @@ fn certification_refreshes_the_precomputed_item_and_moves_its_stream_once() {
     assert_eq!(item.result(), ItemLabel::Proved);
     let mut record = AnalyzeRecord::of(index, AnalysisSettlement::Terminal(Box::new(terminal)));
     record.precomputed_outcome = Some(Ok(item));
-    let mut output = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000,
-            output_bytes: 1_000_000,
-        },
-    );
-
+    let cancel = Cancel::new();
+    let root = AnalyzeLimits::published(DeadlineSupply::Unbounded).route_root(&cancel);
+    let exec = root.exec();
     let record = record
-        .require_certified(&mut output)
+        .require_certified(exec.bounds(), exec.builder())
         .expect("the caller's proof-retention allowance admits the policy settlement");
     let terminal = record.terminal_holder().expect("same terminal owner");
     assert!(terminal.load_buffering_diagnostics().is_none());
@@ -361,8 +363,7 @@ fn direct_outcome_item_consumption_keeps_complete_and_incomplete_streams() {
         let mut record = AnalyzeRecord::of(index, AnalysisSettlement::Terminal(Box::new(terminal)));
         record.precomputed_outcome = Some(Ok(item));
         let mut output_owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
+            projected_nodes: 0,
         });
         let cancel = filament_exact::Cancel::new();
         let route_root = super::AnalyzeLimits::published(super::DeadlineSupply::Unbounded)
@@ -380,8 +381,7 @@ fn direct_outcome_item_consumption_keeps_complete_and_incomplete_streams() {
             expected_stream,
             "the terminal-to-outcome move transfers the final stream exactly once"
         );
-        assert_eq!(output_owner.work_units(), 0);
-        assert_eq!(output_owner.output_bytes(), 0);
+        assert_eq!(output_owner.projected_nodes(), 0);
     }
 }
 

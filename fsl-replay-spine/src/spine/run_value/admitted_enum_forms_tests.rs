@@ -144,11 +144,6 @@ fn admitted_forms_match_source_names_variants_ranks_and_canonical_arguments() {
     });
 }
 
-/// Trace: FR-531-AC-44
-#[test]
-#[ignore = "QSL-4939: section 7 removes separate native enum join work and storage charge-denial hooks"]
-fn enum_lookup_preserves_exact_and_unpaid_native_metadata() {}
-
 /// Trace: FR-531-AC-43
 #[test]
 fn permission_is_required_only_for_requested_enum_forms() {

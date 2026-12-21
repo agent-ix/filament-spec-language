@@ -81,7 +81,6 @@ fn both_model_inputs_require_the_declaring_fairness_owner() {
         let limits = fsl_package::V2ReadLimits::fixture();
         let admitted = fsl_package::admit_checked_package(&bytes, &packages, limits)
             .expect("both names are visible in Child");
-        let mut budget = limits.native_join_budget();
         let identities = fsl_package::identity_rows(
             &emission,
             &admitted,
@@ -96,6 +95,7 @@ fn both_model_inputs_require_the_declaring_fairness_owner() {
             fixture_storage(),
         )
         .expect("equality rows");
+        let mut budget = limits.native_join_budget();
         let bare = BarePackage::new(&admitted)
             .with_supply(
                 BareSupply {

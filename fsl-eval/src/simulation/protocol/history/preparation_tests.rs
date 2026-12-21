@@ -89,16 +89,19 @@ fn with_bare_owners(
         fsl_package::EmitLimits::fixture(),
     )
     .expect("the actual checked source emits and strictly reads");
+    let (bounds, storage) = crate::test_support::context();
     let identities = fsl_package::identity_rows(
         read.emission(),
         read.admitted(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        &bounds,
+        &storage,
     )
     .expect("original strict native identity rows");
     let equality = fsl_package::equality_witness(
         read.emission(),
         read.admitted(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        &bounds,
+        &storage,
     )
     .expect("original strict native equality witness");
     let make_owner = || {
