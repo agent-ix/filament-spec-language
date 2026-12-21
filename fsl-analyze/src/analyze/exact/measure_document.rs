@@ -171,7 +171,7 @@ fn measure_objective(
         Vec::new()
     } else {
         super::fairness_records::admit_fair_profile(claim)?;
-        super::fairness_records::fair_records(system, claim, limits, cancel, &exec.ctx(), storage)?
+        super::fairness_records::fair_records(system, claim, limits, cancel, exec)?
     };
     let compared = || match (comparison, threshold) {
         (Some(op), Some(value)) => Ok((op, copy_value(exec, value)?)),
@@ -327,7 +327,7 @@ fn measure_product_key(
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
     poll(cancel)?;
     let context = exec.ctx();
-    let mut admission = NativeProbabilityAdmission::new(&context, storage, limits.storage_bytes);
+    let mut admission = NativeProbabilityAdmission::new(exec);
     let mut key_budget_adapter = ProbabilisticKeyBudgetAdapter::new(&context);
     let result = {
         let budget = RefCell::new(&mut admission);
@@ -362,7 +362,8 @@ fn measure_product_key(
     };
     // An integer the key writer could not render under the route's bounds
     // reaches the encoder as a denied reservation; its stop is the refusal.
-    result.map_err(|error| match key_budget_adapter.take_stop() {
+    let key_stop = key_budget_adapter.take_stop();
+    result.map_err(|error| match key_stop {
         Some(stop) => super::candidate::stop_error(&context, stop),
         None => error,
     })
@@ -370,18 +371,23 @@ fn measure_product_key(
 );
 
 /// A reservation charged to the item's shared admission.
-struct Charged<'a, 'b, 'c>(&'a RefCell<&'b mut NativeProbabilityAdmission<'c>>);
+struct Charged<'a, 'b, 'c, 'd>(
+    &'a RefCell<&'b mut NativeProbabilityAdmission<'c, 'd>>,
+);
 
-impl Reservation for Charged<'_, '_, '_> {
+impl Reservation for Charged<'_, '_, '_, '_> {
     fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-        self.0.borrow_mut().reserve(bytes)
+        self.0
+            .borrow_mut()
+            .reserve(bytes)
+            .map_err(|_| ReservationDenied)
     }
 }
 
 fn parse(
     bytes: &[u8],
     identity: IdentityLimits,
-    budget: &RefCell<&mut NativeProbabilityAdmission<'_>>,
+    budget: &RefCell<&mut NativeProbabilityAdmission<'_, '_>>,
 ) -> Result<filament_canonical::Document, ProbabilityDocumentError> {
     filament_canonical::read_with_reservation(bytes, identity.input_bytes, &mut Charged(budget))
         .map_err(|error| match error {
@@ -405,7 +411,7 @@ fn parse(
 fn encode(
     value: &impl filament_canonical::Encode,
     identity: IdentityLimits,
-    budget: &RefCell<&mut NativeProbabilityAdmission<'_>>,
+    budget: &RefCell<&mut NativeProbabilityAdmission<'_, '_>>,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     super::keys::encode_charged(value, identity.input_bytes, &mut Charged(budget)).map_err(
         |error| match error {

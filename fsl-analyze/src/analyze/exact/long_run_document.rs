@@ -14,7 +14,7 @@ use filament_checked::model::probabilistic::ProbScheduler;
 use filament_exact::{Cancel, ObjectReference};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
-use fsl_eval::context::EvalContext;
+use crate::exact_probabilistic::ItemExec;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
     ExactProbabilityGraphError, ExactProbabilityValue, LongRunOptimization,
@@ -46,7 +46,7 @@ fn long_run_document(
     components: Vec<LongRunProbabilityComponent>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &mut EvalContext<'_>,
+    exec: &ItemExec<'_>,
 ) -> Result<LongRunProbabilityDocument, ProbabilityDocumentError> {
     let (document, weight) = document(
         system, claim, item, values, components, limits, cancel, exec,
@@ -75,7 +75,7 @@ fn weighted_long_run_document(
     components: Vec<LongRunProbabilityComponent>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &mut EvalContext<'_>,
+    exec: &ItemExec<'_>,
 ) -> Result<WeightedLongRunProbabilityDocument, ProbabilityDocumentError> {
     let (certificate, weight) = document(
         system, claim, item, values, components, limits, cancel, exec,
@@ -109,7 +109,7 @@ fn document(
     components: Vec<LongRunProbabilityComponent>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &mut EvalContext<'_>,
+    exec: &ItemExec<'_>,
 ) -> Result<
     (
         LongRunProbabilityDocument,
@@ -130,7 +130,7 @@ fn document(
         weight,
         fairness,
         ..
-    } = long_run_subject(system, claim, limits, cancel, exec, &mut storage)?;
+    } = long_run_subject(system, claim, limits, cancel, exec)?;
     let references = bindings
         .iter()
         .map(|binding| binding.reference.clone())
@@ -152,7 +152,7 @@ fn document(
         },
         cancel,
         &mut Scope {
-            exec,
+            exec: &mut exec.ctx_mut(),
             storage: &mut storage,
         },
     )?;

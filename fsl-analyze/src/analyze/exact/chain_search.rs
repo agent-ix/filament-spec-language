@@ -690,7 +690,12 @@ fn climb(
 
 /// The finite chain `policy` induces from the initial state, with its solved
 /// value.
-fn chain_of(grid: &Grid, policy: &[Option<usize>], value: Rational) -> Option<TimedChain> {
+fn chain_of(
+    grid: &Grid,
+    policy: &[Option<usize>],
+    value: &Rational,
+    exec: &ItemExec<'_>,
+) -> Result<Option<TimedChain>, Fail> {
     let mut order: Vec<usize> = vec![0];
     let mut position: HashMap<usize, u32> = HashMap::new();
     position.insert(0, 0);
@@ -698,10 +703,15 @@ fn chain_of(grid: &Grid, policy: &[Option<usize>], value: Rational) -> Option<Ti
     while at < order.len() {
         let state = order[at];
         if !grid.goal[state] {
-            let choice = &grid.moves[state][policy[state]?];
+            let Some(choice) = policy[state].and_then(|at| grid.moves[state].get(at)) else {
+                return Ok(None);
+            };
             for (target, _) in &choice.branches {
                 if !position.contains_key(target) {
-                    position.insert(*target, u32::try_from(order.len()).ok()?);
+                    let Ok(index) = u32::try_from(order.len()) else {
+                        return Ok(None);
+                    };
+                    position.insert(*target, index);
                     order.push(*target);
                 }
             }
@@ -713,36 +723,42 @@ fn chain_of(grid: &Grid, policy: &[Option<usize>], value: Rational) -> Option<Ti
         if grid.goal[*state] {
             states.push(TimedChainState {
                 state: grid.keys[*state].clone(),
-                delay: integer(0),
+                delay: super::arithmetic::owned_copy(
+                    exec,
+                    &super::arithmetic::from_integer(exec, &Integer::from(0_i64))?,
+                )?,
                 action: String::new(),
                 branches: Vec::new(),
                 goal: true,
             });
             continue;
         }
-        let choice = &grid.moves[*state][policy[*state]?];
+        let Some(choice) = policy[*state].and_then(|at| grid.moves[*state].get(at)) else {
+            return Ok(None);
+        };
+        let mut branches = Vec::with_capacity(choice.branches.len());
+        for (target, probability) in &choice.branches {
+            let Some(target) = position.get(target) else {
+                return Ok(None);
+            };
+            branches.push(TimedChainBranch {
+                target: *target,
+                probability: super::arithmetic::owned_copy(exec, probability)?,
+            });
+        }
         states.push(TimedChainState {
             state: grid.keys[*state].clone(),
-            delay: choice.delay.clone(),
+            delay: super::arithmetic::owned_copy(exec, &choice.delay)?,
             action: choice.action.clone(),
-            branches: choice
-                .branches
-                .iter()
-                .map(|(target, probability)| {
-                    Some(TimedChainBranch {
-                        target: *position.get(target)?,
-                        probability: probability.clone(),
-                    })
-                })
-                .collect::<Option<_>>()?,
+            branches,
             goal: false,
         });
     }
-    Some(TimedChain {
+    Ok(Some(TimedChain {
         initial: 0,
-        value,
+        value: super::arithmetic::owned_copy(exec, value)?,
         states,
-    })
+    }))
 }
 
 /// The value of the chain `policy` induces: solved here, by this module's own
@@ -829,8 +845,10 @@ pub(super) fn search(query: &Query<'_, '_, '_>, exec: &ItemExec<'_>) -> Search {
             Ok(None) => continue,
             Err(stop) => return stopped(stop),
         };
-        if let Some(chain) = chain_of(&grid, &policy, value) {
-            return Search::Found(chain);
+        match chain_of(&grid, &policy, &value, exec) {
+            Ok(Some(chain)) => return Search::Found(chain),
+            Ok(None) => continue,
+            Err(failure) => return Search::Execution(failure),
         }
     }
     Search::NotFound
