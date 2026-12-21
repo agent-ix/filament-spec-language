@@ -209,6 +209,13 @@ fn check_refinement_with_time_source<'a, S>(
         ctx,
     )
     .map_err(TimedRefinementRefusal::Subject)?;
+    // The invocation's reference budget stays attached to each input for
+    // output conversion. It must not bound EN-6's internal model identities:
+    // those keys are part of the proof search, while the caller's policy is
+    // applied when a counterexample is converted for output.
+    let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
+    let concrete = concrete.with_identity_limits(identity);
+    let abstract_system = abstract_system.with_identity_limits(identity);
     let outcome = (|| {
         // Timed constructors classify data domains with their actual clock
         // profile bound. An untimed abstract subject keeps the generic preflight.
