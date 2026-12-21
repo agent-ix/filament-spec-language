@@ -437,20 +437,36 @@ fn a_match_refused_or_incomplete_at_a_joint_step_is_undetermined() {
         &STARTS,
         &non_interference(EQUAL_INPUTS),
     );
-    for matcher in [&Refusing as &dyn StepMatch, &Exhausted] {
-        let outcome = world
-            .run_through(
-                &world.seams(),
-                matcher,
-                ModelCheckLimits::default(),
-                &Cancel::new(),
-            )
-            .expect("the run is not refused");
-        let HyperOutcome::Undecided { cause, .. } = outcome else {
-            panic!("expected no decision, got {outcome:?}");
-        };
-        assert_eq!(cause, UndecidedCause::MatchUndetermined);
-    }
+    let refused = world
+        .run_through(
+            &world.seams(),
+            &Refusing,
+            ModelCheckLimits::default(),
+            &Cancel::new(),
+        )
+        .expect("the refusal is not a Stop");
+    let HyperOutcome::Undecided { cause, .. } = refused else {
+        panic!("a refused match leaves no decision: {refused:?}");
+    };
+    assert_eq!(cause, UndecidedCause::MatchUndetermined);
+
+    let stopped = world
+        .run_through(
+            &world.seams(),
+            &Exhausted,
+            ModelCheckLimits::default(),
+            &Cancel::new(),
+        )
+        .expect("the kernel Stop is an outcome");
+    assert!(matches!(
+        stopped,
+        HyperOutcome::Stopped {
+            cause: IncompleteCause::Cancelled {
+                source: CancelCause::Requested
+            },
+            ..
+        }
+    ), "the match Stop remains explicit: {stopped:?}");
 }
 
 /// A letter that has no value where `b`'s output is 1.

@@ -547,7 +547,7 @@ pub fn prepare_check_position(
                 limits: inputs.limits,
                 output_limits: limits,
                 bounds: intake.bounds.clone(),
-                storage: intake.storage.clone(),
+                storage: intake.storage.budget().clone(),
                 integer_division: inputs.integer_division,
                 execution_points: None,
                 temporal_selections: Vec::new(),
@@ -3072,7 +3072,7 @@ struct Intake<'a> {
     /// limits over `cancel`.
     bounds: filament_exact::Bounds,
     /// The storage the intake's readers reserve decoded values from.
-    storage: filament_exact::StorageBudget,
+    storage: fsl_foundation::exec::StorageOwner,
 }
 
 #[derive(Clone, Copy)]
@@ -3095,19 +3095,13 @@ impl Intake<'_> {
 
     /// The storage the intake's readers reserve decoded values from.
     fn storage(&self) -> &filament_exact::StorageBudget {
-        &self.storage
+        self.storage.budget()
     }
 
     /// The route-level context of the intake, for a reader that takes one or
     /// for the portable record of a stop it met.
     fn exec(&self) -> fsl_foundation::exec::Exec<'_> {
-        fsl_foundation::exec::Exec::route_root(
-            &self.bounds,
-            fsl_foundation::exec::StorageOwner::new(
-                self.storage.clone(),
-                fsl_replay_spine::route::BUILDER_BYTES_SETTING,
-            ),
-        )
+        fsl_foundation::exec::Exec::route_root(&self.bounds, self.storage.clone())
     }
 
     /// The run's stop for a kernel stop met while reading the intake's inputs.
@@ -5128,14 +5122,18 @@ fn compile_outcome_inner(
             observations: 0,
             extensions: request.extensions.len(),
         };
-        let mut intake = if request_limit_is_configured {
-            intake_with_bytes(directory, counts, run_limits.dependent_bytes)?
+        let dependent_limit = if request_limit_is_configured {
+            DependentLimit::CallerConfigured
         } else {
-            intake_with_fixed_bytes(directory, counts, run_limits.dependent_bytes)?
-        }
-        .with_cancel(cancel);
-        intake.bounds = bounds.clone();
-        intake.storage = storage;
+            DependentLimit::Fixed
+        };
+        let mut intake = intake_with_limit(
+            directory,
+            counts,
+            run_limits.dependent_bytes,
+            Some(dependent_limit),
+            Some(&exec),
+        )?;
         if request_call_site(
             request.call_site.as_ref(),
             request.program.sources.len(),
@@ -6730,7 +6728,7 @@ fn check_file_count(counts: FileCounts) -> Result<()> {
 }
 
 fn intake(directory: &Path, counts: FileCounts) -> Result<Intake<'_>> {
-    intake_with_limit(directory, counts, TOTAL_BYTES, None)
+    intake_with_limit(directory, counts, TOTAL_BYTES, None, None)
 }
 
 fn intake_with_bytes(directory: &Path, counts: FileCounts, maximum: usize) -> Result<Intake<'_>> {
@@ -6739,39 +6737,37 @@ fn intake_with_bytes(directory: &Path, counts: FileCounts, maximum: usize) -> Re
         counts,
         maximum,
         Some(DependentLimit::CallerConfigured),
+        None,
     )
 }
 
-fn intake_with_fixed_bytes(
-    directory: &Path,
-    counts: FileCounts,
-    maximum: usize,
-) -> Result<Intake<'_>> {
-    intake_with_limit(directory, counts, maximum, Some(DependentLimit::Fixed))
-}
-
-/// An intake over `directory` whose readers decode under the default value
-/// limits, until the route gives its own cancellation handle.
-fn intake_with_limit(
-    directory: &Path,
+/// An intake over `directory`, using the active route's execution resources
+/// when supplied.
+fn intake_with_limit<'directory>(
+    directory: &'directory Path,
     counts: FileCounts,
     maximum: usize,
     dependent_limit: Option<DependentLimit>,
-) -> Result<Intake<'_>> {
+    route: Option<&fsl_foundation::exec::Exec<'_>>,
+) -> Result<Intake<'directory>> {
     check_file_count(counts)?;
     let additional_files =
         FILES - counts.programs - counts.models - counts.observations - counts.extensions;
-    let cancel = filament_exact::Cancel::new();
+    let (bounds, storage) = route.map_or_else(
+        || {
+            let bounds = fsl_replay_spine::route::route_bounds(
+                fsl_replay_base::limits::default_value_limits(),
+                &filament_exact::Cancel::new(),
+            );
+            let storage = fsl_replay_spine::route::route_exec(&bounds).storage().clone();
+            (bounds, storage)
+        },
+        |route| (route.bounds().clone(), route.storage().clone()),
+    );
     Ok(Intake {
-        bounds: fsl_replay_spine::route::route_bounds(
-            fsl_replay_base::limits::default_value_limits(),
-            &cancel,
-        ),
-        storage: filament_exact::StorageBudget::new(
-            filament_exact::StorageClass::Builder,
-            fsl_replay_spine::route::DEFAULT_BUILDER_BYTES,
-        ),
-        cancel,
+        cancel: bounds.cancel().clone(),
+        bounds,
+        storage,
         parser: fsl_cst::ParserContext::new(),
         additional_files,
         directory,
@@ -8453,6 +8449,74 @@ mod tests {
                 "stage": "call",
                 "invariant": "spine-run-supplies-admitted-name-and-arity",
             })
+        );
+    }
+
+    #[test]
+    #[trace("FR-276-AC-5", "FR-277-AC-4", "FR-285-AC-3")]
+    fn spine_stop_refusals_keep_their_category_and_original_cause() {
+        use filament_exact::{CancelCause, PhysicalStop, Stop};
+        use fsl_replay::spine::RunRefusal;
+
+        let stop = Stop::Physical(PhysicalStop::Allocation {
+            requested_bytes: 23,
+        });
+        let stopped = RunError::new(
+            fsl_replay::Operation::Check,
+            RunCause::SpineRun(Box::new(RunRefusal::KernelStop(stop.clone()))),
+            crate::Sources::default(),
+        );
+        assert!(matches!(
+            &stopped.cause,
+            RunCause::SpineRun(refusal)
+                if matches!(refusal.as_ref(), RunRefusal::KernelStop(actual) if actual == &stop)
+        ));
+        assert_eq!(
+            stopped.category(),
+            filament_semantic_value::catalog::Category::Incomplete
+        );
+        let stopped_wire = crate::outcome_format::outcome_document_value(
+            &stopped.outcome_document(),
+        )
+        .expect("the kernel stop outcome encodes");
+        assert_eq!(stopped_wire["diagnostics"][0]["code"], "resource_exhausted");
+        assert_eq!(stopped_wire["diagnostics"][0]["cause"], "allocation-failed");
+
+        let cancelled = RunError::new(
+            fsl_replay::Operation::Check,
+            RunCause::SpineRun(Box::new(RunRefusal::Cancelled(CancelCause::Deadline))),
+            crate::Sources::default(),
+        );
+        assert_eq!(
+            cancelled.category(),
+            filament_semantic_value::catalog::Category::Incomplete
+        );
+        let cancelled_wire = crate::outcome_format::outcome_document_value(
+            &cancelled.outcome_document(),
+        )
+        .expect("the cancellation outcome encodes");
+        assert_eq!(cancelled_wire["diagnostics"][0]["code"], "cancelled");
+        assert_eq!(cancelled_wire["diagnostics"][0]["cause"], "deadline");
+
+        let failed = RunError::new(
+            fsl_replay::Operation::Check,
+            RunCause::SpineRun(Box::new(RunRefusal::Fault(InternalFault::new(
+                "command-test",
+                "front-end-fault",
+            )))),
+            crate::Sources::default(),
+        );
+        assert_eq!(
+            failed.category(),
+            filament_semantic_value::catalog::Category::InternalFailure
+        );
+        let failed_wire = crate::outcome_format::outcome_document_value(&failed.outcome_document())
+            .expect("the fault outcome encodes");
+        assert_eq!(failed_wire["diagnostics"][0]["code"], "runtime_invariant");
+        assert_eq!(failed_wire["diagnostics"][0]["details"]["stage"], "command-test");
+        assert_eq!(
+            failed_wire["diagnostics"][0]["details"]["invariant"],
+            "front-end-fault"
         );
     }
 

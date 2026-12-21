@@ -33,12 +33,38 @@ fn output_admission() -> fsl_foundation::budget::OutputAdmission {
     crate::analyze_cli_support::output_admission_for_limits(&limits)
 }
 
+fn copy_node_key_view(
+    node: filament_exact::NodeKeyView<'_>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> filament_exact::NodeKey {
+    let path = node
+        .path()
+        .map(|segment| match segment {
+            filament_exact::PathSegmentView::Text(text) => {
+                filament_exact::PathSegment::Text(text.to_owned())
+            }
+            filament_exact::PathSegmentView::Node(child) => {
+                filament_exact::PathSegment::Node(copy_node_key_view(child, bounds, storage))
+            }
+        })
+        .collect();
+    filament_exact::NodeKey::construct(
+        node.package().to_owned(),
+        path,
+        node.ordinal(),
+        bounds,
+        storage,
+    )
+    .expect("the fixture clause identity copies within bounds")
+}
+
 fn copy_node_key(
     node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
 ) -> filament_exact::NodeKey {
-    node.identity()
-        .checked_copy(fixture_bounds(), fixture_storage())
-        .expect("fixture clause identity copies within bounds")
+    let bounds = fixture_bounds();
+    let storage = fixture_storage();
+    copy_node_key_view(node.identity().view(), &bounds, &storage)
 }
 
 fn occurrence(
@@ -60,9 +86,7 @@ fn occurrence(
     )
     .expect("fixture claim origin copies within bounds");
     OccurrenceKey::new(
-        node.identity()
-            .checked_copy(&bounds, &storage)
-            .expect("fixture clause identity copies within bounds"),
+        copy_node_key_view(node.identity().view(), &bounds, &storage),
         origin,
     )
 }
@@ -82,8 +106,15 @@ fn assert_replay_cancelled(
     result: Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal>,
     cause: CancelCause,
 ) {
-    let Err(fsl_replay::ReplayRefusal::Stopped(record)) = result else {
-        panic!("the replay preserves its cancellation stop: {result:?}");
+    let record = match result {
+        Err(fsl_replay::ReplayRefusal::Stopped(record)) => record,
+        Err(fsl_replay::ReplayRefusal::ValueMaterialization(
+            filament_exact::Stop::Cancelled { cause: actual },
+        )) => {
+            assert_eq!(actual, cause);
+            return;
+        }
+        other => panic!("the replay preserves its cancellation stop: {other:?}"),
     };
     let expected = match cause {
         CancelCause::Requested => fsl_foundation::stop_record::StopCause::Cancelled,
