@@ -1641,22 +1641,20 @@ fn a_send_step_is_written_with_its_send_record() {
         final_delay: None,
         closure_stutters: Vec::new(),
     };
-    let over = fsl_eval::simulation::protocol::over_reference(
-        subject.model.simulation.clone(),
-        &subject.protocol,
-        &subject.over,
-        &mut TestRoot::new().exec(),
-    )
-    .expect("the bounded over reference lookup succeeds")
-    .expect("the clause's `over` parameter is bound");
     let wire = |max_live_instances| {
+        let over = fsl_eval::simulation::protocol::over_reference(
+            subject.model.simulation.clone(),
+            &subject.protocol,
+            &subject.over,
+            &mut TestRoot::new().exec(),
+        )
+        .expect("the bounded over reference lookup succeeds")
+        .expect("the clause's `over` parameter is bound");
         fsl_replay::protocol_temporal_wire(
             &found,
             &ProtocolWire {
                 protocol: subject.protocol.clone(),
-                over: over
-                    .checked_copy(fixture_bounds(), fixture_storage())
-                    .expect("bounded fixture over reference"),
+                over,
                 roles: Vec::new(),
                 capacities: Vec::new(),
                 max_live_instances,

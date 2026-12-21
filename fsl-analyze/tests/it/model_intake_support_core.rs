@@ -68,6 +68,6 @@ where
         reference_budget,
         &[],
         limits,
-        cancel,
+        &filament_exact::Cancel::new(),
     )
 }

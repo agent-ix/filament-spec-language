@@ -23,6 +23,7 @@ use fsl_eval::context::EvalContext;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use filament_semantic_value::memory::MemoryModelName;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::ProtocolCheckRequest;
 use fsl_analyze::model_check::{check_protocol, ModelCheckRefusal};
@@ -52,6 +53,24 @@ use fsl_semantics::model::intake::admit_unit;
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 use serde_json::Value;
+
+fn resolved_wire(bytes: &[u8]) -> Value {
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let native = filament_contract_model::NativeJoinBudget::new(
+        1_000_000,
+        fixture.storage().bound(),
+    )
+    .with_execution(fixture.bounds(), fixture.storage());
+    fsl_package::wire_id::resolved_package_value(
+        bytes,
+        &native,
+        IdentityLimits {
+            input_bytes: 8_000_000,
+        },
+        fixture.bounds().cancel(),
+    )
+    .expect("wire JSON resolves within fixture bounds")
+}
 
 use crate::fill::{
     attempt, concrete_sc_system, contracts, document, fill_unit, instance, package_over,
@@ -113,7 +132,11 @@ struct AtV(fn(i64) -> bool);
 impl ModelLetters for AtV {
     crate::units::unguarded!();
 
-    fn reads(&self, _atom: FormulaNodeId) -> crate::units::Reads {
+    fn reads(
+        &self,
+        _atom: FormulaNodeId,
+        _ctx: &EvalContext<'_>,
+    ) -> crate::units::Reads {
         crate::units::unread()
     }
 
@@ -553,7 +576,11 @@ fn scheduling_adversarial_admits_the_lasso_that_starves_a_branch() {
             .into_iter()
             .find(|(transition, next)| {
                 *transition == step.transition
-                    && fsl_eval::simulation::SubjectSystem::state_key(&system, next)
+                    && fsl_eval::simulation::SubjectSystem::state_key(
+                        &system,
+                        next,
+                        &TestRoot::new().exec(),
+                    )
                         .expect("a key")
                         .1
                         == step.post_state
@@ -713,6 +740,8 @@ pub(crate) fn check_refusal(body: &str) -> SemanticCheckRefusal {
         built,
         models,
         Vec::new(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the unit assembles")
     .check(
@@ -946,8 +975,7 @@ fn interleaved_operation_and_protocol_fairness_preserves_source_order() {
     )
     .expect("mixed fairness emits with its selected TCB-01 clock");
     // The resolved form: a node's ids name graph positions, not operand slots.
-    let wire: Value =
-        fsl_package::wire_id::resolved_package_value(emitted.package().bytes()).expect("wire JSON");
+    let wire = resolved_wire(emitted.package().bytes());
     let nodes = wire["semantic_graph"]["nodes"]
         .as_array()
         .expect("semantic graph nodes");
@@ -1441,8 +1469,7 @@ fn a_root_fairness_target_on_a_requiring_protocol_emits_and_owns_its_steps() {
         },
     )
     .expect("the root fairness target emits through the package route");
-    let wire: Value =
-        fsl_package::wire_id::resolved_package_value(emitted.package().bytes()).expect("wire JSON");
+    let wire = resolved_wire(emitted.package().bytes());
     let nodes = wire["semantic_graph"]["nodes"]
         .as_array()
         .expect("semantic graph nodes");

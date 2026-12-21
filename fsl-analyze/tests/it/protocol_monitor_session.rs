@@ -544,10 +544,12 @@ fn required_temporal_shared_node_preserves_the_authored_occurrence() {
             let shared = requirements
                 .iter()
                 .map(|node| {
+                    let fixture = fsl_replay_base::test_support::FixtureContext::new();
                     owner
                         .package()
-                        .temporal_subject(node)
+                        .temporal_subject(node, fixture.bounds(), fixture.storage())
                         .expect("required node")
+                        .expect("the required temporal subject is admissible")
                 })
                 .find(|subject| subject.occurrences().len() == 2)
                 .expect("the required clause shares an admitted node");
