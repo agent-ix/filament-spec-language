@@ -158,6 +158,7 @@ pub(super) fn build_with_admission<'s, 'a, 'call, 'owner, 'ctx, N: ProbabilityOp
 where
     'ctx: 'owner,
     'owner: 'call,
+    N: 'owner,
 {
     let setup_item = admission.item_mut();
     let builder = configured_with_owner(
@@ -227,6 +228,7 @@ fn lattice_undefined_with_admission<'call, 'owner, 'ctx, N: ProbabilityOperation
 where
     'ctx: 'owner,
     'owner: 'call,
+    N: 'owner,
 {
     let timed = match TimedSystem::for_subject(system, claim.subject(), &admission.item().ctx()) {
         Ok(timed) => timed,
@@ -3644,7 +3646,7 @@ struct Builder<'r, 'a, 'c, 'setup, 'call, 'owner, 'ctx, N: ProbabilityOperations
     largest_key_bytes: u64,
 }
 
-struct BuilderParts<'r, 'a, 'c, 'call, 'owner, 'ctx, N: ProbabilityOperations> {
+struct BuilderParts<'r, 'a, 'c, 'ctx, N: ProbabilityOperations> {
     claim: fsl_semantics::source::ClaimRef<'c>,
     system: &'r ModelSystem<'a>,
     timed: TimedSystem<'r, 'a>,
@@ -3701,12 +3703,13 @@ where
     'ctx: 'owner,
     'call: 'setup,
     'owner: 'call,
+    N: 'owner,
 {
     fn into_parts(
         self,
     ) -> (
         ItemOwner<'setup, 'call, 'owner, 'ctx, N>,
-        BuilderParts<'r, 'a, 'c, 'call, 'owner, 'ctx, N>,
+        BuilderParts<'r, 'a, 'c, 'ctx, N>,
     ) {
         let Self {
             claim,
@@ -3811,20 +3814,18 @@ where
     }
 }
 
-impl<'r, 'a, 'c, 'call, 'owner, 'ctx, N: ProbabilityOperations>
-    BuilderParts<'r, 'a, 'c, 'call, 'owner, 'ctx, N>
-where
-    'ctx: 'call,
-    'ctx: 'owner,
-    'owner: 'call,
-{
-    fn with_owner<'setup>(
+impl<'r, 'a, 'c, 'ctx, N: ProbabilityOperations> BuilderParts<'r, 'a, 'c, 'ctx, N> {
+    fn with_owner<'setup, 'call, 'owner>(
         self,
         owner: ItemOwner<'setup, 'call, 'owner, 'ctx, N>,
     ) -> Builder<'r, 'a, 'c, 'setup, 'call, 'owner, 'ctx, N>
     where
         'ctx: 'setup,
+        'ctx: 'call,
+        'ctx: 'owner,
         'call: 'setup,
+        'owner: 'call,
+        N: 'owner,
     {
         Builder {
             claim: self.claim,
@@ -3927,6 +3928,7 @@ where
     'ctx: 'owner,
     'call: 'setup,
     'owner: 'call,
+    N: 'owner,
 {
     fn item(&self) -> ItemRef<'_, 'setup, 'call, 'owner, 'ctx, N> {
         let owner = match &self.owner {
