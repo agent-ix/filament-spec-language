@@ -1628,6 +1628,44 @@ impl RouteRoot {
     }
 }
 
+/// The bounds for projecting terminal records after cancellation was settled.
+struct SettledProjection {
+    bounds: Bounds,
+    storage: filament_eval::StorageLimits,
+}
+
+impl SettledProjection {
+    fn after_cancellation<'a>(
+        mut values: impl Iterator<Item = &'a TerminalValue>,
+        exec: &EvalContext<'_>,
+    ) -> Option<Self> {
+        let source = exec.bounds().cancel().cause()?;
+        if !values.any(|value| {
+            matches!(
+                value.incomplete_cause(),
+                Some(IncompleteCause::Cancelled { source: recorded }) if *recorded == source
+            )
+        }) {
+            return None;
+        }
+        // The terminal record carries the interruption. Project those records
+        // with the same value limits and at most the storage still available.
+        let remaining =
+            |owner: &filament_exact::StorageBudget| owner.bound().saturating_sub(owner.live());
+        Some(Self {
+            bounds: Bounds::new(*exec.bounds().limits(), Cancel::new()),
+            storage: filament_eval::StorageLimits {
+                builder_bytes: remaining(exec.builder()),
+                pending_bytes: remaining(exec.pending()),
+            },
+        })
+    }
+
+    fn exec(&self) -> EvalContext<'_> {
+        fsl_replay_spine::route::route_ctx(&self.bounds, self.storage)
+    }
+}
+
 /// The caller's shared value, observation, normalization and
 /// deadline limits for one analyze request (FR-277, FR-281).
 ///
@@ -3282,6 +3320,11 @@ impl AnalyzeOutcome {
             details.entry(detail.request_index).or_insert(detail);
         }
         let exec = self.route_root.exec();
+        let projection = SettledProjection::after_cancellation(
+            self.records.iter().map(|record| record.value()),
+            &exec,
+        );
+        let projection_exec = projection.as_ref().map(SettledProjection::exec);
         analyze_document_routed_with_precomputed(
             RoutedRecordViews {
                 records: &mut self.records,
@@ -3293,7 +3336,7 @@ impl AnalyzeOutcome {
             &self.shared_recording_outputs,
             &self.item_diagnostics,
             |index| details.get(&index).copied(),
-            &exec,
+            projection_exec.as_ref().unwrap_or(&exec),
             &mut output_admission,
         )
         .map(|document| {
@@ -6268,6 +6311,14 @@ pub(crate) fn split_records_over_retaining_with_precomputed(
     package: Option<&CheckedPackage>,
     exec: &EvalContext<'_>,
 ) -> RetainedRecordSplitWithPrecomputed {
+    let projection = SettledProjection::after_cancellation(
+        records
+            .iter()
+            .filter_map(|record| record.terminal().map(|terminal| terminal.value())),
+        exec,
+    );
+    let projection_exec = projection.as_ref().map(SettledProjection::exec);
+    let exec = projection_exec.as_ref().unwrap_or(exec);
     let mut terminals = Vec::with_capacity(records.len());
     let mut counterexamples = Vec::new();
     let mut recording_settlements = Vec::new();
