@@ -14,7 +14,6 @@ use filament_exact::{planned_equality, Outcome, Stop, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::exec::Exec;
-use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::RequestIndex;
 use fsl_semantics::check::RequirementMap;
 use fsl_semantics::check::SourceCheckedGraph;
@@ -95,10 +94,9 @@ impl CallRequirements {
     ///
     /// # Errors
     ///
-    /// The stop record when a cancellation, deadline or bound stopped an
-    /// equality before it decided: a stopped comparison says nothing about
-    /// whether the calls are the same.
-    pub fn same_call(&self, other: &Self, exec: &Exec) -> Result<bool, Box<StopRecord>> {
+    /// The original kernel stop when equality did not decide: a stopped
+    /// comparison says nothing about whether the calls are the same.
+    pub fn same_call(&self, other: &Self, exec: &Exec) -> Result<bool, Stop> {
         if self.function != other.function || self.arguments.len() != other.arguments.len() {
             return Ok(false);
         }
@@ -174,16 +172,12 @@ impl CallRequirementsExt for CallRequirements {
 /// Whether two argument values are equal: a population by its id (the
 /// kernel's equality refuses a population pair), any other value by the
 /// kernel's planned equality under the route's bounds.
-fn same_value(left: &Value, right: &Value, exec: &Exec) -> Result<bool, Box<StopRecord>> {
+fn same_value(left: &Value, right: &Value, exec: &Exec) -> Result<bool, Stop> {
     match (left, right) {
         (Value::Population(left), Value::Population(right)) => Ok(left == right),
         _ => match planned_equality(left, right, exec.bounds(), exec.storage().budget()) {
             Outcome::Completed(equal) => Ok(equal),
-            Outcome::Stopped(Stop::Semantic(_)) => Ok(false),
-            Outcome::Stopped(stop) => match exec.stop_record(stop) {
-                Ok(record) => Err(record),
-                Err(_) => Ok(false),
-            },
+            Outcome::Stopped(stop) => Err(stop),
         },
     }
 }
@@ -442,5 +436,16 @@ mod tests {
         let integer = |value: i64| Value::Integer(Integer::from(value));
         assert!(same_value(&integer(3), &integer(3), &exec).unwrap());
         assert!(!same_value(&integer(3), &integer(4), &exec).unwrap());
+
+        let cancel = filament_exact::Cancel::new();
+        cancel.cancel(filament_exact::CancelCause::Requested);
+        let stopped_bounds = crate::route::route_bounds(crate::route::test_limits(), &cancel);
+        let stopped_exec = crate::route::route_exec(&stopped_bounds);
+        assert!(matches!(
+            same_value(&integer(3), &integer(3), &stopped_exec),
+            Err(Stop::Cancelled {
+                cause: filament_exact::CancelCause::Requested
+            })
+        ));
     }
 }
