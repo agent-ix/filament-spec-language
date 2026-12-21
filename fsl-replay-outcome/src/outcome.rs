@@ -5068,7 +5068,7 @@ fn incomplete_item_cause(cause: &IncompleteCause) -> ItemCause {
         IncompleteCause::KernelStopped(stop) => {
             let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop);
             item.code = Some(code.as_str().to_owned());
-            item.kind = Some(cause.to_owned());
+            item.kind = Some(cause);
         }
         IncompleteCause::TimedOut | IncompleteCause::ResourceExhausted => {}
         IncompleteCause::FamilySemanticIncomplete(_)
@@ -6190,6 +6190,9 @@ impl OutcomeDocument {
             StageFailure::Cancelled(cause) => {
                 Self::from_stopped(Operation::CheckFences, Stopped::Cancelled(*cause))
             }
+            StageFailure::Stopped(stop) => {
+                Self::from_stopped(Operation::CheckFences, Stopped::Kernel(stop.clone()))
+            }
             StageFailure::Fault(fault) => {
                 Self::from_stopped(Operation::CheckFences, Stopped::Fault(fault.clone()))
             }
@@ -6249,6 +6252,9 @@ impl OutcomeDocument {
                 ])
             }
             StageFailure::Cancelled(cause) => Self::cancelled(Operation::Check, *cause),
+            StageFailure::Stopped(stop) => {
+                Self::from_stopped(Operation::Check, Stopped::Kernel(stop.clone()))
+            }
             StageFailure::Fault(fault) => Self::faulted(Operation::Check, fault),
         }
     }
@@ -6641,8 +6647,8 @@ impl OutcomeDocument {
 
     /// The document of an `operation` whose stage stopped without a result:
     /// a reached limit is incomplete at its stage (as `check` and `package`
-    /// write it), a cancel is incomplete at no stage with the cancel's cause,
-    /// and a fault is an internal failure at no stage (FR-286).
+    /// write it), a cancel or raw kernel stop is incomplete at no stage with
+    /// its cause, and a fault is an internal failure at no stage (FR-286).
     pub fn from_stopped(operation: Operation, stopped: Stopped) -> Self {
         match stopped {
             Stopped::Limit(limit) => {
@@ -6657,6 +6663,18 @@ impl OutcomeDocument {
                 ])
             }
             Stopped::Cancelled(cause) => Self::cancelled(operation, cause),
+            Stopped::Kernel(stop) => {
+                let (code, cause) =
+                    fsl_replay_base::shared_wire::diagnostic::stop_catalog(&stop);
+                Self::new(operation, None, Category::Incomplete).with_diagnostics(vec![
+                    OutcomeDiagnostic::new(
+                        Some(cause),
+                        code.as_str(),
+                        None,
+                        "the kernel stopped the operation",
+                    ),
+                ])
+            }
             Stopped::Fault(fault) => Self::faulted(operation, &fault),
         }
     }
