@@ -316,7 +316,7 @@ fn settle_with<I: InstanceTransaction>(
                         WitnessPath::Path(
                             path.path
                                 .copy_within(fixture_bounds(), fixture_storage())
-                                .expect("fixture path fits"),
+                                .unwrap_or_else(|stop| std::panic::panic_any(stop)),
                         ),
                         path.source.clone(),
                     )
@@ -327,7 +327,7 @@ fn settle_with<I: InstanceTransaction>(
         StateGraphOutcome::Trapped { stem } => Some(GraphEvidence::Trap {
             stem: stem
                 .copy_within(fixture_bounds(), fixture_storage())
-                .expect("fixture stem fits"),
+                .unwrap_or_else(|stop| std::panic::panic_any(stop)),
             closure: fsl_replay::TrapClosure::StateGraph,
             over,
         }),
@@ -338,19 +338,19 @@ fn settle_with<I: InstanceTransaction>(
         } => Some(GraphEvidence::PathPair {
             stem: stem
                 .copy_within(fixture_bounds(), fixture_storage())
-                .expect("fixture stem fits"),
+                .unwrap_or_else(|stop| std::panic::panic_any(stop)),
             first: first
                 .iter()
                 .map(|step| {
                     step.copy_within(fixture_bounds(), fixture_storage())
-                        .expect("fixture step fits")
+                        .unwrap_or_else(|stop| std::panic::panic_any(stop))
                 })
                 .collect(),
             second: second
                 .iter()
                 .map(|step| {
                     step.copy_within(fixture_bounds(), fixture_storage())
-                        .expect("fixture step fits")
+                        .unwrap_or_else(|stop| std::panic::panic_any(stop))
                 })
                 .collect(),
             over,
@@ -358,7 +358,7 @@ fn settle_with<I: InstanceTransaction>(
         StateGraphOutcome::Undefined { stem, undefined } => Some(GraphEvidence::Undefined {
             stem: stem
                 .copy_within(fixture_bounds(), fixture_storage())
-                .expect("fixture stem fits"),
+                .unwrap_or_else(|stop| std::panic::panic_any(stop)),
             undefined: undefined.clone(),
             over,
         }),
@@ -566,7 +566,7 @@ fn graph_settlement_binds_each_row_and_keeps_nondefault_native_limits() {
                             WitnessPath::Path(
                                 path.path
                                     .copy_within(fixture_bounds(), fixture_storage())
-                                    .expect("fixture path fits"),
+                                    .unwrap_or_else(|stop| std::panic::panic_any(stop)),
                             ),
                             path.source.clone(),
                         )
@@ -692,7 +692,7 @@ fn graph_reconstruction_keeps_subject_limits_on_source_and_package_routes() {
                     WitnessPath::Path(
                         path.path
                             .copy_within(fixture_bounds(), fixture_storage())
-                            .expect("fixture path fits"),
+                            .unwrap_or_else(|stop| std::panic::panic_any(stop)),
                     ),
                     path.source.clone(),
                 )
@@ -1501,7 +1501,7 @@ fn engine_reduced_outcomes_settle_and_replay_their_evidence() {
             witness
                 .path
                 .copy_within(fixture_bounds(), fixture_storage())
-                .expect("fixture path fits"),
+                .unwrap_or_else(|stop| std::panic::panic_any(stop)),
             witness.source.clone(),
             &["a", "b", "c"],
         );
@@ -2732,7 +2732,7 @@ fn a_candidate_with_the_wrong_witness_target_never_settles_decisively() {
             path: witness
                 .path
                 .copy_within(fixture_bounds(), fixture_storage())
-                .expect("the fixture witness path fits"),
+                .unwrap_or_else(|stop| std::panic::panic_any(stop)),
             source: witness.source.clone(),
         })
         .collect();
@@ -3599,7 +3599,7 @@ fn a_state_graph_claim_root_read_one_under_i2_input_bytes_names_the_setting() {
                             WitnessPath::Path(
                                 path.path
                                     .copy_within(fixture_bounds(), fixture_storage())
-                                    .expect("fixture path fits"),
+                                    .unwrap_or_else(|stop| std::panic::panic_any(stop)),
                             ),
                             path.source.clone(),
                         )
@@ -3695,7 +3695,7 @@ fn graph_evidence_over_an_object_reference_validates() {
                         found
                             .path
                             .copy_within(fixture_bounds(), fixture_storage())
-                            .expect("fixture path fits"),
+                            .unwrap_or_else(|stop| std::panic::panic_any(stop)),
                     ),
                     found.source.clone(),
                 )
