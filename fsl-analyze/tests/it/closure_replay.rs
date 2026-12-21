@@ -50,9 +50,7 @@ fn copy_occurrence(
     )
     .expect("fixture claim origin copies within bounds");
     filament_semantic_value::provenance::OccurrenceKey::new(
-        occurrence
-            .node()
-            .checked_copy(bounds, storage)
+        fsl_foundation::node_wire::node_key_from_view(occurrence.node().view(), bounds, storage)
             .expect("fixture claim identity copies within bounds"),
         origin,
     )
@@ -633,9 +631,11 @@ fn a_closure_lasso_the_evaluator_does_not_refute_disagrees() {
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let fixture = FixtureContext::new();
     let claim = copy_occurrence(&partial.claims[0], fixture.bounds(), fixture.storage());
-    let claim_node = claim
-        .node()
-        .checked_copy(fixture.bounds(), fixture.storage())
+    let claim_node = fsl_foundation::node_wire::node_key_from_view(
+        claim.node().view(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
         .expect("fixture claim identity copies within bounds");
     let root = TestRoot::new();
     let settled = settle_model_check_over_stutter_closure(

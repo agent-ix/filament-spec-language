@@ -39,7 +39,8 @@ fn option_chain(depth: usize) -> (Vec<Value>, String) {
     let mut types = Vec::with_capacity(depth);
     let mut inner = "ix://filament/native/Integer".to_owned();
     for level in 0..depth {
-        let identity = format!("ix://{package}/Deep{level}");
+        let type_name = format!("D{level:x}");
+        let identity = format!("ix://{package}/{type_name}");
         // The document schema refuses an option of an option, so the chain
         // alternates an option type and a sequence type.
         let (kind, inner_member) = if level % 2 == 0 {
@@ -48,7 +49,7 @@ fn option_chain(depth: usize) -> (Vec<Value>, String) {
             ("sequence", "items")
         };
         types.push(json!({
-            "identity": identity, "displayName": format!("Deep{level}"),
+            "identity": identity, "displayName": type_name,
             "kind": kind, inner_member: inner,
             "origin": {"generated": {"generatorIdentity": identity,
                 "generatorVersion": "1.0.0", "inputIdentities": [identity]}},

@@ -31,9 +31,11 @@ fn replay(
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     let node = &world.package.checked().temporal_clauses()[0];
     let fixture = FixtureContext::new();
-    let clause_node = node
-        .identity()
-        .checked_copy(fixture.bounds(), fixture.storage())
+    let clause_node = fsl_foundation::node_wire::node_key_from_view(
+        node.identity().view(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
         .expect("fixture clause identity copies within bounds");
     let role = filament_exact::Role::construct(
         node.claim().role().as_str().to_owned(),
@@ -49,8 +51,11 @@ fn replay(
     )
     .expect("fixture claim origin copies within bounds");
     let occurrence = OccurrenceKey::new(
-        node.identity()
-            .checked_copy(fixture.bounds(), fixture.storage())
+        fsl_foundation::node_wire::node_key_from_view(
+            node.identity().view(),
+            fixture.bounds(),
+            fixture.storage(),
+        )
             .expect("fixture occurrence identity copies within bounds"),
         origin,
     );

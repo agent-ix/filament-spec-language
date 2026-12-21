@@ -67,13 +67,18 @@ fn copy_origin(
 pub(crate) fn clause_identity(fixture: &Fixture) -> (NodeKey, OccurrenceKey) {
     let node = &fixture.package.checked().temporal_clauses()[0];
     let context = FixtureContext::new();
-    let id = node
-        .identity()
-        .checked_copy(context.bounds(), context.storage())
+    let id = fsl_foundation::node_wire::node_key_from_view(
+        node.identity().view(),
+        context.bounds(),
+        context.storage(),
+    )
         .expect("fixture clause identity copies within bounds");
     let occurrence = OccurrenceKey::new(
-        node.identity()
-            .checked_copy(context.bounds(), context.storage())
+        fsl_foundation::node_wire::node_key_from_view(
+            node.identity().view(),
+            context.bounds(),
+            context.storage(),
+        )
             .expect("fixture occurrence identity copies within bounds"),
         copy_origin(node.claim(), context.bounds(), context.storage()),
     );
@@ -644,13 +649,18 @@ fn a_counterexample_names_its_clause_by_node_and_occurrence() {
             &filament_exact::Cancel::new(),
         )
     };
-    let original_node = node
-        .checked_copy(context.bounds(), context.storage())
+    let original_node = fsl_foundation::node_wire::node_key_from_view(
+        node.view(),
+        context.bounds(),
+        context.storage(),
+    )
         .expect("fixture clause identity copies within bounds");
     let original_occurrence = OccurrenceKey::new(
-        occurrence
-            .node()
-            .checked_copy(context.bounds(), context.storage())
+        fsl_foundation::node_wire::node_key_from_view(
+            occurrence.node().view(),
+            context.bounds(),
+            context.storage(),
+        )
             .expect("fixture occurrence identity copies within bounds"),
         copy_origin(occurrence.origin(), context.bounds(), context.storage()),
     );
@@ -658,16 +668,25 @@ fn a_counterexample_names_its_clause_by_node_and_occurrence() {
 
     let other = crate::fixture_ids::node_key([7]);
     let other_key = OccurrenceKey::new(
-        other
-            .checked_copy(context.bounds(), context.storage())
+        fsl_foundation::node_wire::node_key_from_view(
+            other.view(),
+            context.bounds(),
+            context.storage(),
+        )
             .expect("fixture foreign identity copies within bounds"),
         copy_origin(occurrence.origin(), context.bounds(), context.storage()),
     );
-    let replay_other = other
-        .checked_copy(context.bounds(), context.storage())
+    let replay_other = fsl_foundation::node_wire::node_key_from_view(
+        other.view(),
+        context.bounds(),
+        context.storage(),
+    )
         .expect("fixture foreign identity copies within bounds");
-    let expected_other = other
-        .checked_copy(context.bounds(), context.storage())
+    let expected_other = fsl_foundation::node_wire::node_key_from_view(
+        other.view(),
+        context.bounds(),
+        context.storage(),
+    )
         .expect("fixture foreign identity copies within bounds");
     let (cause, code, tag) = refusal(replay_at(replay_other, other_key));
     assert_eq!(
@@ -679,7 +698,11 @@ fn a_counterexample_names_its_clause_by_node_and_occurrence() {
     assert_eq!((code, tag), (Code::StaleDependency, "content-mismatch"));
 
     let moved = OccurrenceKey::new(
-        node.checked_copy(context.bounds(), context.storage())
+        fsl_foundation::node_wire::node_key_from_view(
+            node.view(),
+            context.bounds(),
+            context.storage(),
+        )
             .expect("fixture clause identity copies within bounds"),
         fsl_replay_base::test_support::fixture_origin("claim", 9),
     );

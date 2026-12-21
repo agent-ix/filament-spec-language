@@ -212,7 +212,7 @@ fn numbers() -> Numbers<'static> {
 
 fn held(value: Rational) -> StorageBox<Rational> {
     StorageBox::admitted(value, fixture_bounds(), fixture_storage())
-        .expect("the fixture's exact scalar is admitted")
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
 }
 
 fn sampler() -> DefinitionRef {
@@ -2761,7 +2761,7 @@ fn a_quantile_claim_reports_its_empirical_quantile() {
                 fixture_bounds(),
                 fixture_storage(),
             )
-            .expect("the fixture bounds copy the statistical verdict bound"),
+            .unwrap_or_else(|stop| std::panic::panic_any(stop)),
         )
         .expect("writes"),
         json!({"type": "quantile", "comparison": "less-or-equal",
@@ -2942,7 +2942,7 @@ fn a_dropped_coin_rejects_its_test_at_the_undefined_position() {
                 fixture_bounds(),
                 fixture_storage(),
             )
-            .expect("the fixture bounds copy the statistical verdict bound"),
+            .unwrap_or_else(|stop| std::panic::panic_any(stop)),
         )
         .expect("writes"),
         json!({"type": "probability", "comparison": "greater-or-equal",
@@ -3691,7 +3691,7 @@ fn an_at_least_quantile_claim_writes_its_own_bound_with_its_level() {
                 fixture_bounds(),
                 fixture_storage(),
             )
-            .expect("the fixture bounds copy the statistical verdict bound"),
+            .unwrap_or_else(|stop| std::panic::panic_any(stop)),
         )
         .expect("writes"),
         json!({"type": "quantile", "comparison": "greater-or-equal",
@@ -5382,7 +5382,7 @@ fn a_timed_witness_replays_from_its_draws_and_one_changed_draw_is_parity() {
         fsl_foundation::identity_text::WireLimits::new(fixture_bounds(), fixture_storage());
     let spell = |verdict: &StatisticalVerdict| {
         fsl_replay_base::statistical::wire::statistical_verdict_wire(verdict, &wire_limits)
-            .expect("the verdict fits the fixture limits")
+            .unwrap_or_else(|stop| std::panic::panic_any(stop))
             .expect("the native verdict spells")
     };
     let before = spell(&verdict);
@@ -5547,7 +5547,7 @@ fn a_timed_witness_checks_its_reward_list_at_replay() {
         let mut changed = copy_witness(witness);
         changed.steps[0].rewards =
             StorageBox::admitted(rewards, fixture_bounds(), fixture_storage())
-                .expect("the forged reward list fits");
+                .unwrap_or_else(|stop| std::panic::panic_any(stop));
         replay_recorded(&world, "Early", &verdict.provenance, &changed)
     };
     let reward = |index: usize| {
@@ -5556,7 +5556,7 @@ fn a_timed_witness_checks_its_reward_list_at_replay() {
             fsl_replay_base::test_support::fixture_identifier(name.as_str()),
             value
                 .checked_copy(fixture_bounds(), fixture_storage())
-                .expect("the reward value copies"),
+                .unwrap_or_else(|stop| std::panic::panic_any(stop)),
         )
     };
     for list in [
@@ -5930,7 +5930,7 @@ fn a_tie_across_two_taken_steps_records_every_race_draw_on_its_first_step() {
         .collect();
     zero_filled[b_step].rewards =
         StorageBox::admitted(rewards, fixture_bounds(), fixture_storage())
-            .expect("the forged reward list fits");
+            .unwrap_or_else(|stop| std::panic::panic_any(stop));
     let refusal = tie_replay(&world, 0, &zero_filled, &run.end).expect_err("b declares no reward");
     match refusal {
         fsl_eval::simulation::SampledReplayRefusal::Rewards { step } => {

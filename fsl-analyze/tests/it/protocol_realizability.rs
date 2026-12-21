@@ -161,7 +161,7 @@ impl Fixture {
         model: &[u8],
         snapshot: &[u8],
     ) -> Self {
-        let checked = crate::fill::package_source_over(
+        let checked = crate::fill::package_source_over_local(
             model.to_vec(),
             package_name,
             source,

@@ -148,6 +148,42 @@ fn native_clause_catalog(
         _ => CatalogCode::new("invalid_package", "invalid-value"),
     }
 }
+
+#[cfg(test)]
+mod native_clause_catalog_tests {
+    use super::native_clause_catalog;
+    use filament_exact::{PhysicalStop, Stop};
+    use filament_semantic_value::catalog::CatalogCode;
+    use fsl_eval::simulation::model::PendingClauseForm as Pending;
+    use fsl_package_read::{BareClauseRefusal, BareSelectionFailure, SlotSelectionFailure};
+    use fsl_semantics::source::PackageClauseRefusal;
+
+    #[test]
+    fn clause_read_build_and_selection_stops_keep_the_shared_catalog_pair() {
+        let stop = Stop::Physical(PhysicalStop::Allocation {
+            requested_bytes: 37,
+        });
+        let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(&stop);
+        let expected = CatalogCode::new(code.as_str(), cause);
+        let selection = BareClauseRefusal::Selection(BareSelectionFailure::Slot(
+            SlotSelectionFailure::Stopped(stop.clone()),
+        ));
+        let cases = [
+            Pending::Read(BareClauseRefusal::Stopped(stop.clone())),
+            Pending::Build(PackageClauseRefusal::Stopped(stop.clone())),
+            Pending::Read(selection),
+        ];
+
+        for pending in cases {
+            assert_eq!(
+                native_clause_catalog(&pending),
+                expected,
+                "every raw Stop source uses the shared stop catalog pair"
+            );
+        }
+    }
+}
+
 /// Preserve the native allocation catalogue; a caller-built nonallocation
 /// mapping refusal is invalid request data and never a replay decision.
 fn initial_mapping_catalog(

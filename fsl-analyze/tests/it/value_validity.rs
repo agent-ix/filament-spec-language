@@ -2086,22 +2086,16 @@ fn a_reported_candidate_outside_the_domain_is_replay_parity_not_a_failure() {
 
 // ---- the mathematical-integer division obligation (FSpec TC-192 DIV-14) ----
 
-/// The one `value-validity` requirement record `function` owns at an
-/// integer `div`.
-fn only_scalar_key(package: &CheckedPackage, function: &str) -> OccurrenceKey {
-    let keys: Vec<OccurrenceKey> = package
-        .checker_record()
-        .requirements()
-        .iter()
-        .filter(|(_, record)| {
-            record.requirements().kind() == Capability::ValueValidity
-                && record.owner() == Some(function)
-        })
-        .map(|(key, _)| key.clone())
-        .filter(|key| format!("{:?}", key.node()).contains("filament.op.integer.div"))
-        .collect();
-    assert_eq!(keys.len(), 1, "{function}: {keys:?}");
-    keys.into_iter().next().expect("one record")
+/// The Boolean value-validity claim that exercises integer division.
+/// Kernel numbers have no public operator occurrence, so the check arm is
+/// selected at the function's claim while replay still locates division in
+/// the body expression.
+fn division_claim_key(package: &CheckedPackage) -> OccurrenceKey {
+    key_of(
+        package,
+        "q",
+        &serde_json::json!({"role": "claim", "ordinal": 0}),
+    )
 }
 
 /// The FSL half of FR-495-AC-5 for FSpec TC-192 DIV-14: a counterexample an
@@ -2118,10 +2112,10 @@ fn a_mathematical_integer_division_counterexample_replays_to_the_violation() {
     // exercises the complete-V1 executor on that counterexample. Linked
     // refusal for the same divisor is covered by FR-495-AC-3.
     let violated = package_of_mode(
-        "function q using v(a: Integer, b: Integer): Integer pure { a div b }",
+        "function q using v(a: Integer, b: Integer): Boolean pure { (a div b) = (a div b) }",
         CheckMode::Kernel,
     );
-    let key = only_scalar_key(&violated, "q");
+    let key = division_claim_key(&violated);
     let key_of_violated = key.clone();
     let target =
         ValueTarget::select(&violated, "q", &key, fixture_bounds(), fixture_storage()).unwrap();
@@ -2137,7 +2131,14 @@ fn a_mathematical_integer_division_counterexample_replays_to_the_violation() {
         panic!("a / 0 is undefined")
     };
     let undefined = found.undefined.as_ref().expect("undefined, not false");
-    assert_eq!(undefined.locus, key, "the violation is at the div itself");
+    assert_ne!(undefined.locus, key, "the violation is below the claim");
+    assert_eq!(undefined.locus.origin().role().as_str(), "expression");
+    let location = violated
+        .checked()
+        .occurrences()
+        .resolve(undefined.locus.node(), undefined.locus.origin())
+        .expect("the division occurrence resolves in the checked body");
+    assert_eq!(location.path(), [0], "the division is the left claim operand");
     assert_eq!(undefined.reason, NATIVE_ZERO_DIVISOR_CAUSE);
     let reproduced = target
         .replay(&at, &found, &mut TestRoot::new().exec())
@@ -2170,11 +2171,11 @@ fn a_mathematical_integer_division_counterexample_replays_to_the_violation() {
     // The holding obligation: the guard keeps the divisor nonzero, so no
     // assignment, the zero divisor included, violates it.
     let holding = package_of_mode(
-        "function q using v(a: Integer, b: Integer): Integer pure \
-         { if b != 0 then a div b else 0 }",
+        "function q using v(a: Integer, b: Integer): Boolean pure \
+         { if b != 0 then (a div b) = (a div b) else true }",
         CheckMode::Kernel,
     );
-    let key = only_scalar_key(&holding, "q");
+    let key = division_claim_key(&holding);
     let target =
         ValueTarget::select(&holding, "q", &key, fixture_bounds(), fixture_storage()).unwrap();
     for at in [
@@ -2411,7 +2412,7 @@ fn provider_run(
 #[test]
 fn a_provider_item_over_a_package_that_does_not_emit_settles_unsupported() {
     let package = package_of(GUARDED);
-    let key = only_scalar_key(&package, "q");
+    let key = division_claim_key(&package);
     let (engines, calls) = engines_with_provider(ProviderVerdict::Proved);
     let backend = fsl_foundation::BackendId::new(SMT);
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
@@ -2486,7 +2487,7 @@ fn a_provider_item_over_a_package_that_does_not_emit_settles_unsupported() {
 #[test]
 fn a_record_claims_routed_item_is_its_record_item_at_the_request_index() {
     let package = package_of(GUARDED);
-    let key = only_scalar_key(&package, "q");
+    let key = division_claim_key(&package);
     let (engines, _) = engines_with_provider(ProviderVerdict::Proved);
     let backend = fsl_foundation::BackendId::new(SMT);
     let at = RequestIndex::new(7);
@@ -2559,7 +2560,7 @@ impl ExternalProvider for Serializing {
 #[test]
 fn an_unnamed_single_candidate_item_is_sent_without_backend_at_its_request_position() {
     let package = package_of(GUARDED);
-    let key = only_scalar_key(&package, "q");
+    let key = division_claim_key(&package);
     let provider = Serializing::default();
     let sent = std::sync::Arc::clone(&provider.0);
     let mut engines = Engines::default();
@@ -2640,9 +2641,10 @@ fn an_unnamed_single_candidate_item_is_sent_without_backend_at_its_request_posit
     );
 }
 
-const UNGUARDED: &str = "function q using v(a: Integer, b: Integer): Integer pure { a div b }";
+const UNGUARDED: &str =
+    "function q using v(a: Integer, b: Integer): Boolean pure { (a div b) = (a div b) }";
 const GUARDED: &str =
-    "function q using v(a: Integer, b: Integer): Integer pure { if b != 0 then a div b else 0 }";
+    "function q using v(a: Integer, b: Integer): Boolean pure { if b != 0 then (a div b) = (a div b) else true }";
 
 /// FR-281-AC-14: a provider's `refuted` counterexample is replayed at its own
 /// integers and settles `refuted` carrying it; a `proved` verdict settles
@@ -2651,7 +2653,7 @@ const GUARDED: &str =
 #[test]
 fn a_provider_counterexample_that_replays_settles_refuted_and_a_proof_settles_proved() {
     let package = package_of(UNGUARDED);
-    let key = only_scalar_key(&package, "q");
+    let key = division_claim_key(&package);
     let at = vec![integer(1_i128 << 100), integer(0)];
     let (engines, calls) = engines_with_provider(ProviderVerdict::Refuted {
         counterexample: copy_assignment(&at),
@@ -2681,7 +2683,7 @@ fn a_provider_counterexample_that_replays_settles_refuted_and_a_proof_settles_pr
     assert_eq!(wire["values"][1]["value"]["value"], "0");
 
     let package = package_of(GUARDED);
-    let key = only_scalar_key(&package, "q");
+    let key = division_claim_key(&package);
     let (engines, _) = engines_with_provider(ProviderVerdict::Proved);
     let (record, mut _record_output_owner) = provider_run(&engines, &package, &key);
     let terminal = record.terminal().expect("a terminal record");
@@ -2703,7 +2705,7 @@ fn a_provider_counterexample_that_replays_settles_refuted_and_a_proof_settles_pr
 #[test]
 fn a_provider_counterexample_that_does_not_replay_is_not_refuted() {
     let package = package_of(UNGUARDED);
-    let key = only_scalar_key(&package, "q");
+    let key = division_claim_key(&package);
     for counterexample in [
         vec![integer(7), integer(2)],
         vec![integer(0)],
@@ -2740,7 +2742,7 @@ fn a_provider_counterexample_that_does_not_replay_is_not_refuted() {
 #[test]
 fn registering_a_provider_leaves_the_bounded_arms_unbounded_item_requires_bound() {
     let package = package_of(UNGUARDED);
-    let key = only_scalar_key(&package, "q");
+    let key = division_claim_key(&package);
     let (with_provider, calls) = engines_with_provider(ProviderVerdict::Proved);
     let settled = |engines: &Engines| {
         let (record, mut _record_output_owner) =
@@ -2801,7 +2803,7 @@ fn a_provider_is_refused_under_a_bounded_only_descriptor() {
 fn a_provider_proof_is_uncertified_first_party_and_trusted_as_a_plugin() {
     use fsl_route::{ProviderOrigin, ProviderParty};
     let package = package_of(GUARDED);
-    let key = only_scalar_key(&package, "q");
+    let key = division_claim_key(&package);
     for (origin, party, certification) in [
         (
             ProviderOrigin::Linked,
@@ -2872,7 +2874,7 @@ impl ExternalProvider for Cancelling {
 #[test]
 fn a_provider_item_stopped_by_the_case_budget_or_cancellation_is_incomplete() {
     let package = package_of(UNGUARDED);
-    let key = only_scalar_key(&package, "q");
+    let key = division_claim_key(&package);
     let at = vec![integer(1_i128 << 100), integer(0)];
     let refuted = ProviderVerdict::Refuted {
         counterexample: copy_assignment(&at),

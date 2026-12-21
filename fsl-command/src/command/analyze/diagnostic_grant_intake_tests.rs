@@ -4,6 +4,8 @@ use fsl_foundation::budget::DiagnosticGrant;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
+use super::super::intake_with_bytes;
+
 fn grant(cap: u64) -> Value {
     let count = cap.to_string();
     json!({
@@ -68,6 +70,11 @@ fn malformed_diagnostic_caps_refuse_before_source_or_package_intake() {
     // A grant that still names a counter that bounds no value refuses too.
     let mut removed = grant(1);
     removed["scalar_limits"]["unknown_setting"] = json!("1");
+    let bounds = route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        &Cancel::new(),
+    );
+    let exec = route_exec(&bounds);
     for package in [false, true] {
         for (pointer, bad, member) in [
             (
@@ -92,7 +99,7 @@ fn malformed_diagnostic_caps_refuse_before_source_or_package_intake() {
                 RunLimits::default(),
                 &CommandLimits::analyze(),
                 super::super::request_shape::Family::Analyze,
-                &filament_exact::Cancel::new(),
+                &exec,
             ) else {
                 panic!("a malformed diagnostic cap cannot reach acquisition");
             };

@@ -11,7 +11,9 @@ use fsl_semantics::check::{
 };
 use ix_trace_rs::trace;
 
-use super::{compose, CompileRefusal, ComposedUnit, DependencyInput, SpineLimits, SpineStage};
+use super::{
+    compose, CompileRefusal, ComposeFailure, ComposedUnit, DependencyInput, SpineLimits, SpineStage,
+};
 
 const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
                       profile v = \"filament.value.complete/v1\";\n";
@@ -32,6 +34,10 @@ fn compile(source: &str) -> Result<ComposedUnit, Box<CompileRefusal>> {
         &DependencyInput::default(),
         SpineLimits::default(),
     )
+    .map_err(|failure| match failure {
+        ComposeFailure::Compile(refusal) => refusal,
+        other => panic!("composition stopped before an integer compile refusal: {other:?}"),
+    })
 }
 
 fn int(lower: impl Into<Integer>, upper: impl Into<Integer>) -> ValueType {

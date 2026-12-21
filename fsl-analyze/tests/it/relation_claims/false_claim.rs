@@ -60,7 +60,7 @@ fn r56_a_step_tuple_forged_for_a_true_relation_is_not_reproduced() {
     let foreign_subjects = subjects(&false_package, &packages, &snapshots, &initial);
     assert!(matches!(
         replay_model_relation_tuple(
-            &replay_request(&false_package, &foreign_subjects, &cancel, &exec),
+            &replay_request(&false_package, foreign_subjects, root.bounds().cancel()),
             &counterexample,
             &mut exec,
         )
@@ -97,7 +97,7 @@ fn r56_a_step_tuple_forged_for_a_true_relation_is_not_reproduced() {
     );
     let subject_values = subjects(&package, &packages, &snapshots, &initial);
     let settlement = replay_model_relation_tuple(
-        &replay_request(&package, &subject_values, &cancel, &exec),
+        &replay_request(&package, subject_values, root.bounds().cancel()),
         &counterexample,
         &mut exec,
     )

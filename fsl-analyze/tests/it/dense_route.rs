@@ -26,9 +26,12 @@ fn bounded_occurrence(
     storage: &filament_exact::StorageBudget,
 ) -> filament_semantic_value::provenance::OccurrenceKey {
     filament_semantic_value::provenance::OccurrenceKey::new(
-        node.identity()
-            .checked_copy(bounds, storage)
-            .expect("fixture clause identity copies within bounds"),
+        fsl_foundation::node_wire::node_key_from_view(
+            node.identity().view(),
+            bounds,
+            storage,
+        )
+        .unwrap_or_else(|stop| std::panic::panic_any(stop)),
         filament_exact::Origin::construct(
             filament_exact::Role::construct(
                 node.claim().role().as_str().to_owned(),
@@ -246,9 +249,12 @@ fn analyzed(
         replay: Ok(crate::model_settle_support::source_trace_data(
             &world.package,
             &world.extra.unit,
-            node.identity()
-                .checked_copy(fixture.bounds(), fixture.storage())
-                .expect("fixture clause identity copies within bounds"),
+            fsl_foundation::node_wire::node_key_from_view(
+                node.identity().view(),
+                fixture.bounds(),
+                fixture.storage(),
+            )
+            .unwrap_or_else(|stop| std::panic::panic_any(stop)),
             bounded_occurrence(node, fixture.bounds(), fixture.storage()),
             &[],
         )),
