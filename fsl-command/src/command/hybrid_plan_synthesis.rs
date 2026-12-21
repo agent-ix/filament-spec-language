@@ -320,9 +320,9 @@ fn proved_result(input: PlanResultInput<'_>) -> super::Result<super::RunResult> 
         Some(json!({
             "type": "rational",
             "numerator": crate::bounded::integer_text(elapsed.numerator(), ctx.bounds(), ctx.builder())
-                .map_err(|stop| super::ctx_stop(ctx, stop))?,
+                .map_err(|stop| super::ctx_stop(ctx, stop))?.as_str(),
             "denominator": crate::bounded::integer_text(elapsed.denominator(), ctx.bounds(), ctx.builder())
-                .map_err(|stop| super::ctx_stop(ctx, stop))?,
+                .map_err(|stop| super::ctx_stop(ctx, stop))?.as_str(),
         }))
     } else {
         None
@@ -339,9 +339,9 @@ fn proved_result(input: PlanResultInput<'_>) -> super::Result<super::RunResult> 
                     "delay": {
                         "type": "rational",
                         "numerator": crate::bounded::integer_text(step.dwell().numerator(), ctx.bounds(), ctx.builder())
-                            .map_err(|stop| super::ctx_stop(ctx, stop))?,
+                            .map_err(|stop| super::ctx_stop(ctx, stop))?.as_str(),
                         "denominator": crate::bounded::integer_text(step.dwell().denominator(), ctx.bounds(), ctx.builder())
-                            .map_err(|stop| super::ctx_stop(ctx, stop))?,
+                            .map_err(|stop| super::ctx_stop(ctx, stop))?.as_str(),
                     }
                 }))
             })
@@ -489,9 +489,9 @@ fn incomplete_result(input: IncompleteResultInput<'_>) -> super::Result<super::R
             "dwell_grid": {
                 "type": "rational",
                 "numerator": crate::bounded::integer_text(dwell_grid.numerator(), ctx.bounds(), ctx.builder())
-                .map_err(|stop| super::ctx_stop(ctx, stop))?,
+                .map_err(|stop| super::ctx_stop(ctx, stop))?.as_str(),
                 "denominator": crate::bounded::integer_text(dwell_grid.denominator(), ctx.bounds(), ctx.builder())
-                .map_err(|stop| super::ctx_stop(ctx, stop))?,
+                .map_err(|stop| super::ctx_stop(ctx, stop))?.as_str(),
             },
         }),
         IncompleteCause::Stopped(stop) => json!({
