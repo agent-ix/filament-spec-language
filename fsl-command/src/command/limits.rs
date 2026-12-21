@@ -18,10 +18,10 @@ use fsl_analyze::monitor::{
     DEFAULT_RETAINED_POSITIONS,
 };
 use fsl_foundation::diagnostic::{LimitExceeded, Locus};
-use fsl_foundation::{AccountingSetting, Setting, SettingLimits, SettingName};
+use fsl_foundation::{Setting, SettingLimits, VALUE_SETTINGS};
 use fsl_replay::spine::SpineLimits;
 use fsl_replay::CallerLimits;
-use fsl_replay_base::limits::{value_setting_bounds_a_value, ValueLimitsExt as _};
+use fsl_replay_base::limits::ValueLimitsExt as _;
 use ix_trace_rs::implements;
 
 /// The command entry point a [`CommandLimits`] configures.
@@ -60,7 +60,7 @@ pub struct SettingUnavailable {
     /// The operation that does not expose the setting.
     pub operation: LimitedOperation,
     /// The setting the caller named.
-    pub setting: SettingName,
+    pub setting: Setting,
 }
 
 impl std::fmt::Display for SettingUnavailable {
@@ -301,7 +301,7 @@ pub struct CommandLimits {
     #[cfg(feature = "test-support")]
     pub protocol_selection_bound: Option<u64>,
     stage: BTreeMap<Setting, u64>,
-    value: BTreeMap<AccountingSetting, u64>,
+    value: BTreeMap<Setting, u64>,
     preparation: MonitorPreparationLimits,
 }
 
@@ -447,17 +447,17 @@ impl CommandLimits {
     ///
     /// [`SettingUnavailable`] when the operation does not expose the
     /// setting; nothing changes.
-    pub fn set(&mut self, name: SettingName, bound: u64) -> Result<(), SettingUnavailable> {
-        match name {
-            SettingName::Stage(setting) if self.set_bound(setting, bound) => Ok(()),
-            SettingName::Accounting(setting) if value_setting_bounds_a_value(setting) => {
-                self.value.insert(setting, bound);
-                Ok(())
-            }
-            SettingName::Stage(_) | SettingName::Accounting(_) => Err(SettingUnavailable {
+    pub fn set(&mut self, setting: Setting, bound: u64) -> Result<(), SettingUnavailable> {
+        if VALUE_SETTINGS.contains(&setting) {
+            self.value.insert(setting, bound);
+            Ok(())
+        } else if self.set_bound(setting, bound) {
+            Ok(())
+        } else {
+            Err(SettingUnavailable {
                 operation: self.operation,
-                setting: name,
-            }),
+                setting,
+            })
         }
     }
 
@@ -487,7 +487,7 @@ impl CommandLimits {
             {
                 return Err(SettingUnavailable {
                     operation: self.operation,
-                    setting: SettingName::Stage(*setting),
+                    setting: *setting,
                 });
             }
         }
@@ -627,7 +627,7 @@ impl CommandLimits {
     }
 
     /// The value limits the caller set, as `(setting, bound)`.
-    pub(super) fn value_entries(&self) -> impl Iterator<Item = (AccountingSetting, u64)> + '_ {
+    pub(super) fn value_entries(&self) -> impl Iterator<Item = (Setting, u64)> + '_ {
         self.value.iter().map(|(setting, bound)| (*setting, *bound))
     }
 
@@ -912,7 +912,7 @@ mod tests {
         let mut limits = published;
         let mut caller = CommandLimits::analyze();
         caller
-            .set(SettingName::Stage(Setting::ExpansionMaxCandidates), 7)
+            .set(Setting::ExpansionMaxCandidates, 7)
             .expect("analyze takes the setting");
         caller.apply_to_analyze(&mut limits);
         assert_eq!(limits.subject.expansion.max_candidates, 7);
@@ -1066,7 +1066,7 @@ mod tests {
         ];
         for (mut limits, setting, text) in cases {
             let before = limits.bounds();
-            let refused = limits.set(SettingName::Stage(setting), 7).unwrap_err();
+            let refused = limits.set(setting, 7).unwrap_err();
             assert_eq!(refused.to_string(), text);
             assert!(!limits.set_bound(setting, 7));
             assert_eq!(limits.bounds(), before);
@@ -1080,7 +1080,7 @@ mod tests {
     fn monitor_activation_setting_depends_on_target_presence() {
         let mut limits = monitor();
         limits
-            .set(SettingName::Stage(Setting::MonitorMaxActivations), 8)
+            .set(Setting::MonitorMaxActivations, 8)
             .expect("monitor exposes activation capacity");
         assert_eq!(limits.monitor_max_activations(), Some(8));
         assert!(limits
@@ -1096,26 +1096,6 @@ mod tests {
             .bounds()
             .iter()
             .any(|(setting, _)| *setting == Setting::MonitorMaxActivations));
-    }
-
-    /// TC-721 step 11, for the settings exposed today: every operation takes each accounting counter, and a
-    /// counter changes only its own bound.
-    #[trace("TC-721")]
-    #[test]
-    fn every_operation_takes_each_accounting_counter() {
-        for fresh in [CommandLimits::analyze(), monitor(), CommandLimits::replay()] {
-            for counter in AccountingSetting::ALL {
-                let mut limits = fresh.clone();
-                limits.set(SettingName::Accounting(counter), 99).unwrap();
-                let mut accounting = AccountingLimits::default();
-                let mut stage = BTreeMap::new();
-                let mut scalar = accounting.0;
-                limits.apply_to_replay(&mut stage, &mut scalar);
-                accounting.set_bound(counter, 99);
-                assert_eq!(scalar, accounting.0, "{counter}");
-                assert!(stage.is_empty());
-            }
-        }
     }
 
     /// TC-721 step 11, for the settings exposed today: monitor sets its two preparation bounds independently,
@@ -1192,8 +1172,8 @@ mod tests {
             ("model_check.max_states".to_owned(), 1),
             ("s1.tokens".to_owned(), 2),
         ]);
-        let mut accounting = AccountingLimits::default().0;
-        limits.apply_to_replay(&mut stage, &mut accounting);
+        let mut value = fsl_replay_base::limits::default_value_limits();
+        limits.apply_to_replay(&mut stage, &mut value);
         assert_eq!(
             stage,
             BTreeMap::from([

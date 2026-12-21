@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Exact refutations retain their negative witness, replay and charges from bytes.
+//! Exact refutations retain their negative witness, replay and predicate evaluation from bytes.
 
 use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::ReachTarget;
@@ -7,6 +7,7 @@ use filament_exact::Value;
 use fsl_eval::simulation::model::{ModelEvaluator, ProbabilityPredicateInput};
 use fsl_forms::cst;
 use fsl_package::{BarePackage, BareSupply, ReadEqualityRows, ReadIdentityRows};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{
     admit_trace_snapshot, document_reference, DocumentProvision, ObservationLimits,
@@ -33,7 +34,7 @@ const TOO_LIKELY: &str =
 /// independent negative-witness replay must reproduce without source files.
 #[trace("FR-940-AC-6", "FR-741-AC-3", "FR-203-AC-8")]
 #[test]
-fn a_package_refutation_preserves_the_negative_witness_replay_and_charges() {
+fn a_package_refutation_preserves_the_negative_witness_and_replay() {
     refutation_parity(
         "probabilistic-package-refutation-parity",
         LINK_UNIT,
@@ -57,7 +58,12 @@ fn enum_fixture() -> (String, Vec<u8>) {
     )
     .expect("the enum model source parses");
     let compiled =
-        fsl_model_intake::compile_model_unit(&parsed, ModelNormalizationLimits::default())
+        fsl_model_intake::compile_model_unit(
+            &parsed,
+            ModelNormalizationLimits::default(),
+            fixture_bounds(),
+            fixture_storage(),
+        )
             .expect("the enum model unit compiles");
     let enum_document: serde_json::Value =
         serde_json::from_slice(compiled.bytes()).expect("compiled enum model JSON");
@@ -243,7 +249,7 @@ fn a_fair_every_scheduler_refutation_replays_with_source_package_parity() {
 }
 
 /// Workload evidence spells enum draws through the admitted package index
-/// and retains the full source-deletion and evaluator-charge parity oracle.
+/// and retains the full source-deletion and predicate-evaluation parity oracle.
 #[trace("FR-940-AC-6", "FR-741-AC-3", "FR-203-AC-8")]
 #[test]
 fn enum_draws_preserve_workload_package_refutation_parity() {
@@ -286,7 +292,6 @@ fn enum_draws_preserve_workload_package_refutation_parity() {
 #[trace("FR-940-AC-6", "FR-741-AC-3", "FR-203-AC-8")]
 #[test]
 fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
-    use filament_exact::Cancel;
     use fsl_analyze::analyze::document::{
         resolve_items, settle_run, AnalyzeRun, ItemSelection, SubjectSelection,
     };
@@ -355,7 +360,9 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
             emit: compiled.emit_limits(),
         },
     };
-    let system = ModelSystem::new(simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("the source system admits");
+    let root = crate::route::TestRoot::new();
+    let system = ModelSystem::new(simulation.clone(), &mut root.exec())
+        .expect("the source system admits");
     let claim = crate::claims::claim_ref(checked.checker_record(), "TooLikely");
     let engines = Engines::fsl().expect("linked engines");
     let mut registry = fsl_route::Registry::new();
@@ -396,6 +403,7 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
         &[checked.checker_record().source().clone()],
         &binding,
         &limits,
+        &mut root.exec(),
     );
     let settled = settle_run(
         AnalyzeRun {
@@ -411,7 +419,7 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
             invocation: None,
         },
         &crate::analyze_cli_support::Fr290,
-        &Cancel::new(),
+        root.bounds().cancel(),
     )
     .expect("the actual source request settles");
     assert_eq!(settled.exit_code, 10, "{}", settled.document);
@@ -442,7 +450,7 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
             )
             .find_map(|state| {
                 system
-                    .actions(state)
+                    .actions(state, &mut root.exec())
                     .expect("actual source actions expand")
                     .expect("actual source actions decide")
                     .into_iter()
@@ -475,6 +483,8 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
     let equality = ReadEqualityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/equality.json"))).expect("equality rows"),
         &admitted,
+        budget.bounds(),
+        budget.storage(),
     )
     .expect("equality rows join");
     let bare = BarePackage::new(&admitted)
@@ -486,16 +496,20 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
             &mut budget,
         )
         .expect("the actual supply joins");
-    let world = bare.world().expect("the authenticated enum world reads");
+    let world = bare.world(fixture_bounds(), fixture_storage())
+        .expect("the authenticated enum world reads");
     assert!(matches!(claim.form(), ProbForm::Reach { .. }));
-    let bound = fsl_replay::shared_wire::ProbabilisticBound::of_claim(claim.form())
+    let bound = fsl_replay::shared_wire::ProbabilisticBound::of_claim(
+        claim.form(), fixture_bounds(), fixture_storage(),
+    )
+        .expect("bounded probability claim")
         .expect("an eventuality has a claim bound");
     let state_key = |state: &fsl_eval::simulation::model::ModelSimState| {
         system
             .state_key(
                 state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
-                &crate::route::TestRoot::new().exec(),
+                &root.exec(),
             )
             .ok()
             .map(|(_, key)| key)
@@ -591,7 +605,8 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
     let (members, bytes) = package_selection(&ws, &request["request"]);
     let compiled = fsl_command::checked_handoff::compile(&ws.path(HANDOFF))
         .expect("source handoff compiles for evaluator comparison");
-    let packages = fsl_model_intake::package_input([model]).expect("the Link model admits");
+    let packages = fsl_model_intake::package_input([model], fixture_bounds(), fixture_storage())
+        .expect("the Link model admits");
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(&bytes, &packages, limits)
         .expect("the actual producer package admits");
@@ -604,7 +619,10 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
     .expect("identity rows admit");
     let equality = std::fs::read(ws.path(&format!("{HANDOFF}/equality.json")))
         .ok()
-        .map(|bytes| ReadEqualityRows::read(&bytes, &admitted).expect("equality admits"));
+        .map(|bytes| {
+            ReadEqualityRows::read(&bytes, &admitted, budget.bounds(), budget.storage())
+                .expect("equality admits")
+        });
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {
@@ -615,10 +633,8 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
         )
         .expect("the handoff supply joins");
     let package_form = {
-        let caller_cancel = filament_exact::Cancel::new();
-        let mut preparation = fsl_package::input_preparation::InputPreparation::new(
-            Some(&mut budget),
-            &caller_cancel,
+        let mut preparation = fsl_package::input_preparation::InputPreparation::of(
+            &budget,
             filament_contract_model::NativeJoinLocus {
                 source: filament_contract_model::NativeJoinLocusSource::Package,
                 form: "timed-model-input",
@@ -671,14 +687,15 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
         &selected,
         ObservationLimits::default(),
         &[],
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the Link snapshot admits");
     let over = objects
         .references()
         .iter()
         .find(|reference| reference.object().as_str() == "m")
-        .expect("the message is present")
-        .clone();
+        .expect("the message is present");
     let root = crate::route::TestRoot::new();
     let (mut source_exec, mut package_exec) = (root.exec(), root.exec());
     let expected = checked
@@ -686,7 +703,7 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
             predicate,
             checked.checked().scope().types(),
             &objects,
-            Some(over.clone()),
+            Some(over.checked_copy(fixture_bounds(), fixture_storage()).expect("bounded reference")),
             Vec::new(),
             &mut source_exec,
         )
@@ -695,9 +712,9 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
         .evaluate_probability_predicate(ProbabilityPredicateInput {
             claim: package_form.occurrence().unwrap(),
             predicate: package_predicate,
-            types: bare.world().expect("the package world").types(),
+            types: bare.world(fixture_bounds(), fixture_storage()).expect("the package world").types(),
             objects: &objects,
-            over: Some(over),
+            over: Some(over.checked_copy(fixture_bounds(), fixture_storage()).expect("bounded reference")),
             further: Vec::new(),
             ctx: &mut package_exec,
         })
@@ -739,7 +756,6 @@ fn every_scheduler_package_replay_authenticates_owner_ordinal_model_and_slice() 
 }
 
 fn package_replay_authenticates_owner_ordinal_model_and_slice(claim: &str) {
-    use filament_exact::Cancel;
     use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
     use fsl_eval::simulation::model::{ModelCheckInput, PackageModelInput};
     use fsl_foundation::RequestIndex;
@@ -754,13 +770,16 @@ fn package_replay_authenticates_owner_ordinal_model_and_slice(claim: &str) {
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let root = crate::route::TestRoot::new();
     let record = analyze_items(
         &Engines::fsl().expect("linked engines"),
         vec![exact_probabilistic_item(
             RequestIndex::new(0),
             analysis_request,
+            crate::route::value_limits(),
         )],
-        &Cancel::new(),
+        root.bounds().cancel(),
+        &root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -802,17 +821,17 @@ fn package_replay_authenticates_owner_ordinal_model_and_slice(claim: &str) {
             &mut budget,
         )
         .expect("the real supply joins");
-    let owner = PackageModelInput::of(&bare, simulation.packages, simulation.limits.normalization)
+    let owner = PackageModelInput::of(&bare, simulation.packages, simulation.limits.normalization, &mut budget)
         .expect("the real owner reads all eventuality facts");
     let subject = fsl_replay::ProbabilityCheckSubject::from_package(
         &owner,
         world.subject_input(),
-        &Cancel::new(),
+        &mut root.exec(),
     )
     .expect("the package subject admits");
     let replay_limits = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
     let replay =
-        |item, witness| subject.replay_witness(item, witness, &replay_limits, &Cancel::new());
+        |item, witness| subject.replay_witness(item, witness, &replay_limits, root.bounds().cancel());
     let ProbabilityWitnessReplay::Reproduced(reproduced) =
         replay(&witness.item, witness).expect("the actual bare owner replays")
     else {
@@ -825,7 +844,7 @@ fn package_replay_authenticates_owner_ordinal_model_and_slice(claim: &str) {
     // The other-owner, mixed-selection and foreign-package pairings are the
     // subject's own (FR-1051): a subject holds the one owner its system was
     // built from, so no caller can pair a system with another owner.
-    let mut wrong_ordinal = witness.clone();
+    let mut wrong_ordinal = crate::state_probabilistic_replay::copy_witness(&world, witness);
     wrong_ordinal.item = fsl_package::ObligationIdentity::new(
         witness.item.node().clone(),
         witness.item.model().cloned(),
@@ -839,7 +858,7 @@ fn package_replay_authenticates_owner_ordinal_model_and_slice(claim: &str) {
         replay(&wrong_ordinal.item, &wrong_ordinal),
         Err(ProbabilityWitnessError::Refused)
     ));
-    let mut wrong_model = witness.clone();
+    let mut wrong_model = crate::state_probabilistic_replay::copy_witness(&world, witness);
     wrong_model.item = fsl_package::ObligationIdentity::new(
         witness.item.node().clone(),
         Some(fsl_package::ModelIdentity::new("foreign/model")),

@@ -1392,7 +1392,8 @@ fn a_constrained_run_is_deterministic() {
 fn a_constraint_preserves_full_model_obligation_identity() {
     let world = count(&[infinite("always holds(x.v <= 3)")]);
     let subject = world.subject();
-    let context = SubjectContext::new(&subject).expect("the package emits");
+    let context =
+        SubjectContext::new(&subject, &TestRoot::new().exec()).expect("the package emits");
     let [clause] = world.package.checked().temporal_clauses() else {
         panic!("one declared clause");
     };
@@ -2000,7 +2001,8 @@ fn a_reduced_prefix_concretises_to_a_subject_path() {
 fn reductions_but_the_constraint_enter_the_obligation_identity() {
     let world = cycle(true, &[[0, 0, 0]], &[infinite("always holds(x.v <= 2)")]);
     let subject = world.subject();
-    let context = SubjectContext::new(&subject).expect("the package emits");
+    let context =
+        SubjectContext::new(&subject, &TestRoot::new().exec()).expect("the package emits");
     let [clause] = world.package.checked().temporal_clauses() else {
         panic!("one declared clause");
     };

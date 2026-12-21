@@ -26,7 +26,7 @@ use super::{
 use crate::outcome::ItemLabel;
 use crate::proof_result::solver_basis::{BoundDimension, SolverHorizon, SolverMethod};
 use crate::witness::{CanonicalAssignment, WitnessValue};
-use filament_exact::Integer;
+use filament_exact::{Bounds, Integer, Needed, PhysicalStop, Stop, StorageBudget};
 use filament_semantic_value::fairness::PropertyForm;
 use fsl_foundation::ReductionKind;
 use fsl_replay_base::model_check::outcome::{AppliedReduction, Proviso};
@@ -958,7 +958,11 @@ fn check_delay(value: &Value, pointer: String) -> Result<(), PluginResultRefusal
 /// its values, in the order FSpec FR-331 reads them.
 #[ix_trace_rs::string_edge]
 #[implements("FR-621-AC-34")]
-pub fn read_plugin_assignments(entry: &Value) -> PluginRead<Vec<CanonicalAssignment>> {
+pub fn read_plugin_assignments(
+    entry: &Value,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> PluginRead<Vec<CanonicalAssignment>> {
     const BASE: &str = "/counterexample";
     let Value::Object(members) = entry else {
         return Ok(Err(wrong_kind(String::new())));
@@ -972,7 +976,7 @@ pub fn read_plugin_assignments(entry: &Value) -> PluginRead<Vec<CanonicalAssignm
     if let Some(extra) = first_undefined(members, &["backend", "counterexample", "request_index"]) {
         return Ok(Err(unknown_member(child("", extra))));
     }
-    read_assignment_counterexample(counterexample)
+    read_assignment_counterexample(counterexample, bounds, storage)
 }
 
 /// Read the assignments body of a result counterexample through the native reader.
@@ -983,11 +987,17 @@ pub fn read_plugin_assignments(entry: &Value) -> PluginRead<Vec<CanonicalAssignm
 #[implements("FR-621-AC-34")]
 pub fn read_assignment_counterexample(
     counterexample: &Value,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> PluginRead<Vec<CanonicalAssignment>> {
-    settled(assignments_read(counterexample))
+    settled(assignments_read(counterexample, bounds, storage))
 }
 
-fn assignments_read(counterexample: &Value) -> Result<Vec<CanonicalAssignment>, ReadFailure> {
+fn assignments_read(
+    counterexample: &Value,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Vec<CanonicalAssignment>, ReadFailure> {
     const BASE: &str = "/counterexample";
     let not_assignments = |cause| PluginResultRefusal::MissingCounterexample {
         pointer: child(BASE, "type"),
@@ -1016,29 +1026,42 @@ fn assignments_read(counterexample: &Value) -> Result<Vec<CanonicalAssignment>, 
     let Value::Array(values) = values else {
         return Err(wrong_kind(values_pointer).into());
     };
+    let requested_bytes = values
+        .len()
+        .checked_mul(size_of::<CanonicalAssignment>())
+        .ok_or(ReadFailure::Stopped(Stop::Physical(
+            PhysicalStop::Capacity {
+                requested: Needed::Unrepresentable,
+            },
+        )))?;
+    let _lease = storage
+        .reserve(filament_exact::length_amount(requested_bytes))
+        .map_err(ReadFailure::Stopped)?;
     let mut assignments: Vec<CanonicalAssignment> = Vec::new();
     assignments.try_reserve_exact(values.len()).map_err(|_| {
-        ReadFailure::Stopped(filament_exact::Stop::Physical(
-            filament_exact::PhysicalStop::Allocation {
-                requested_bytes: values.len().saturating_mul(size_of::<CanonicalAssignment>()),
-            },
-        ))
+        ReadFailure::Stopped(Stop::Physical(PhysicalStop::Allocation { requested_bytes }))
     })?;
     for (index, element) in values.iter().enumerate() {
+        bounds.poll().map_err(ReadFailure::Stopped)?;
         let pointer = at_index(&values_pointer, index);
-        let assignment = read_assignment(element, &pointer)?;
-        if assignments
-            .iter()
-            .any(|earlier| earlier.parameter == assignment.parameter)
-        {
-            return Err(invalid(child(&pointer, "parameter")).into());
+        let assignment = read_assignment(element, &pointer, bounds, storage)?;
+        for earlier in &assignments {
+            bounds.poll().map_err(ReadFailure::Stopped)?;
+            if earlier.parameter == assignment.parameter {
+                return Err(invalid(child(&pointer, "parameter")).into());
+            }
         }
         assignments.push(assignment);
     }
     Ok(assignments)
 }
 
-fn read_assignment(element: &Value, pointer: &str) -> Result<CanonicalAssignment, ReadFailure> {
+fn read_assignment(
+    element: &Value,
+    pointer: &str,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<CanonicalAssignment, ReadFailure> {
     let Value::Object(members) = element else {
         return Err(wrong_kind(pointer.to_owned()).into());
     };
@@ -1052,12 +1075,16 @@ fn read_assignment(element: &Value, pointer: &str) -> Result<CanonicalAssignment
     }
     let parameter_pointer = child(pointer, "parameter");
     let text = member(members, "parameter", pointer)?;
-    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
     let parameter = kernel(
         fsl_foundation::node_wire::node_key_from_json(text, bounds, storage),
         || malformed(text.is_object(), parameter_pointer),
     )?;
-    let value = from_wire_json(member(members, "value", pointer)?, &child(pointer, "value"))?;
+    let value = from_wire_json(
+        member(members, "value", pointer)?,
+        &child(pointer, "value"),
+        bounds,
+        storage,
+    )?;
     Ok(CanonicalAssignment { parameter, value })
 }
 
@@ -1068,13 +1095,70 @@ use crate::witness::EntryReadError;
 /// encoding. The wire frame need not be written in canonical form, so
 /// the encoding is canonicalised here rather than compared.
 /// A decode fault refuses the value at `pointer`; a stop is carried.
-fn from_wire_json(value: &serde_json::Value, pointer: &str) -> Result<WitnessValue, ReadFailure> {
-    let written = serde_json::to_vec(value).map_err(|_| invalid(pointer.to_owned()))?;
-    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+fn from_wire_json(
+    value: &serde_json::Value,
+    pointer: &str,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<WitnessValue, ReadFailure> {
+    let mut size = AssignmentWireSize {
+        bounds,
+        bytes: 0,
+        stopped: None,
+    };
+    let measured = serde_json::to_writer(&mut size, value);
+    if let Some(stop) = size.stopped {
+        return Err(ReadFailure::Stopped(stop));
+    }
+    measured.map_err(|_| invalid(pointer.to_owned()))?;
+    let _lease = storage
+        .reserve(filament_exact::length_amount(size.bytes))
+        .map_err(ReadFailure::Stopped)?;
+    let mut written = Vec::new();
+    written.try_reserve_exact(size.bytes).map_err(|_| {
+        ReadFailure::Stopped(Stop::Physical(PhysicalStop::Allocation {
+            requested_bytes: size.bytes,
+        }))
+    })?;
+    serde_json::to_writer(&mut written, value).map_err(|_| invalid(pointer.to_owned()))?;
+    bounds.poll().map_err(ReadFailure::Stopped)?;
     WitnessValue::from_wire_bytes(&written, bounds, storage).map_err(|error| match error {
         EntryReadError::Fault(_) => ReadFailure::Refused(invalid(pointer.to_owned())),
         EntryReadError::Stopped(stop) => ReadFailure::Stopped(stop),
     })
+}
+
+/// Count the JSON buffer before allocating it. The stop is retained outside
+/// serde's I/O error so cancellation and capacity keep their original cause.
+struct AssignmentWireSize<'a> {
+    bounds: &'a Bounds,
+    bytes: usize,
+    stopped: Option<Stop>,
+}
+
+impl std::io::Write for AssignmentWireSize<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        match self.bounds.poll().and_then(|()| {
+            self.bytes
+                .checked_add(bytes.len())
+                .ok_or(Stop::Physical(PhysicalStop::Capacity {
+                    requested: Needed::Unrepresentable,
+                }))
+        }) {
+            Ok(total) => {
+                self.bytes = total;
+                Ok(bytes.len())
+            }
+            Err(stop) => {
+                self.stopped = Some(stop);
+                Err(std::io::ErrorKind::Other.into())
+            }
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 use fsl_replay_base::proof_result::plugin_refusal::malformed;

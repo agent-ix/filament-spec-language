@@ -1,4 +1,28 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+fn fixture_node_key(
+    package: &str,
+    path: Vec<filament_exact::PathSegment>,
+    ordinal: u64,
+) -> filament_exact::NodeKey {
+    let fixture = fsl_replay::test_support::prelude::FixtureContext::new();
+    filament_exact::NodeKey::construct(
+        package.to_owned(),
+        path,
+        ordinal,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("fixture node key is admitted")
+}
+
+fn fixture_node_key_text(key: &filament_exact::NodeKey) -> String {
+    let fixture = fsl_replay::test_support::prelude::FixtureContext::new();
+    fsl_foundation::node_wire::node_key_to_text(key, fixture.bounds(), fixture.storage())
+        .expect("fixture node key text is admitted")
+        .as_str()
+        .to_owned()
+}
+
 #[test]
 #[trace("FR-865-AC-2")]
 fn text_witness_renders_shop_paid_short_operands_in_source_order() {
@@ -16,28 +40,25 @@ fn text_witness_renders_shop_paid_short_operands_in_source_order() {
             })
             .expect("fixture span is valid")
     };
-    let receiver = filament_exact::NodeKey::new(
+    let receiver = fixture_node_key(
         "paid-short",
         vec![filament_exact::PathSegment::Text("receiver".to_owned())],
         0,
-    )
-    .expect("receiver key is valid");
-    let int_type = filament_exact::NodeKey::new(
+    );
+    let int_type = fixture_node_key(
         "paid-short",
         vec![filament_exact::PathSegment::Text("scalar_type".to_owned())],
         0,
-    )
-    .expect("type key is valid");
-    let record_type = filament_exact::NodeKey::new(
+    );
+    let record_type = fixture_node_key(
         "paid-short",
         vec![filament_exact::PathSegment::Text(
             "composite_type".to_owned(),
         )],
         0,
-    )
-    .expect("record key is valid");
+    );
     let field = |name: &str| {
-        filament_exact::NodeKey::new(
+        fixture_node_key(
             "paid-short",
             vec![
                 filament_exact::PathSegment::Text("expression".to_owned()),
@@ -53,11 +74,10 @@ fn text_witness_renders_shop_paid_short_operands_in_source_order() {
             ],
             0,
         )
-        .expect("field key is valid")
     };
     let charged = field("charged");
     let total = field("total");
-    let comparison = filament_exact::NodeKey::new(
+    let comparison = fixture_node_key(
         "paid-short",
         vec![
             filament_exact::PathSegment::Text("expression".to_owned()),
@@ -69,8 +89,7 @@ fn text_witness_renders_shop_paid_short_operands_in_source_order() {
             filament_exact::PathSegment::Node(int_type.clone()),
         ],
         0,
-    )
-    .expect("comparison key is valid");
+    );
     let occurrence = |node| {
         OccurrenceKey::new(
             node,
@@ -92,8 +111,7 @@ fn text_witness_renders_shop_paid_short_operands_in_source_order() {
     };
     let witness = serde_json::json!({
         "deciding_comparison": {
-            "node_id": fsl_foundation::node_wire::node_key_to_text(&comparison)
-                .expect("comparison encodes"),
+            "node_id": fixture_node_key_text(&comparison),
             "role": "expression",
             "ordinal": 0
         },
@@ -108,7 +126,7 @@ fn text_witness_renders_shop_paid_short_operands_in_source_order() {
         Some("  witness: self.charged = 4000, self.total = 4200")
     );
 
-    let literal_comparison = filament_exact::NodeKey::new(
+    let literal_comparison = fixture_node_key(
         "paid-short",
         vec![
             filament_exact::PathSegment::Text("expression".to_owned()),
@@ -119,12 +137,10 @@ fn text_witness_renders_shop_paid_short_operands_in_source_order() {
             filament_exact::PathSegment::Text("filament.op.integer.eq".to_owned()),
         ],
         0,
-    )
-    .expect("literal comparison key is valid");
+    );
     let literal_witness = serde_json::json!({
         "deciding_comparison": {
-            "node_id": fsl_foundation::node_wire::node_key_to_text(&literal_comparison)
-                .expect("literal comparison encodes")
+            "node_id": fixture_node_key_text(&literal_comparison)
         },
         "operands": [
             {"kind": "integer", "decimal": "4000"},
@@ -191,7 +207,7 @@ fn witness_fixture(
         SourceRegion::new(source.reference().clone(), start, end).expect("region is ordered")
     };
     let key = |path: Vec<filament_exact::PathSegment>, ordinal| {
-        filament_exact::NodeKey::new("fixture", path, ordinal).expect("fixture key is valid")
+        fixture_node_key("fixture", path, ordinal)
     };
     let text_segment = |text: &str| filament_exact::PathSegment::Text(text.to_owned());
     let children: Vec<_> = (0..child_count)
@@ -232,8 +248,7 @@ fn witness_fixture(
     let map = PackageSourceMap::from_entries(map_entries).expect("fixture map is valid");
     let witness = serde_json::json!({
         "deciding_comparison": {
-            "node_id": fsl_foundation::node_wire::node_key_to_text(&comparison)
-                .expect("comparison encodes"),
+            "node_id": fixture_node_key_text(&comparison),
             "role": "expression",
             "ordinal": 0
         },
@@ -385,6 +400,7 @@ fn witness_unreadable_regions_fall_back_without_panicking() {
 #[test]
 #[trace("FR-865-AC-2")]
 fn json_outcome_render_does_not_consult_optional_witness_source_map() {
+    let fixture = fsl_replay::test_support::prelude::FixtureContext::new();
     let document = OutcomeDocument::settled(
         fsl_replay::Operation::Monitor,
         Some(fsl_replay::OutcomeStage::S6a),
@@ -399,8 +415,8 @@ fn json_outcome_render_does_not_consult_optional_witness_source_map() {
         RenderForm::Json,
         &RenderSources::from_sources([]),
         RenderLimits::default(),
-        fixture_bounds(),
-        fixture_storage(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the JSON document renders");
     let with_map = render_outcome(
@@ -410,8 +426,8 @@ fn json_outcome_render_does_not_consult_optional_witness_source_map() {
             fsl_foundation::source::provenance::PackageSourceMap::default(),
         )),
         RenderLimits::default(),
-        fixture_bounds(),
-        fixture_storage(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the JSON document renders with retained source correspondence");
 
@@ -483,6 +499,7 @@ fn text_outcome_renders_execute_results_and_indeterminate_exit_code() {
 fn replay_text_faults_on_missing_results_and_row_labels() {
     use fsl_replay::{Operation, OutcomeDocument, OutcomeStage};
 
+    let fixture = fsl_replay::test_support::prelude::FixtureContext::new();
     let limits = RenderLimits::default();
     let render = |result| {
         let document =
@@ -493,8 +510,8 @@ fn replay_text_faults_on_missing_results_and_row_labels() {
             RenderForm::Text,
             &RenderSources::from_sources([]),
             limits,
-            fixture_bounds(),
-            fixture_storage(),
+            fixture.bounds(),
+            fixture.storage(),
         )
     };
 

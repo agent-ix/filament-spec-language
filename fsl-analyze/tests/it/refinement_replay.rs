@@ -5,12 +5,12 @@
 
 mod false_claim;
 
-use filament_exact::{Cancel, FieldValue, UnionMember, UnionValue, Value, ValueType};
+use crate::route::TestRoot;
+use filament_exact::{FieldValue, UnionMember, UnionValue, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply};
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
-use crate::route::TestRoot;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{operation_identity_text, ModelSimulationRequest, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
@@ -26,6 +26,7 @@ use fsl_replay::{
     SafetyOutcome, SafetyUndecided, SettlementBasis, SimulationCertificateRequest, StepSite,
     TemporalCounterexample, TerminalValue, UnavailabilityCause, UndecidedCause,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::FixtureCheckedCopy};
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 
@@ -98,7 +99,6 @@ fn outcome(subject: &Subject<'_>) -> RefinementOutcome {
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
         &mut TestRoot::new().exec(),
     )
     .expect("the refinement is checked")
@@ -294,13 +294,13 @@ fn a_counterexample_that_does_not_re_execute_refuses() {
         format!("{:?}", replay(&subject, &payload))
     );
 
-    let mut moved = payload.clone();
+    let mut moved = payload.fixture_copy();
     moved.initial_state = 1;
     assert!(matches!(
         replay(&subject, &moved),
         Err(ReplayRefusal::ModelTrace(refusal)) if matches!(*refusal, ModelTraceRefusal::InitialState { .. })
     ));
-    let mut disabled = payload.clone();
+    let mut disabled = payload.fixture_copy();
     disabled.prefix[1].transition = disabled.prefix[0].transition.clone();
     assert!(matches!(
         replay(&subject, &disabled),
@@ -427,7 +427,7 @@ fn a_counterexample_that_replay_does_not_reproduce_never_settles_refuted() {
     else {
         panic!("the refinement is violated");
     };
-    let mut edited = *payload.clone();
+    let mut edited = payload.as_ref().fixture_copy();
     edited.refinement = Some(RefinementFailure::NoAbstractMatch { position: 4 });
     let record = settle(
         &subject,
@@ -626,7 +626,7 @@ fn a_lasso_of_another_kind_disagrees_and_an_unfair_lasso_is_refused() {
     else {
         panic!("a divergence");
     };
-    let mut unfair = payload.clone();
+    let mut unfair = payload.fixture_copy();
     unfair.refinement = Some(RefinementFailure::AbstractUnfair {
         constraint: constraint.clone(),
     });
@@ -692,7 +692,7 @@ fn a_lasso_of_another_kind_disagrees_and_an_unfair_lasso_is_refused() {
 fn drifting_lasso(world: &AuxWorld<'_>) -> TemporalCounterexample<ConcreteTransition> {
     use fsl_eval::simulation::TransitionSystem;
 
-    let system = world.concrete_system();
+    let system = world.concrete_system(&mut crate::route::TestRoot::new().exec());
     let root = TestRoot::new();
     let mut exec = root.exec();
     let one = system
@@ -978,35 +978,47 @@ fn tuple_reference_refinement_settles_with_its_mapped_components() {
             let composite_key = |system: &ModelSystem<'_>, package: &str, object: &str| {
                 let fields = system.fields_of(&ring_key(package, object)).unwrap();
                 let field = fields.iter().find(|field| field.name == "pair").unwrap();
-                let ValueType::Composite(key) = &field.value_type else {
+                let ValueType::Composite(key) = field.value_type.as_ref() else {
                     panic!("Pair is composite")
                 };
                 key.clone()
             };
+            let root = TestRoot::new();
+            let exec = root.exec();
             let concrete_target = concrete
-                .object_reference(&ring_key(RING, "Ring"), "b")
+                .object_reference(&ring_key(RING, "Ring"), "b", &exec)
                 .unwrap();
             let abstract_target = abstract_
-                .object_reference(&ring_key(RING_QUEUE, "Queue"), "b")
+                .object_reference(&ring_key(RING_QUEUE, "Queue"), "b", &exec)
                 .unwrap();
-            let concrete_pair = filament_exact::from_admitted_slots(
-                composite_key(concrete, RING, "Ring"),
-                vec![
-                    FieldValue::Present(Value::Reference(concrete_target)),
-                    FieldValue::Present(Value::Boolean(true)),
-                ]
-                .into_boxed_slice(),
-            );
-            let abstract_pair = filament_exact::from_admitted_slots(
-                composite_key(abstract_, RING_QUEUE, "Queue"),
-                vec![
-                    FieldValue::Present(Value::Reference(abstract_target)),
-                    FieldValue::Present(Value::Boolean(true)),
-                ]
-                .into_boxed_slice(),
-            );
-            let root = TestRoot::new();
-            let mut exec = root.exec();
+            let filament_exact::Outcome::Completed(concrete_pair) =
+                filament_exact::from_admitted_slots(
+                    composite_key(concrete, RING, "Ring"),
+                    vec![
+                        FieldValue::Present(Value::Reference(concrete_target)),
+                        FieldValue::Present(Value::Boolean(true)),
+                    ]
+                    .into_boxed_slice(),
+                    fixture_bounds(),
+                    fixture_storage(),
+                )
+            else {
+                panic!("the concrete fixture tuple fits")
+            };
+            let filament_exact::Outcome::Completed(abstract_pair) =
+                filament_exact::from_admitted_slots(
+                    composite_key(abstract_, RING_QUEUE, "Queue"),
+                    vec![
+                        FieldValue::Present(Value::Reference(abstract_target)),
+                        FieldValue::Present(Value::Boolean(true)),
+                    ]
+                    .into_boxed_slice(),
+                    fixture_bounds(),
+                    fixture_storage(),
+                )
+            else {
+                panic!("the abstract fixture tuple fits")
+            };
             for (system, package, population, field_key, expected) in [
                 (concrete, RING, "rings", "Ring/pair", concrete_pair),
                 (abstract_, RING_QUEUE, "queues", "Queue/pair", abstract_pair),
@@ -1021,7 +1033,7 @@ fn tuple_reference_refinement_settles_with_its_mapped_components() {
                             [&ring_key(package, field_key)],
                         &expected,
                         exec.bounds(),
-                        exec.storage().budget(),
+                        exec.builder(),
                     ),
                     filament_exact::Outcome::Completed(true)
                 ));
@@ -1046,29 +1058,51 @@ fn payload_union_refinement_settles_with_its_mapped_member() {
             let composite_key = |system: &ModelSystem<'_>, package: &str, object: &str| {
                 let fields = system.fields_of(&ring_key(package, object)).unwrap();
                 let field = fields.iter().find(|field| field.name == "holder").unwrap();
-                let ValueType::Composite(key) = &field.value_type else {
+                let ValueType::Composite(key) = field.value_type.as_ref() else {
                     panic!("Holder is composite")
                 };
                 key.clone()
             };
+            let root = TestRoot::new();
+            let exec = root.exec();
             let concrete_target = concrete
-                .object_reference(&ring_key(RING, "Ring"), "b")
+                .object_reference(&ring_key(RING, "Ring"), "b", &exec)
                 .unwrap();
             let abstract_target = abstract_
-                .object_reference(&ring_key(RING_QUEUE, "Queue"), "b")
+                .object_reference(&ring_key(RING_QUEUE, "Queue"), "b", &exec)
                 .unwrap();
-            let concrete_holder = UnionValue::from_admitted(
-                UnionMember::from_admitted(composite_key(concrete, RING, "Ring"), "Has")
+            let filament_exact::Outcome::Completed(concrete_holder) =
+                UnionValue::construct_admitted(
+                    UnionMember::construct(
+                        composite_key(concrete, RING, "Ring"),
+                        "Has".to_owned(),
+                        fixture_bounds(),
+                        fixture_storage(),
+                    )
                     .expect("the Has case is declared"),
-                vec![Value::Reference(concrete_target)],
-            );
-            let abstract_holder = UnionValue::from_admitted(
-                UnionMember::from_admitted(composite_key(abstract_, RING_QUEUE, "Queue"), "Has")
+                    vec![Value::Reference(concrete_target)],
+                    fixture_bounds(),
+                    fixture_storage(),
+                )
+            else {
+                panic!("the concrete fixture union fits")
+            };
+            let filament_exact::Outcome::Completed(abstract_holder) =
+                UnionValue::construct_admitted(
+                    UnionMember::construct(
+                        composite_key(abstract_, RING_QUEUE, "Queue"),
+                        "Has".to_owned(),
+                        fixture_bounds(),
+                        fixture_storage(),
+                    )
                     .expect("the Has case is declared"),
-                vec![Value::Reference(abstract_target)],
-            );
-            let root = TestRoot::new();
-            let mut exec = root.exec();
+                    vec![Value::Reference(abstract_target)],
+                    fixture_bounds(),
+                    fixture_storage(),
+                )
+            else {
+                panic!("the abstract fixture union fits")
+            };
             for (system, package, population, field_key, expected) in [
                 (concrete, RING, "rings", "Ring/holder", concrete_holder),
                 (
@@ -1089,7 +1123,7 @@ fn payload_union_refinement_settles_with_its_mapped_member() {
                             [&ring_key(package, field_key)],
                         &expected,
                         exec.bounds(),
-                        exec.storage().budget(),
+                        exec.builder(),
                     ),
                     filament_exact::Outcome::Completed(true)
                 ));
@@ -1177,7 +1211,7 @@ fn the_first_constraint_every_candidate_cycle_violates_is_named_and_replays() {
         .find(|constraint| constraint.operation().name() == "fire2")
         .cloned()
         .expect("the fire2 constraint");
-    let mut renamed = payload.clone();
+    let mut renamed = payload.fixture_copy();
     renamed.refinement = Some(RefinementFailure::HiddenUnfair { constraint: fire2 });
     assert!(
         matches!(
@@ -1304,7 +1338,7 @@ fn replay_probe(
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
     let world = unit.world(&probe_refinement(rows));
     let subject = aux(&world);
-    let system = world.concrete_system();
+    let system = world.concrete_system(&mut crate::route::TestRoot::new().exec());
     let steps = walk(&system, &pair_operations(unit, loop_of));
     let constraint = world
         .refinement()
@@ -1385,7 +1419,7 @@ fn an_undeclared_recorded_constraint_does_not_hide_the_actual_violation() {
             .clone(),
     );
     let subject = aux(&world);
-    let system = world.concrete_system();
+    let system = world.concrete_system(&mut crate::route::TestRoot::new().exec());
     let replay_cycle = |operation: &str| {
         let steps = walk(&system, &pair_operations(&unit, &[operation, operation]));
         replay(&subject, &handmade(steps, 0, false, claimed.clone()))
@@ -1487,7 +1521,7 @@ fn a_terminal_stutter_loop_is_read_at_its_mapped_state() {
         let unit = Unit::halting(limit, "");
         let world = unit.world(&halting_refinement(true));
         let subject = aux(&world);
-        let system = world.concrete_system();
+        let system = world.concrete_system(&mut crate::route::TestRoot::new().exec());
         let inc = operation_identity_text(&unit.concrete_key("Counter/inc")).expect("a text");
         let steps = walk(&system, &vec![inc; incs]);
         let constraint = world
@@ -1525,7 +1559,7 @@ fn a_terminal_stutter_loop_is_read_at_its_mapped_state() {
 fn a_loop_open_in_the_concrete_model_is_refused() {
     let world = World::new(&cas_refines_counter());
     let subject = cas(&world);
-    let system = world.concrete_system();
+    let system = world.concrete_system(&mut crate::route::TestRoot::new().exec());
     let begin = operation_identity_text(&key(CAS, "Counter/beginA")).expect("a text");
     let steps = walk(&system, &[begin]);
     let constraint = world
@@ -1609,12 +1643,12 @@ fn strong_abstract_unfairness_replays_and_rejects_a_fair_loop() {
     let RefinementFailure::AbstractUnfair { constraint } = &actual else {
         panic!("the taking loop violates flipB");
     };
-    let mut switched = payload.clone();
+    let mut switched = payload.fixture_copy();
     let claimed = divergence(constraint.clone());
     switched.refinement = Some(claimed.clone());
     assert_lasso_pair(replay(&subject, &switched), claimed, actual);
 
-    let system = world.concrete_system();
+    let system = world.concrete_system(&mut crate::route::TestRoot::new().exec());
     let steps = walk(
         &system,
         &pair_operations(&unit, &["flipB", "flipB", "flipA", "flipA"]),
@@ -1754,7 +1788,7 @@ fn an_unsupported_liveness_half_does_not_replace_a_safety_half_that_is_not_prove
 #[test]
 fn a_second_phase_fault_settles_the_item_failed_with_no_half_value() {
     let world = World::new(&cas_refines_counter());
-    let swapped = world.concrete_system();
+    let swapped = world.concrete_system(&mut crate::route::TestRoot::new().exec());
     let abstract_fairness: Vec<_> = world
         .refinement()
         .facts()

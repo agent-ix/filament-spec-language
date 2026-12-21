@@ -5,6 +5,8 @@
 pub mod claims;
 #[path = "../support/world.rs"]
 mod shared_world;
+#[path = "../support/route.rs"]
+mod route;
 
 mod analyze_cli_support;
 mod bounded_closure;
@@ -71,6 +73,7 @@ mod source_effect_inputs;
 mod source_value_support;
 mod stack_safe_exact;
 mod state_probabilistic_replay;
+mod statistical_witness_support;
 #[allow(
     dead_code,
     reason = "the fixtures are shared by split integration test binaries that each use part of them"

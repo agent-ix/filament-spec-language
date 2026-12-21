@@ -808,7 +808,10 @@ fn an_undefined_terminal_of_two_models_runs_and_replays_as_on_the_source_route()
     let claim = OccurrenceKey::generated(
         fsl_semantics::check::model_root_key(&selection, fixture_bounds(), fixture_storage())
             .expect("the model root"),
-    );
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("bounded derived claim origin");
     let form = TemporalItem {
         item_kind: ItemKind::DeadlockFreedom,
         ..TemporalItem::default()
@@ -1135,7 +1138,10 @@ fn one_identity_undefined_terminal_keeps_key_and_source_label_across_routes() {
         let claim = OccurrenceKey::generated(
             fsl_semantics::check::model_root_key(&selection, fixture_bounds(), fixture_storage())
                 .expect("the model root"),
-        );
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("bounded derived claim origin");
         let form = TemporalItem {
             item_kind: ItemKind::DeadlockFreedom,
             ..TemporalItem::default()
@@ -1229,7 +1235,10 @@ fn one_identity_refused_terminal_is_inconclusive_and_names_done() {
     let claim = OccurrenceKey::generated(
         fsl_semantics::check::model_root_key(&selection, fixture_bounds(), fixture_storage())
             .expect("the model root"),
-    );
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("bounded derived claim origin");
     let form = TemporalItem {
         item_kind: ItemKind::DeadlockFreedom,
         ..TemporalItem::default()
@@ -1358,7 +1367,10 @@ fn deadlock_outcome<'w>(
     let claim = OccurrenceKey::generated(
         fsl_semantics::check::model_root_key(&selection, fixture_bounds(), fixture_storage())
             .expect("the model root"),
-    );
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("bounded derived claim origin");
     let form = TemporalItem {
         item_kind: ItemKind::DeadlockFreedom,
         ..TemporalItem::default()
@@ -1624,7 +1636,10 @@ fn settled_records(
     let claim = OccurrenceKey::generated(
         fsl_semantics::check::model_root_key(&selection, fixture_bounds(), fixture_storage())
             .expect("the model root"),
-    );
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("bounded derived claim origin");
     let form = TemporalItem {
         item_kind: ItemKind::DeadlockFreedom,
         ..TemporalItem::default()
@@ -1670,7 +1685,7 @@ fn settled_records(
             fixture_storage(),
         )
         .expect("bounded subject identity");
-        let derived = crate::derived_request_support::derived_items(
+        let derived = crate::derived_request_support::derived_items_borrowed(
             &[],
             &[],
             &[ModelStateGraphItem {
@@ -1683,7 +1698,9 @@ fn settled_records(
             .iter()
             .find(|(request, _)| request.item_kind() == Some(ItemKind::DeadlockFreedom))
             .expect("a subject that reads one identity has its deadlock item");
-        let run = derived_model_item(request, obligation, item).expect("the deadlock-freedom run");
+        let obligation =
+            crate::derived_request_support::model_obligation(obligation, &item.request.subject);
+        let run = derived_model_item(request, &obligation, item).expect("the deadlock-freedom run");
         let analysis_root = TestRoot::new();
         analyze_items(
             &Engines::fsl().expect("the layer-A manifests register"),

@@ -2,13 +2,12 @@
 //! FR-877: elapsed quantiles with an unreachable activation use certified
 //! value-free vacuity evidence.
 
-use filament_exact::{Integer, Rational};
-use fsl_replay_base::test_support::fixture_integer_value;
 use fsl_analyze::analyze::{claim_identity, AnalyzeRecord};
 use fsl_replay::{
     ExactProbabilityCertificateCheck, ProbabilityCertificateLocus, ProbabilityCertificateRule,
     ProbabilityDocumentError, ProofBasis, TerminalValue,
 };
+use fsl_replay_base::test_support::prelude::fixture_rational;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -58,7 +57,7 @@ fn document_limits() -> fsl_replay::ProbabilityDocumentLimits {
         states: 4096,
         edges: 65_536,
         scalar_bits: 1 << 20,
-        accounting: timed_world::VALUE_LIMITS,
+        state_edge_visits: fsl_replay::ExactProbLimits::default().max_state_edge_visits,
     }
 }
 
@@ -131,7 +130,7 @@ fn forged_numeric_document(source_world: &World, target_world: &World) -> Value 
         crate::claims::claim_ref(target_world.package.checker_record(), "NoActivation");
     proof.document_mut().identity = claim_identity(target_claim).expect("identity");
     for row in &mut proof.document_mut().values {
-        row.value = Rational::from_integer(fixture_integer_value(i128::from(0_i64)));
+        row.value = fixture_rational(0, 1);
     }
     let numeric = fsl_replay::write_probability_proof_document(
         &proof,

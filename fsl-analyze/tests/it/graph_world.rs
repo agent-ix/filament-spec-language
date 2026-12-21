@@ -322,7 +322,7 @@ impl World {
             .unwrap_or_else(|refusals| panic!("{body}: the unit checks: {refusals:?}"));
         let package = CheckedPackage::link(graph);
         let mut world = Self {
-            package,
+            package: std::sync::Arc::new(package),
             documents: ModelDocuments {
                 document,
                 packages,
@@ -998,7 +998,9 @@ impl World {
                     .extra
                     .model
                     .key(&format!("{}/{field}", self.extra.model.object)),
-            ) {
+            )
+            .map(AsRef::as_ref)
+        {
             Some(Value::Integer(value)) => {
                 value.fixture_to_string().parse().expect("a small value")
             }

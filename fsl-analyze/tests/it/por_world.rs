@@ -18,28 +18,29 @@
 
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_semantic_value::checking::CheckMode;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
+use crate::route::TestRoot;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, Value};
+use filament_exact::Value;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
-use crate::route::TestRoot;
 use fsl_eval::automaton::translate;
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters, ModelSubject};
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelSimState, ModelSimulationRequest, ModelSystem, PopulationUniverse,
 };
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
-use fsl_eval::context::EvalContext;
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
     ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelTraceObservation, ModelTraceSubject,
     TemporalCounterexample,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::FixtureNumberExt};
 use fsl_route::reductions::Reductions;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -260,7 +261,6 @@ pub(crate) type Atom = Box<dyn Fn(&ModelSimState, &str) -> Option<bool>>;
 /// universes.
 pub(crate) struct Fixture {
     package: CheckedPackage,
-    clauses: Vec<CheckedTemporalClause>,
     packages: fsl_semantics::model::intake::ModelPackageInput,
     snapshots: fsl_semantics::model::observation::DocumentProvision,
     initial: Vec<DocumentRef>,
@@ -290,7 +290,12 @@ impl Fixture {
     ) -> Self {
         let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let document = document(types, populations);
-        let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+        let packages = fsl_model_intake::package_input(
+            [document.as_slice()],
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .unwrap();
         let declared = clauses
             .iter()
             .enumerate()
@@ -323,6 +328,8 @@ impl Fixture {
             &built.selections().models,
             &packages,
             ModelNormalizationLimits::default(),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the model selection admits")
         .with_parsed_operation_clauses(|text| {
@@ -340,6 +347,8 @@ impl Fixture {
             built,
             models,
             Vec::new(),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the unit assembles")
         .check(
@@ -348,16 +357,13 @@ impl Fixture {
             &fsl_eval::value::S6aRewardEvaluator,
         )
         .unwrap_or_else(|refusals| panic!("{text}: the unit checks: {refusals:?}"));
-        let checked: Vec<CheckedTemporalClause> = graph
-            .checked()
-            .temporal_clauses()
-            .iter()
-            .map(|node| node.clause().clone())
-            .collect();
-        assert_eq!(checked.len(), clauses.len(), "{declared}");
+        assert_eq!(
+            graph.checked().temporal_clauses().len(),
+            clauses.len(),
+            "{declared}"
+        );
         let mut fixture = Self {
             package: CheckedPackage::link(graph),
-            clauses: checked,
             packages,
             snapshots: BTreeMap::new(),
             initial: Vec::new(),
@@ -451,7 +457,8 @@ impl Fixture {
 
     /// The subject's model system.
     pub(crate) fn system(&self) -> ModelSystem<'_> {
-        ModelSystem::new(self.subject().simulation, &mut TestRoot::new().exec()).expect("the subject admits")
+        ModelSystem::new(self.subject().simulation, &mut TestRoot::new().exec())
+            .expect("the subject admits")
     }
 
     /// The initial state.
@@ -464,7 +471,7 @@ impl Fixture {
 
     /// Clause `index`.
     pub(crate) fn clause(&self, index: usize) -> &CheckedTemporalClause {
-        &self.clauses[index]
+        self.package.checked().temporal_clauses()[index].clause()
     }
 
     /// The checked package selected by this fixture's model subject.
@@ -475,10 +482,10 @@ impl Fixture {
     /// The letters of clause `index`, its atoms read by `atoms`, and the
     /// atoms in the order the clause's automaton numbers them.
     pub(crate) fn letters(&self, index: usize, atoms: Vec<Atom>) -> (Letters, Vec<FormulaNodeId>) {
-        let clause = &self.clauses[index];
-        let evaluator_clause = clause;
+        let clause = self.clause(index);
         let root = TestRoot::new();
-        let nodes = translate(evaluator_clause, 1 << 20, &mut root.exec())
+        let exec = root.exec();
+        let nodes = translate(clause, 1 << 20, root.bounds().cancel().clone())
             .expect("the clause translates")
             .atoms()
             .to_vec();
@@ -492,7 +499,7 @@ impl Fixture {
                     .conditions()
                     .get(&atom.index())
                     .expect("a `holds` atom");
-                system.atom_reads(clause.over(), condition.root())
+                system.atom_reads(clause.over(), condition.root(), &exec)
             })
             .collect();
         (
@@ -528,13 +535,12 @@ impl Fixture {
         let letters = clause.map(|index| self.letters(index, atoms).0);
         let item = match (clause, &letters) {
             (Some(index), Some(letters)) => ModelCheckItem::Clause {
-                clause: &self.clauses[index],
+                clause: self.clause(index),
                 letters,
             },
             _ => ModelCheckItem::DeadlockFreedom,
         };
-        let cancel = Cancel::new();
-        let root = TestRoot::with_cancel(&cancel);
+        let root = TestRoot::new();
         check_model(
             ModelCheckRequest {
                 fingerprint: None,
@@ -549,7 +555,6 @@ impl Fixture {
                 smt_run: Default::default(),
                 reductions,
             },
-            &cancel,
             &mut root.exec(),
         )
     }
@@ -564,7 +569,9 @@ impl Fixture {
             .clone();
         let mut states = vec![current.clone()];
         for step in &counterexample.prefix {
-            let expansion = system.successors(&current, &mut TestRoot::new().exec()).expect("the state expands");
+            let expansion = system
+                .successors(&current, &mut TestRoot::new().exec())
+                .expect("the state expands");
             current = expansion
                 .successors
                 .into_iter()
@@ -573,7 +580,9 @@ impl Fixture {
                         && system
                             .state_key(
                                 state,
-                                filament_semantic_value::identity_limits::IdentityLimits::default(), &TestRoot::new().exec())
+                                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                                &TestRoot::new().exec(),
+                            )
                             .expect("encodes")
                             .0
                             .as_slice()
@@ -624,10 +633,8 @@ impl Fixture {
 pub(crate) struct Letters {
     nodes: Vec<FormulaNodeId>,
     atoms: Vec<Atom>,
-    reads: Vec<Result<BTreeSet<SymbolicLocation>, FootprintRefusal>>,
+    reads: Vec<crate::units::Reads>,
 }
-
-use fsl_semantics::model::footprint::{FootprintRefusal, SymbolicLocation};
 
 impl Letters {
     fn index(&self, atom: FormulaNodeId) -> usize {
@@ -657,7 +664,7 @@ impl ModelLetters for Letters {
         })
     }
 
-    fn reads(&self, atom: FormulaNodeId) -> crate::units::Reads {
+    fn reads(&self, atom: FormulaNodeId, _ctx: &EvalContext<'_>) -> crate::units::Reads {
         self.reads[self.index(atom)].clone()
     }
 }
@@ -681,6 +688,7 @@ pub(crate) fn read<'s>(
         .get(object)?
         .fields
         .get(&key(field))
+        .map(AsRef::as_ref)
 }
 
 /// A boolean field, `None` when the object is gone.
@@ -704,7 +712,7 @@ pub(crate) fn number(
     field: &str,
 ) -> Option<i64> {
     match read(state, population, object, field)? {
-        Value::Integer(value) => Some(value.to_string().parse().expect("a small value")),
+        Value::Integer(value) => Some(value.fixture_to_string().parse().expect("a small value")),
         other => panic!("{object}.{field} is not an integer: {other:?}"),
     }
 }
