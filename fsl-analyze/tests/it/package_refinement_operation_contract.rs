@@ -918,7 +918,7 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
     let read_limits = fsl_package::V2ReadLimits::fixture();
     let admitted = fsl_package::admit_checked_package(&bytes, compiled.packages(), read_limits)
         .expect("the package bytes admit");
-    let mut budget = read_limits.native_join_budget();
+    let mut budget = read_limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identities = fsl_package::ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json")))
             .expect("identity rows are readable"),
@@ -1260,7 +1260,7 @@ fn package_refinement_extent_includes_unmapped_concrete_invariant_contexts() {
     let read_limits = fsl_package::V2ReadLimits::fixture();
     let admitted = fsl_package::admit_checked_package(&bytes, compiled.packages(), read_limits)
         .expect("the package bytes admit");
-    let mut budget = read_limits.native_join_budget();
+    let mut budget = read_limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identities = fsl_package::ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json")))
             .expect("identity rows are readable"),

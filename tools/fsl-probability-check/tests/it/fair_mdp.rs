@@ -74,7 +74,10 @@ fn a_partial_fair_lower_is_checked_with_its_source_fairness() {
                     ..
                 },
                 certification: fsl_replay::Certification::Certified,
-            } if super::fixture_compare_rationals(upper.value(), &super::fixture_rational(1, 1)).is_eq()
+            } if match super::fixture_compare_rationals(upper.value(), &super::fixture_rational(1, 1)) {
+                filament_exact::Outcome::Completed(order) => order.is_eq(),
+                filament_exact::Outcome::Stopped(stop) => panic!("fixture comparison stopped: {stop:?}"),
+            }
         ),
         "a fair partial proof has no invented exact value: {record:?}"
     );

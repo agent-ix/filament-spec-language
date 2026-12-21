@@ -1,32 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #![forbid(unsafe_code)]
 
-pub(crate) fn fixture_rational(numerator: i64, denominator: i64) -> filament_exact::Rational {
-    let cancel = filament_exact::Cancel::new();
-    let bounds = fsl_replay_spine::route::route_bounds(
-        fsl_replay::CallerLimits::default().value,
-        &cancel,
-    );
-    let context = fsl_replay_spine::route::route_ctx(
-        &bounds,
-        filament_eval::StorageLimits {
-            pending_bytes: 1 << 28,
-            builder_bytes: 1 << 28,
-        },
-    );
-    filament_exact::Rational::from_parts(
-        &filament_exact::Integer::from(numerator),
-        &filament_exact::Integer::from(denominator),
-        context.bounds(),
-        context.builder(),
-    )
-    .expect("the small fixture rational fits the bounded context")
-}
-
 pub(crate) fn fixture_compare_rationals(
     left: &filament_exact::Rational,
     right: &filament_exact::Rational,
-) -> std::cmp::Ordering {
+) -> filament_exact::Outcome<std::cmp::Ordering> {
     let cancel = filament_exact::Cancel::new();
     let bounds = fsl_replay_spine::route::route_bounds(
         fsl_replay::CallerLimits::default().value,
@@ -39,8 +17,36 @@ pub(crate) fn fixture_compare_rationals(
             builder_bytes: 1 << 28,
         },
     );
-    left.compare(right, context.bounds(), context.builder())
-        .expect("the small fixture rationals compare within bounds")
+    let operands = filament_exact::OrderedOperands::Rationals(left, right);
+    match filament_exact::order_numbers(
+        filament_exact::OrderingOperator::Less,
+        operands,
+        context.bounds(),
+        context.builder(),
+    ) {
+        filament_exact::Outcome::Stopped(stop) => filament_exact::Outcome::Stopped(stop),
+        filament_exact::Outcome::Completed(true) => {
+            filament_exact::Outcome::Completed(std::cmp::Ordering::Less)
+        }
+        filament_exact::Outcome::Completed(false) => {
+            match filament_exact::order_numbers(
+                filament_exact::OrderingOperator::Greater,
+                operands,
+                context.bounds(),
+                context.builder(),
+            ) {
+                filament_exact::Outcome::Stopped(stop) => {
+                    filament_exact::Outcome::Stopped(stop)
+                }
+                filament_exact::Outcome::Completed(true) => {
+                    filament_exact::Outcome::Completed(std::cmp::Ordering::Greater)
+                }
+                filament_exact::Outcome::Completed(false) => {
+                    filament_exact::Outcome::Completed(std::cmp::Ordering::Equal)
+                }
+            }
+        }
+    }
 }
 
 pub(crate) fn fixture_copy_rational(value: &filament_exact::Rational) -> filament_exact::Rational {
@@ -142,7 +148,7 @@ pub(crate) fn fixture_rational(numerator: i64, denominator: i64) -> filament_exa
 pub(crate) fn fixture_rational_order(
     left: &filament_exact::Rational,
     right: &filament_exact::Rational,
-    operator: filament_exact::numeric::OrderingOperator,
+    operator: filament_exact::OrderingOperator,
 ) -> filament_exact::Outcome<bool> {
     let bounds = filament_exact::Bounds::new(
         filament_exact::ValueLimits {

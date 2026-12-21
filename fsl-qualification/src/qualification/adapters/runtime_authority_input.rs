@@ -255,7 +255,18 @@ mod tests {
                 "records.jsonl"
             ]
         );
-        let (source, claim) = input.checked_selection().unwrap();
+        let cancel = fsl_replay::Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(
+            fsl_replay_base::limits::default_value_limits(),
+            &cancel,
+        );
+        let exec = fsl_replay_spine::route::route_ctx(
+            &bounds,
+            filament_eval::StorageLimits::default(),
+        );
+        let (source, claim) = input
+            .checked_selection(&bounds, exec.builder())
+            .unwrap_or_else(|error| panic!("bounded checked selection: {error:?}"));
         assert_eq!(source.authority, "independent-authority");
         assert_eq!(source.identity, "independent-source");
         assert_eq!(claim.package().as_str(), "independent");

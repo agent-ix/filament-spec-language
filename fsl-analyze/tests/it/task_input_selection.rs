@@ -105,7 +105,7 @@ fn local_task_conversion_refusal_preserves_required_and_optional_siblings() {
     let bytes = serde_json::to_vec(&wire).unwrap();
     let admitted = fsl_package::admit_checked_package(&bytes, &packages, V2ReadLimits::fixture())
         .expect("exact integer beyond native u64 remains a strictly admitted task fact");
-    let mut original = V2ReadLimits::fixture().native_join_budget();
+    let mut original = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identities = ReadIdentityRows::read(
         &std::fs::read(workspace.path(&format!("{HANDOFF}/identities.json"))).unwrap(),
         &admitted,

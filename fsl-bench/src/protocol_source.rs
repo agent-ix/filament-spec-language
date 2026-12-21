@@ -386,12 +386,13 @@ impl Input {
     }
 
     fn round_trip(&self, checked: &CheckedUnit, inputs: &ModelPackageInput) {
-        let emitted = package(checked, PackageEmissionLimits::default(), &Cancel::new())
+        let cancel = Cancel::new();
+        let emitted = package(checked, PackageEmissionLimits::default(), &cancel)
             .unwrap_or_else(|e| panic!("accepted source did not emit: {e:?}\n{}", self.source))
             .into_value();
         let bytes = emitted.package().bytes();
         let limits = V2ReadLimits::bounded(16_777_216);
-        let mut budget = limits.native_join_budget();
+        let (bounds, storage) = limits.execution_resources(&cancel);
         let evidence =
             checked_package_evidence(inputs, &BTreeMap::new()).expect("selected model evidence");
         let read = admit_checked_package_with_catalog(
@@ -399,7 +400,8 @@ impl Input {
             &evidence,
             &DefinitionCatalog::default(),
             limits,
-            &mut budget,
+            &bounds,
+            &storage,
         )
         .unwrap_or_else(|e| panic!("emitted protocol did not read: {e:?}\n{}", self.source));
         let reference = read_evaluation_package(

@@ -40,7 +40,7 @@ use ix_trace_rs::trace;
 use crate::fill::{instance, model_subject, package, source_memory, PACKAGE};
 use crate::protocol_projection::{admitted, admitted_source, clause, named, root as assessed_root};
 
-/// The output owner of a request, with its projected-node and byte limits.
+/// The output owner of a request, with its projected-node limit.
 fn request_output_admission(
     request: &RealizabilityRequest<'_>,
 ) -> fsl_foundation::budget::OutputAdmission {
@@ -276,7 +276,7 @@ impl Fixture {
         self.decide_needing_output(request, projected_nodes)
     }
 
-    /// [`Self::decide`] with an explicit projected-node allowance.
+    /// [`Self::decide`] with the supplied projected-node allowance.
     fn decide_needing_output(
         &self,
         request: RealizabilityRequest<'_>,

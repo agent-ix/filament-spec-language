@@ -449,7 +449,7 @@ impl World {
             fsl_package::V2ReadLimits::fixture(),
         )
         .expect("the strict reader admits the bytes");
-        let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
+        let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
         let identities = fsl_package::identity_rows(&emission, &admitted, &mut budget)
             .expect("the identity rows");
         let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget)

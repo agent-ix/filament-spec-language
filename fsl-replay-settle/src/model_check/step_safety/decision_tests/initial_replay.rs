@@ -109,8 +109,6 @@ fn the_bound_initial_query_reproduces_its_own_native_initial_failure() {
         let selected = smt_request(request);
         let cancel = Cancel::new();
         let mut owner = output_owner();
-        owner.admit_work(3).unwrap();
-        owner.admit_output_materialization(17).unwrap();
         let checked = with_eval_context(&cancel, |context| {
             fsl_replay_certificate_check::model_check::refinement_replay::replay_initial_refinement_query(
                 &selected, payload.initial_state, &payload, context, &mut owner,
@@ -120,7 +118,7 @@ fn the_bound_initial_query_reproduces_its_own_native_initial_failure() {
             matches!(&checked, Ok(RefinementTraceSettlement::Reproduced { .. })),
             "{checked:?}"
         );
-        let original_limit = owner.output_limit();
+        let original_limit = owner.projected_node_limit();
         let settled = settle(&selected, &cancel, Some(candidate(&payload)), owner);
         assert!(
             matches!(
@@ -133,9 +131,7 @@ fn the_bound_initial_query_reproduces_its_own_native_initial_failure() {
             test_safety(&settled).basis,
             SettlementBasis::DecisiveCounterexample
         );
-        assert_eq!(settled.output_owner.output_limit(), original_limit);
-        assert!(settled.output_owner.work_units() > 3);
-        assert!(settled.output_owner.output_bytes() >= 17);
+        assert_eq!(settled.output_owner.projected_node_limit(), original_limit);
     });
 }
 
@@ -275,14 +271,6 @@ fn an_initial_query_uses_its_own_abstract_binding_and_original_cancellation() {
     });
 }
 
-#[trace("FR-1051-AC-44", "FR-145-AC-6", "FR-146-AC-8")]
-#[test]
-#[ignore = "QSL-4939: section 7 removes evaluation work meter limits"]
-fn an_initial_query_retains_its_native_scalar_ceiling() {
-    // QSL-4939: section 7 removes the evaluation work meter and its
-    // `EvaluationMeter::WorkUnits` limit assertion.
-}
-
 fn with_hypothesis(body: &str) -> World {
     World::with_mode(
         Variant {
@@ -311,9 +299,7 @@ fn an_initial_candidate_requires_its_defined_true_concrete_hypotheses() {
             let selected = smt_request(request);
             let cancel = Cancel::new();
             let mut owner = output_owner();
-            owner.admit_work(7).unwrap();
-            owner.admit_output_materialization(19).unwrap();
-            let original_limit = owner.output_limit();
+            let original_limit = owner.projected_node_limit();
             let settled = settle(&selected, &cancel, Some(candidate(&payload)), owner);
             assert_eq!(
                 matches!(
@@ -332,59 +318,9 @@ fn an_initial_candidate_requires_its_defined_true_concrete_hypotheses() {
                     "{body}: {settled:?}"
                 );
             }
-            assert_eq!(settled.output_owner.output_limit(), original_limit);
-            assert!(settled.output_owner.work_units() > 7);
-            assert!(settled.output_owner.output_bytes() > 19);
+            assert_eq!(settled.output_owner.projected_node_limit(), original_limit);
         });
     }
-}
-
-#[trace("FR-1051-AC-43", "FR-1051-AC-44", "FR-146-AC-8")]
-#[test]
-fn initial_hypothesis_preparation_uses_the_same_work_and_byte_owner() {
-    use fsl_foundation::budget::OutputAdmissionFailure;
-    let world = with_hypothesis("true");
-    let payload = initial_failure();
-    with_request(&world, |request| {
-        let selected = smt_request(request);
-        let cancel = Cancel::new();
-        for work in [true, false] {
-            let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-                work_units: if work { 7 } else { 100_000 },
-                output_bytes: if work { 1_000_000 } else { 0 },
-            });
-            owner.admit_work(7).unwrap();
-            let error = with_eval_context(&cancel, |context| {
-                fsl_replay_certificate_check::model_check::refinement_replay::replay_initial_refinement_query(
-                    &selected, payload.initial_state, &payload, context, &mut owner,
-                )
-            })
-            .expect_err("the original owner refuses hypothesis preparation before a Base refutation exists");
-            let failure = match &error {
-                ReplayRefusal::OutputAdmission(failure) => Some(*failure),
-                _ => None,
-            };
-            match failure {
-                Some(OutputAdmissionFailure::Work {
-                    limit: 7,
-                    consumed: 7,
-                    requested,
-                }) if work && requested > 0 => {}
-                Some(OutputAdmissionFailure::OutputBytes {
-                    limit: 0,
-                    consumed: 0,
-                    requested,
-                }) if !work && requested > 0 => {}
-                other => panic!("the first original owner denial survives: {other:?}, {error:?}"),
-            }
-            if work {
-                assert_eq!(owner.work_units(), 7);
-            } else {
-                assert!(owner.work_units() > 7);
-            }
-            assert_eq!(owner.output_bytes(), 0);
-        }
-    });
 }
 
 #[trace("FR-1051-AC-43", "FR-1051-AC-44", "FR-146-AC-8")]
@@ -396,17 +332,12 @@ fn initial_hypothesis_evaluation_preserves_native_scalar_and_cancel_stops() {
         let selected = smt_request(request);
         let cancel = Cancel::new();
         let mut owner = output_owner();
-        owner.admit_work(7).unwrap();
         let settled = settle(&selected, &cancel, Some(candidate(&payload)), owner);
         assert!(matches!(
             test_safety(&settled).value.native_value(),
             TerminalValue::Refuted
         ));
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 7,
-            output_bytes: 0,
-        });
-        owner.admit_work(7).unwrap();
+        let mut owner = output_owner();
         cancel.cancel(filament_exact::CancelCause::Requested);
         // The native hypothesis check observes cancellation before any of its
         // work or storage, independently of the enclosing row-output stage.
@@ -419,24 +350,6 @@ fn initial_hypothesis_evaluation_preserves_native_scalar_and_cancel_stops() {
             matches!(native, Err(ReplayRefusal::NativeExpansion(_))),
             "{native:?}"
         );
-        assert_eq!(owner.work_units(), 7);
-        assert_eq!(owner.output_bytes(), 0);
 
-        // The aggregate must fund its row storage before reaching that check.
-        // A denied earlier stage keeps its original typed refusal, rather
-        // than being overwritten by the already requested cancellation.
-        let refusal = with_eval_context(&cancel, |context| {
-            fold(&selected, context, Some(candidate(&payload)), owner)
-        })
-        .expect_err("zero row-output storage refuses before native evaluation");
-        let requested = u64::try_from(8 * std::mem::size_of::<StepRowSettlement>()).unwrap();
-        assert!(matches!(
-            refusal,
-            StepSimulationRefusal::Certification(StepCertificationError::OutputAdmission(
-                fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
-                    limit: 0, consumed: 0, requested: actual,
-                }
-            )) if actual == requested
-        ));
     });
 }
