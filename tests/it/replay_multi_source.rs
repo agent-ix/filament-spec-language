@@ -8,7 +8,6 @@ use filament_exact::{Cancel, PathSegment, ValueLimits};
 use filament_semantic_value::catalog::Category;
 use fsl_cst::SyntaxLimits as SourceLimits;
 use fsl_foundation::SourceIdentity;
-use fsl_model_intake::package_input;
 use fsl_package::ObligationIdentity;
 use fsl_replay::spine::{self, ParseRequest};
 use fsl_replay::{
@@ -192,7 +191,7 @@ fn request(source_order: Vec<&str>, documents: Vec<Vec<u8>>) -> ReplayRequestWir
         profile_selections: Vec::new(),
         dependencies: Vec::new(),
         replay_target: target,
-        source: ReplaySource::Input(Vec::new().into()),
+        source: ReplaySource::Input(Vec::new().into()).into(),
         observation: Some(observation),
         invocation: Some(invocation.clone()),
         source_invocation: Some(invocation),
@@ -546,7 +545,7 @@ fn d10_replay(reverse: bool) -> (fsl_replay::StateClauseReplayResult, Vec<u8>) {
         profile_selections: Vec::new(),
         dependencies: Vec::new(),
         replay_target: RequestTargetWire::state_clause(target),
-        source: ReplaySource::Input(Vec::new().into()),
+        source: ReplaySource::Input(Vec::new().into()).into(),
         observation: None,
         invocation: None,
         source_invocation: None,
@@ -664,7 +663,7 @@ fn multi_source_dependency_request(
         profile_selections: Vec::new(),
         dependencies: vec![dependency],
         replay_target: target,
-        source: ReplaySource::Input(Vec::new().into()),
+        source: ReplaySource::Input(Vec::new().into()).into(),
         observation: Some(observation),
         invocation: Some(invocation.clone()),
         source_invocation: Some(invocation),

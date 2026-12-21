@@ -365,7 +365,6 @@ fn common_native_clock_guard(include_package: bool) {
         if include_package {
             compile(directory.path(), &unit, json!({"models":models}));
             assert!(!directory.path().join("unit.native").exists());
-            synthesis["i2"] = json!({"work_units":100_000_000_u64});
             let package_result = run(
                 directory.path(),
                 json!({
@@ -534,7 +533,14 @@ fn an_independent_package_plan_check_binds_its_actual_declaration_and_policy_occ
             .iter()
             .find(|row| row.name.as_ref() == name)
             .unwrap();
-        let key = owner.prepare_node_key(&bare, &row.declaration).unwrap();
+        let key = owner
+            .prepare_node_key(
+                &bare,
+                &row.declaration,
+                fixture.bounds(),
+                fixture.storage(),
+            )
+            .expect("the bounded policy node key remains available");
         (
             &row.declaration,
             OccurrenceKey::new(key, fsl_replay_base::test_support::fixture_origin("claim", row.occurrence)),
@@ -931,7 +937,6 @@ fn a_geometric_affine_objective_keeps_its_endpoint_in_a_strict_package() {
              Reach.final.done and Reach.elapsed * 2 + 1 s {comparison} 5 s and Reach.elapsed <= 3 s }}"),
         );
         synthesis.as_object_mut().unwrap().remove("policy");
-        synthesis["i2"] = json!({"work_units":100_000_000_u64});
         std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
         let from_source = run(
             directory.path(),
@@ -1010,7 +1015,6 @@ fn one_step_timed_plans_order_the_delay_before_the_operation() {
         pre LateDelay using guards on M::Machine::later { self.mark = 0 and self.x = 1 s }
         "#;
     synthesis.as_object_mut().unwrap().remove("policy");
-    synthesis["i2"] = json!({"work_units":100_000_000_u64});
     std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
     let snapshot = directory.path().join("initial.json");
     let initial = std::fs::read(&snapshot).unwrap();
@@ -1115,7 +1119,6 @@ fn a_wide_strict_endpoint_admits_the_midpoint_at_its_integer_bit_limit() {
         pre StrictDelay using guards on M::Machine::go { self.x > 170141183460469231731687303715884105729 s }
         "#;
     synthesis.as_object_mut().unwrap().remove("policy");
-    synthesis["i2"] = json!({"work_units":100_000_000_u64});
     std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
 
     for package in [false, true] {
@@ -1235,7 +1238,6 @@ fn uncovered_policy_forms_refuse_before_source_or_package_planning() {
                     + r#"
                     invariant InitialDone using invariants on M::Machine at current { self.done }
                     "#;
-                synthesis["i2"] = json!({"work_units":100_000_000_u64});
                 std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
                 let from_source = run(
                     directory.path(),
@@ -1291,7 +1293,6 @@ fn fixed_tick_and_counted_plan_policy_words_agree_on_both_routes() {
             .replace("time M dense unit s", time)
             .replace("model-time", clock)
             .replace("Int[1,1]", &format!("Int[{length},{length}]"));
-        synthesis["i2"] = json!({"work_units":100_000_000_u64});
         std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
         let from_source = run(directory.path(), json!({
             "models":models, "program":{"source":source("unit.native")}, "synthesis":synthesis,
@@ -1339,7 +1340,6 @@ fn tick_each_cannot_skip_the_only_bad_costamped_activation() {
             )
             .replace("Int[1,1]", "Int[2,2]")
             .replace("satisfies { true }", "satisfies { Reach.elapsed = 2 s }");
-        synthesis["i2"] = json!({"work_units":100_000_000_u64});
         std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
         let from_source = run(
             directory.path(),
@@ -1569,7 +1569,6 @@ fn dense_policy_requires_an_admitted_idle_tail_after_the_actual_final_state() {
     );
     let unit = unit.replace("satisfies { true }", "satisfies { Reach.final.done }")
         + "\ntime invariant Bounded when { self.done } { self.age <= 3 s }\n";
-    synthesis["i2"] = json!({"work_units":100_000_000_u64});
     std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
     let from_source = run(
         directory.path(),
@@ -1706,7 +1705,14 @@ fn directly_check_policy_admission(
         .find(|row| row.name.as_ref() == "Policy")
         .unwrap();
     let occurrence = OccurrenceKey::new(
-        owner.prepare_node_key(&bare, &policy.declaration).unwrap(),
+        owner
+            .prepare_node_key(
+                &bare,
+                &policy.declaration,
+                fixture.bounds(),
+                fixture.storage(),
+            )
+            .expect("the bounded policy node key remains available"),
         fsl_replay_base::test_support::fixture_origin("claim", policy.occurrence),
     );
     let snapshot = read("initial.json");
@@ -1847,7 +1853,6 @@ fn stopped_native_search_replays_the_same_best_plan_on_source_and_package() {
                 "synthesis": {
                     "declaration": "Reach", "initial": "initial.json",
                     "limits": {"max_work": search_work},
-                    "i2": {"work_units": 100_000_000_u64},
                 },
             });
             request
@@ -1937,7 +1942,6 @@ fn a_dense_policy_reads_every_positive_weighted_word() {
             serde_json::from_slice(&std::fs::read(&snapshot_path).unwrap()).unwrap();
         snapshot["populations"][0]["objects"][0]["fields"]["ready"] = json!({"boolean":false});
         std::fs::write(&snapshot_path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
-        synthesis["i2"] = json!({"work_units":100_000_000_u64});
         std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
         let source_result = run(
             directory.path(),

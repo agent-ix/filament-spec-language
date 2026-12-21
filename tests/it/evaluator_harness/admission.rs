@@ -16,7 +16,8 @@ use filament_eval_corpus::{
 use filament_exact::{Cancel, LimitKind, NodeKey, Value, ValueLimits};
 use fsl_foundation::Setting;
 use fsl_replay::spine::{
-    self, CheckedUnit, DependencyInput, ParseRequest, SpineLimits, SuppliedLibrary,
+    self, CheckedUnit, DependencyInput, FrontEndFailure, ParseRequest, SpineLimits,
+    SuppliedLibrary,
 };
 use fsl_replay::WitnessValue;
 use fsl_replay::{
@@ -163,7 +164,7 @@ pub(crate) fn compile(
     })
 }
 
-fn check(source: &Source, dependencies: &[Dependency]) -> Result<CheckedUnit, String> {
+fn check(source: &Source, dependencies: &[Dependency]) -> Result<CheckedUnit, FrontEndFailure> {
     let input = dependency_input(dependencies)?;
     let identity = source_identity(source);
     let limits = SpineLimits::default();
@@ -176,8 +177,7 @@ fn check(source: &Source, dependencies: &[Dependency]) -> Result<CheckedUnit, St
         },
         limits.source,
         &cancel,
-    )
-    .map_err(|_| "parse refused".to_owned())?
+    )?
     .into_value();
     let fixture = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
     let models = spine::select(
@@ -186,8 +186,7 @@ fn check(source: &Source, dependencies: &[Dependency]) -> Result<CheckedUnit, St
         limits.model,
         fixture.bounds(),
         fixture.storage(),
-    )
-    .map_err(|_| "select refused".to_owned())?
+    )?
     .into_value();
     spine::check(
         &parsed,
@@ -201,7 +200,6 @@ fn check(source: &Source, dependencies: &[Dependency]) -> Result<CheckedUnit, St
         ),
     )
     .map(|staged| staged.into_value())
-    .map_err(|_| "check refused".to_owned())
 }
 
 /// One FR-071 `WitnessValue` argument as a kernel value. Version 1 of the
@@ -308,15 +306,9 @@ impl CaseAdmission for StdAdmission {
                 None,
             ));
         }
-        let unit = check(&members.source, &members.dependencies).map_err(|code| {
-            refusal(
-                bundle,
-                case,
-                AdmissionCode::CompileRefused,
-                "/source".to_owned(),
-                Some(code),
-            )
-        })?;
+        let unit = check(&members.source, &members.dependencies).unwrap_or_else(|failure| {
+            panic!("bounded spine admission did not complete: {failure:?}")
+        });
         let functions: &CheckedFunctions = unit.package().checked().functions();
         let identity = functions
             .callable(&members.function)
