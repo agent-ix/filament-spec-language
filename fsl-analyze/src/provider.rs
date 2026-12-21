@@ -1394,13 +1394,14 @@ pub fn encode_scalar_smt_query(
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
     exec: &EvalContext<'_>,
 ) -> Result<fsl_replay::ScalarSmtQuery, ScalarQueryEncodingRefusal> {
-    fsl_replay::encode_scalar_smt_query(selection.target(), limits, output_admission, exec)
-        .map_err(|failure| match failure {
+    fsl_replay::encode_scalar_smt_query(selection.target(), limits, output_admission, exec).map_err(
+        |failure| match failure {
             fsl_replay::ScalarSmtEncodingRefusal::OutputAdmission(failure) => {
                 ScalarQueryEncodingRefusal::OutputAdmission(failure)
             }
             failure => ScalarQueryEncodingRefusal::Encoding(failure),
-        })
+        },
+    )
 }
 
 /// The typed claim target paired with an FR-331 provider request item.
@@ -2239,10 +2240,13 @@ pub fn routed_item<'d>(
     index: RequestIndex,
     claim: &OccurrenceKey,
     named: Option<&BackendId>,
-) -> Option<RequirementItem> {
+    ctx: &mut EvalContext<'_>,
+) -> Result<Option<RequirementItem>, filament_exact::Stop> {
     let mut registry = Registry::new();
     for descriptor in registrations {
-        registry.register(descriptor.clone()).ok()?;
+        if registry.register(descriptor.clone()).is_err() {
+            return Ok(None);
+        }
     }
     let record = fsl_route::request::items_from_requirements(
         package.checker_record().requirements(),
@@ -2252,21 +2256,31 @@ pub fn routed_item<'d>(
     .into_iter()
     .find(|item| item.occurrence() == claim && item.kind() == Capability::ValueValidity);
     if let Some(record) = record {
-        return Some(record.at_index(index));
+        return record
+            .at_index(index, ctx.bounds(), ctx.builder())
+            .map(Some);
     }
-    let extent = crate::analyze::document::boolean_value_clause_extent(package, claim)?;
-    let result_bound = package
+    let Some(extent) = crate::analyze::document::boolean_value_clause_extent(package, claim, ctx)?
+    else {
+        return Ok(None);
+    };
+    let Some(node) = package
         .checker_record()
         .semantic_graph()
-        .node(claim.node().clone())?
-        .semantic_type()?;
-    Some(RequirementItem::value_clause(
+        .node(claim.node().clone())
+    else {
+        return Ok(None);
+    };
+    let Some(result_bound) = node.semantic_type() else {
+        return Ok(None);
+    };
+    Ok(Some(RequirementItem::value_clause(
         index,
         claim.clone(),
         &extent,
         result_bound,
         registry.candidates(Capability::ValueValidity, named),
-    ))
+    )))
 }
 
 /// The FR-331 request item of the Boolean value clause at `claim` over a
@@ -2302,10 +2316,13 @@ pub(crate) fn routed_contract_item<'d>(
     index: RequestIndex,
     claim: &OccurrenceKey,
     named: Option<&BackendId>,
-) -> Option<RequirementItem> {
+    ctx: &mut EvalContext<'_>,
+) -> Result<Option<RequirementItem>, filament_exact::Stop> {
     let mut registry = Registry::new();
     for descriptor in registrations {
-        registry.register(descriptor.clone()).ok()?;
+        if registry.register(descriptor.clone()).is_err() {
+            return Ok(None);
+        }
     }
     let record = fsl_route::request::items_from_requirements(
         package.checker_record().requirements(),
@@ -2315,22 +2332,32 @@ pub(crate) fn routed_contract_item<'d>(
     .into_iter()
     .find(|item| item.occurrence() == claim && item.kind() == Capability::OperationContract);
     if let Some(record) = record {
-        return Some(record.at_index(index));
+        return record
+            .at_index(index, ctx.bounds(), ctx.builder())
+            .map(Some);
     }
-    let extent = crate::analyze::document::boolean_value_clause_extent(package, claim)?;
-    let result_bound = package
+    let Some(extent) = crate::analyze::document::boolean_value_clause_extent(package, claim, ctx)?
+    else {
+        return Ok(None);
+    };
+    let Some(node) = package
         .checker_record()
         .semantic_graph()
-        .node(claim.node().clone())?
-        .semantic_type()?
-        .clone();
-    Some(RequirementItem::operation_contract_clause(
+        .node(claim.node().clone())
+    else {
+        return Ok(None);
+    };
+    let Some(result_bound) = node.semantic_type() else {
+        return Ok(None);
+    };
+    let result_bound = result_bound.clone();
+    Ok(Some(RequirementItem::operation_contract_clause(
         index,
         claim.clone(),
         &extent,
         result_bound,
         registry.candidates(Capability::OperationContract, named),
-    ))
+    )))
 }
 
 /// What a provider item is settled from: the members its request is built
@@ -2796,6 +2823,7 @@ pub(crate) fn settle_items(
     engines: &Engines,
     items: &[AnalyzeItem<'_>],
     cancel: &Cancel,
+    exec: &mut EvalContext<'_>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<Settled, fsl_foundation::budget::OutputAdmissionFailure> {
     let mut settled = Settled::new();
@@ -2826,7 +2854,17 @@ pub(crate) fn settle_items(
         for (index, work) in &members {
             match (&work.routed, work.selection.target()) {
                 (Some(item), Some(target)) => {
-                    let mut local = item.at_index(RequestIndex::new(routed.len()));
+                    let mut local = match item.at_index(
+                        RequestIndex::new(routed.len()),
+                        exec.bounds(),
+                        exec.builder(),
+                    ) {
+                        Ok(local) => local,
+                        Err(stop) => {
+                            settled.insert(*index, Err(Refusal::Incomplete(incomplete_stop(stop))));
+                            continue;
+                        }
+                    };
                     if matches!(&target, ProviderTarget::Value(value) if value.induction().is_some())
                     {
                         local.restrict_to_induction(|id| engines.get(id).map(Engine::descriptor));
@@ -3223,9 +3261,9 @@ fn scalar_smt_inconclusive_record(
     use fsl_replay::{IncompleteCause, InconclusiveCause, SolverStatus, TerminalRecord};
     match cause {
         ScalarQueryInconclusiveCause::Cancelled(source)
-        | ScalarQueryInconclusiveCause::Stopped(fsl_replay_base::outcome::label::Stop::Cancelled(
-            source,
-        )) => TerminalRecord::incomplete(index, backend, IncompleteCause::Cancelled { source }),
+        | ScalarQueryInconclusiveCause::Stopped(
+            fsl_replay_base::outcome::label::Stop::Cancelled(source),
+        ) => TerminalRecord::incomplete(index, backend, IncompleteCause::Cancelled { source }),
         ScalarQueryInconclusiveCause::Stopped(fsl_replay_base::outcome::label::Stop::Stopped(
             record,
         )) => TerminalRecord::incomplete(index, backend, crate::analyze::stop_cause(&record)),

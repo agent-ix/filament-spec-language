@@ -17,7 +17,7 @@
 //! package is read back for the writer, and a dependency's admitted package
 //! is not part of this request.
 
-use filament_exact::Cancel;
+use filament_exact::{Bounds, Cancel, Stop, StorageBudget};
 use fsl_foundation::SourceIdentity;
 use fsl_package::{emit_monitor_plan_over, CheckedPackage, Emission, EmitRefusal, MonitorPlanWire};
 use fsl_replay::spine::{
@@ -64,6 +64,10 @@ pub struct PlanRootRequest<'a> {
     pub target: &'a MonitorTarget,
     /// The FR-252 timing-obligation settings.
     pub settings: &'a TimingObligationSettings,
+    /// The caller's route bounds, shared by both checked-unit passes.
+    pub bounds: &'a Bounds,
+    /// The caller's route storage owner, shared by both checked-unit passes.
+    pub storage: &'a StorageBudget,
 }
 
 /// The plan, its timing obligations and the package that carries it.
@@ -72,7 +76,7 @@ pub struct PlanRoot {
     /// The derived plan.
     plan: TimedMonitorPlan,
     /// The FR-252 timing obligations of the plan.
-    obligations: [TimingObligation; 2],
+    settings: TimingObligationSettings,
     /// The checked-package v2 bytes holding the one `temporal`/
     /// `monitor_plan` node and the four declaration-less entry functions.
     emission: Emission,
@@ -86,8 +90,8 @@ impl PlanRoot {
     }
 
     /// The timing obligations derived with this root's plan.
-    pub fn obligations(&self) -> &[TimingObligation; 2] {
-        &self.obligations
+    pub fn obligations(&self) -> [TimingObligation<'_>; 2] {
+        fsl_replay::plan_obligations(&self.plan, &self.settings)
     }
 
     /// The original final emission, including its retained witness rows.
@@ -134,6 +138,9 @@ pub enum PlanRootRefusal {
     /// The plan-root writer refused.
     #[error("the plan root cannot be written: {0}")]
     Write(#[from] EmitRefusal),
+    /// A bounded operation stopped while deriving or printing the plan.
+    #[error("the plan root stopped: {0:?}")]
+    Stopped(Stop),
 }
 
 fn front_end(failure: fsl_replay::spine::FrontEndFailure) -> PlanRootRefusal {
@@ -152,6 +159,8 @@ fn compile(
     request: &PlanRootRequest<'_>,
     bytes: &[u8],
     cancel: &Cancel,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<CheckedUnit, PlanRootRefusal> {
     let parsed = fsl_replay::spine::parse_with_context(
         &ParseRequest {
@@ -165,9 +174,15 @@ fn compile(
     )
     .map_err(front_end)?
     .into_value();
-    let admitted = select(&parsed, request.packages, request.limits.model, cancel)
-        .map_err(front_end)?
-        .into_value();
+    let admitted = select(
+        &parsed,
+        request.packages,
+        request.limits.model,
+        bounds,
+        storage,
+    )
+    .map_err(front_end)?
+    .into_value();
     let checked = check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -175,7 +190,8 @@ fn compile(
             &admitted,
             &DependencyInput::default(),
             request.limits,
-            cancel,
+            bounds,
+            storage,
         ),
     )
     .map_err(front_end)?
@@ -211,30 +227,51 @@ pub fn emit_plan_root(
     cancel: &Cancel,
 ) -> Result<PlanRoot, PlanRootRefusal> {
     let parser = fsl_cst::ParserContext::new();
-    let authored = compile(&parser, request, request.bytes, cancel)?;
+    let authored = compile(
+        &parser,
+        request,
+        request.bytes,
+        cancel,
+        request.bounds,
+        request.storage,
+    )?;
     let node = clause_of(authored.package(), request.clause)?;
-    let (plan, obligations) = produce(
+    let plan = produce(
         authored.package(),
         request.package_name.clone(),
         node.clause(),
         request.target,
-        request.settings,
-    )?;
-    let entries = render(&spec_from_plan(&plan).map_err(MonitorPlanRefusal::from)?);
+        cancel,
+    )
+    .map_err(monitor_plan_failure)?;
+    let entries =
+        render(&spec_from_plan(&plan, request.bounds, request.storage).map_err(entry_failure)?);
 
     let mut with_entries = request.bytes.to_vec();
     with_entries.push(b'\n');
     with_entries.extend_from_slice(entries.as_bytes());
-    let combined = compile(&parser, request, &with_entries, cancel)?;
+    let combined = compile(
+        &parser,
+        request,
+        &with_entries,
+        cancel,
+        request.bounds,
+        request.storage,
+    )?;
     let node = clause_of(combined.package(), request.clause)?;
-    let (again, _) = produce(
+    let again = produce(
         combined.package(),
         request.package_name.clone(),
         node.clause(),
         request.target,
-        request.settings,
-    )?;
-    if again != plan {
+        cancel,
+    )
+    .map_err(monitor_plan_failure)?;
+    if !again
+        .id()
+        .same(&plan.id(), request.bounds, request.storage)
+        .map_err(PlanRootRefusal::Stopped)?
+    {
         return Err(PlanRootRefusal::EntriesChangedThePlan);
     }
 
@@ -288,8 +325,24 @@ pub fn emit_plan_root(
     )?;
     Ok(PlanRoot {
         plan,
-        obligations,
+        settings: request.settings.clone(),
         emission,
         checked_unit: combined,
     })
+}
+
+fn monitor_plan_failure(error: crate::monitor_plan::MonitorPlanError) -> PlanRootRefusal {
+    match error {
+        crate::monitor_plan::MonitorPlanError::Refused(refusal) => PlanRootRefusal::Plan(refusal),
+        crate::monitor_plan::MonitorPlanError::Stopped(stop) => PlanRootRefusal::Stopped(stop),
+    }
+}
+
+fn entry_failure(error: crate::monitor_entries::EntryError) -> PlanRootRefusal {
+    match error {
+        crate::monitor_entries::EntryError::Refused(refusal) => {
+            PlanRootRefusal::Plan(refusal.into())
+        }
+        crate::monitor_entries::EntryError::Stopped(stop) => PlanRootRefusal::Stopped(stop),
+    }
 }

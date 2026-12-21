@@ -27,13 +27,12 @@ pub(super) fn report(
     if let Some(evidence) = evidence {
         return match evidence.candidate {
             Candidate::Proof => {
-                let report = if exec.bounds().cancel().cause().is_none()
-                    && target.check_induction_proof()
-                {
-                    ProviderReport::Proved
-                } else {
-                    ProviderReport::Unknown
-                };
+                let report =
+                    if exec.bounds().cancel().cause().is_none() && target.check_induction_proof() {
+                        ProviderReport::Proved
+                    } else {
+                        ProviderReport::Unknown
+                    };
                 EngineReport::Provider(Box::new(report))
             }
             Candidate::Refutation(assignments) => {

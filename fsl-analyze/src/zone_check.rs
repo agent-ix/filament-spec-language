@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Facade for EN-6 zone checking, implemented by `fsl-engine-zone`.
 
+pub(crate) use fsl_engine_zone::zone_check::check_timed_refinement_retaining_systems;
 pub use fsl_engine_zone::zone_check::manifest;
 pub(crate) use fsl_engine_zone::zone_check::state_graph_certificate;
 pub use fsl_engine_zone::zone_check::{
-    canonical_symbolic_state, check_free_delay_refinement, check_task_product,
-    check_task_product_with_cancel, check_timed_model, check_timed_refinement,
-    concretise_timed_state_graph_path, decide_timed_state_graph,
+    canonical_symbolic_state, check_free_delay_refinement, check_task_product, check_timed_model,
+    check_timed_refinement, concretise_timed_state_graph_path, decide_timed_state_graph,
     decide_timed_state_graph_with_constraint, explore_task_symbolic, explore_timed_state_graph,
     no_release_task_product_certificate, scale_constants, task_product_certificate, Bound, Dbm,
     DbmError, ScaledConstants, SymbolicEdge, SymbolicGraph, SymbolicIdentity, SymbolicStop,
@@ -19,7 +19,6 @@ pub use fsl_engine_zone::zone_check::{
     ZoneCheckOutcome, ZoneCheckRefusal, ZoneCheckRequest, ZoneReduction, ZoneStats, ZoneStop,
     ZoneUndecided,
 };
-pub(crate) use fsl_engine_zone::zone_check::check_timed_refinement_retaining_systems;
 
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_replay::{
@@ -39,7 +38,9 @@ pub(crate) fn read_back_unchanged(
     identity: serde_json::Value,
     claim: &OccurrenceKey,
 ) -> Option<(serde_json::Value, ZoneCertificate<OccurrenceKey>)> {
-    read_back(built, identity, claim, None)
+    let root = crate::exec_fixture::Root::new();
+    let ctx = root.ctx();
+    read_back(built, identity, claim, None, &ctx)
 }
 
 /// Reads the emitted task certificate with genuine source clock identities.
@@ -51,8 +52,9 @@ pub(crate) fn read_back_unchanged_with_source(
     identity: serde_json::Value,
     claim: &OccurrenceKey,
     source: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
+    ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Option<(serde_json::Value, ZoneCertificate<OccurrenceKey>)> {
-    read_back(built, identity, claim, Some(source))
+    read_back(built, identity, claim, Some(source), ctx)
 }
 
 #[implements("FSpec-FR-418-AC-14")]
@@ -61,20 +63,21 @@ fn read_back(
     identity: serde_json::Value,
     claim: &OccurrenceKey,
     source: Option<&fsl_eval::simulation::model::TimedSystem<'_, '_>>,
+    ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Option<(serde_json::Value, ZoneCertificate<OccurrenceKey>)> {
-    let checked = read_stored_certificate(built).ok()?;
+    let checked = read_stored_certificate(built, ctx).ok()?;
     let wire = match source {
-        Some(source) => checked.to_wire_with_source(identity.clone(), source),
+        Some(source) => checked.to_wire_with_source(identity.clone(), source, ctx),
         None => checked.to_wire(identity.clone()),
     }
     .ok()?;
     let (read, read_identity) = match source {
-        Some(source) => ZoneCertificate::from_wire_with_source(&wire, claim.clone(), source),
+        Some(source) => ZoneCertificate::from_wire_with_source(&wire, claim.clone(), source, ctx),
         None => ZoneCertificate::from_wire(&wire, claim.clone()),
     }
     .ok()?;
     let written = match source {
-        Some(source) => read.to_wire_with_source(read_identity.clone(), source),
+        Some(source) => read.to_wire_with_source(read_identity.clone(), source, ctx),
         None => read.to_wire(read_identity.clone()),
     }
     .ok()?;
