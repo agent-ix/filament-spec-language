@@ -222,7 +222,12 @@ mod tests {
         assert!(matches!(
             repeated,
             fsl_replay::ReplayRefusal::ValueMaterialization(stop)
-                if stop.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                if matches!(
+                    stop,
+                    filament_exact::Stop::Physical(
+                        filament_exact::PhysicalStop::WorkspaceLimit { .. }
+                    )
+                )
         ));
 
         let prefix_bounds = fsl_replay_spine::route::route_bounds(
@@ -248,7 +253,12 @@ mod tests {
         assert!(matches!(
             error,
             fsl_replay::ReplayRefusal::ValueMaterialization(stop)
-                if stop.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                if matches!(
+                    stop,
+                    filament_exact::Stop::Physical(
+                        filament_exact::PhysicalStop::WorkspaceLimit { .. }
+                    )
+                )
         ));
         assert_eq!(visited.get(), 2);
         assert_eq!(
@@ -1618,7 +1628,12 @@ mod tests {
             records[2].terminal().expect("last record").value(),
             TerminalValue::Failed
         ));
-        assert_eq!(failure.cause, fsl_foundation::stop_record::StopCause::StorageLimit);
+        assert!(matches!(
+            failure,
+            filament_exact::Stop::Physical(
+                filament_exact::PhysicalStop::WorkspaceLimit { .. }
+            )
+        ));
     }
 
     /// FR-1052 (TC-3240): the library batch entry settles an uncertified
