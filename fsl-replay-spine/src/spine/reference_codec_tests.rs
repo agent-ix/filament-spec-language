@@ -1019,14 +1019,11 @@ fn source_object_catalogs_borrow_genuine_rows_on_checked_and_admitted_routes() {
     };
     use fsl_package::{
         BarePackage, BareSupply, EmitLimits, ReadEqualityRows, ReadIdentityRows, ReferenceCatalog,
-        ReferenceCatalogError, V2ReadLimits,
+        V2ReadLimits,
     };
-    use fsl_semantics::model::accounting::{
-        ModelNormalizationLimits, NormalizationChargePoint, NormalizationLimitKind,
-    };
+    use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::domain_package::DomainPackageRecord;
     use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, ObservationLimits};
-    use filament_contract_model::NativeJoinBudget;
     use serde_json::json;
 
     let bounds = crate::route::test_bounds();
