@@ -111,11 +111,27 @@ impl GenerateAdmittedInputs {
             Self::Source(_) => None,
         }
     }
+
+    fn bounds(&self) -> &filament_exact::Bounds {
+        match self {
+            Self::Source(inputs) => &inputs.bounds,
+            Self::Package(inputs) => &inputs.bounds,
+        }
+    }
+
+    fn storage(&self) -> &filament_exact::StorageBudget {
+        match self {
+            Self::Source(inputs) => &inputs.storage,
+            Self::Package(inputs) => &inputs.storage,
+        }
+    }
 }
 
 /// Typed source-route inputs retained for the driver's lowering and provider
 /// preparation.
 pub struct GenerateSourceInputs {
+    pub(crate) bounds: filament_exact::Bounds,
+    pub(crate) storage: filament_exact::StorageBudget,
     pub(crate) program: crate::formal_source::FormalSource,
     pub(crate) parsed_program:
         Option<Result<fsl_replay::spine::ParsedUnitSource, fsl_replay::spine::FrontEndFailure>>,
@@ -179,6 +195,8 @@ impl GenerateBoundary {
 
 /// Typed result of the strict checked-package handoff reader.
 pub struct GeneratePackageInputs {
+    pub(crate) bounds: filament_exact::Bounds,
+    pub(crate) storage: filament_exact::StorageBudget,
     pub(crate) package: std::sync::Arc<filament_contract_model::CheckedPackageV2>,
     pub(crate) package_bytes: Vec<u8>,
     pub(crate) identity_rows: fsl_package::ReadIdentityRows,
@@ -374,6 +392,8 @@ impl GeneratePackageInputs {
             &self.package,
             &self.identity_rows,
             self.equality_rows.as_ref(),
+            &self.bounds,
+            &self.storage,
         )
     }
     /// Derive a single owned candidate context and route item from the
@@ -1059,6 +1079,8 @@ pub struct GeneratePackageRequirementRows<'a> {
     rows: &'a [filament_contract_model::RequirementItemRow],
     identity_rows: Option<&'a fsl_package::ReadIdentityRows>,
     equality_rows: Option<&'a fsl_package::ReadEqualityRows>,
+    bounds: &'a filament_exact::Bounds,
+    storage: &'a filament_exact::StorageBudget,
 }
 
 /// Borrowed request context and ledgers for one package-row projection.
@@ -1078,12 +1100,18 @@ pub struct GenerateRouteInputs<'a, 'model> {
 impl<'a> GeneratePackageRequirementRows<'a> {
     /// Build the same typed row view over any checked package returned by
     /// FSL's strict V2 reader, including a source route's own strict read.
-    pub fn new(package: &'a filament_contract_model::CheckedPackageV2) -> Self {
+    pub fn new(
+        package: &'a filament_contract_model::CheckedPackageV2,
+        bounds: &'a filament_exact::Bounds,
+        storage: &'a filament_exact::StorageBudget,
+    ) -> Self {
         Self {
             package,
             rows: package.requirement_items(),
             identity_rows: None,
             equality_rows: None,
+            bounds,
+            storage,
         }
     }
 
@@ -1093,12 +1121,16 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         package: &'a filament_contract_model::CheckedPackageV2,
         identity_rows: &'a fsl_package::ReadIdentityRows,
         equality_rows: Option<&'a fsl_package::ReadEqualityRows>,
+        bounds: &'a filament_exact::Bounds,
+        storage: &'a filament_exact::StorageBudget,
     ) -> Self {
         Self {
             package,
             rows: package.requirement_items(),
             identity_rows: Some(identity_rows),
             equality_rows,
+            bounds,
+            storage,
         }
     }
 

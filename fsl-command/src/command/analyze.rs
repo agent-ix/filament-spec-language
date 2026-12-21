@@ -539,6 +539,8 @@ enum Readout<'d> {
 /// A `package` request (FR-850): the package the strict reader admitted
 /// from the request's bytes, with the request's other members.
 struct PackageSelection {
+    bounds: filament_exact::Bounds,
+    storage: filament_exact::StorageBudget,
     engine_set: Option<EngineSet>,
     admitted: AdmittedHandoff,
     members: Box<RunMembers>,
@@ -1245,6 +1247,8 @@ fn read<'d>(
         let memory = read_memory(&request.memory)?;
         let members = Box::new(read_run_members(&request, &mut intake, caller)?);
         return Ok(Readout::Package(Box::new(PackageSelection {
+            bounds: intake.bounds().clone(),
+            storage: intake.storage().clone(),
             engine_set,
             admitted,
             members,
@@ -1474,6 +1478,8 @@ pub(super) fn admit_generate_inputs(
                 })?;
             Ok(super::generate::GenerateAdmittedInputs::Source(Box::new(
                 super::generate::GenerateSourceInputs {
+                    bounds: intake.bounds().clone(),
+                    storage: intake.storage().clone(),
                     package_name: super::package_name(input.source.source().identity()),
                     spine_limits: caller.spine(),
                     program: input.source,
@@ -1503,6 +1509,8 @@ pub(super) fn admit_generate_inputs(
         }
         Readout::Package(selection) => {
             let PackageSelection {
+                bounds,
+                storage,
                 engine_set: _,
                 admitted,
                 members,
@@ -1523,6 +1531,8 @@ pub(super) fn admit_generate_inputs(
             let members = *members;
             Ok(super::generate::GenerateAdmittedInputs::Package(Box::new(
                 super::generate::GeneratePackageInputs {
+                    bounds,
+                    storage,
                     package_name: admitted.package.name().to_owned(),
                     package: std::sync::Arc::new(admitted.package),
                     package_bytes: admitted.package_bytes,

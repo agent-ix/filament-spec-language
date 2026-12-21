@@ -6409,7 +6409,7 @@ pub struct RequestOverrides<'a> {
     /// of that limit only; every other limit keeps the request's value
     /// (FR-255 Behavior 15). A route refuses `work_units`, `result_units`
     /// and `projection_bytes`, which bound no value.
-    pub accounting: Option<&'a std::collections::BTreeMap<fsl_foundation::AccountingSetting, u64>>,
+    pub accounting: Option<&'a std::collections::BTreeMap<fsl_foundation::Setting, u64>>,
     /// The `clocks` object, as the driver's `--clocks` file carries it. A request
     /// that also carries `clocks` is refused `invalid-request` at stage `request`.
     pub clocks: Option<&'a serde_json::value::RawValue>,
@@ -7960,7 +7960,7 @@ mod tests {
             r#"{"models":[],"call":{"function":"f","arguments":[],"accounting":{"integer_bits":3}}}"#,
         )
         .expect("a valid native-run request");
-        let accounting = [(fsl_foundation::AccountingSetting::IntegerBits, 5)]
+        let accounting = [(fsl_foundation::Setting::ValueIntegerBits, 5)]
             .into_iter()
             .collect();
         let overrides = RequestOverrides {

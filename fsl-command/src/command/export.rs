@@ -635,6 +635,7 @@ fn compile_and_map(
             let export_budget = export_budget.with_execution(&export_bounds, &export_storage);
             fsl_export::produce_compiled_source_export(
                 cancel.clone(),
+                overrides.accounting_over(fsl_replay_base::limits::default_value_limits()),
                 checked,
                 packages,
                 initial,

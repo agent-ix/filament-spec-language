@@ -675,7 +675,7 @@ pub(super) fn run_bytes(
                         *report,
                         &selection,
                         &mut owner,
-                        clause_accounting.unwrap_or_else(fsl_replay::spine::default_accounting),
+                        clause_accounting.unwrap_or_else(fsl_replay_base::limits::default_value_limits),
                         settle.cancel,
                     ))),
                     None => return Err(RunCause::ItemsFault),

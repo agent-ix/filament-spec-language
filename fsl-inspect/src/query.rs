@@ -14,7 +14,7 @@ use alloc::{
 use core::fmt;
 use core::num::NonZeroU64;
 
-use filament_exact::{Cancel, NodeKey};
+use filament_exact::{Bounds, Cancel, NodeKey, StorageBudget, StorageClass};
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{
@@ -71,7 +71,7 @@ impl OmittedEntry {
 
     pub(crate) fn region(occurrence: &OccurrenceKey, region: &SourceRegion) -> Self {
         Self::Region {
-            occurrence: occurrence.to_string(),
+            occurrence: occurrence_identity(occurrence),
             region: region.clone(),
         }
     }
@@ -201,12 +201,12 @@ impl ViewResult {
                     .iter()
                     .map(|entry| {
                         json!({
-                            "occurrence": entry.occurrence.to_string(),
+                            "occurrence": occurrence_identity(&entry.occurrence),
                             "regions": entry.regions.iter().map(region_value).collect::<Vec<_>>(),
                         })
                     })
                     .collect();
-                (node.to_string(), Value::Array(occurrences))
+                (node_identity(node), Value::Array(occurrences))
             })
             .collect();
         json!({
@@ -223,6 +223,30 @@ impl ViewResult {
     pub(crate) fn to_bytes(&self) -> Result<Vec<u8>, serde_json::Error> {
         serde_json::to_vec(&self.document())
     }
+}
+
+fn identity_context() -> (Bounds, StorageBudget) {
+    (
+        Bounds::new(
+            fsl_foundation::setting::default_value_limits(),
+            Cancel::new(),
+        ),
+        StorageBudget::new(StorageClass::Builder, 1 << 24),
+    )
+}
+
+pub(crate) fn node_identity(node: &NodeKey) -> String {
+    let (bounds, storage) = identity_context();
+    fsl_foundation::node_wire::node_key_to_text(node, &bounds, &storage)
+        .map(|text| text.as_str().to_owned())
+        .unwrap_or_else(|_| format!("{node:?}"))
+}
+
+pub(crate) fn occurrence_identity(occurrence: &OccurrenceKey) -> String {
+    let (bounds, storage) = identity_context();
+    occurrence
+        .render(&bounds, &storage)
+        .unwrap_or_else(|_| format!("{occurrence:?}"))
 }
 
 fn region_value(region: &SourceRegion) -> Value {
@@ -669,7 +693,7 @@ impl ViewDocument {
                     .checker_record()
                     .semantic_graph()
                     .nodes()
-                    .find(|node| node.key().to_string() == wanted)
+                    .find(|node| node_identity(&node.key()) == wanted)
                     .ok_or_else(|| unknown("/subject", &self.subject))?;
                 match view {
                     DocumentView::Node => QuerySubject::Node {

@@ -110,7 +110,7 @@ pub(super) fn prepare(
         definition_catalog: core.definition_catalog,
         packages: core.packages,
         model_limits: stage.model,
-        output_limits: super::super::overrides::output_limits(overrides),
+        emit_output_bytes: stage.emit.output_bytes,
         work: super::Work::Plan(Box::new(Work {
             request: selected,
             document,

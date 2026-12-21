@@ -9,7 +9,7 @@
 use alloc::{string::String, vec::Vec};
 use core::fmt;
 use filament_contract_model::CheckedNodeId;
-use filament_exact::{Cancel, NodeKey};
+use filament_exact::{Bounds, Cancel, NodeKey, StorageBudget, StorageClass};
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
 use filament_semantic_value::provenance::OccurrenceKey;
 #[cfg(test)]
@@ -267,19 +267,17 @@ pub(crate) fn package_view<'a>(
     }
     let mut exports = Vec::new();
     for node in graph.semantic_graph().nodes() {
-        if node.declaration().is_some()
-            && budget.admit(cancel, || {
-                OmittedEntry::named("node", node.key().to_string())
-            })?
-        {
-            exports.push(node);
+        if node.declaration().is_some() {
+            let name = node_identity(&node.key(), cancel)?;
+            if budget.admit(cancel, || OmittedEntry::named("node", name))? {
+                exports.push(node);
+            }
         }
     }
     let mut requirements = Vec::new();
     for (key, record) in graph.requirements() {
-        if budget.admit(cancel, || {
-            OmittedEntry::named("requirement", key.to_string())
-        })? {
+        let name = occurrence_identity(key, cancel)?;
+        if budget.admit(cancel, || OmittedEntry::named("requirement", name))? {
             requirements.push((key, record));
         }
     }
@@ -322,12 +320,14 @@ fn take_occurrence<'a>(
     budget: &mut EntryBudget,
     cancel: &Cancel,
 ) -> Result<Option<OccurrenceView<'a>>, StageFailure<InspectCause>> {
-    let kept = budget.admit(cancel, || {
-        OmittedEntry::named("occurrence", key.to_string())
-    })?;
+    let occurrence_name = occurrence_identity(key, cancel)?;
+    let kept = budget.admit(cancel, || OmittedEntry::named("occurrence", occurrence_name.clone()))?;
     let mut kept_regions = 0;
     for region in regions {
-        let admitted = budget.admit(cancel, || OmittedEntry::region(key, region))?;
+        let admitted = budget.admit(cancel, || OmittedEntry::Region {
+            occurrence: occurrence_name.clone(),
+            region: region.clone(),
+        })?;
         if kept && admitted {
             kept_regions += 1;
         }
@@ -373,16 +373,16 @@ fn node_view_with_source_map<'a>(
     };
     let Some(node) = graph.semantic_graph().node(node_key.clone()) else {
         return Err(StageFailure::Refused(InspectCause::UnknownNode {
-            selector: node_key.to_string(),
+            selector: node_identity(node_key, cancel)?,
         }));
     };
     if emission
         .omitted()
         .iter()
-        .any(|omitted| id_names_key(&omitted.node, node_key))
+        .any(|omitted| id_names_key(&omitted.node, node_key, cancel))
     {
         return Err(StageFailure::Refused(InspectCause::SourceCorrespondence {
-            selector: node_key.to_string(),
+            selector: node_identity(node_key, cancel)?,
         }));
     }
     let mut occurrences = Vec::new();
@@ -412,7 +412,7 @@ fn node_view_with_source_map<'a>(
             }
             if !found {
                 return Err(StageFailure::Refused(InspectCause::SourceCorrespondence {
-                    selector: node_key.to_string(),
+                    selector: node_identity(node_key, cancel)?,
                 }));
             }
         }
@@ -423,10 +423,11 @@ fn node_view_with_source_map<'a>(
         .collect::<alloc::collections::BTreeSet<_>>();
     let mut requirements = Vec::new();
     for (key, record) in graph.requirements() {
-        if selected.contains(key)
-            && budget.admit_uncharged(|| OmittedEntry::named("requirement", key.to_string()))
-        {
-            requirements.push((key, record));
+        if selected.contains(key) {
+            let name = occurrence_identity::<InspectCause>(key, cancel)?;
+            if budget.admit_uncharged(|| OmittedEntry::named("requirement", name)) {
+                requirements.push((key, record));
+            }
         }
     }
     Ok(NodeView {
@@ -533,6 +534,36 @@ impl EntryBudget {
     }
 }
 
+fn identity_context(cancel: &Cancel) -> (Bounds, StorageBudget) {
+    (
+        Bounds::new(fsl_foundation::setting::default_value_limits(), cancel.clone()),
+        StorageBudget::new(StorageClass::Builder, 1 << 24),
+    )
+}
+
+fn node_identity<C>(key: &NodeKey, cancel: &Cancel) -> Result<String, StageFailure<C>> {
+    let (bounds, storage) = identity_context(cancel);
+    fsl_foundation::node_wire::node_key_to_text(key, &bounds, &storage)
+        .map(|text| text.as_str().to_owned())
+        .map_err(|_| StageFailure::Fault(filament_semantic_value::catalog::InternalFault::new(
+            "P",
+            "a node identity exceeded inspection bounds",
+        )))
+}
+
+fn occurrence_identity<C>(
+    key: &OccurrenceKey,
+    cancel: &Cancel,
+) -> Result<String, StageFailure<C>> {
+    let (bounds, storage) = identity_context(cancel);
+    key.render(&bounds, &storage).map_err(|_| {
+        StageFailure::Fault(filament_semantic_value::catalog::InternalFault::new(
+            "P",
+            "an occurrence identity exceeded inspection bounds",
+        ))
+    })
+}
+
 /// Convert a source-map lookup failure without changing its identity.
 pub fn unresolved_cause(error: UnresolvedOccurrence, selector: &str) -> InspectCause {
     match error {
@@ -547,8 +578,10 @@ pub fn unresolved_cause(error: UnresolvedOccurrence, selector: &str) -> InspectC
 
 /// Whether the omitted node's structural id `id` (it is in no graph, so it
 /// holds no index segment) names the same node as `key`.
-fn id_names_key(id: &CheckedNodeId, key: &NodeKey) -> bool {
-    fsl_package_base::wire_id::structural_key(id).is_ok_and(|named| named == *key)
+fn id_names_key(id: &CheckedNodeId, key: &NodeKey, cancel: &Cancel) -> bool {
+    let (bounds, storage) = identity_context(cancel);
+    fsl_package_base::wire_id::structural_key(id, &bounds, &storage)
+        .is_ok_and(|named| named == *key)
 }
 
 #[cfg(test)]

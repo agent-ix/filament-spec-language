@@ -7,15 +7,14 @@ use ix_trace_rs::trace;
 #[test]
 #[trace("FR-1022-AC-18")]
 fn reference_snapshot_values_reuse_the_source_population_identity() {
-    use filament_exact::{Cancel, StorageBudget, StorageClass, ValueLimits};
+    use filament_exact::{StorageBudget, StorageClass};
     use fsl_eval::simulation::model::{
         ExpansionLimits, ModelCheckInput, ModelSimulationRequest, PopulationUniverse,
         SubjectRunLimits,
     };
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
-    let cancel = Cancel::new();
-    let bounds = fsl_replay_spine::route::route_bounds(ValueLimits::default(), &cancel);
+    let bounds = fsl_replay_spine::route::test_bounds();
     let storage = StorageBudget::new(StorageClass::Builder, 64 * 1024 * 1024);
     let packages = fsl_model_intake::package_input(
         [include_bytes!(
@@ -357,8 +356,7 @@ fn enum_replay_fixture() -> EnumReplayFixture {
 
     let source_identity = fsl_foundation::SourceIdentity::new("test", "enum-replay");
     let cancel = filament_exact::Cancel::new();
-    let bounds =
-        fsl_replay_spine::route::route_bounds(filament_exact::ValueLimits::default(), &cancel);
+    let bounds = fsl_replay_spine::route::test_bounds();
     let storage =
         filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 64 * 1024 * 1024);
     let source = "language \"ix:native\" edition \"1-draft\";\

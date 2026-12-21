@@ -8,7 +8,7 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{diagnostic::StageFailure, source::provenance::SourceRegion};
 use fsl_package_base::Emission;
 
-use crate::query::OmittedEntry;
+use crate::query::{occurrence_identity, OmittedEntry};
 use crate::{check_cancel, EntryBudget, InspectCause};
 #[cfg(test)]
 use crate::{InspectLimits, View};
@@ -80,21 +80,21 @@ pub(crate) fn outcome_view<'a>(
                 ]
             }
             (Some(fsl_replay::OutcomeLocus::Occurrence { occurrence }), Some(key)) => {
-                if occurrence != &key.to_string() {
+                if occurrence != &occurrence_identity(key) {
                     return Err(StageFailure::Refused(InspectCause::IncompatibleSelection {
                         selector: String::from("outcome occurrence identity mismatch"),
                     }));
                 }
                 let Some(emission) = emission else {
                     return Err(StageFailure::Refused(InspectCause::SourceCorrespondence {
-                        selector: alloc::format!("{}", key),
+                        selector: occurrence_identity(key),
                     }));
                 };
                 match Emission::source_map(emission).regions(key) {
                     Some(regions) => regions.to_vec(),
                     None => {
                         return Err(StageFailure::Refused(InspectCause::SourceCorrespondence {
-                            selector: alloc::format!("{}", key),
+                            selector: occurrence_identity(key),
                         }));
                     }
                 }
@@ -193,7 +193,7 @@ pub(crate) fn counterexample_view<'a>(
     let mut named = Vec::with_capacity(assignments.len());
     for assignment in assignments {
         if !budget.admit(cancel, || {
-            OmittedEntry::named("assignment", assignment.parameter.to_string())
+            OmittedEntry::named("assignment", crate::query::node_identity(&assignment.parameter))
         })? {
             continue;
         }
