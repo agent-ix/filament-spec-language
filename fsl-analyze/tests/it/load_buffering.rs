@@ -591,10 +591,12 @@ fn completed_shapes(
         fsl_analyze::analyze::document::test_support_prove_item(&terminal, &item, output_admission)
             .expect("the actual produced terminal writes");
     if applicable {
-        assert!(
-            fsl_replay::read_outcome_document(&bytes).is_err(),
-            "the diagnostic grant requires the original request context"
-        );
+        assert!(matches!(
+            fsl_replay::read_outcome_document(&bytes),
+            Err(fsl_replay::OutcomeReadError::Diagnostics(
+                fsl_replay::DiagnosticReadError::ContextRequired
+            ))
+        ));
     }
     let read = fsl_replay::read_outcome_document_with_diagnostics(
         &bytes,
@@ -1831,10 +1833,12 @@ fn assert_scoped_native_incomplete<'scope>(
     let bytes =
         fsl_analyze::analyze::document::test_support_prove_item(&terminal, &item, output_admission)
             .expect("actual produced outcome writes");
-    assert!(
-        fsl_replay::read_outcome_document(&bytes).is_err(),
-        "contextless read cannot admit diagnostic grant authority"
-    );
+    assert!(matches!(
+        fsl_replay::read_outcome_document(&bytes),
+        Err(fsl_replay::OutcomeReadError::Diagnostics(
+            fsl_replay::DiagnosticReadError::ContextRequired
+        ))
+    ));
     let read = fsl_replay::read_outcome_document_with_diagnostics(
         &bytes,
         ReplayLimits::default(),
