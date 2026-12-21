@@ -859,6 +859,85 @@ mod tests {
         .expect("the closure")
     }
 
+    fn dispatched_body(closure: &BTreeMap<NodeKey, CheckedBody>) -> &CheckedBody {
+        closure
+            .values()
+            .find(|body| matches!(body.root().kind(), NodeKind::Literal(_)))
+            .expect("the dispatched candidate body")
+    }
+
+    fn dispatched_precondition(closure: &BTreeMap<NodeKey, CheckedBody>) -> &CheckedBody {
+        closure
+            .values()
+            .find(|body| matches!(body.root().kind(), NodeKind::Order(..)))
+            .expect("the dispatched candidate precondition")
+    }
+
+    fn root_literal(body: &CheckedBody) -> &filament_checked::node::CheckedLiteral {
+        match body.root().kind() {
+            NodeKind::Literal(literal) => literal,
+            other => panic!("a literal body root, got {other:?}"),
+        }
+    }
+
+    fn precondition_literal(body: &CheckedBody) -> &filament_checked::node::CheckedLiteral {
+        body.root()
+            .children()
+            .into_iter()
+            .find_map(|child| match child.kind() {
+                NodeKind::Literal(literal) => Some(literal),
+                _ => None,
+            })
+            .expect("the precondition's gate literal")
+    }
+
+    fn assert_same_precondition_shape(left: &CheckedBody, right: &CheckedBody) {
+        let left_root = left.root();
+        let right_root = right.root();
+        match (left_root.kind(), right_root.kind()) {
+            (
+                NodeKind::Order(left_operator, left_kind, left_a, left_b),
+                NodeKind::Order(right_operator, right_kind, right_a, right_b),
+            ) => {
+                assert_eq!(left_operator, right_operator);
+                assert_eq!(left_kind, right_kind);
+                assert_eq!(left_a, right_a);
+                assert_eq!(left_b, right_b);
+            }
+            (left, right) => panic!("matching Order roots, got {left:?} and {right:?}"),
+        }
+        let left_children = left_root.children();
+        let right_children = right_root.children();
+        assert_eq!(left_children.len(), 2);
+        assert_eq!(right_children.len(), 2);
+        assert_eq!(left_children[0].value_type(), right_children[0].value_type());
+        assert_eq!(left_children[1].value_type(), right_children[1].value_type());
+        match (left_children[0].kind(), right_children[0].kind()) {
+            (
+                NodeKind::Attribute {
+                    reference: left_reference,
+                    field: left_field,
+                    optional: left_optional,
+                    derefed: left_derefed,
+                },
+                NodeKind::Attribute {
+                    reference: right_reference,
+                    field: right_field,
+                    optional: right_optional,
+                    derefed: right_derefed,
+                },
+            ) => {
+                assert_eq!(left_reference, right_reference);
+                assert_eq!(left_field, right_field);
+                assert_eq!(left_optional, right_optional);
+                assert_eq!(left_derefed, right_derefed);
+            }
+            (left, right) => panic!("matching attribute children, got {left:?} and {right:?}"),
+        }
+        assert!(matches!(left_children[1].kind(), NodeKind::Literal(_)));
+        assert!(matches!(right_children[1].kind(), NodeKind::Literal(_)));
+    }
+
     /// FR-251 "Build inputs and identity" and FR-251-AC-38 (TC-1081): a
     /// dispatched call reaches the linked candidate's body and its
     /// precondition, so swapping either changes the helper bodies the
@@ -867,31 +946,56 @@ mod tests {
     #[test]
     fn a_dispatched_call_reaches_every_candidate_body_and_precondition() {
         let base = dispatch_closure(1, 0);
-        assert_eq!(
-            format!("{base:?}"),
-            format!("{:?}", dispatch_closure(1, 0)),
-            "equal bodies, equal closure"
-        );
+        let repeated = dispatch_closure(1, 0);
+        assert_eq!(base.keys().collect::<Vec<_>>(), repeated.keys().collect::<Vec<_>>());
         assert!(
-            base.len() >= 2,
+            base.len() == 2,
             "the body and precondition: {:?}",
             base.keys()
+        );
+        let bounds = fixture_bounds();
+        let storage = fixture_storage();
+        assert!(
+            root_literal(dispatched_body(&base))
+                .equals(root_literal(dispatched_body(&repeated)), &bounds, &storage)
+                .expect("compare equal candidate body literals"),
+            "equal candidate body literals, equal closure"
+        );
+        assert_same_precondition_shape(
+            dispatched_precondition(&base),
+            dispatched_precondition(&repeated),
+        );
+        assert!(
+            precondition_literal(dispatched_precondition(&base))
+                .equals(
+                    precondition_literal(dispatched_precondition(&repeated)),
+                    &bounds,
+                    &storage,
+                )
+                .expect("compare equal candidate precondition literals"),
+            "equal candidate precondition literals, equal closure"
         );
         let body = dispatch_closure(5, 0);
         assert_eq!(
             body.keys().collect::<Vec<_>>(),
             base.keys().collect::<Vec<_>>()
         );
-        assert_ne!(
-            format!("{body:?}"),
-            format!("{base:?}"),
-            "a swapped candidate body changes the closure"
+        assert!(
+            !root_literal(dispatched_body(&body))
+                .equals(root_literal(dispatched_body(&base)), &bounds, &storage)
+                .expect("compare changed candidate body literals"),
+            "a changed candidate body changes the closure"
         );
         let precondition = dispatch_closure(1, 3);
-        assert_ne!(
-            format!("{precondition:?}"),
-            format!("{base:?}"),
-            "a swapped candidate precondition changes the closure"
+        assert!(
+            !precondition_literal(dispatched_precondition(&precondition))
+                .equals(
+                    precondition_literal(dispatched_precondition(&base)),
+                    &bounds,
+                    &storage,
+                )
+                .expect("compare changed candidate precondition literals"),
+            "a changed candidate precondition changes the closure"
         );
     }
 }
