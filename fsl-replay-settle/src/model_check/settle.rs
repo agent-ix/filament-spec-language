@@ -2295,6 +2295,7 @@ pub(super) fn row_refused(refusal: ReplayRefusal) -> Result<Row, ModelCheckSettl
         | ReplayRefusal::NativeClausePreparation(_)
         | ReplayRefusal::NativeProtocolKey(_)
         | ReplayRefusal::InitialMapping(_)
+        | ReplayRefusal::ValueMaterialization(_)
         | ReplayRefusal::Provision(_)) => {
             return Err(ModelCheckSettlementError::ReplayMaterialization(Box::new(
                 original,
@@ -2381,21 +2382,39 @@ pub(super) fn row_of_check(
     accepted: impl FnOnce() -> Result<Row, ExpansionStop>,
     ctx: &EvalContext<'_>,
 ) -> Result<Row, ModelCheckSettlementError> {
-    if let Err(ClosureRefusal::Admission(failure)) = &check {
-        if let Some(requested) = failure.allocation_requested() {
-            return Err(ModelCheckSettlementError::NativeConstruction(
-                ExpansionStop::allocation(requested),
-            ));
-        }
-    }
-    if let Err(ClosureRefusal::NotSimulated(refusal)) = &check {
-        if let Some(requested) = refusal.allocation_requested() {
-            return Err(ModelCheckSettlementError::NativeConstruction(
-                ExpansionStop::allocation(requested),
-            ));
-        }
-    }
+    use fsl_eval::simulation::{model::ModelKeyError, NotSimulated};
+    use fsl_semantics::model::observation::AdmissionFailure;
+
     Ok(match check {
+        Err(ClosureRefusal::Admission(failure)) => match *failure {
+            AdmissionFailure::Stopped(stop) => {
+                return Err(settlement_stop(ctx, stop));
+            }
+            failure => {
+                if let Some(requested) = failure.allocation_requested() {
+                    return Err(ModelCheckSettlementError::NativeConstruction(
+                        ExpansionStop::allocation(requested),
+                    ));
+                }
+                row_failed()
+            }
+        },
+        Err(ClosureRefusal::NotSimulated(refusal)) => match *refusal {
+            NotSimulated::Stopped(stop) => {
+                return Err(settlement_stop(ctx, stop));
+            }
+            refusal => {
+                if let Some(requested) = refusal.allocation_requested() {
+                    return Err(ModelCheckSettlementError::NativeConstruction(
+                        ExpansionStop::allocation(requested),
+                    ));
+                }
+                row_failed()
+            }
+        },
+        Err(ClosureRefusal::KeyConstruction(ModelKeyError::Stopped(stop))) => {
+            return Err(settlement_stop(ctx, stop));
+        }
         Err(ClosureRefusal::NativeClause(original)) => {
             return Err(ModelCheckSettlementError::ReplayMaterialization(Box::new(
                 ReplayRefusal::NativeClause(original),
@@ -2615,6 +2634,52 @@ mod family_incomplete_settlement_tests {
                 pending: "storage.pending_bytes",
             },
         )
+    }
+
+    #[test]
+    #[trace("FR-090-AC-27", "FR-259-AC-7")]
+    fn certificate_setup_keeps_portable_and_native_stops() {
+        use super::ReplayRefusal;
+        use filament_exact::CancelCause;
+        use fsl_eval::simulation::{model::ModelKeyError, NotSimulated};
+        use fsl_foundation::stop_record::StopCause;
+        use fsl_semantics::model::observation::AdmissionFailure;
+
+        let context = context(0);
+        let wrap: [fn(Stop) -> ClosureRefusal; 3] = [
+            |stop| ClosureRefusal::Admission(Box::new(AdmissionFailure::Stopped(stop))),
+            |stop| ClosureRefusal::NotSimulated(Box::new(NotSimulated::Stopped(stop))),
+            |stop| ClosureRefusal::KeyConstruction(ModelKeyError::Stopped(stop)),
+        ];
+        for wrap in wrap {
+            let deadline = Stop::Cancelled {
+                cause: CancelCause::Deadline,
+            };
+            let stopped = row_of_check(
+                Err(wrap(deadline)),
+                || panic!("a stopped check cannot accept a certificate"),
+                &context,
+            );
+            assert!(matches!(
+                stopped,
+                Err(ModelCheckSettlementError::ReplayMaterialization(refusal))
+                    if matches!(refusal.as_ref(), ReplayRefusal::Stopped(record)
+                        if record.cause == StopCause::Deadline)
+            ));
+
+            let allocation = Stop::Physical(PhysicalStop::Allocation {
+                requested_bytes: 64,
+            });
+            let stopped = row_of_check(
+                Err(wrap(allocation.clone())),
+                || panic!("a stopped check cannot accept a certificate"),
+                &context,
+            );
+            let Err(ModelCheckSettlementError::NativeConstruction(native)) = stopped else {
+                panic!("the original allocation stop must remain typed");
+            };
+            assert_eq!(native.kernel_stop(), Some(&allocation));
+        }
     }
 
     #[test]

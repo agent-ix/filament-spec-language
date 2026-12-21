@@ -117,9 +117,10 @@ fn native_clause_catalog(
         Pending::Use(Form::Allocation(_) | Form::NativeAllocation { .. }) => {
             fsl_foundation::diagnostic::ALLOCATION_FAILED
         }
-        Pending::BudgetUnavailable => {
-            CatalogCode::new("runtime_invariant", "invocation-ledger-unavailable")
-        }
+        Pending::ReferenceExecutionUnavailable => CatalogCode::new(
+            Code::RuntimeInvariant.as_str(),
+            "reference-execution-unavailable",
+        ),
         Pending::Build(
             Build::Horizon(limit)
             | Build::Domains(fsl_semantics::family::ClassifyFailure::Limit(limit)),

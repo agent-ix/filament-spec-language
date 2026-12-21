@@ -781,7 +781,7 @@ fn settle_hyper_check_with(
                     count = held;
                     row_stopped_run(IncompleteCause::ResourceExhausted, Some(reached))
                 }
-                Err(refusal) => row_refused(refusal)?,
+                Err(refusal) => replay_refused_row(refusal, ctx)?,
             },
             HyperOutcome::BoundReached {
                 depth: reached,
@@ -972,7 +972,7 @@ pub fn settle_hyper_smt(
             output,
             ctx,
         ) {
-            Err(refusal) => row_refused(refusal)?,
+            Err(refusal) => replay_refused_row(refusal, ctx)?,
             Ok(Some(member)) => return Err(HyperSettleRefusal::ProductMismatch { member }),
             Ok(None) => match &outcome.result {
                 HyperSmtResult::InductionNotClosed { depth } => {
@@ -1019,7 +1019,7 @@ pub fn settle_hyper_smt(
                             replay_count = count;
                             row_stopped_run(IncompleteCause::ResourceExhausted, Some(reached))
                         }
-                        Err(refusal) => row_refused(refusal)?,
+                        Err(refusal) => replay_refused_row(refusal, ctx)?,
                     }
                 }
                 HyperSmtResult::BoundReached { depth } => {
@@ -1077,7 +1077,7 @@ fn inductive_row(
 ) -> Result<Row, HyperSettleRefusal> {
     use fsl_replay_certificate_check::settlement_diagnostics::{hyper_initials, HyperInitials};
     let universal_match = match hyper_initials(&request.subject, ctx) {
-        Err(refusal) => return row_refused(refusal).map_err(Into::into),
+        Err(refusal) => return replay_refused_row(refusal, ctx),
         Ok(HyperInitials::Empty) => return Ok(row_inconclusive(InconclusiveCause::NoInitialState)),
         Ok(HyperInitials::Stopped(stop)) => {
             return Err(HyperSettleRefusal::NativeConstruction(stop))
@@ -1086,7 +1086,25 @@ fn inductive_row(
     };
     let checked_witness =
         witness.map(|witness| check_match_witness(request, witness, replay_limits, ctx));
-    if universal_match && !matches!(checked_witness, Some(MatchWitnessCheck::Accepted)) {
+    let witness_accepted = match checked_witness {
+        Some(MatchWitnessCheck::Accepted) => true,
+        Some(MatchWitnessCheck::Refused(refusal)) => {
+            match refusal {
+                ReplayRefusal::Stopped(stop) => {
+                    return Ok(row_stopped_run(IncompleteCause::Stopped { stop }, None));
+                }
+                ReplayRefusal::NativeExpansion(stop) => {
+                    return Err(HyperSettleRefusal::NativeConstruction(stop));
+                }
+                refusal @ ReplayRefusal::ValueMaterialization(_) => {
+                    return replay_refused_row(refusal, ctx);
+                }
+                _ => false,
+            }
+        }
+        None => false,
+    };
+    if universal_match && !witness_accepted {
         return Ok(row_inconclusive(InconclusiveCause::VacuousMatch));
     }
     Ok(row_proof(
@@ -1150,6 +1168,28 @@ fn encoding_refusal(
         SmtEncodingRefusal::Refused(_) => {
             Err(HyperSettleRefusal::ItemIdentity(Box::new(refusal.clone())))
         }
+    }
+}
+
+fn replay_refused_row(
+    refusal: ReplayRefusal,
+    ctx: &EvalContext<'_>,
+) -> Result<Row, HyperSettleRefusal> {
+    match refusal {
+        ReplayRefusal::Stopped(stop) => Ok(row_stopped_run(
+            IncompleteCause::Stopped { stop },
+            None,
+        )),
+        ReplayRefusal::NativeExpansion(stop) => Err(HyperSettleRefusal::NativeConstruction(stop)),
+        ReplayRefusal::ValueMaterialization(stop) => {
+            match super::existential_settle::product_stop(ctx, stop) {
+                fsl_replay_certificate_check::certificate::product::ProductClosureRefusal::Stopped(
+                    cause,
+                ) => Ok(row_stopped_run(cause, None)),
+                refusal => Err(refusal.into()),
+            }
+        }
+        refusal => row_refused(refusal).map_err(Into::into),
     }
 }
 

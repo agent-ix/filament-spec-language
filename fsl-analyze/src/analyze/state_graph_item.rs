@@ -680,6 +680,31 @@ fn run_digital(
             (record, Some(*evidence), over, stats, false)
         }
     };
+    if matches!(
+        record.value().native_value(),
+        TerminalValue::Incomplete(_)
+    ) {
+        let selected_instance = match item_instance(&record, read.claim, over.as_ref()) {
+            Ok(instance) => instance,
+            Err(_) => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
+        };
+        return super::reference_output::graph(
+            &system,
+            EngineReport::StateGraph(Box::new(GraphReport {
+                backend_instance: None,
+                backend_counterexample: None,
+                backend_evidence: None,
+                record,
+                instance: selected_instance,
+                exploration: stats,
+                counterexample: None,
+                evidence: None,
+                certificate_document: None,
+                checker: None,
+            })),
+            exec,
+        );
+    }
     let wire = match evidence
         .as_ref()
         .map(|evidence| evidence_wire(read, evidence, over.as_ref(), exec))
@@ -726,11 +751,26 @@ fn graph_replay_refusal(refusal: Box<ReplayRefusal>) -> EngineReport {
     if super::is_replay_materialization_failure(refusal.as_ref()) {
         return EngineReport::Refused(Refusal::ReplayMaterialization(refusal));
     }
-    let allocation = super::document::effect_decision::ReplayAllocation::default();
-    let _: Result<(), _> = allocation.capture(Err(*refusal));
-    allocation
-        .report()
-        .unwrap_or_else(|| EngineReport::Refused(Refusal::Failed(super::items::BROKEN)))
+    match *refusal {
+        ReplayRefusal::Stopped(record) => {
+            return EngineReport::Refused(Refusal::Incomplete(crate::analyze::stop_cause(
+                &record,
+            )));
+        }
+        ReplayRefusal::NativeExpansion(stop) => {
+            return EngineReport::Refused(super::items::native_construction(stop));
+        }
+        ReplayRefusal::ValueMaterialization(stop) => {
+            return EngineReport::Refused(super::items::kernel_stop_refusal(stop));
+        }
+        refusal => {
+            let allocation = super::document::effect_decision::ReplayAllocation::default();
+            let _: Result<(), _> = allocation.capture(Err(refusal));
+            allocation
+                .report()
+                .unwrap_or_else(|| EngineReport::Refused(Refusal::Failed(super::items::BROKEN)))
+        }
+    }
 }
 
 #[implements("FR-1051-AC-22")]
@@ -1112,6 +1152,37 @@ fn run_timed(
                 });
             }
         };
+        if matches!(
+            record.value().native_value(),
+            TerminalValue::Incomplete(_)
+        ) {
+            let selected_instance = match item_instance(&record, read.claim, over.as_ref()) {
+                Ok(instance) => instance,
+                Err(_) => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
+            };
+            let report = GraphReport {
+                backend_instance: None,
+                backend_counterexample: None,
+                backend_evidence: None,
+                record,
+                instance: selected_instance,
+                exploration: fsl_replay::RunStats {
+                    product_states: graph.stats.symbolic_states,
+                    product_edges: graph.stats.retained_edges,
+                    ..fsl_replay::RunStats::default()
+                },
+                counterexample: None,
+                evidence: None,
+                certificate_document: None,
+                checker: None,
+            };
+            if fold.push(InstanceVerdict::NotProved(Some(Box::new(report))))
+                == InstanceRecordStep::Stop
+            {
+                break;
+            }
+            continue;
+        }
         let wire = evidence
             .as_ref()
             .map(|evidence| evidence_wire(read, evidence, over.as_ref(), exec))
@@ -1191,6 +1262,10 @@ fn combined_report(read: &Run<'_, '_>, fold: ReportFold) -> EngineReport {
     let report = match fold.finish() {
         Ok(Combined::Refuted { outcome, .. }) => outcome,
         Ok(Combined::Proved { proofs }) => proofs.into_iter().next().flatten(),
+        Ok(Combined::NotProved {
+            outcome: Some(report),
+            ..
+        }) => return EngineReport::StateGraph(*report),
         Ok(Combined::NotProved { .. }) => {
             return no_timed_graph_decision(
                 read,

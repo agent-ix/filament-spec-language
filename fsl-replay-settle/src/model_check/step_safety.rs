@@ -186,10 +186,16 @@ pub fn certify_step_records<'r, 'p>(
             (retain_stopped_cause(cause, ctx)?, None)
         }
         Some(Ok(SmtProofCheck::Kernel(stop))) => {
-            match crate::settling::ctx_stop_cause(ctx, stop.clone()) {
-                Some(cause) => (retain_stopped_cause(cause, ctx)?, None),
-                None => return Err(StepCertificationError::NativeConstruction(stop.into())),
-            }
+            let cause = match stop {
+                Stop::Cancelled { cause } => IncompleteCause::Cancelled { source: cause },
+                stop => match ctx.portable_stop(stop, None) {
+                    Ok(stop) => IncompleteCause::Stopped { stop },
+                    Err(fsl_foundation::stop_record::NotAStop(stop)) => {
+                        return Err(StepCertificationError::NativeConstruction(stop.into()));
+                    }
+                },
+            };
+            (retain_stopped_cause(cause, ctx)?, None)
         }
         Some(Ok(SmtProofCheck::Fault(_))) => (BackendCertificate::Fault, None),
     };
@@ -299,12 +305,14 @@ pub struct StepRecordsSettlement {
     pub(super) storage: StorageLease,
 }
 
-/// Aggregate safety selects its own parent's original row, or owns a separate
-/// result. No public row materializer accepts this index or another source.
+/// Aggregate safety selects its parent's original row or stopped hypothesis,
+/// or owns a separate result. The issuing parent alone resolves these indices.
 #[derive(Debug)]
 pub enum StepSafety {
     /// The original retained row selected by the first applicable rule.
     Record(usize),
+    /// The original stopped hypothesis selected by the first applicable rule.
+    Hypothesis(usize),
     /// An independent aggregate result, including genuine Initial replay.
     Settlement(Box<StepSimulationSettlement>),
 }
@@ -422,7 +430,7 @@ fn fold_selected_records(
             }
         });
     }
-    let safety = match decisive_row(
+    let safety = match decisive_safety(
         verdicts,
         hypotheses,
         &mut certification,
@@ -431,7 +439,7 @@ fn fold_selected_records(
     )
     .map_err(StepSimulationRefusal::Settlement)?
     {
-        Some(row) => StepSafety::Settlement(Box::new(settled(row))),
+        Some(safety) => safety,
         None => match records.iter().position(|row| row.certification().is_none()) {
             Some(index) => StepSafety::Record(index),
             None => StepSafety::Settlement(Box::new(settled(proof_row(
@@ -444,6 +452,7 @@ fn fold_selected_records(
     };
     let (safety_basis, safety_truth) = match &safety {
         StepSafety::Record(index) => records[*index].metadata(),
+        StepSafety::Hypothesis(_) => (SettlementBasis::Unavailable, Truth::Unavailable),
         StepSafety::Settlement(row) => (row.basis, row.truth),
     };
     Ok(StepRecordsSettlement {
@@ -584,14 +593,14 @@ mod folding_tests {
 /// Original FR-468 rule order, with whole-refinement Initial replay kept apart
 /// from the per-query row materialization.
 #[implements("FR-146-AC-8", "FR-1051-AC-43", "FR-1051-AC-44")]
-fn decisive_row(
+fn decisive_safety(
     verdicts: &[StepRecordVerdict<'_>],
     hypotheses: &[HypothesisVerdict<'_>],
     certification: &mut StepCertification<'_, '_>,
     replay_initial: Option<InitialRefinementReplay<'_>>,
     ctx: &mut EvalContext<'_>,
-) -> Result<Option<Row>, ModelCheckSettlementError> {
-    if matches!(verdicts[0].decision, EffectiveStepDecision::Counterexample) {
+) -> Result<Option<StepSafety>, ModelCheckSettlementError> {
+    let row = if matches!(verdicts[0].decision, EffectiveStepDecision::Counterexample) {
         let replayed = match replay_initial {
             Some(candidate) if candidate.record == 0 && candidate.query == QueryPart::Base =>
                 fsl_replay_certificate_check::model_check::refinement_replay::replay_initial_refinement_query(
@@ -599,46 +608,43 @@ fn decisive_row(
                 ),
             _ => Ok(RefinementTraceSettlement::Inconclusive(initial_no_value_cause())),
         };
-        return Ok(Some(match replayed {
+        match replayed {
             Ok(RefinementTraceSettlement::Reproduced { failure: fsl_replay_base::model_check::counterexample::RefinementFailure::InitialNotAbstract { .. }, .. }) => row_refuted(SettlementBasis::DecisiveCounterexample),
             Ok(RefinementTraceSettlement::Reproduced { .. }) => row_inconclusive(InconclusiveCause::ReplayParity(initial_no_value_cause())),
             Ok(RefinementTraceSettlement::Inconclusive(cause)) => row_inconclusive(InconclusiveCause::ReplayParity(cause)),
             Ok(RefinementTraceSettlement::Stopped(reached)) => row_stopped_run(IncompleteCause::ResourceExhausted, Some(reached)),
             Err(ReplayRefusal::Stopped(stop)) => row_stopped_run(IncompleteCause::Stopped { stop }, None),
             Err(refusal) => row_refused(refusal)?,
-        }));
-    }
-    if let Some(hypothesis) = hypotheses
+        }
+    } else if let Some((index, hypothesis)) = hypotheses
         .iter()
-        .find(|hypothesis| hypothesis.label != ItemLabel::Proved)
+        .enumerate()
+        .find(|(_, hypothesis)| hypothesis.label != ItemLabel::Proved)
     {
-        return Ok(Some(row_inconclusive(
-            InconclusiveCause::HypothesesNotEstablished {
-                hypothesis: hypothesis.occurrence.node().clone(),
-                result: hypothesis.label,
-            },
-        )));
-    }
-    if verdicts
+        if hypothesis.label == ItemLabel::Incomplete {
+            return Ok(Some(StepSafety::Hypothesis(index)));
+        }
+        row_inconclusive(InconclusiveCause::HypothesesNotEstablished {
+            hypothesis: hypothesis.occurrence.node().clone(),
+            result: hypothesis.label,
+        })
+    } else if verdicts
         .iter()
         .skip(1)
         .any(|row| matches!(row.decision, EffectiveStepDecision::Counterexample))
     {
-        return Ok(Some(row_inconclusive(
-            InconclusiveCause::InductionNotClosed {
-                depth: STEP_INDUCTION_DEPTH,
-            },
-        )));
-    }
-    if let Some((rule, at, _)) = &certification.rejected {
-        return Ok(Some(row_inconclusive(
-            InconclusiveCause::CertificateRejected {
-                rule: *rule,
-                at: at.clone(),
-            },
-        )));
-    }
-    Ok(None)
+        row_inconclusive(InconclusiveCause::InductionNotClosed {
+            depth: STEP_INDUCTION_DEPTH,
+        })
+    } else if let Some((rule, at, _)) = &certification.rejected {
+        row_inconclusive(InconclusiveCause::CertificateRejected {
+            rule: *rule,
+            at: at.clone(),
+        })
+    } else {
+        return Ok(None);
+    };
+    Ok(Some(StepSafety::Settlement(Box::new(settled(row)))))
 }
 
 fn initial_no_value_cause() -> fsl_replay_base::result::DisagreementCause {
