@@ -973,8 +973,10 @@ fn a_forged_step_level_locked_entry_that_diverges_is_a_bad_state() {
         .expect("the locked entry node");
     forged.obligation = obligation(&live);
     let dim = forged.nodes[entry].zone.dim();
+    let route = TestRoot::new();
+    let exec = route.exec();
     crate::timed_zone_checker::edit_zone(&mut forged.nodes[entry].zone, |zone| {
-        *zone = Zone::universe(dim);
+        *zone = Zone::universe(dim, &exec).expect("fixture zone fits");
     });
     assert_zone_verdict!(
         verdict(&live, &forged),

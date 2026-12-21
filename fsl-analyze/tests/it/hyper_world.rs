@@ -801,8 +801,13 @@ impl World {
         let [clause] = package.checked().hyper_clauses() else {
             panic!("{declaration}: one checked hyper clause");
         };
-        let clause = clause.clone();
-        let evaluator_clause = clause.clone();
+        let fixture = FixtureContext::new();
+        let clause = clause
+            .checked_copy(fixture.bounds(), fixture.storage())
+            .expect("the hyper clause copies within fixture bounds");
+        let evaluator_clause = clause
+            .checked_copy(fixture.bounds(), fixture.storage())
+            .expect("the evaluator hyper clause copies within fixture bounds");
         let mut snapshots = BTreeMap::new();
         let initial = starts
             .iter()

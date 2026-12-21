@@ -278,6 +278,7 @@ fn reset_process_shares_free_delay_choice_and_selects_proper_extrema() {
     let root = route::TestRoot::new();
     let limits = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
     let item = ItemExec::new(root.exec(), limits.max_state_edge_visits);
+    let free_delays = |rows| item.boxed(rows).expect("fixture delay rows fit");
     let edge = |from, choice, to| ProbEdge {
         from,
         choice,
@@ -290,21 +291,21 @@ fn reset_process_shares_free_delay_choice_and_selects_proper_extrema() {
     };
     prefix.edges = vec![
         edge(initial, ProductAction::UnitDelay, initial),
-        edge(initial, ProductAction::FreeDelays(Vec::new()), row),
+        edge(initial, ProductAction::FreeDelays(free_delays(Vec::new())), row),
         edge(
             row,
-            ProductAction::FreeDelays(vec![FreeDelayRow {
+            ProductAction::FreeDelays(free_delays(vec![FreeDelayRow {
                 given: Vec::new(),
                 free: vec![(identity(), fsl_replay::FreeDelay::Tick(0))],
-            }]),
+            }])),
             zero_root,
         ),
         edge(
             row,
-            ProductAction::FreeDelays(vec![FreeDelayRow {
+            ProductAction::FreeDelays(free_delays(vec![FreeDelayRow {
                 given: Vec::new(),
                 free: vec![(identity(), fsl_replay::FreeDelay::Tick(1))],
-            }]),
+            }])),
             one_root,
         ),
         edge(zero_root, ProductAction::TerminalStutter, zero_root),

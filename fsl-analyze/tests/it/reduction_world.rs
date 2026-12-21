@@ -687,7 +687,7 @@ pub(crate) fn replay_unit_result(
             selected(),
             fsl_replay::OccurrenceKey::new(
                 crate::fixture_ids::node_key([7]),
-                fsl_replay::Origin::new(fsl_replay::Role::new("declaration"), 0),
+                fsl_replay_base::test_support::fixture_origin("declaration", 0),
             ),
         ),
         source: std::sync::Arc::new(witness_source()),

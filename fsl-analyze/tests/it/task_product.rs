@@ -688,8 +688,10 @@ fn periodic_overload_keeps_queue_overflow_as_an_open_frontier() {
             .iter()
             .find(|node| node.stop == TaskProductSearchStop::QueueOverflow)
             .expect("the overflow boundary is retained");
+        let root = TestRoot::new();
+        let mut exec = root.exec();
         let trace_state = product
-            .replay_trace(&boundary.trace, &mut TestRoot::new().exec())
+            .replay_trace(&boundary.trace, &mut exec)
             .expect("frontier path replays to the checked product");
         let state = if boundary.final_delay.is_zero() {
             trace_state
@@ -698,19 +700,19 @@ fn periodic_overload_keeps_queue_overflow_as_an_open_frontier() {
                 .delay(
                     &trace_state,
                     &boundary.final_delay,
-                    &mut TestRoot::new().exec(),
+                    &mut exec,
                 )
                 .expect("frontier tail delay is admitted")
                 .expect("frontier tail delay reaches the recorded node")
         };
         assert_eq!(
             product
-                .state_key(&state, &TestRoot::new().exec())
+                .state_key(&state, &exec)
                 .expect("frontier state has a finite key"),
             boundary.state_key
         );
         let blocked = product
-            .queue_cap_blocked(&state)
+            .queue_cap_blocked(&state, &mut exec)
             .expect("the checked source transitions are available");
         assert!(
             blocked,

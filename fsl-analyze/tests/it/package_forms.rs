@@ -88,7 +88,10 @@ fn package_union_function_call_matches_source() {
         )
         .expect("the package identity supply joins");
     let source = compiled.checked();
-    let name = |function: &str| QualifiedName::unqualified(function).expect("function name");
+    let name = |function: &str| {
+        QualifiedName::unqualified(function, fixture_bounds(), fixture_storage())
+            .expect("function name")
+    };
     let objects = ObjectEnvironment::default();
     let root = TestRoot::new();
     let mut exec = root.exec();
@@ -145,7 +148,9 @@ fn source_and_package_enum_members_preserve_order() {
         .expect("the authentic enum rows join");
     let source = handoff.compiled.checked();
     let objects = ObjectEnvironment::default();
-    let name = |function: &str| QualifiedName::unqualified(function).unwrap();
+    let name = |function: &str| {
+        QualifiedName::unqualified(function, fixture_bounds(), fixture_storage()).unwrap()
+    };
     let mut members = Vec::new();
     let root = TestRoot::new();
     let mut exec = root.exec();
@@ -223,7 +228,7 @@ fn a_model_union_tuple_payload_has_source_invariant_and_state_graph_parity() {
     let root = TestRoot::new();
     let mut exec = root.exec();
     for (function, expected) in [("tupleFirst", 1_i64), ("tupleSecond", 2_i64)] {
-        let function = QualifiedName::unqualified(function).unwrap();
+        let function = QualifiedName::unqualified(function, fixture_bounds(), fixture_storage()).unwrap();
         let arguments = vec![Value::Integer(fixture_integer_value(1))];
         let source = compiled
             .checked()
@@ -343,7 +348,7 @@ fn source_tuple_positions_have_source_values() {
     let root = TestRoot::new();
     let mut exec = root.exec();
     for function in ["sourceFirst", "sourceFlag"] {
-        let name = QualifiedName::unqualified(function).unwrap();
+        let name = QualifiedName::unqualified(function, fixture_bounds(), fixture_storage()).unwrap();
         let arguments = vec![Value::Integer(fixture_integer_value(1))];
         let source = handoff
             .compiled
@@ -1398,7 +1403,8 @@ fn package_state_clauses_equal_their_source_forms() {
     let root = TestRoot::new();
     let mut exec = root.exec();
     for (name, observations) in &cases {
-        let qualified = QualifiedName::unqualified(*name).expect("a clause name");
+        let qualified = QualifiedName::unqualified(*name, fixture_bounds(), fixture_storage())
+            .expect("a clause name");
         let from_source = source
             .evaluate_clause(&qualified, observations, &mut exec)
             .expect("the source clause evaluates");
@@ -1420,13 +1426,23 @@ fn package_state_clauses_equal_their_source_forms() {
         let pre_obs = &cases[precondition].1;
         let post_obs = &cases[postcondition].1;
         let set = [
-            (QualifiedName::unqualified("Inc").expect("a name"), post_obs),
             (
-                QualifiedName::unqualified("CanInc").expect("a name"),
+                QualifiedName::unqualified("Inc", fixture_bounds(), fixture_storage())
+                    .expect("a name"),
+                post_obs,
+            ),
+            (
+                QualifiedName::unqualified("CanInc", fixture_bounds(), fixture_storage())
+                    .expect("a name"),
                 pre_obs,
             ),
             (
-                QualifiedName::unqualified("NotAboveThree").expect("a name"),
+                QualifiedName::unqualified(
+                    "NotAboveThree",
+                    fixture_bounds(),
+                    fixture_storage(),
+                )
+                .expect("a name"),
                 &cases[0].1,
             ),
         ];

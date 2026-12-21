@@ -228,15 +228,9 @@ fn clockful_no_release_transport_preserves_context_and_rejects_tampering() {
     assert_eq!(read.admitted, built.admitted);
     assert_eq!(read.edges.len(), built.edges.len());
     assert_eq!(
-        read.edges
-            .iter()
-            .map(|edge| (edge.from, edge.to, edge.part, &edge.horizon, &edge.silent))
-            .collect::<Vec<_>>(),
-        built
-            .edges
-            .iter()
-            .map(|edge| (edge.from, edge.to, edge.part, &edge.horizon, &edge.silent))
-            .collect::<Vec<_>>()
+        read.to_wire_with_source(json!({}), product.source(), &exec)
+            .expect("the read certificate writes unchanged"),
+        wire
     );
     assert_eq!(
         read.to_wire_with_source(identity, product.source(), &exec)
@@ -335,7 +329,13 @@ fn clockful_no_release_transport_preserves_context_and_rejects_tampering() {
         .push(json!({"node":0,"target":0,"transition":null,"horizon":[]}));
     let read = decode(&delay);
     assert!(read.edges.last().expect("delay").transition.is_none());
-    assert_eq!(read.edges.last().expect("delay").horizon, Some(Vec::new()));
+    assert!(read
+        .edges
+        .last()
+        .expect("delay")
+        .horizon
+        .as_ref()
+        .is_some_and(Vec::is_empty));
     assert_eq!(
         read.to_wire_with_source(json!({}), product.source(), &exec)
             .expect("delay and horizon write unchanged"),
@@ -387,17 +387,6 @@ fn the_no_reachable_release_producer_certificate_is_accepted_from_its_json() {
         assert_eq!(read.admitted, built.admitted);
         assert_eq!(read.lu_bounds, built.lu_bounds);
         assert_eq!(read.edges.len(), built.edges.len());
-        assert_eq!(
-            read.edges
-                .iter()
-                .map(|edge| (edge.from, edge.to, edge.part, &edge.horizon, &edge.silent))
-                .collect::<Vec<_>>(),
-            built
-                .edges
-                .iter()
-                .map(|edge| (edge.from, edge.to, edge.part, &edge.horizon, &edge.silent))
-                .collect::<Vec<_>>()
-        );
         assert_eq!(
             read.to_wire(identity).expect("read certificate writes"),
             wire

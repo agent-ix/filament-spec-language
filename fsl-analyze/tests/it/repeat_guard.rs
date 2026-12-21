@@ -105,6 +105,8 @@ impl Fixture {
 #[test]
 fn a_guard_over_an_entry_binder_is_pre_test_and_skips_the_body() {
     let fixture = Fixture::entry_guard();
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let outcome = check_protocol(
         ProtocolCheckRequest {
             fingerprint: None,
@@ -121,7 +123,7 @@ fn a_guard_over_an_entry_binder_is_pre_test_and_skips_the_body() {
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        &Cancel::new(),
+        &mut exec,
     )
     .expect("the checked request runs");
     assert!(
@@ -178,13 +180,15 @@ fn a_repeat_visible_and_guard_read_the_latest_body_attempt_result() {
         "the repeat owned by role c reads both the visibility and guard binder"
     );
 
-    let model = ModelSystem::new(subject.model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
+    let root = crate::route::TestRoot::new();
+    let model = ModelSystem::new(subject.model.simulation.clone(), &mut root.exec()).expect("the subject admits");
     let system =
-        ProtocolSystem::new(model, &subject, Tso::new(4), &mut crate::route::TestRoot::new().exec()).expect("the TSO protocol system builds");
+        ProtocolSystem::new(model, &subject, Tso::new(4), &mut root.exec()).expect("the TSO protocol system builds");
     let reached = system
         .reachable(
             std::num::NonZeroUsize::new(1).expect("one is nonzero"),
             10_000,
+            &|| root.exec(),
         )
         .expect("the bounded litmus state graph is finite");
     let paths = protocol_paths(&reached.states);

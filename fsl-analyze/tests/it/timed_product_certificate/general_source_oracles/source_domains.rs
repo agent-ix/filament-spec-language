@@ -233,7 +233,7 @@ fn general_timed_context_distinguishes_bounded_source_from_divergence() {
         );
         for origin in initial {
             assert!(
-                system.actions(origin.discrete()).is_err(),
+                system.actions(origin.discrete(), &mut exec).is_err(),
                 "the bare model cannot authenticate the timed post-presence frame"
             );
             let actions = timed

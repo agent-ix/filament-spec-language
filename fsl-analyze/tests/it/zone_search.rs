@@ -867,10 +867,8 @@ fn a_safety_proof_carries_a_reachability_certificate() {
     assert_eq!(admitted.start, 0);
     assert!(admitted.path.is_empty());
     assert_eq!(admitted.target, DivergentTarget::Quiescent(0));
-    assert_eq!(
-        certificate,
-        proved(claim(&four, ZoneCheckLimits::default(), &Cancel::new()))
-    );
+    let repeated = proved(claim(&four, ZoneCheckLimits::default(), &Cancel::new()));
+    assert_eq!(format!("{certificate:#?}"), format!("{repeated:#?}"));
 
     let deadlock_free = proved(deadlock(&four));
     assert_eq!(
@@ -941,10 +939,11 @@ fn a_locked_node_is_listed_with_its_edges() {
 }
 
 fn edge_index(certificate: &Certificate, edge: &CertEdge) -> usize {
+    let expected = format!("{edge:#?}");
     certificate
         .edges
         .iter()
-        .position(|other| other == edge)
+        .position(|other| format!("{other:#?}") == expected)
         .expect("a listed edge")
 }
 
