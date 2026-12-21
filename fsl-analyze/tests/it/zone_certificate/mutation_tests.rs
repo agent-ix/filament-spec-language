@@ -239,13 +239,18 @@ fn check_fixture(claim_name: &str, route: &str, run: Run) {
                 Some(value) => Some(read_state_graph(value)?),
                 None => None,
             };
-            let (mut certificate, found_identity) = ZoneCertificate::from_wire_with_source(
+            let (mut certificate, found_identity) = match ZoneCertificate::from_wire_with_source(
                 &base,
                 obligation.clone(),
                 &timed,
                 &crate::route::TestRoot::new().exec(),
-            )
-            .ok()?;
+            ) {
+                Ok(read) => read,
+                Err(error) if zone_certificate_wire_has_no_verdict(&error) => {
+                    panic!("zone certificate read had no verdict during mutation: {error:?}")
+                }
+                Err(_) => return None,
+            };
             if found_identity != identity {
                 return None;
             }
@@ -379,6 +384,29 @@ fn check_fixture(claim_name: &str, route: &str, run: Run) {
         mutations > 0,
         "the zone certificate has generated mutations"
     );
+}
+
+fn zone_certificate_wire_has_no_verdict(error: &fsl_replay::ZoneCertificateWireError) -> bool {
+    matches!(
+        error,
+        fsl_replay::ZoneCertificateWireError::ClockLayout { source, .. }
+            if matches!(
+                source.as_ref(),
+                fsl_eval::simulation::model::ModelRestoreError::Key(
+                    fsl_eval::simulation::model::ModelKeyError::Stopped(_)
+                        | fsl_eval::simulation::model::ModelKeyError::Encoding(
+                            fsl_foundation::diagnostic::EncodingRefusal::Limit(_)
+                                | fsl_foundation::diagnostic::EncodingRefusal::Allocation { .. }
+                        )
+                        | fsl_eval::simulation::model::ModelKeyError::Origins(
+                            fsl_semantics::model::object_environment::ReferenceOriginProjectionError::Stopped(_)
+                                | fsl_semantics::model::object_environment::ReferenceOriginProjectionError::Allocation { .. }
+                                | fsl_semantics::model::object_environment::ReferenceOriginProjectionError::SizeOverflow
+                        )
+                        | fsl_eval::simulation::model::ModelKeyError::SizeOverflow
+                )
+            )
+    )
 }
 
 fn read_state_graph(value: Value) -> Option<StateGraphPart> {
