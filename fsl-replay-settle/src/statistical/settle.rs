@@ -16,21 +16,20 @@ use fsl_foundation::exec::Exec;
 use fsl_foundation::{BackendId, RequestIndex};
 use ix_trace_rs::implements;
 
+use crate::settling::{settled_record, SettledEvidence};
+use crate::TerminalRecord;
 use fsl_replay_base::limits::statistical_limits::StatisticalLimit;
 use fsl_replay_base::model_check::bound::verdict::{Decision, UndecidedCause};
+use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError;
+use fsl_replay_base::proof_result::certificate_refusals::ExactProbabilityGraphError;
+use fsl_replay_base::proof_result::{
+    InconclusiveCause, StatisticalRequestRefusal, TerminalValue, UnavailabilityCause,
+};
+use fsl_replay_base::result::terminal_data::IncompleteCause;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_replay_base::statistical::vocabulary::{
     OnEachRead, StatisticalOutcome, StatisticalRefusal, StatisticalStop, StatisticalUnsupported,
 };
-use fsl_replay_base::result::terminal_data::ModelCheckLimit;
-use crate::settling::{settled_record, SettledEvidence};
-use crate::TerminalRecord;
-use fsl_replay_base::proof_result::{
-    InconclusiveCause, StatisticalRequestRefusal, TerminalValue,
-    UnavailabilityCause,
-};
-use fsl_replay_base::result::terminal_data::IncompleteCause;
-use fsl_replay_base::proof_result::certificate_refusals::ExactProbabilityGraphError;
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError;
 
 pub(crate) use fsl_replay_base::statistical::settle::vocabulary;
 use vocabulary::UnsettledRefusal;
@@ -363,8 +362,9 @@ fn predicate_shared(
         return Ok(record);
     }
     if matches!(outcome.as_ref(), ClauseOutcome::FamilyIncomplete(_)) {
-        let retained = fsl_replay_base::result::terminal_data::RetainedClauseSemanticIncomplete::new(outcome)
-            .map_err(UnsettledRefusal::PredicateShared)?;
+        let retained =
+            fsl_replay_base::result::terminal_data::RetainedClauseSemanticIncomplete::new(outcome)
+                .map_err(UnsettledRefusal::PredicateShared)?;
         return Ok(statistical_record_of(TerminalValue::Incomplete(
             IncompleteCause::RetainedFamilySemanticIncomplete(retained),
         )));
@@ -402,19 +402,11 @@ mod tests {
     #[trace("FR-192-AC-1", "FR-529-AC-12", "FSpec-FR-492-AC-8")]
     fn byte_read_proof_remains_nonmeasurement() {
         use fsl_replay_base::proof_result::{Certification, ProofBasis};
-        use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
-
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 10,
-            output_bytes: 4096,
-        });
-        owner.admit_work(2).unwrap();
         let value = TerminalValue::Proved {
             basis: ProofBasis::BoundedComplete { depth: 3 },
             certification: Certification::Certified,
         }
         .cap_certification_from_bytes();
-        let prefix = (owner.work_units(), owner.output_bytes());
         let record = statistical_record_of(value);
         assert_eq!(record.measured(), None);
         assert_eq!(record.category(), Category::Success);
@@ -422,7 +414,5 @@ mod tests {
             record.value.certification(),
             Some(Certification::Uncertified)
         );
-        assert_eq!((owner.work_units(), owner.output_bytes()), prefix);
     }
-
 }

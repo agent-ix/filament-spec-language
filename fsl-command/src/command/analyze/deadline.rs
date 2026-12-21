@@ -877,7 +877,7 @@ mod tests {
         let mut request = serde_json::json!({"format":"native-compile/1", "request":{
             "models":[],
             "program":{"source":{"file":"unit.native","authority":"test","identity":"test:unit","document":"Unit","formal_revision":1}},
-            "handoff":{"directory":"handoff","package_name":"test:unit","native_join":{"work_units":1_u64 << 40,"storage":1_u64 << 24}},
+            "handoff":{"directory":"handoff","package_name":"test:unit","native_join":{"storage":1_u64 << 24}},
             "output":{"package":"package.json"}
         }});
         std::fs::write(&request_path, request.to_string()).unwrap();

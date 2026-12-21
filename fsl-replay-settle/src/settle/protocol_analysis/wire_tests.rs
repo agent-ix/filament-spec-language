@@ -271,8 +271,7 @@ fn each_protocol_analysis_result_round_trips_as_its_record() {
             if decisive {
                 let mut owner = fsl_foundation::budget::OutputAdmission::new(
                     fsl_foundation::budget::OutputAdmissionLimits {
-                        work_units: 100_000,
-                        output_bytes: 100_000,
+                        projected_nodes: 100_000,
                     },
                 );
                 assert!(back
@@ -429,6 +428,25 @@ fn the_strict_reader_refuses_each_defect_naming_the_member() {
 #[trace("FSpec-FR-352-AC-14", "FR-574-AC-8", "FSpec-FR-331-AC-87")]
 fn shared_protocol_settlement_rows_preserve_the_native_wire() {
     use std::sync::Arc;
+    use fsl_replay_base::proof_result::{RetainedOutput, SharedOutput};
+
+    fn retained<T>(value: T) -> SharedOutput<T> {
+        RetainedOutput::admit(
+            value,
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("the protocol fixture storage admits the shared value")
+    }
+
+    fn shared(value: TerminalValue) -> TerminalValue {
+        TerminalValue::Shared(retained(value))
+    }
+
+    fn incomplete_shared(cause: IncompleteCause) -> TerminalValue {
+        TerminalValue::IncompleteShared(retained(cause))
+    }
+
     for (key, realizable) in [(projection(), false), (realizability(), true)] {
         for sharing in 0..4 {
             for (outcome, _, _, _) in rows(realizable) {
@@ -445,18 +463,12 @@ fn shared_protocol_settlement_rows_preserve_the_native_wire() {
                     .to_bytes()
                     .unwrap();
                 let value = match (sharing, native.value) {
-                    (0, value) => TerminalValue::Shared(Arc::new(value)),
-                    (1, value) => {
-                        TerminalValue::Shared(Arc::new(TerminalValue::Shared(Arc::new(value))))
-                    }
-                    (2, TerminalValue::Incomplete(cause)) => {
-                        TerminalValue::IncompleteShared(Arc::new(cause))
-                    }
-                    (2, value) => TerminalValue::Shared(Arc::new(value)),
-                    (3, TerminalValue::Incomplete(cause)) => TerminalValue::Shared(Arc::new(
-                        TerminalValue::IncompleteShared(Arc::new(cause)),
-                    )),
-                    (3, value) => TerminalValue::Shared(Arc::new(value)),
+                    (0, value) => shared(value),
+                    (1, value) => shared(shared(value)),
+                    (2, TerminalValue::Incomplete(cause)) => incomplete_shared(cause),
+                    (2, value) => shared(value),
+                    (3, TerminalValue::Incomplete(cause)) => shared(incomplete_shared(cause)),
+                    (3, value) => shared(value),
                     _ => unreachable!("the fixture has four storage forms"),
                 };
                 let shared = ProtocolAnalysisSettlement { value, ..native };
@@ -482,8 +494,21 @@ fn shared_protocol_settlement_rows_preserve_the_native_wire() {
 #[test]
 #[trace("FR-529-AC-12", "FSpec-FR-492-AC-8", "FSpec-FR-352-AC-14")]
 fn capped_protocol_settlement_preserves_effective_certification_and_source() {
-    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
     use std::sync::Arc;
+    use fsl_replay_base::proof_result::{RetainedOutput, SharedOutput};
+
+    fn retained<T>(value: T) -> SharedOutput<T> {
+        RetainedOutput::admit(
+            value,
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("the protocol fixture storage admits the shared value")
+    }
+
+    fn shared(value: TerminalValue) -> TerminalValue {
+        TerminalValue::Shared(retained(value))
+    }
 
     for key in [projection(), realizability()] {
         let expected = ProtocolAnalysisSettlement::of(&key, &AnalysisOutcome::<(), ()>::Proved(()));
@@ -497,20 +522,16 @@ fn capped_protocol_settlement_preserves_effective_certification_and_source() {
             .unwrap()
             .to_bytes()
             .unwrap();
-        let source = Arc::new(TerminalValue::Proved {
+        let source = retained(TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Certified,
-        });
-        let owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
         });
         for sharing in 0..3 {
             let capped = TerminalValue::Shared(Arc::clone(&source)).cap_certification_from_bytes();
             let capped = match sharing {
                 0 => capped,
-                1 => TerminalValue::Shared(Arc::new(capped)),
-                2 => TerminalValue::Shared(Arc::new(TerminalValue::Shared(Arc::new(capped)))),
+                1 => shared(capped),
+                2 => shared(shared(capped)),
                 _ => unreachable!(),
             };
             assert!(matches!(capped.native_value(), TerminalValue::ProofView(_)));
@@ -541,17 +562,11 @@ fn capped_protocol_settlement_preserves_effective_certification_and_source() {
                 source.proof_view().unwrap().0
             ));
         }
-        assert_eq!(owner.work_units(), 0);
-        assert_eq!(owner.output_bytes(), 0);
     }
 
-    let unsupported_basis = Arc::new(TerminalValue::Proved {
+    let unsupported_basis = retained(TerminalValue::Proved {
         basis: ProofBasis::Checks { success_checks: 1 },
         certification: Certification::Certified,
-    });
-    let _owner = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 0,
-        output_bytes: 0,
     });
     let capped = TerminalValue::Shared(unsupported_basis).cap_certification_from_bytes();
     assert!(matches!(

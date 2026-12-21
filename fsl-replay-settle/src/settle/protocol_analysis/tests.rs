@@ -36,8 +36,7 @@ protocol Flow using pp over (k: M::Counter) on origin {
 
 fn original_output() -> OutputAdmission {
     OutputAdmission::new(OutputAdmissionLimits {
-        work_units: ALLOWANCE,
-        output_bytes: ALLOWANCE,
+        projected_nodes: ALLOWANCE,
     })
 }
 
@@ -366,16 +365,6 @@ fn realizability<'a>(
     }
 }
 
-fn exhaust_publication(owner: &mut OutputAdmission, bytes: bool) {
-    if bytes {
-        owner
-            .admit_output_materialization((ALLOWANCE - owner.output_bytes()) as usize)
-            .unwrap();
-    } else {
-        owner.admit_work(ALLOWANCE - owner.work_units()).unwrap();
-    }
-}
-
 fn stop_and_proof_budgets() -> [(RunBudget, Option<ModelCheckLimit>); 3] {
     [
         (
@@ -422,8 +411,6 @@ fn assert_cancelled(
     controls: (Option<RunBudget>, Option<RunLimit>),
     budget: RunBudget,
     expected: Option<ModelCheckLimit>,
-    before: (u64, u64),
-    owner: &OutputAdmission,
 ) {
     assert!(matches!(
         result.0.value().incomplete_cause(),
@@ -450,17 +437,11 @@ fn assert_cancelled(
     if let Some(reached) = controls.1 {
         assert_eq!(reached.value, 0);
     }
-    assert_eq!(
-        (owner.work_units(), owner.output_bytes()),
-        before,
-        "cancel wins before any publication charge"
-    );
 }
 
 #[test]
-#[ignore = "QSL-4939: section 7 removes evaluation meter accounting stops"]
 #[trace("FR-289-AC-3", "FR-621-AC-37", "FR-1051-AC-43")]
-fn native_protocol_accounting_keeps_original_meter_stop_and_late_cancel_on_both_routes() {
+fn native_protocol_late_cancel_keeps_original_stop_on_both_routes() {
     const METER_PROTOCOL: &str = r#"
 record Ack { ok: Boolean; }
 function both using v(left: Boolean, right: Boolean): Boolean pure { left and right }
@@ -497,7 +478,7 @@ protocol Flow using pp over (k: M::Counter) on origin {
             &cancel,
             &mut owner,
         );
-        let (_, artifact) = result.expect("the actual native evaluation-meter stop publishes");
+        let (_, artifact) = result.expect("the actual native completion publishes");
         let expected = None;
         assert_native_outcome(
             artifact.as_ref().unwrap().realizability_outcome().unwrap(),
@@ -519,10 +500,8 @@ protocol Flow using pp over (k: M::Counter) on origin {
             },
         );
         let (completed, captured) = realize_native(package, &request, &mut context, &mut owner);
-        let completed = completed.expect("the genuine metered search completes with its stop");
+        let completed = completed.expect("the genuine search completes");
         assert_native_outcome(completed.outcome(), expected, route);
-        exhaust_publication(&mut owner, false);
-        let before = (owner.work_units(), owner.output_bytes());
         cancel.cancel(CancelCause::Requested);
         assert!(cancel.poll());
         let (result, controls) = finish_realizability(
@@ -537,15 +516,13 @@ protocol Flow using pp over (k: M::Counter) on origin {
             controls,
             budget,
             expected,
-            before,
-            &owner,
         );
     });
 }
 
 #[test]
 #[trace("FR-289-AC-3", "FR-621-AC-37", "FR-1051-AC-43")]
-fn native_protocol_accounting_keeps_uncancelled_configured_and_reached_limits_on_both_routes() {
+fn native_protocol_keeps_uncancelled_configured_and_reached_limits_on_both_routes() {
     both_routes(|route, package, subject, object| {
         for (budget, expected) in stop_and_proof_budgets().into_iter().take(2) {
             let cancel = Cancel::new();
@@ -608,82 +585,72 @@ fn native_protocol_accounting_keeps_uncancelled_configured_and_reached_limits_on
 
 #[test]
 #[trace("FR-289-AC-3", "FR-621-AC-37", "FR-226-AC-13", "FR-1051-AC-43")]
-fn native_protocol_late_cancel_preserves_real_limits_and_skips_publication_on_both_routes() {
+fn native_protocol_late_cancel_preserves_real_limits_and_skips_artifacts_on_both_routes() {
     both_routes(|route, package, subject, object| {
         for (budget, expected) in stop_and_proof_budgets() {
-            for bytes in [false, true] {
-                let cancel = Cancel::new();
-                let request = projection(package, object, budget);
-                let mut owner = original_output();
-                let (completed, captured) = project_native(package, &request, &cancel, &mut owner);
-                let completed = completed.expect("the real native projection completed");
-                assert_native_outcome(completed.outcome(), expected, route);
-                exhaust_publication(&mut owner, bytes);
-                let before = (owner.work_units(), owner.output_bytes());
-                cancel.cancel(CancelCause::Requested);
-                assert!(
-                    cancel.poll(),
-                    "trip the original token only after native completion"
-                );
-                let (result, controls) = finish_projection(
-                    RequestIndex::new(7),
-                    BackendId::new("protocol-analysis"),
-                    completed,
-                    captured,
-                    &mut owner,
-                );
-                assert_cancelled(
-                    result.expect("cancellation precedes publication denial"),
-                    controls,
-                    budget,
-                    expected,
-                    before,
-                    &owner,
-                );
+            let cancel = Cancel::new();
+            let request = projection(package, object, budget);
+            let mut owner = original_output();
+            let (completed, captured) = project_native(package, &request, &cancel, &mut owner);
+            let completed = completed.expect("the real native projection completed");
+            assert_native_outcome(completed.outcome(), expected, route);
+            cancel.cancel(CancelCause::Requested);
+            assert!(
+                cancel.poll(),
+                "trip the original token only after native completion"
+            );
+            let (result, controls) = finish_projection(
+                RequestIndex::new(7),
+                BackendId::new("protocol-analysis"),
+                completed,
+                captured,
+                &mut owner,
+            );
+            assert_cancelled(
+                result.expect("cancellation precedes publication denial"),
+                controls,
+                budget,
+                expected,
+            );
 
-                let cancel = Cancel::new();
-                let request = realizability(package, same_subject(&subject), object, budget);
-                let mut owner = original_output();
-                let fixture = FixtureContext::new().with_cancel(cancel.clone());
-                let mut context = fsl_eval::context::EvalContext::route_root(
-                    fixture.bounds(),
-                    filament_eval::StorageLimits::default(),
-                    fsl_eval::context::StorageSettings {
-                        builder: "storage.builder_bytes",
-                        pending: "storage.pending_bytes",
-                    },
-                );
-                let (completed, captured) =
-                    realize_native(package, &request, &mut context, &mut owner);
-                let completed = completed.expect("the real native strategy analysis completed");
-                assert_native_outcome(completed.outcome(), expected, route);
-                exhaust_publication(&mut owner, bytes);
-                let before = (owner.work_units(), owner.output_bytes());
-                cancel.cancel(CancelCause::Requested);
-                assert!(cancel.poll());
-                let (result, controls) = finish_realizability(
-                    RequestIndex::new(8),
-                    BackendId::new("protocol-analysis"),
-                    completed,
-                    captured,
-                    &mut owner,
-                );
-                assert_cancelled(
-                    result.expect("cancellation precedes publication denial"),
-                    controls,
-                    budget,
-                    expected,
-                    before,
-                    &owner,
-                );
-            }
+            let cancel = Cancel::new();
+            let request = realizability(package, same_subject(&subject), object, budget);
+            let mut owner = original_output();
+            let fixture = FixtureContext::new().with_cancel(cancel.clone());
+            let mut context = fsl_eval::context::EvalContext::route_root(
+                fixture.bounds(),
+                filament_eval::StorageLimits::default(),
+                fsl_eval::context::StorageSettings {
+                    builder: "storage.builder_bytes",
+                    pending: "storage.pending_bytes",
+                },
+            );
+            let (completed, captured) =
+                realize_native(package, &request, &mut context, &mut owner);
+            let completed = completed.expect("the real native strategy analysis completed");
+            assert_native_outcome(completed.outcome(), expected, route);
+            cancel.cancel(CancelCause::Requested);
+            assert!(cancel.poll());
+            let (result, controls) = finish_realizability(
+                RequestIndex::new(8),
+                BackendId::new("protocol-analysis"),
+                completed,
+                captured,
+                &mut owner,
+            );
+            assert_cancelled(
+                result.expect("cancellation precedes publication denial"),
+                controls,
+                budget,
+                expected,
+            );
         }
     });
 }
 
 #[test]
 #[trace("FR-289-AC-3", "FR-573-AC-1", "FR-573-AC-7", "FR-1051-AC-43")]
-fn native_protocol_issuance_keeps_funded_proofs_and_exact_publication_denials_on_both_routes() {
+fn native_protocol_issuance_keeps_funded_proofs_on_both_routes() {
     both_routes(|route, package, subject, object| {
         let budget = RunBudget {
             max_states: 1_000,
@@ -692,7 +659,6 @@ fn native_protocol_issuance_keeps_funded_proofs_and_exact_publication_denials_on
         let request = projection(package, object, budget);
         let cancel = Cancel::new();
         let mut owner = original_output();
-        owner.admit_work(3).unwrap();
         let (result, _) = settle_protocol_projection(
             RequestIndex::new(9),
             BackendId::new("protocol-analysis"),
@@ -718,11 +684,9 @@ fn native_protocol_issuance_keeps_funded_proofs_and_exact_publication_denials_on
                 .is_ok(),
             "actual native readback remains valid"
         );
-        assert!(owner.work_units() > 3);
 
         let request = realizability(package, same_subject(&subject), object, budget);
         let mut owner = original_output();
-        owner.admit_work(3).unwrap();
         let (result, _) = settle_protocol_realizability(
             RequestIndex::new(10),
             BackendId::new("protocol-analysis"),
@@ -744,87 +708,7 @@ fn native_protocol_issuance_keeps_funded_proofs_and_exact_publication_denials_on
         assert!(artifact
             .record(fixture.bounds(), fixture.storage())
             .is_ok());
-        assert!(owner.work_units() > 3);
-
-        for bytes in [false, true] {
-            let request = projection(package, object, budget);
-            let mut owner = original_output();
-            let (completed, captured) = project_native(package, &request, &cancel, &mut owner);
-            let completed = completed.unwrap();
-            exhaust_publication(&mut owner, bytes);
-            let (result, _) = finish_projection(
-                RequestIndex::new(11),
-                BackendId::new("protocol-analysis"),
-                completed,
-                captured,
-                &mut owner,
-            );
-            let (original, ProjectionRefusal::Retention(failure)) = result.unwrap_err()
-            else {
-                panic!("exact original projection output denial");
-            };
-            assert!(matches!(original.unwrap().1, AnalysisOutcome::Proved(_)));
-            assert!(matches!(failure, filament_exact::Stop::Physical(_)));
-
-            let request = realizability(package, same_subject(&subject), object, budget);
-            let mut owner = original_output();
-            let fixture = FixtureContext::new().with_cancel(cancel.clone());
-            let mut context = fsl_eval::context::EvalContext::route_root(
-                fixture.bounds(),
-                filament_eval::StorageLimits::default(),
-                fsl_eval::context::StorageSettings {
-                    builder: "storage.builder_bytes",
-                    pending: "storage.pending_bytes",
-                },
-            );
-            let (completed, captured) =
-                realize_native(package, &request, &mut context, &mut owner);
-            let completed = completed.unwrap();
-            exhaust_publication(&mut owner, bytes);
-            let (result, _) = finish_realizability(
-                RequestIndex::new(12),
-                BackendId::new("protocol-analysis"),
-                completed,
-                captured,
-                &mut owner,
-            );
-            let (
-                original,
-                RealizabilityRefusal::Comparison(ReplayRefusal::ValueMaterialization(
-                    failure,
-                )),
-            ) = result.unwrap_err()
-            else {
-                panic!("exact original strategy output denial");
-            };
-            assert!(matches!(original.unwrap().1, AnalysisOutcome::Proved(_)));
-            assert!(matches!(failure, filament_exact::Stop::Physical(_)));
-        }
     });
-}
-
-fn assert_publication_denial(failure: OutputAdmissionFailure, bytes: bool) {
-    if bytes {
-        assert_eq!(
-            failure,
-            OutputAdmissionFailure::OutputBytes {
-                limit: ALLOWANCE,
-                consumed: ALLOWANCE,
-                requested: (std::mem::size_of::<ProtocolAnalysisArtifact>()
-                    + std::mem::size_of::<ProtocolAnalysisKey>()
-                    + 2 * std::mem::size_of::<usize>()) as u64
-            }
-        );
-    } else {
-        assert_eq!(
-            failure,
-            OutputAdmissionFailure::Work {
-                limit: ALLOWANCE,
-                consumed: ALLOWANCE,
-                requested: 1
-            }
-        );
-    }
 }
 
 #[test]
@@ -861,7 +745,6 @@ fn native_protocol_realizability_binds_original_owner_and_preserves_admission_re
         assert!(!package.retains(&foreign.admitted().admission_binding()));
         let cancel = Cancel::new();
         let mut owner = original_output();
-        owner.admit_work(3).unwrap();
         let (result, controls) = settle_protocol_realizability(
             RequestIndex::new(19),
             BackendId::new("protocol-analysis"),
@@ -881,7 +764,6 @@ fn native_protocol_realizability_binds_original_owner_and_preserves_admission_re
             "{route}"
         );
         assert!(controls.0.is_none() && controls.1.is_none());
-        assert_eq!((owner.work_units(), owner.output_bytes()), (3, 0));
 
         let mut request = realizability(package, same_subject(&subject), object, budget);
         request.subject.model.simulation.input.model_selections = &[];
@@ -953,11 +835,6 @@ fn native_protocol_realizability_binds_original_owner_and_preserves_admission_re
         assert!(
             matches!(result, Err((None, RealizabilityRefusal::InvalidProfile(ref profile))) if profile == "unsupported-profile"),
             "{route}: original profile refusal precedes evaluation"
-        );
-        assert_eq!(
-            (owner.work_units(), owner.output_bytes()),
-            (3, 0),
-            "refused source/package selection never reaches output preparation"
         );
     });
 }

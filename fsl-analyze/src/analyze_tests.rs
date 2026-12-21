@@ -16,11 +16,10 @@ mod tests {
         assert_eq!(model_record_charge::<ProtocolTransition>(), 928);
     }
 
-    fn output_admission(limits: AnalyzeLimits) -> fsl_foundation::budget::OutputAdmission {
+    fn output_admission(_limits: AnalyzeLimits) -> fsl_foundation::budget::OutputAdmission {
         fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-                output_bytes: limits.subject.emit.output_bytes,
+                projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
             },
         )
     }
@@ -87,111 +86,6 @@ mod tests {
         );
         for item in wire["items"].as_array().unwrap() {
             assert!(item.get("replay").is_none() && item.get("counterexample").is_none());
-        }
-    }
-
-    /// FR-226 pre-admits one terminal item before native diagnostics; the
-    /// real document writer must reuse both success and the original refusal.
-    #[trace("FR-226-AC-13", "FR-226-AC-16")]
-    #[test]
-    fn precomputed_protocol_outcome_is_admitted_once_by_the_real_document_writer() {
-        use fsl_foundation::budget::{
-            OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits,
-        };
-        use fsl_replay::OutcomeItem;
-
-        let cancel = filament_exact::Cancel::new();
-        let route_root = AnalyzeLimits::published(DeadlineSupply::Unbounded).route_root(&cancel);
-        let exec = route_root.exec();
-        let index = RequestIndex::new(0);
-        let proved_terminal = || TerminalRecord::proved(index, BackendId::new("native"), 1);
-        let mut probe = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: u64::MAX,
-            output_bytes: u64::MAX,
-        });
-        let _item = OutcomeItem::from_terminal_using(&mut proved_terminal(), &mut probe)
-            .expect("the probe owner admits the real terminal item");
-        let (work_units, output_bytes) = (probe.work_units(), probe.output_bytes());
-
-        let mut exact = OutputAdmission::new(OutputAdmissionLimits {
-            work_units,
-            output_bytes,
-        });
-        let item = OutcomeItem::from_terminal_using(&mut proved_terminal(), &mut exact)
-            .expect("the exact owner admits once before diagnostics");
-        let mut record = AnalyzeRecord::of(index, terminal(proved_terminal()));
-        record.precomputed_outcome = Some(Ok(item));
-        let (mut records, counterexamples, _, mut precomputed) =
-            split_records_over_retaining_with_precomputed(vec![record], None, &exec);
-        let document = analyze_document_routed_with_precomputed(
-            RoutedRecordViews {
-                records: &mut records,
-                counterexamples: &counterexamples,
-                routes: &Default::default(),
-            },
-            &mut precomputed,
-            Default::default(),
-            &Default::default(),
-            &Default::default(),
-            |_| None,
-            &exec,
-            &mut exact,
-        )
-        .expect("the canonical writer reuses the single admitted item");
-        assert_eq!(exact.work_units(), work_units);
-        assert_eq!(exact.output_bytes(), output_bytes);
-        assert_eq!(document.items().len(), 1);
-
-        for limits in [
-            OutputAdmissionLimits {
-                work_units,
-                output_bytes: output_bytes.saturating_sub(1),
-            },
-            OutputAdmissionLimits {
-                work_units: 0,
-                output_bytes,
-            },
-        ] {
-            let mut refused_owner = OutputAdmission::new(limits);
-            let refusal =
-                OutcomeItem::from_terminal_using(&mut proved_terminal(), &mut refused_owner)
-                    .expect_err("the first native admission refusal is retained");
-            assert!(matches!(
-                refusal,
-                fsl_replay::CauseCodecError::OutputAdmission(
-                    OutputAdmissionFailure::OutputBytes { .. }
-                        | OutputAdmissionFailure::Work { .. }
-                )
-            ));
-            let refusal = OutcomeItemError::CauseProjection(refusal);
-            let refusal_debug = format!("{refusal:?}");
-            let mut record = AnalyzeRecord::of(index, terminal(proved_terminal()));
-            record.precomputed_outcome = Some(Err(refusal));
-            let (mut records, counterexamples, _, mut precomputed) =
-                split_records_over_retaining_with_precomputed(vec![record], None, &exec);
-            let returned = analyze_document_routed_with_precomputed(
-                RoutedRecordViews {
-                    records: &mut records,
-                    counterexamples: &counterexamples,
-                    routes: &Default::default(),
-                },
-                &mut precomputed,
-                Default::default(),
-                &Default::default(),
-                &Default::default(),
-                |_| None,
-                &exec,
-                &mut refused_owner,
-            )
-            .expect_err("the document returns the original first refusal");
-            assert!(matches!(
-                returned,
-                OutcomeItemError::CauseProjection(fsl_replay::CauseCodecError::OutputAdmission(
-                    OutputAdmissionFailure::OutputBytes { .. }
-                        | OutputAdmissionFailure::Work { .. }
-                ))
-            ));
-            assert_eq!(format!("{returned:?}"), refusal_debug);
         }
     }
 
@@ -294,10 +188,7 @@ mod tests {
     #[trace("FR-255-AC-49", "FSpec-FR-461-AC-16")]
     #[test]
     #[trace("FR-128-AC-20")]
-    fn replay_document_copies_preserve_bytes_and_the_cumulative_admitted_prefix() {
-        use fsl_foundation::budget::{
-            OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits,
-        };
+    fn replay_document_copies_preserve_bytes_and_the_cumulative_bounded_prefix() {
         let documents = [
             b"a\0b".as_slice(),
             b"\xff\x01".as_slice(),
@@ -305,51 +196,61 @@ mod tests {
         ];
         let first = std::mem::size_of::<Vec<u8>>() + 3;
         let second = std::mem::size_of::<Vec<u8>>() + 2;
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 7,
-            output_bytes: (first + second) as u64,
-        });
-        let copied = copy_replay_documents(documents[..2].iter().copied(), &mut owner)
-            .expect("exact initialized storage and copy work admit");
+
+        let cancel = filament_exact::Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(
+            crate::test_context::value_limits(),
+            &cancel,
+        );
+        let exec = fsl_replay_spine::route::route_ctx(
+            &bounds,
+            filament_eval::StorageLimits {
+                pending_bytes: first as u64,
+                builder_bytes: (first + second) as u64,
+            },
+        );
+        let (copied, lease) = copy_replay_documents(documents[..2].iter().copied(), &exec)
+            .expect("exact bounded storage admits both document copies");
         assert_eq!(copied.len(), 2);
         for (actual, original) in copied.iter().zip(&documents[..2]) {
             assert_eq!(actual.as_slice(), *original);
         }
         assert_ne!(copied[0].as_ptr(), documents[0].as_ptr());
-        assert_eq!(owner.work_units(), 7);
-        assert_eq!(owner.output_bytes(), (first + second) as u64);
-        let repeated = copy_replay_documents([b"".as_slice()], &mut owner)
-            .expect_err("the same request owner is already spent");
+        assert_eq!(lease.bytes(), (first + second) as u64);
+        let repeated = copy_replay_documents([b"".as_slice()], &exec)
+            .expect_err("the retained lease leaves no storage for another document");
         assert!(matches!(
             repeated,
-            fsl_replay::ReplayRefusal::OutputAdmission(OutputAdmissionFailure::Work {
-                limit: 7,
-                consumed: 7,
-                requested: 1
-            })
+            fsl_replay::ReplayRefusal::ValueMaterialization(stop)
+                if stop.cause == fsl_foundation::stop_record::StopCause::StorageLimit
         ));
-        assert_eq!(owner.output_bytes(), (first + second) as u64);
-        let mut prefix_owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100,
-            output_bytes: first as u64,
-        });
+
+        let prefix_bounds = fsl_replay_spine::route::route_bounds(
+            crate::test_context::value_limits(),
+            &cancel,
+        );
+        let prefix_exec = fsl_replay_spine::route::route_ctx(
+            &prefix_bounds,
+            filament_eval::StorageLimits {
+                pending_bytes: first as u64,
+                builder_bytes: (first + second - 1) as u64,
+            },
+        );
         let visited = std::cell::Cell::new(0);
         let error = copy_replay_documents(
             documents.iter().map(|bytes| {
                 visited.set(visited.get() + 1);
                 *bytes
             }),
-            &mut prefix_owner,
+            &prefix_exec,
         )
         .expect_err("the second document exceeds the exact admitted prefix");
-        assert!(
-            matches!(error, fsl_replay::ReplayRefusal::OutputAdmission(OutputAdmissionFailure::OutputBytes { limit, consumed, requested }) if limit == first as u64 && consumed == first as u64 && requested == second as u64)
-        );
+        assert!(matches!(
+            error,
+            fsl_replay::ReplayRefusal::ValueMaterialization(stop)
+                if stop.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+        ));
         assert_eq!(visited.get(), 2);
-        assert_eq!(
-            (prefix_owner.work_units(), prefix_owner.output_bytes()),
-            (7, first as u64)
-        );
         assert_eq!(
             documents,
             [
@@ -460,6 +361,10 @@ mod tests {
                 .with_items(vec![fsl_replay::OutcomeItem::from_terminal_using(
                     terminal,
                     &mut output_admission,
+                    &fsl_foundation::identity_text::WireLimits::new(
+                        exec.bounds(),
+                        exec.builder(),
+                    ),
                 )
                 .expect("the declared owner admits the original native point")]);
                 let wire: serde_json::Value = serde_json::from_slice(
@@ -956,12 +861,7 @@ mod tests {
             replay: None,
             prefixes: None,
         };
-        let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: 10_000,
-                output_bytes: 1_000_000,
-            },
-        );
+        let mut output_admission = output_admission(AnalyzeLimits::published(DeadlineSupply::Unbounded));
         let route_root = crate::test_context::TestRoot::new();
         let exec = route_root.exec();
         let document = analyze_document_routed_with_conformance(
@@ -1004,12 +904,7 @@ mod tests {
                 .into_iter()
                 .collect(),
         );
-        let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: 10_000,
-                output_bytes: 1_000_000,
-            },
-        );
+        let mut output_admission = output_admission(AnalyzeLimits::published(DeadlineSupply::Unbounded));
         let route_root = crate::test_context::TestRoot::new();
         let exec = route_root.exec();
         let document = analyze_document_routed_with_conformance(
@@ -1683,15 +1578,20 @@ mod tests {
         let capacity = records.capacity();
         let denied_terminal =
             records[1].terminal().expect("original terminal") as *const TerminalRecord;
-        let mut owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: 32,
-                output_bytes: 0,
+        let cancel = Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(
+            crate::test_context::value_limits(),
+            &cancel,
+        );
+        let exec = fsl_replay_spine::route::route_ctx(
+            &bounds,
+            filament_eval::StorageLimits {
+                pending_bytes: 0,
+                builder_bytes: 0,
             },
         );
-        let error =
-            apply_certification_policy(CertificationPolicy::RequireCertified, records, &mut owner)
-                .expect_err("the actual owner denies retaining the original uncertified proof");
+        let error = apply_certification_policy(CertificationPolicy::RequireCertified, records, &exec)
+            .expect_err("the actual storage bound denies retaining the original uncertified proof");
         let AnalyzeRefusal::CertificationRetention { records, failure } = error else {
             panic!("policy admission must retain the original request records");
         };
@@ -1718,9 +1618,7 @@ mod tests {
             records[2].terminal().expect("last record").value(),
             TerminalValue::Failed
         ));
-        assert!(
-            matches!(failure, fsl_foundation::budget::OutputAdmissionFailure::OutputBytes { limit: 0, consumed: 0, requested } if requested > 0)
-        );
+        assert_eq!(failure.cause, fsl_foundation::stop_record::StopCause::StorageLimit);
     }
 
     /// FR-1052 (TC-3240): the library batch entry settles an uncertified
@@ -1914,17 +1812,26 @@ mod tests {
             .expect("first");
         let ran = std::cell::Cell::new(false);
         let mut written = |item: AnalyzeItem<'_>| {
+            let route_root = crate::test_context::TestRoot::new();
+            let exec = route_root.exec();
             let records = analyze_items(
                 &engines,
                 vec![item],
                 &Cancel::new(),
-            &crate::test_context::TestRoot::new().exec(),
+                &exec,
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
             .expect("the declared fixture request admits");
             let records = terminal_records(records);
-            OutcomeItem::wire_from_terminal_using(&records[0], &mut output_admission)
+            OutcomeItem::wire_from_terminal_using(
+                &records[0],
+                &mut output_admission,
+                &fsl_foundation::identity_text::WireLimits::new(
+                    exec.bounds(),
+                    exec.builder(),
+                ),
+            )
                 .expect("the declared output owner admits the original terminal")
         };
 
@@ -2542,6 +2449,7 @@ mod tests {
         ];
         let root = crate::test_context::TestRoot::with_cancel(&cancel);
         let exec = root.exec();
+        let wire = fsl_foundation::identity_text::WireLimits::new(exec.bounds(), exec.builder());
         let records = analyze_items(
             &engines,
             items,
@@ -2558,6 +2466,7 @@ mod tests {
             OutcomeItem::wire_from_terminal_using(
                 records[0].terminal().expect("the actual item is terminal"),
                 &mut output_admission,
+                &wire,
             )
             .expect("the actual full terminal wire is admitted"),
             OutcomeItem::wire_from_terminal_using(
@@ -2565,6 +2474,7 @@ mod tests {
                     .terminal()
                     .expect("the control item is terminal"),
                 &mut output_admission,
+                &wire,
             )
             .expect("the control full terminal wire is admitted"),
         );
@@ -2579,10 +2489,10 @@ mod tests {
         assert!(!third_ran.get());
     }
     /// FR-621-AC-37: an engine refusal that settles as a disposition, followed
-    /// by a verdict-phase cancel, still yields a valid result-settled accounting.
+    /// by a verdict-phase cancel, settles the item incomplete.
     #[trace("FR-621-AC-37")]
     #[test]
-    fn a_verdict_phase_cancel_after_a_disposition_refusal_keeps_result_accounting() {
+    fn a_verdict_phase_cancel_after_a_disposition_refusal_keeps_the_cancel_stop() {
         let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let mut output_admission = output_admission(output_limits);
         let mut engines = Engines::default();
@@ -2618,66 +2528,6 @@ mod tests {
                 source: CancelCause::Requested,
             }))
         ));
-        let accounting = (*records[0].accounting).as_ref().expect("valid accounting");
-        assert_eq!(
-            accounting.settled_by(),
-            fsl_replay::outcome::accounting::AccountingSettlement::Result
-        );
-        assert!(accounting.tool().is_some());
-    }
-    /// FR-621-AC-37: a cancellation observed after the engine ran settles the
-    /// item incomplete but keeps the engine's limits and tool in its accounting.
-    #[trace("FR-621-AC-37")]
-    #[test]
-    fn a_verdict_phase_cancel_keeps_the_engine_accounting() {
-        let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-        let mut output_admission = output_admission(output_limits);
-        let mut engines = Engines::default();
-        engines.with(engine_all("test-all")).expect("one engine");
-        let item = AnalyzeItem::new(
-            RequestIndex::new(0),
-            Capability::OperationContract,
-            Some(DeclarationFamily::StateModel),
-            Mode::Bounded,
-            "test-all",
-            |cancel: &Cancel| {
-                cancel.cancel(CancelCause::Requested);
-                assert!(cancel.poll(), "the item's last charge sees the cancel");
-                let mut accounting = fsl_replay::outcome::accounting::ItemAccounting::new(
-                    RequestIndex::new(0),
-                    fsl_replay::outcome::accounting::AccountingSettlement::Result,
-                );
-                if let Ok(owner) = accounting.as_mut() {
-                    owner.set_limit("max_states", 7).expect("a valid limit");
-                }
-                EngineReport::Accounted {
-                    original: Box::new(EngineReport::Refused(Refusal::Failed(CatalogCode::new(
-                        "runtime_invariant",
-                        "established-invariant-broken",
-                    )))),
-                    accounting: Box::new(accounting),
-                }
-            },
-        );
-        let records = analyze_items(
-            &engines,
-            vec![item],
-            &Cancel::new(),
-            &crate::test_context::TestRoot::new().exec(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared fixture request admits");
-
-        assert!(matches!(
-            records[0].terminal().map(TerminalRecord::value),
-            Some(TerminalValue::Incomplete(IncompleteCause::Cancelled {
-                source: CancelCause::Requested,
-            }))
-        ));
-        let accounting = (*records[0].accounting).as_ref().expect("accounting");
-        assert_eq!(accounting.configured_limit("max_states"), Some(7));
-        assert!(accounting.tool().is_some());
     }
 
     #[trace("FR-226-AC-13", "FR-276-AC-4")]
@@ -2775,12 +2625,7 @@ mod tests {
             max_messages: None,
             max_live_instances: None,
         };
-        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-                output_bytes: limits.subject.emit.output_bytes,
-            },
-        );
+        let mut output_owner = output_admission(limits);
         let record = fsl_replay::settle_protocol_verdict_before_diagnostics(
             ModelCheckOutcome::Stopped {
                 cause: IncompleteCause::ResourceExhausted,
@@ -2872,6 +2717,7 @@ mod tests {
         );
         let root = crate::test_context::TestRoot::with_cancel(&cancel);
         let exec = root.exec();
+        let wire = fsl_foundation::identity_text::WireLimits::new(exec.bounds(), exec.builder());
         let records = analyze_items(
             &engines,
             vec![item],
@@ -2904,6 +2750,7 @@ mod tests {
             OutcomeItem::wire_from_terminal_using(
                 records[0].terminal().expect("the actual item is terminal"),
                 &mut output_admission,
+                &wire,
             )
             .expect("the actual full terminal wire is admitted"),
             OutcomeItem::wire_from_terminal_using(
@@ -2911,6 +2758,7 @@ mod tests {
                     .terminal()
                     .expect("the control item is terminal"),
                 &mut output_admission,
+                &wire,
             )
             .expect("the control full terminal wire is admitted"),
         );

@@ -1534,8 +1534,10 @@ mod tests {
     #[test]
     #[trace("FSpec-FR-192-AC-4")]
     fn proof_status_preserves_zero_success_through_shared_certification_views() {
-        use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
         use fsl_replay::{Certification, ProofBasis};
+
+        let route = crate::test_context::TestRoot::new();
+        let exec = route.exec();
 
         // The shared proofs are authored inputs. The consuming cap preserves
         // their original basis while exposing the effective certification.
@@ -1556,12 +1558,8 @@ mod tests {
                 Some(Certification::Certified)
             );
 
-            let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 1024,
-                output_bytes: 65_536,
-            });
             let (shared, source) = inline
-                .try_share_value(&mut owner)
+                .try_share_value(exec.bounds(), exec.builder())
                 .expect("share the original proof");
             assert_eq!(status(&shared), expected);
             assert_eq!(

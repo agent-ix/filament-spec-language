@@ -149,7 +149,7 @@
 //! use fsl_replay::settle::plugin_counterexample_record;
 //! use ix_trace_rs::trace;
 //! #[trace("FR-289-AC-3", "FR-289-AC-4")]
-//! fn replay_original(job: ReplayJob<'_>) -> TerminalRecord {
+//! fn replay_original(job: ReplayJob<'_, '_>) -> TerminalRecord {
 //!     plugin_counterexample_record(RequestIndex::new(0), BackendId::new("backend"), job)
 //! }
 //! ```

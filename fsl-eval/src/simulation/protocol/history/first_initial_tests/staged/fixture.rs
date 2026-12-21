@@ -168,12 +168,14 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
             &witness_storage,
         )
         .expect("strict native Bare supply");
+    let (kit_bounds, kit_storage) = fsl_package_base::V2ReadLimits::fixture()
+        .execution_resources(&filament_exact::Cancel::new());
     let bare = bare
         .with_call_model(
             &packages,
             ModelNormalizationLimits::default(),
-            &kit_bounds,
-            &kit_storage,
+            &witness_bounds,
+            &witness_storage,
         )
         .expect("the call model fits the fixture bounds");
     let input = crate::simulation::model::PackageModelInput::of_bounded(
