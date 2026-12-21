@@ -246,7 +246,11 @@ pub fn behaviour_valuations(
             |states, transitions, ctx| {
                 let mut positions = Vec::with_capacity(states.len());
                 for state in states {
-                    checkpoint(ctx)?;
+                    if let Err(stop) = ctx.poll() {
+                        return std::ops::ControlFlow::Break(
+                            fsl_eval::temporal::ValuationStop::Letter(LetterStop::Incomplete(stop)),
+                        );
+                    }
                     positions.push(Position {
                         state: state.state.clone(),
                         state_key: state.key.clone(),
@@ -254,7 +258,11 @@ pub fn behaviour_valuations(
                 }
                 let mut prefix = Vec::with_capacity(transitions.len());
                 for (transition, post) in transitions.iter().zip(states.iter().skip(1)) {
-                    checkpoint(ctx)?;
+                    if let Err(stop) = ctx.poll() {
+                        return std::ops::ControlFlow::Break(
+                            fsl_eval::temporal::ValuationStop::Letter(LetterStop::Incomplete(stop)),
+                        );
+                    }
                     prefix.push(fsl_replay_base::model_check::counterexample::ModelStep {
                         transition: transition.clone(),
                         post_state: post.key.clone(),

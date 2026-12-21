@@ -1931,7 +1931,7 @@ fn inspect_origin<'p, M: MemoryModel>(
                             .ok_or(NativeProtocolPrefixRefusal::Fault("binding position"))
                     };
                     let duplicate = if a.kind == ObservationKind::Recommend {
-                        first_duplicate_entry(prepared, step, |units| prefix.admit_work(units))?
+                        first_duplicate_entry(prepared, step, || prefix.admit_work(1))?
                             .ok_or(NativeProtocolPrefixRefusal::Fault("binding position"))?
                     } else {
                         entry(*left)?.max(entry(*right)?)
