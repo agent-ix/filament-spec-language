@@ -191,7 +191,7 @@ fn assert_statistical_stop_fields(
 }
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
+    fsl_replay_base::test_support::prelude::fixture_rational(numerator, denominator)
 }
 
 fn sampler() -> DefinitionRef {
@@ -5996,7 +5996,16 @@ mod time_window_exact {
                 row["value"][name].as_str()?.parse::<i64>().ok()?,
             ))
         };
-        Rational::new(part("numerator")?, part("denominator")?).ok()
+        let context = fsl_replay_base::test_support::prelude::FixtureContext::new();
+        let numerator = part("numerator")?;
+        let denominator = part("denominator")?;
+        Rational::from_parts(
+            &numerator,
+            &denominator,
+            context.bounds(),
+            context.storage(),
+        )
+        .ok()
     }
 
     /// The exact route's outcome word for `Probe` and the value it settles

@@ -5,7 +5,7 @@
 
 mod false_claim;
 
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::{Cancel, Rational};
 use fsl_analyze::zone_check::{
     check_free_delay_refinement, check_timed_model, check_timed_refinement, TimedLivenessHalf,
     TimedLivenessOutcome, TimedRefinementStop, TimedRefinementUndecided, TimedSafetyOutcome,
@@ -18,6 +18,7 @@ use fsl_replay::{
     replay_free_delay_refinement_trace, replay_timed_refinement_trace, RefinementFailure,
     RefinementTraceSettlement, TemporalCounterexample,
 };
+use fsl_replay_base::test_support::prelude::*;
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::{ObligationReductions, Reductions};
 use ix_trace_rs::trace;
@@ -67,7 +68,10 @@ fn steps(counterexample: &TemporalCounterexample) -> Vec<(String, Rational)> {
                 .unwrap_or_else(|| panic!("an operation of the fixture: {operation}"));
             (
                 name.to_owned(),
-                step.delay.clone().expect("a timed step has a delay"),
+                step.delay
+                    .as_ref()
+                    .expect("a timed step has a delay")
+                    .fixture_copy(),
             )
         })
         .collect()
@@ -321,8 +325,8 @@ fn an_abstract_clock_guard_refutes_and_replays_the_exact_delay() {
         .delay
         .as_ref()
         .expect("the failing send has an exact delay");
-    let one = Rational::from_integer(Integer::one());
-    assert!(delay < &one);
+    let one = fixture_rational(1, 1);
+    assert!(fixture_less(delay, &one));
     let replayed = replay(&world, &counterexample);
     assert!(
         matches!(
@@ -335,7 +339,7 @@ fn an_abstract_clock_guard_refutes_and_replays_the_exact_delay() {
         "delay={delay:?}, prefix={:?}, replay={replayed:?}",
         counterexample.prefix
     );
-    let mut altered = (*counterexample).clone();
+    let mut altered = counterexample.fixture_copy();
     altered.prefix[0].delay = Some(one);
     assert!(!matches!(
         replay_attempt(&world, &altered),
@@ -602,7 +606,7 @@ fn an_untimed_concrete_step_uses_free_delay_against_abstract_clock_time() {
         .delay
         .as_ref()
         .expect("the concrete send records its free delay");
-    assert!(delay < &Rational::from_integer(Integer::one()));
+    assert!(fixture_less(delay, &fixture_rational(1, 1)));
     assert!(matches!(
         counterexample.refinement.as_ref(),
         Some(RefinementFailure::AbstractClockGuard { .. })
@@ -656,7 +660,7 @@ fn an_abstract_time_invariant_refutes_at_its_crossing_delay() {
     ));
     assert_eq!(
         counterexample.prefix[0].delay,
-        Some(Rational::from_integer(Integer::from(4_i64)))
+        Some(fixture_rational(4, 1))
     );
     assert!(matches!(
         replay(&world, &counterexample),
@@ -715,7 +719,7 @@ fn a_discrete_edge_that_fails_check_step_refutes_after_its_delay() {
     };
     assert_eq!(
         steps(&counterexample),
-        [("send".to_owned(), Rational::from_integer(1_i64.into()))]
+        [("send".to_owned(), fixture_rational(1, 1))]
     );
     assert!(
         matches!(
@@ -807,13 +811,13 @@ fn a_failing_undo_refutes_only_where_time_can_diverge() {
     let TimedSafetyOutcome::Violated { counterexample, .. } = safety(&free) else {
         panic!("without the invariant the half is violated");
     };
-    let one = Rational::from_integer(1_i64.into());
+    let one = fixture_rational(1, 1);
     assert_eq!(
         steps(&counterexample),
         [
-            ("send".to_owned(), one.clone()),
+            ("send".to_owned(), one.fixture_copy()),
             ("enter".to_owned(), one),
-            ("undo".to_owned(), Rational::from_integer(0_i64.into())),
+            ("undo".to_owned(), fixture_rational(0, 1)),
         ]
     );
     assert_eq!(
@@ -865,7 +869,7 @@ fn a_timed_refinement_counterexample_with_an_early_step_is_refused() {
     else {
         panic!("the half is violated");
     };
-    counterexample.prefix[0].delay = Some(Rational::from_integer(0_i64.into()));
+    counterexample.prefix[0].delay = Some(fixture_rational(0, 1));
     assert!(replay_timed_refinement_trace(
         &replay_request(
             &free,
@@ -1121,13 +1125,13 @@ fn a_failing_step_refutes_only_where_its_post_state_can_diverge() {
     let TimedSafetyOutcome::Violated { counterexample, .. } = safety(&live) else {
         panic!("the failing undo refutes where time runs on");
     };
-    let one = Rational::from_integer(1_i64.into());
+    let one = fixture_rational(1, 1);
     assert_eq!(
         steps(&counterexample),
         [
-            ("send".to_owned(), one.clone()),
+            ("send".to_owned(), one.fixture_copy()),
             ("enter".to_owned(), one),
-            ("undo".to_owned(), Rational::from_integer(0_i64.into())),
+            ("undo".to_owned(), fixture_rational(0, 1)),
         ]
     );
     assert_eq!(
@@ -1273,6 +1277,7 @@ fn analyzed_with_reference_budget(
         certificate: settlement_proof_data(world),
         certificate_limits: fsl_replay::CertificateCheckLimits::default(),
         replay,
+        value: scalar_limits(),
     };
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
@@ -1306,7 +1311,7 @@ fn timed_refinement_backend_output_uses_original_runtime_and_caller_policy() {
     let original_trace = original
         .counterexample()
         .expect("native replayed trace")
-        .clone();
+        .fixture_copy();
     let budget = std::sync::Arc::new(std::sync::Mutex::new(
         fsl_package::V2ReadLimits::fixture().native_join_budget(),
     ));

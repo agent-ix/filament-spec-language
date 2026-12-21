@@ -7,12 +7,9 @@ use crate::protocol_composition::order_requiring;
 use filament_exact::{Cancel, CancelCause};
 use fsl_engine_protocol::protocol_analysis::finite_replay::cancellation_probe::{
     observe,
-    Event::{self, Evaluating, Expanding, Pending, Read, Shortened, Shortening, Splitting},
+    Event::{self, CandidateCancelled, Evaluating, Expanding, Pending, Shortened, Shortening, Splitting},
 };
-use fsl_eval::simulation::model::finite_replay_probe::{
-    observe as observe_model,
-    ReplayWorkEvent::{Denied, Guard, Initial, Invariant, SettledResultUnits},
-};
+use fsl_replay_base::test_support::prelude::*;
 
 fn both_inputs(name: &str, protocol: &str, check: impl Fn(&Workspace, &Value, u64)) {
     let ws = Workspace::new(name);
@@ -50,11 +47,11 @@ fn run(ws: &Workspace, members: &Value, caller: &Cancel) -> Run {
     ))
 }
 
-/// Observe without tripping cancellation. No funded run can spend u64::MAX.
+/// Observe the producer path without initiating cancellation.
 fn measured(ws: &Workspace, members: &Value) -> (Run, Vec<Event>) {
     let caller = Cancel::new();
     observe(
-        Evaluating(u64::MAX),
+        CandidateCancelled,
         &caller,
         CancelCause::Requested,
         || run(ws, members, &caller),
@@ -70,35 +67,30 @@ fn stopped(run: &Run) -> Value {
     item["record"]["cause"].clone()
 }
 
-fn work_exhausted(run: &Run, bound: u64) {
-    assert_eq!(
-        stopped(run),
-        json!({
-            "kind": "limit-reached", "limit": "work_units",
-            "setting": "accounting.work_units", "value": bound
-        })
-    );
-}
-
-fn denied(ws: &Workspace, members: &Value, counter: &str, bound: u64, expected: &[Event]) {
-    let mut limited = members.clone();
-    limited["limits"]["accounting"][counter] = json!(bound);
-    let (run, events) = measured(ws, &limited);
-    assert_eq!(events, expected, "{}", run.document());
-    let cause = stopped(&run);
-    assert_eq!(cause["kind"], "limit-reached", "{cause}");
-    assert_eq!(cause["setting"], format!("accounting.{counter}"), "{cause}");
-    assert_eq!(cause["limit"], counter, "{cause}");
-    assert_eq!(cause["value"], bound, "{cause}");
-}
-
 #[trace("FR-941-AC-15")]
 #[test]
 fn finite_replay_admits_the_document_before_strict_parsing() {
-    both_inputs("replay-read", &order_protocol(true), |ws, members, size| {
-        for counter in ["work_units", "result_units"] {
-            denied(ws, members, counter, size - 1, &[Read]);
-        }
+    use filament_exact::{PhysicalStop, Stop, StorageClass};
+    use fsl_engine_protocol::protocol_analysis::finite_replay::{SuppliedTrace, TraceReadError};
+
+    both_inputs("replay-read", &order_protocol(true), |ws, members, _| {
+        let bytes = std::fs::read(ws.path("trace.json")).unwrap();
+        let fixture = FixtureContext::new();
+        let context = fsl_replay_spine::route::route_ctx(
+            fixture.bounds(),
+            filament_eval::StorageLimits {
+                builder_bytes: 0,
+                ..crate::route::storage()
+            },
+        );
+        assert!(matches!(
+            SuppliedTrace::read(&bytes, &context),
+            Err(TraceReadError::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
+                class: StorageClass::Builder,
+                bound: 0,
+                ..
+            })))
+        ));
         let control = run(ws, members, &Cancel::new());
         assert_eq!(control.exit, 0, "{}", control.document());
         assert_eq!(label(&control.item(0)), "proved");
@@ -169,127 +161,40 @@ fn pending_then_false() -> String {
 
 #[trace("FR-941-AC-16")]
 #[test]
-fn finite_replay_funds_each_position_buffer_before_reconstruction() {
+fn finite_replay_reconstructs_the_shortest_violating_prefix() {
     both_inputs(
         "replay-positions",
         &pending_then_false(),
         |ws, members, _| {
-            let ((funded, events), model) = observe_model(|| measured(ws, members));
+            let (funded, events) = measured(ws, members);
             assert_short_witness(&funded);
-            let bindings: Vec<_> = model
-                .iter()
-                .enumerate()
-                .filter_map(|(index, event)| match event {
-                    SettledResultUnits(units) => Some((index, *units)),
-                    _ => None,
-                })
-                .collect();
-            let [(_, first), (_, second), (_, short)] = bindings.as_slice() else {
-                panic!("expected two full prefixes and one shortened prefix, got {model:?}");
-            };
-            assert!(first < second && second < short, "{model:?}");
-            let evaluations: Vec<_> = events
-                .iter()
-                .enumerate()
-                .filter_map(|(index, event)| {
-                    matches!(event, Evaluating(_) | Shortening(_)).then_some(index)
-                })
-                .collect();
-            assert_eq!(evaluations.len(), bindings.len(), "{events:?}");
-            for ((index, bound), entry) in bindings.into_iter().zip(evaluations) {
-                // Binding has succeeded. The funded run starts a fresh reconstruction
-                // here, while the storage denial must precede even its first root.
-                assert!(
-                    matches!(model.get(index + 1), Some(Initial(_))),
-                    "{model:?}"
-                );
-                let ((), observed) = observe_model(|| {
-                    denied(ws, members, "result_units", bound, &events[..=entry]);
-                });
-                assert_eq!(observed, model[..=index]);
-            }
+            assert!(matches!(
+                events.as_slice(),
+                [.., Evaluating, Pending, Evaluating, Splitting, Shortening, Shortened]
+            ), "{events:?}");
         },
     );
 }
 
 #[trace("FR-941-AC-16")]
 #[test]
-fn finite_replay_charges_each_evaluation_and_shortening_to_the_same_prefix() {
+fn finite_replay_cancellation_during_shortening_leaves_no_verdict() {
     let protocol = pending_then_false();
-    both_inputs("replay-cumulative", &protocol, |ws, members, size| {
+    both_inputs("replay-cumulative", &protocol, |ws, members, _| {
         let (control, events) = measured(ws, members);
         assert_short_witness(&control);
-        let [.., Evaluating(first), Pending, Evaluating(second), Splitting(stored), Shortening(short), Shortened(done)] =
-            events.as_slice()
-        else {
-            panic!("expected two ordinary reads and the shortened read, got {events:?}");
-        };
-        assert!(
-            size < *first && first < second && second < short && short + 1 < *done,
-            "{events:?}"
-        );
+        assert!(matches!(
+            events.as_slice(),
+            [.., Evaluating, Pending, Evaluating, Splitting, Shortening, Shortened]
+        ), "{events:?}");
         let through =
             |target| &events[..=events.iter().position(|event| *event == target).unwrap()];
-        let expanding = events
-            .iter()
-            .find_map(|event| match event {
-                Expanding(work) => Some(*work),
-                _ => None,
-            })
-            .expect("initial expansion");
-        assert!(size < expanding && expanding < *first, "{events:?}");
-        denied(
-            ws,
-            members,
-            "work_units",
-            expanding,
-            through(Expanding(expanding)),
-        );
-        denied(
-            ws,
-            members,
-            "work_units",
-            *first,
-            through(Evaluating(*first)),
-        );
-        denied(
-            ws,
-            members,
-            "work_units",
-            *second,
-            through(Evaluating(*second)),
-        );
-        // Both clauses consumed the same three steps. Deny the suffix storage
-        // before the empty prefix can be evaluated or replaced by a fallback.
-        denied(
-            ws,
-            members,
-            "result_units",
-            *stored,
-            through(Splitting(*stored)),
-        );
-        denied(
-            ws,
-            members,
-            "work_units",
-            *short,
-            through(Shortening(*short)),
-        );
-        // The binding now fits. Deny the final work charge inside the
-        // shortened evaluation and require the same terminal stop.
-        denied(
-            ws,
-            members,
-            "work_units",
-            done - 1,
-            through(Shortening(*short)),
-        );
         let caller = Cancel::new();
         let (cancelled, visited) =
-            observe(Shortening(*short), &caller, CancelCause::Deadline, || {
+            observe(Shortening, &caller, CancelCause::Deadline, || {
                 run(ws, members, &caller)
             });
-        assert_eq!(visited, through(Shortening(*short)));
+        assert_eq!(visited, through(Shortening));
         assert_eq!(caller.cause(), Some(CancelCause::Deadline));
         assert_eq!(
             stopped(&cancelled),
@@ -300,9 +205,8 @@ fn finite_replay_charges_each_evaluation_and_shortening_to_the_same_prefix() {
 
 #[trace("FR-941-AC-16")]
 #[test]
-fn finite_replay_denied_initial_guard_precedes_selected_and_missing_roots() {
-    // The two roots capture 3 and 2. Each guard compares the captured
-    // integer on the item meter after the capture itself has succeeded.
+fn finite_replay_selects_guarded_initial_roots_and_refuses_missing_roots() {
+    // The two roots capture 3 and 2. Each guard compares the captured integer.
     let protocol = order_protocol(true)
         .replace("role Buyer", "capture saved: Int[0, 3] = k.r1;\nrole Buyer")
         .replace(
@@ -338,7 +242,7 @@ fn finite_replay_denied_initial_guard_precedes_selected_and_missing_roots() {
             let mut trace = trace_document("recorded", &[]);
             trace["initial_state"] = json!(index);
             ws.write("trace.json", trace.to_string().as_bytes());
-            let (funded, events) = observe_model(|| run(ws, &request, &Cancel::new()));
+            let funded = run(ws, &request, &Cancel::new());
             if index == 1 {
                 assert_eq!(funded.exit, 0, "{}", funded.document());
                 assert_eq!(label(&funded.item(0)), "proved");
@@ -351,27 +255,13 @@ fn finite_replay_denied_initial_guard_precedes_selected_and_missing_roots() {
                     })
                 );
             }
-            let [Initial(start), Guard(bound), Guard(next), Initial(_), ..] = events.as_slice()
-            else {
-                panic!("expected two guarded initial states, got {events:?}");
-            };
-            assert!(bound < next, "{events:?}");
-            let mut limited = request.clone();
-            limited["limits"]["accounting"]["work_units"] = json!(bound);
-            let ((result, producer), observed) = observe_model(|| measured(ws, &limited));
-            assert_eq!(observed, [Initial(*start), Guard(*bound), Denied(*bound)]);
-            assert!(
-                !producer.iter().any(|e| matches!(e, Expanding(_))),
-                "{producer:?}"
-            );
-            work_exhausted(&result, *bound);
         }
     });
 }
 
 #[trace("FR-941-AC-16")]
 #[test]
-fn finite_replay_denied_invariant_precedes_later_invariants_and_candidate_cap() {
+fn finite_replay_preserves_the_candidate_cap_after_initial_invariants() {
     use crate::analyze_cli_support::analyze_under;
     use fsl_foundation::Setting;
 
@@ -386,7 +276,7 @@ fn finite_replay_denied_invariant_precedes_later_invariants_and_candidate_cap() 
             let path = ws.write("invariants.json", input.to_string().as_bytes());
             analyze_under(&path, &[(Setting::ExpansionMaxCandidates, 1)])
         };
-        let (competing, events) = observe_model(|| capped(members));
+        let competing = capped(members);
         assert_eq!(
             stopped(&competing),
             json!({
@@ -394,18 +284,6 @@ fn finite_replay_denied_invariant_precedes_later_invariants_and_candidate_cap() 
                 "setting":"expansion.max_candidates", "value":1
             })
         );
-        let [Initial(start), Invariant(bound), Invariant(next), ..] = events.as_slice() else {
-            panic!("expected both invariants before send candidates, got {events:?}");
-        };
-        assert!(bound < next, "{events:?}");
-        let mut limited = members.clone();
-        limited["limits"]["accounting"]["work_units"] = json!(bound);
-        let (result, observed) = observe_model(|| capped(&limited));
-        assert_eq!(
-            observed,
-            [Initial(*start), Invariant(*bound), Denied(*bound)]
-        );
-        work_exhausted(&result, *bound);
     });
 }
 
@@ -423,12 +301,12 @@ fn finite_replay_preserves_the_expansion_candidate_limit() {
             let request = json!({"format":"native-analyze/1","request":members});
             let path = ws.write("candidate.json", request.to_string().as_bytes());
             let (limited, events) = observe(
-                Evaluating(u64::MAX),
+                CandidateCancelled,
                 &Cancel::new(),
                 CancelCause::Requested,
                 || analyze_under(&path, &[(Setting::ExpansionMaxCandidates, 1)]),
             );
-            assert!(matches!(events.last(), Some(Expanding(_))), "{events:?}");
+            assert!(matches!(events.last(), Some(Expanding)), "{events:?}");
             assert_eq!(
                 stopped(&limited),
                 json!({

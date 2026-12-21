@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Typed checked-subject replay and EN-5 refutation integration.
+use fsl_replay_base::test_support::prelude::*;
 use crate::prob_world::{self, World};
 use crate::provider_schema_support::{assert_valid, provider_definition};
 use crate::source_value_support::source_color;
 use filament_checked::model::scope::CheckedEnumBinding;
-use filament_exact::{Cancel, CancelCause, Integer, Rational, Undefined, Value};
+use filament_exact::{Cancel, CancelCause, Rational, Undefined, Value};
 use fsl_analyze::analyze::{analyze_items, claim_binding, exact_probabilistic_item, Engines};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::StateKey;
@@ -30,7 +31,7 @@ probabilistic TooLittle using inf on M over (m: M::Msg) under every scheduler on
 
 mod certificate_boundary_cases;
 fn ratio(a: i64, b: i64) -> Rational {
-    Rational::new(Integer::from(a), Integer::from(b)).unwrap()
+    fixture_rational(a, b)
 }
 fn evidence(world: &World, claim: &str) -> ProbabilisticCounterexample {
     let engines = Engines::fsl().unwrap();

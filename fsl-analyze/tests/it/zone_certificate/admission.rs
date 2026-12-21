@@ -2,6 +2,7 @@
 //! Independent scope and recurrent-progress obligations.
 
 use super::*;
+use crate::route::TestRoot;
 use fsl_eval::simulation::model::{TimedVacuity, DEFAULT_MAX_CLOCKS};
 use fsl_replay::{CertifiedItem, DivergenceWitness, ZoneCertificateRequest};
 
@@ -92,7 +93,8 @@ fn a_node_divergence_witness_must_repeat_its_named_cycle_with_unbounded_time() {
     let world = bounded_ping(false);
     let mut certificate = proved(crate::zone_search::time_lock_item(&world));
     let check = |certificate: &Certificate| {
-        let native = fsl_replay::read_stored_certificate(certificate).expect("native zones");
+        let native = fsl_replay::read_stored_certificate(certificate, &TestRoot::new().exec())
+            .expect("native zones");
         fsl_replay::check_zone_certificate(
             ZoneCertificateRequest {
                 identity: world.system().identity_limits(),
@@ -211,8 +213,9 @@ fn timed_graph_completion_retains_its_original_request_on_first_denial() {
         form: fsl_replay::StateGraphCertificateForm::AlwaysPossible,
         ef_nodes: (0..stored.nodes.len()).collect(),
     });
-    let native = fsl_replay::read_stored_certificate(&stored).expect("the original native zones");
-    let cancel = Cancel::new();
+    let root = TestRoot::new();
+    let native = fsl_replay::read_stored_certificate(&stored, &root.exec())
+        .expect("the original native zones");
     let completed = || {
         fsl_replay::check_state_graph_certificate(
             ZoneCertificateRequest {
@@ -230,7 +233,7 @@ fn timed_graph_completion_retains_its_original_request_on_first_denial() {
             &native.obligation,
             &native,
             CertificateCheckLimits::default(),
-            &cancel,
+            &mut root.exec(),
         )
         .expect("the real checker completes")
     };
@@ -258,7 +261,7 @@ fn timed_graph_completion_retains_its_original_request_on_first_denial() {
             1,
             &reading,
             None,
-            &cancel,
+            &mut root.exec(),
             &mut funded,
         )
         .expect("the genuine completion retains its native record");
@@ -276,33 +279,33 @@ fn timed_graph_completion_retains_its_original_request_on_first_denial() {
         original.verdict(),
         ZoneCertificateVerdict::Accepted
     ));
-    assert!(funded.work_units() > 0 && funded.output_bytes() > 0);
+    assert!(funded.output_bytes() > 0);
 
     let original = completed();
     let original_initial = original.request().subject.binding.initial.as_ptr();
     let mut denied = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 1,
-        output_bytes: 1_000_000,
+        work_units: 100_000,
+        output_bytes: 1,
     });
-    denied.admit_work(1).expect("the original prior charge");
+    denied.admit_output_bytes(1).expect("the original retained byte");
     let (returned, refusal) =
-        fsl_replay::settle::model_check::graph_settle::settle_timed_graph_completion(
+        *fsl_replay::settle::model_check::graph_settle::settle_timed_graph_completion(
             original,
             &method,
             1,
             &reading,
             None,
-            &cancel,
+            &mut root.exec(),
             &mut denied,
         )
         .expect_err("the first unpaid retention operation must remain denied");
     assert!(
         matches!(
             refusal,
-            fsl_replay::ReplayRefusal::OutputAdmission(OutputAdmissionFailure::Work {
+            fsl_replay::ReplayRefusal::OutputAdmission(OutputAdmissionFailure::OutputBytes {
                 limit: 1,
                 consumed: 1,
-                requested: 1
+                requested: 1..
             })
         ),
         "the exact original first denial: {refusal:?}"
@@ -315,34 +318,33 @@ fn timed_graph_completion_retains_its_original_request_on_first_denial() {
         returned.verdict(),
         ZoneCertificateVerdict::Accepted
     ));
-    assert_eq!(denied.work_units(), 1);
-    assert_eq!(denied.output_bytes(), 0);
+    assert_eq!(denied.output_bytes(), 1);
 
     let original = completed();
     let original_initial = original.request().subject.binding.initial.as_ptr();
     let mut prior = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 113,
-        output_bytes: 1_000_000,
+        work_units: 100_000,
+        output_bytes: 113,
     });
-    prior.admit_work(112).expect("the original earlier work");
+    prior.admit_output_bytes(112).expect("the original earlier bytes");
     let first = prior
-        .admit_work(9)
+        .admit_output_bytes(9)
         .expect_err("the real first acquisition denial");
     let (returned, refusal) =
-        fsl_replay::settle::model_check::graph_settle::settle_timed_graph_completion(
+        *fsl_replay::settle::model_check::graph_settle::settle_timed_graph_completion(
             original,
             &method,
             1,
             &reading,
             Some(Err(fsl_replay::ReplayRefusal::OutputAdmission(first))),
-            &cancel,
+            &mut root.exec(),
             &mut prior,
         )
         .expect_err("the existing acquisition refusal precedes retention");
     assert!(
         matches!(
             refusal,
-            fsl_replay::ReplayRefusal::OutputAdmission(OutputAdmissionFailure::Work {
+            fsl_replay::ReplayRefusal::OutputAdmission(OutputAdmissionFailure::OutputBytes {
                 limit: 113,
                 consumed: 112,
                 requested: 9
@@ -354,8 +356,7 @@ fn timed_graph_completion_retains_its_original_request_on_first_denial() {
         returned.request().subject.binding.initial.as_ptr(),
         original_initial
     );
-    assert_eq!(prior.work_units(), 112);
-    assert_eq!(prior.output_bytes(), 0);
+    assert_eq!(prior.output_bytes(), 112);
 }
 
 #[trace("FR-125-AC-4", "FR-125-AC-13", "FR-125-AC-23", "FR-245-AC-18")]
@@ -364,7 +365,8 @@ fn possible_with_no_admitted_initial_point_is_not_certified() {
     let world = graph_world();
     let honest = proved(claim(&world, ZoneCheckLimits::default(), &Cancel::new()));
     for graph_claim in world.package.checked().state_graph_claims() {
-        let mut certificate = honest.clone();
+        let mut certificate = fsl_replay::read_stored_certificate(&honest, &TestRoot::new().exec())
+            .expect("native zones");
         certificate.obligation.kind =
             ObligationKind::StateGraphAuthored(graph_claim.occurrence().unwrap().clone());
         certificate.admitted = None;
@@ -377,7 +379,6 @@ fn possible_with_no_admitted_initial_point_is_not_certified() {
             ef_nodes: (0..certificate.nodes.len()).collect(),
         });
         let reference = world.reference("c");
-        let native = fsl_replay::read_stored_certificate(&certificate).expect("native zones");
         let checked = |empty: bool, bounded: bool| {
             let mut simulation = world.request();
             if empty {
@@ -398,8 +399,8 @@ fn possible_with_no_admitted_initial_point_is_not_certified() {
                         over: graph_claim.over().map(|_| &reference),
                     },
                 },
-                &native.obligation,
-                &native,
+                &certificate.obligation,
+                &certificate,
                 CertificateCheckLimits::default(),
                 &Cancel::new(),
             )
@@ -468,12 +469,11 @@ fn state_graph_admission_keeps_conflicting_identity_and_its_priority() {
     world.documents.snapshots.clear();
     world.documents.snapshots.insert(reference, bytes);
     let original = graph_world();
-    let mut certificate = fsl_replay::read_stored_certificate(&proved(claim(
-        &original,
-        ZoneCheckLimits::default(),
-        &Cancel::new(),
-    )))
-    .unwrap();
+    let mut certificate = fsl_replay::read_stored_certificate(
+        &proved(claim(&original, ZoneCheckLimits::default(), &Cancel::new())),
+        &TestRoot::new().exec(),
+    )
+    .expect("native zones");
     let graph_claim = &world.package.checked().state_graph_claims()[0];
     certificate.obligation.kind =
         ObligationKind::StateGraphAuthored(graph_claim.occurrence().unwrap().clone());
@@ -562,7 +562,8 @@ fn state_graph_scope_admission_precedes_the_written_reference_check() {
         .iter()
         .filter(|claim| claim.over().is_some())
     {
-        let mut certificate = fsl_replay::read_stored_certificate(&honest).unwrap();
+        let mut certificate = fsl_replay::read_stored_certificate(&honest, &TestRoot::new().exec())
+            .expect("native zones");
         certificate.obligation.kind =
             ObligationKind::StateGraphAuthored(graph_claim.occurrence().unwrap().clone());
         certificate.admitted = None;

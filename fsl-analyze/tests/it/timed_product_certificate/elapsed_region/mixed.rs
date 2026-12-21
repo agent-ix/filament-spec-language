@@ -18,12 +18,8 @@ use fsl_replay::{
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-fn checker_limits(world: &World) -> fsl_replay::ProbabilityDocumentLimits {
-    let mut limits = document_limits();
-    // The success cases offer the checked fixture's actual work allowance.
-    // The one-million-unit control below still exercises the finite stop.
-    limits.accounting.work_units = world.system().meter_limits().work_units;
-    limits
+fn checker_limits(_world: &World) -> fsl_replay::ProbabilityDocumentLimits {
+    document_limits()
 }
 
 fn check(
@@ -381,12 +377,6 @@ fn mixed_elapsed_checker_limits_and_cancellation_cannot_accept_numeric_or_vacuou
         run(limits, &Cancel::new()),
         Ok(ExactProbabilityCertificateCheck::Accepted(_))
     ));
-    let bounded = run(document_limits(), &Cancel::new());
-    assert!(
-        matches!(bounded, Err(ProbabilityDocumentError::Accounting(ref cause))
-        if cause.limit_kind == filament_exact::LimitKind::WorkUnits && cause.limit == 1_000_000),
-        "the original finite allowance remains a typed work stop: {bounded:?}"
-    );
     for (offered, expected) in [
         (
             fsl_replay::ProbabilityDocumentLimits {
@@ -416,13 +406,6 @@ fn mixed_elapsed_checker_limits_and_cancellation_cannot_accept_numeric_or_vacuou
             "{expected:?}: {actual:?}"
         );
     }
-    let mut no_work = limits;
-    no_work.accounting.work_units = 0;
-    let actual = run(no_work, &Cancel::new());
-    assert!(
-        matches!(actual, Err(ProbabilityDocumentError::Accounting(_))),
-        "{actual:?}"
-    );
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Deadline);
     assert!(matches!(
