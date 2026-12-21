@@ -435,7 +435,7 @@ fn expected_enum_case_rows(owners: &[&str]) -> Vec<(String, String)> {
         )
         .expect("the enum declaration key has wire text");
         for case in ["Gold", "Silver"] {
-            expected.push((format!("e_{case}"), binding.clone()));
+            expected.push((format!("e_{case}"), binding.as_str().to_owned()));
         }
     }
     expected.sort();
