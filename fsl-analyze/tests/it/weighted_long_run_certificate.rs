@@ -681,32 +681,57 @@ fn weighted_phase_controls_preserve_actual_cancellation_and_limits() {
     ));
     for control in 0..4 {
         let mut cap = limits();
-        let (expected_limit, expected_bound) = match control {
+        let result = match control {
             0 => {
                 cap.storage_bytes = 0;
-                (fsl_replay::ProbabilityDocumentLimit::StorageBytes, 0)
+                check(&world, "Lower", &bytes, &Cancel::new(), cap)
             }
             1 => {
                 cap.bytes = 1;
-                (fsl_replay::ProbabilityDocumentLimit::Bytes, 1)
+                check(&world, "Lower", &bytes, &Cancel::new(), cap)
             }
             2 => {
                 cap.states = 1;
-                (fsl_replay::ProbabilityDocumentLimit::States, 1)
+                check(&world, "Lower", &bytes, &Cancel::new(), cap)
             }
             _ => {
                 cap.scalar_bits = 1;
-                (fsl_replay::ProbabilityDocumentLimit::RationalBits, 1)
+                check(&world, "Lower", &bytes, &Cancel::new(), cap)
             }
         };
-        assert!(
-            matches!(
-                check(&world, "Lower", &bytes, &Cancel::new(), cap),
-                Err(ProbabilityDocumentError::Limit { limit, bound, actual })
-                    if limit == expected_limit && bound == expected_bound && actual > bound
-            ),
-            "control {control}"
-        );
+        if control == 0 {
+            assert!(
+                matches!(
+                    &result,
+                    Err(ProbabilityDocumentError::Stopped(record))
+                        if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                            && record.setting == Some("exact_prob.storage_bytes")
+                            && record.bound == Some(0)
+                            && record.needed.is_some_and(|needed|
+                                needed.unit == fsl_foundation::stop_record::StopUnit::Bytes
+                                    && matches!(
+                                        needed.amount,
+                                        filament_exact::Needed::Exact(n)
+                                            | filament_exact::Needed::AtLeast(n) if n > 0
+                                    ))
+                ),
+                "control {control}: {result:?}"
+            );
+        } else {
+            let (expected_limit, expected_bound) = match control {
+                1 => (fsl_replay::ProbabilityDocumentLimit::Bytes, 1),
+                2 => (fsl_replay::ProbabilityDocumentLimit::States, 1),
+                _ => (fsl_replay::ProbabilityDocumentLimit::RationalBits, 1),
+            };
+            assert!(
+                matches!(
+                    &result,
+                    Err(ProbabilityDocumentError::Limit { limit, bound, actual })
+                        if *limit == expected_limit && *bound == expected_bound && *actual > *bound
+                ),
+                "control {control}: {result:?}"
+            );
+        }
     }
 }
 
