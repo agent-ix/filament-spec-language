@@ -621,7 +621,9 @@ pub fn substitute<R, O: PlanOperations<R>>(
                 .iter()
                 .filter(|(step, _)| operation_name(system, step) == Some(name.as_str()))
             {
-                let step = ops.wrap_transition(step.clone());
+                let step = ops
+                    .wrap_transition(step.clone(), ctx)
+                    .map_err(PlanSearchError::rule_stopped)?;
                 let key = ops
                     .step_key(rules, ctx, &step)
                     .map_err(PlanSearchError::rule_stopped)?;
@@ -868,9 +870,7 @@ fn kernel_failure<R, O: PlanOperations<R>>(
             PlanSearchError::rule_stopped(PolicyStateError::from(stop).into())
         }
         other => match ctx.portable_stop(other, None) {
-            Ok(record) => PlanSearchError::rule_stopped(
-                ops.accounting_stop(record.cause.as_str(), record.bound.unwrap_or_default()),
-            ),
+            Ok(record) => PlanSearchError::rule_stopped(ops.accounting_stop(*record)),
             Err(fsl_foundation::stop_record::NotAStop(refused)) => {
                 PlanSearchError::Kernel(Box::new(refused))
             }

@@ -340,12 +340,16 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a,
     ) -> Result<Self::Step, Self::Stop> {
         PlanStep::new(invocation, None, exec).map_err(|stop| RuleStop::from_stop(exec, stop))
     }
+    fn accounting_stop(&self, record: fsl_foundation::stop_record::StopRecord) -> Self::Stop {
+        RuleStop::Stopped(Box::new(record))
+    }
     fn retain_native_step(
         &self,
         invocation: ModelTransition,
         ordinal: Option<u64>,
         receiver: &ObjectReference,
         arguments: &[Value],
+        _system: &ModelSystem<'_>,
         exec: &mut EvalContext<'_>,
     ) -> Result<Self::Step, Self::Stop> {
         let mut retained = Vec::new();

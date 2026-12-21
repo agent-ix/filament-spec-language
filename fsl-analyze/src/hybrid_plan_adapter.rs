@@ -123,6 +123,16 @@ fn exact(operation: RationalArithmetic<'_>, exec: &EvalContext<'_>) -> Result<Ra
     }
 }
 
+/// Copy a retained rational through the route's bounded value and storage owners.
+fn copy_rational(value: &Rational, exec: &EvalContext<'_>) -> Result<Rational, Stop> {
+    Rational::from_parts(
+        value.numerator(),
+        value.denominator(),
+        exec.bounds(),
+        exec.builder(),
+    )
+}
+
 /// The whole rational `value`.
 fn whole(value: u64, exec: &EvalContext<'_>) -> Result<Rational, Stop> {
     Rational::from_parts(
@@ -348,11 +358,22 @@ pub fn search_candidates<T, E>(
                             })
                         }
                     };
-                    if dwell_horizon
-                        .as_ref()
-                        .is_some_and(|maximum| total_dwell > *maximum)
-                    {
-                        break;
+                    if let Some(maximum) = dwell_horizon.as_ref() {
+                        let beyond = match exact(
+                            RationalArithmetic::Subtract(&total_dwell, maximum),
+                            exec,
+                        ) {
+                            Ok(beyond) => beyond,
+                            Err(stop) => {
+                                return Ok(HybridCandidateSearch::Stopped {
+                                    counts: meter.counts,
+                                    cause: stop.into(),
+                                })
+                            }
+                        };
+                        if !beyond.is_zero() && !beyond.numerator().is_negative() {
+                            break;
+                        }
                     }
                     let mut dwell_vectors = DwellVectors::new(path.len(), total);
                     while dwell_vectors.has_next() {
@@ -600,7 +621,15 @@ pub fn validate_final_mode_candidate(
         let Some(transition) = source_mode.transitions.first() else {
             return Ok(FinalModeCandidateValidation::NotApplicable);
         };
-        dwells.push(step.dwell().clone());
+        dwells.push(
+            Rational::from_parts(
+                step.dwell().numerator(),
+                step.dwell().denominator(),
+                &bounds,
+                &storage,
+            )
+            .map_err(HybridCandidateValidationFailure::Stopped)?,
+        );
         target_modes.push(transition.target);
         mode = transition.target;
     }
@@ -769,8 +798,8 @@ pub enum HybridPlanExecutionFailure {
         /// Where in the trace the bound was violated.
         pointer: String,
     },
-    /// The route stopped while reading the provider trace.
-    #[error("provider trace bounds check stopped: {0:?}")]
+    /// The route stopped while copying a value or reading the provider trace.
+    #[error("hybrid plan execution stopped: {0:?}")]
     Stopped(Stop),
 }
 
@@ -850,7 +879,10 @@ pub fn execute_hybrid_plan(
                 result: Box::new(empty_plan_result(
                     PlanStatus::Incomplete,
                     Some(crate::plan_search::PlanStopCause::GridExhausted {
-                        dwell_grid: grid.clone(),
+                        dwell_grid: Box::new(
+                            copy_rational(grid, exec)
+                                .map_err(HybridPlanExecutionFailure::Stopped)?,
+                        ),
                     }),
                 )),
                 rendered: None,
@@ -991,7 +1023,7 @@ pub fn execute_hybrid_plan(
                 ))?;
             Ok(HybridPlanStep {
                 operation,
-                delay: delay.clone(),
+                delay: copy_rational(delay, exec).map_err(HybridPlanExecutionFailure::Stopped)?,
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
