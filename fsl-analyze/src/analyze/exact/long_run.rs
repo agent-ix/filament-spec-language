@@ -978,8 +978,16 @@ fn every_scheduler(
             Ok(key) => key,
             Err(error) => return document_failure(error, subject, exec),
         };
-        let Ok(schedule) = fsl_replay::Schedule::of(system, identity) else {
-            return not_yet(NOT_YET);
+        let schedule = match fsl_replay::Schedule::of(system, identity) {
+            Ok(schedule) => schedule,
+            Err(fsl_replay::ProductActionError::Stopped(stop)) => {
+                return document_failure(
+                    ProbabilityDocumentError::Build(Box::new(ExactProbBuildIssue::Expansion(stop))),
+                    subject,
+                    exec,
+                )
+            }
+            Err(_) => return not_yet(NOT_YET),
         };
         let owned_identity = match system.clone_scheduled_identity_within(
             identity,
@@ -1003,7 +1011,9 @@ fn every_scheduler(
             ),
         ));
     }
-    scheduler.sort_by(|a, b| a.0.cmp(&b.0));
+    if let Err(error) = candidate::sort(&mut scheduler, |row| &row.0, exec) {
+        return document_failure(error, subject, exec);
+    }
     let subsystem = if weight.is_some() {
         weighted_long_run_document(
             system,
@@ -1348,6 +1358,15 @@ fn fair_randomized_refutation(
             };
             let schedule = match fsl_replay::Schedule::of(system, &identity) {
                 Ok(schedule) => schedule,
+                Err(fsl_replay::ProductActionError::Stopped(stop)) => {
+                    return document_failure(
+                        ProbabilityDocumentError::Build(Box::new(
+                            ExactProbBuildIssue::Expansion(stop),
+                        )),
+                        subject,
+                        exec,
+                    )
+                }
                 Err(_) => return super::broken(),
             };
             let identity = match system.clone_scheduled_identity_within(
@@ -1380,7 +1399,9 @@ fn fair_randomized_refutation(
         };
         scheduler.push((state_key, choice));
     }
-    scheduler.sort_by(|left, right| left.0.cmp(&right.0));
+    if let Err(error) = candidate::sort(&mut scheduler, |row| &row.0, exec) {
+        return document_failure(error, subject, exec);
+    }
     let initial_model = match system.try_initial(&mut exec.ctx_mut()) {
         Ok(initials) => initials,
         Err(stop) => {
