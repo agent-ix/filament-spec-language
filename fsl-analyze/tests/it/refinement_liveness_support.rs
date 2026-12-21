@@ -71,7 +71,7 @@ pub(crate) fn run_with_spill(
         },
         &mut ctx,
     )
-    .unwrap_or_else(std::panic::panic_any)
+    .unwrap_or_else(|refusal| std::panic::panic_any(refusal))
 }
 
 pub(crate) fn holds(outcome: &RefinementOutcome) {
@@ -113,7 +113,7 @@ pub(crate) fn replayed(
                     &world.concrete_request(),
                     Vec::new(),
                 )
-                .unwrap_or_else(std::panic::panic_any),
+                .unwrap_or_else(|refusal| std::panic::panic_any(refusal)),
                 refinement: fsl_replay::RefinementRead::name(&world.refinement()).to_owned(),
                 abstract_initial: world.abstract_initials().into(),
             },
@@ -123,7 +123,7 @@ pub(crate) fn replayed(
         payload,
         &mut ctx,
     )
-    .unwrap_or_else(std::panic::panic_any)
+    .unwrap_or_else(|refusal| std::panic::panic_any(refusal))
 }
 
 /// Replay reproduces exactly the failure `payload` records.

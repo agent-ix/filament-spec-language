@@ -500,9 +500,9 @@ mod lift_tests {
             exec.bounds(),
             exec.builder(),
         )
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         filament_exact::EffectiveId::construct(None, original, exec.bounds(), exec.builder())
-            .unwrap_or_else(std::panic::panic_any)
+            .unwrap_or_else(|error| std::panic::panic_any(error))
     }
     use std::collections::BTreeMap;
 
@@ -583,7 +583,7 @@ mod lift_tests {
             1 => ValueType::Reference(effective_id([3])),
             2 => ValueType::Boolean,
             3 | 4 => ValueType::option(random(rng, depth - 1, bounds, storage), bounds, storage)
-                .unwrap_or_else(std::panic::panic_any),
+                .unwrap_or_else(|error| std::panic::panic_any(error)),
             5 => ValueType::collection(
                 CollectionType::new(
                     CollectionKind::Sequence,
@@ -593,7 +593,7 @@ mod lift_tests {
                 bounds,
                 storage,
             )
-            .unwrap_or_else(std::panic::panic_any),
+            .unwrap_or_else(|error| std::panic::panic_any(error)),
             _ => {
                 let key = if rng.below(2) == 0 {
                     ValueType::Reference(effective_id([1]))
@@ -602,11 +602,11 @@ mod lift_tests {
                 };
                 ValueType::map(
                     MapType::new(key, random(rng, depth - 1, bounds, storage), None)
-                        .unwrap_or_else(std::panic::panic_any),
+                        .unwrap_or_else(|error| std::panic::panic_any(error)),
                     bounds,
                     storage,
                 )
-                .unwrap_or_else(std::panic::panic_any)
+                .unwrap_or_else(|error| std::panic::panic_any(error))
             }
         }
     }
@@ -654,9 +654,9 @@ mod lift_tests {
                 let mut expected = ValueType::Reference(effective_id([2]));
                 for _ in 0..100_000 {
                     value_type = ValueType::option(value_type, exec.bounds(), exec.builder())
-                        .unwrap_or_else(std::panic::panic_any);
+                        .unwrap_or_else(|error| std::panic::panic_any(error));
                     expected = ValueType::option(expected, exec.bounds(), exec.builder())
-                        .unwrap_or_else(std::panic::panic_any);
+                        .unwrap_or_else(|error| std::panic::panic_any(error));
                 }
                 let lifted = match lift(&lifting, &value_type, exec.bounds(), exec.builder()) {
                     Ok(value_type) => value_type,
@@ -665,7 +665,7 @@ mod lift_tests {
                 };
                 assert_eq!(lifted, expected);
             })
-            .unwrap_or_else(std::panic::panic_any)
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .join()
             .unwrap_or_else(std::panic::resume_unwind);
     }

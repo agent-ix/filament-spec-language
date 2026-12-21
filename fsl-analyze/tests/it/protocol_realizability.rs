@@ -1144,7 +1144,10 @@ fn the_realizability_replay_arm_reproduces_both_forms_and_refuses_edits() {
     {
         defeats_per_branch.clear();
     }
-    assert!(replay(&lossy, &none).is_err());
+    assert_eq!(
+        replay(&lossy, &none),
+        Err(RealizabilityDisagreement::NotTheStatedViolation)
+    );
 
     // A true refutation over two initial states names its initial state,
     // so the walk takes the right one.

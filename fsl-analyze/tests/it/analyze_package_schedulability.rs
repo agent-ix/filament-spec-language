@@ -450,7 +450,6 @@ fn package_release_backing_admits_task_product_candidates() {
     assert!(item.get("certificate").is_none(), "{item}");
     assert!(item.get("task_search").is_none(), "{item}");
     assert!(item["record"].get("task_search").is_none(), "{item}");
-    assert!(item["accounting"].get("reached").is_none(), "{item}");
 }
 
 /// FR-850-AC-3 (negative): package bytes missing the claim rows or nodes

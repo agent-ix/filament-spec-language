@@ -8686,7 +8686,11 @@ mod front_end_stop_adapter_tests {
         let stop = Stop::Physical(PhysicalStop::Allocation {
             requested_bytes: 19,
         });
-        let error = analysis_failure(&exec, StageFailure::Stopped(stop.clone()));
+        let error = analysis_failure(&exec, StageFailure::Stopped(Stop::Physical(
+            PhysicalStop::Allocation {
+                requested_bytes: 19,
+            },
+        )));
 
         assert!(matches!(error, AnalyzeDocumentError::Kernel(actual) if actual == stop));
     }

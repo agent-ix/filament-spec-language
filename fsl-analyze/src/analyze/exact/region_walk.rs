@@ -804,12 +804,12 @@ mod tests {
         let values = [rational(3, 10), rational(8, 10)];
         let caps = [3, 3];
         assert_eq!(
-            places_of(&exec, &values, &caps).unwrap_or_else(std::panic::panic_any),
+            places_of(&exec, &values, &caps).unwrap_or_else(|error| std::panic::panic_any(error)),
             Some(vec![open(0, 1), open(0, 2)])
         );
         let target = [open(0, 1), ClockPlace::Integer(1)];
         let delay = realise_delay(&exec, &values, &caps, &target)
-            .unwrap_or_else(std::panic::panic_any)
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .expect("a delay");
         assert_eq!(delay, rational(1, 5));
         let moved: Vec<Rational> = values
@@ -817,7 +817,7 @@ mod tests {
             .map(|value| fixture_add(value, &delay))
             .collect();
         assert_eq!(
-            places_of(&exec, &moved, &caps).unwrap_or_else(std::panic::panic_any),
+            places_of(&exec, &moved, &caps).unwrap_or_else(|error| std::panic::panic_any(error)),
             Some(target.to_vec())
         );
     }
@@ -835,7 +835,7 @@ mod tests {
         // Breakpoints are 4/5 (y reaches 1) and 1 (x reaches 1); the interval
         // before 4/5 has midpoint 2/5.
         let delay = realise_delay(&exec, &values, &caps, &target)
-            .unwrap_or_else(std::panic::panic_any)
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .expect("a delay");
         assert_eq!(delay, rational(2, 5));
     }
@@ -849,7 +849,7 @@ mod tests {
         let values = [rational(5, 1)];
         let caps = [3];
         let delay = realise_delay(&exec, &values, &caps, &[ClockPlace::Saturated])
-            .unwrap_or_else(std::panic::panic_any)
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .expect("a delay");
         assert_eq!(delay, rational(1, 1));
     }
