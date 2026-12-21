@@ -70,12 +70,14 @@ fn package_union_function_call_matches_source() {
     let limits = V2ReadLimits::bounded(1 << 24);
     let admitted = admit_checked_package(&bytes, compiled.packages(), limits)
         .expect("the producer bytes admit");
-    let mut budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, witness_storage) = limits.execution_resources(witness_bounds.cancel());
     let identities = ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json")))
             .expect("the handoff identity rows"),
         &admitted,
-        &mut budget,
+        witness_bounds,
+        &witness_storage,
     )
     .expect("the identity rows join");
     let bare = BarePackage::new(&admitted)
@@ -84,7 +86,8 @@ fn package_union_function_call_matches_source() {
                 identities: &identities,
                 equality: None,
             },
-            &mut budget,
+            witness_bounds,
+            &witness_storage,
         )
         .expect("the package identity supply joins");
     let source = compiled.checked();
@@ -211,10 +214,11 @@ fn a_model_union_tuple_payload_has_source_invariant_and_state_graph_parity() {
         fsl_command::checked_handoff::compile(&ws.path(HANDOFF)).expect("the handoff recompiles");
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(&bytes, compiled.packages(), limits).unwrap();
-    let mut budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, witness_storage) = limits.execution_resources(witness_bounds.cancel());
     let identity_path = ws.path(&format!("{HANDOFF}/identities.json"));
     let identity_bytes = std::fs::read(&identity_path).unwrap();
-    let identities = ReadIdentityRows::read(&identity_bytes, &admitted, &mut budget).unwrap();
+    let identities = ReadIdentityRows::read(&identity_bytes, &admitted, witness_bounds, &witness_storage).unwrap();
     assert_eq!(identities.model_unions().len(), 1);
     assert_eq!(identities.model_tuples().len(), 1);
     let bare = BarePackage::new(&admitted)
@@ -223,7 +227,8 @@ fn a_model_union_tuple_payload_has_source_invariant_and_state_graph_parity() {
                 identities: &identities,
                 equality: None,
             },
-            &mut budget,
+            witness_bounds,
+            &witness_storage,
         )
         .unwrap();
     let objects = ObjectEnvironment::default();
@@ -1190,14 +1195,16 @@ fn package_holds_equals_source_holds_where_undefined() {
             fixture_storage(),
         )
         .expect("the emission writes its equality witness");
-    let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, witness_storage) = fsl_package::V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
     let bare = BarePackage::new(read.admitted())
         .with_supply(
             BareSupply {
                 identities: &rows,
                 equality: Some(&equality),
             },
-            &mut budget,
+            witness_bounds,
+            &witness_storage,
         )
         .expect("the bytes view admits its supply");
     let graph = source.checker_record();

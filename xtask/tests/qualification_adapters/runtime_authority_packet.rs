@@ -78,8 +78,6 @@ fn execute(fixture: &Fixture) -> Value {
             &[
                 OsString::from("--corpus"),
                 fixture.corpus.clone().into_os_string(),
-                OsString::from("--limit"),
-                OsString::from("i2.work_units=100000000"),
             ],
         )
         .unwrap();

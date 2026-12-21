@@ -928,6 +928,11 @@ impl RecordingRefusal {
                 ),
             },
             P::Stopped { stop, .. } => stopped(stop),
+            P::RecordedStop(record) => {
+                let (code, cause) =
+                    fsl_replay_base::shared_wire::diagnostic::stop_record_catalog(record);
+                (RefusalKind::Native, CatalogCode::new(code.as_str(), cause))
+            }
             P::Visits { .. } => (
                 RefusalKind::Limit,
                 CatalogCode::new(

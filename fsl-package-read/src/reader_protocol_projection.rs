@@ -8423,9 +8423,8 @@ pub fn route_types_of(
     identities: filament_contract_model::SelectedExactIdentities,
     id: &CheckedNodeId,
 ) -> Result<RouteTypes, RouteTypesRefusal> {
-    let mut budget = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
-    let bounds = budget.bounds().clone();
-    let storage = budget.storage().clone();
+    let (bounds, storage) = fsl_package_base::V2ReadLimits::fixture()
+        .execution_resources(&filament_exact::Cancel::new());
     let index = source_index(admitted, emission, identities, &bounds, &storage)
         .map_err(RouteTypesRefusal::from)?;
     let stopped = |stop| {

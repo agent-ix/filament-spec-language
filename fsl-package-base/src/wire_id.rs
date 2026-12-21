@@ -1777,7 +1777,7 @@ pub fn component_key_structural(
 /// # Errors
 /// The original native or stop refusal, metadata mismatch or graph refusal.
 #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
-pub fn component_key_structural_accounted(
+fn component_key_structural_accounted(
     graph: &WireGraph,
     package: Option<&str>,
     key: &serde_json::Value,
@@ -3117,7 +3117,7 @@ impl WireGraph {
     /// # Errors
     /// The original native denial, cancellation, identity or graph refusal.
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
-    pub fn structural_value_accounted(
+    fn structural_value_accounted(
         &self,
         value: &serde_json::Value,
         native: &impl CheckedTraversalBudget,
@@ -3138,7 +3138,7 @@ impl WireGraph {
     /// # Errors
     /// The original native denial, cancellation, identity or graph refusal.
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
-    pub fn document_value_accounted(
+    fn document_value_accounted(
         &self,
         value: &serde_json::Value,
         native: &impl CheckedTraversalBudget,

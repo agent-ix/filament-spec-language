@@ -18,16 +18,23 @@ fn selection_failure(
     error: PackageSelectionNotRead,
     cancel: &filament_exact::Cancel,
 ) -> RecordingRefusal {
-    if let PackageSelectionNotRead::Stopped(stop) = error {
-        return super::stopped(stop);
+    let fault = |detail: std::fmt::Arguments<'_>| {
+        if let Some(cause) = cancel.cause() {
+            return super::cancelled(cause);
+        }
+        RecordingRefusal::fault(
+            "requirement-evaluation",
+            format!("requirement `{name}` could not be evaluated on the package route: {detail}"),
+        )
+    };
+    match error {
+        PackageSelectionNotRead::Stopped(stop) => super::stopped(stop),
+        PackageSelectionNotRead::Run(refusal) => match super::carry_call_stop(*refusal) {
+            Err(stop) => stop,
+            Ok(refusal) => fault(format_args!("Run({refusal:?})")),
+        },
+        other => fault(format_args!("{other:?}")),
     }
-    if let Some(cause) = cancel.cause() {
-        return super::cancelled(cause);
-    }
-    RecordingRefusal::fault(
-        "requirement-evaluation",
-        format!("requirement `{name}` could not be evaluated on the package route: {error:?}"),
-    )
 }
 
 fn refusal_text(refusal: RunRefusal) -> String {
@@ -41,14 +48,13 @@ fn call_failure_text(
     failure: filament_eval::CallFailure,
     exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<String, RecordingRefusal> {
+    use filament_eval::CallFailure;
+
     match failure {
-        filament_eval::CallFailure::Admission(failure) => {
-            Ok(format!("PackageAdmission({failure:?})"))
-        }
-        other => match *convert_call_failure(other, exec) {
-            RunRefusal::KernelStop(stop) => Err(super::stopped(stop)),
-            refusal => Ok(refusal_text(refusal)),
-        },
+        CallFailure::Admission(failure) => Ok(format!("PackageAdmission({failure:?})")),
+        CallFailure::Storage { stop, .. } => Err(super::stopped(stop)),
+        CallFailure::Cancelled(cause) => Err(super::cancelled(cause)),
+        other => super::carry_call_stop(*convert_call_failure(other, exec)).map(refusal_text),
     }
 }
 
@@ -93,7 +99,7 @@ pub(super) fn package_requirement(
     let mut retained_counterexample = None;
     let candidate = match run_package_finite_subject(&request, ctx) {
         Err(Refusal::Selection(error)) => return Err(selection_failure(name, error, cancel)),
-        Err(Refusal::Stopped(stop)) => Err(super::stopped(stop)),
+        Err(Refusal::Stopped(stop)) => return Err(super::stopped(stop)),
         Err(Refusal::Trace(refusal)) => Err(RecordingRefusal::new(
             "invalid-value",
             format!("requirement `{name}`: {}", refusal.message),
@@ -123,7 +129,7 @@ pub(super) fn package_requirement(
                     let outcome = context
                         .refused(evaluation, ctx)
                         .map_err(|error| selection_failure(name, error, cancel))?;
-                    Err(super::non_temporal(name, format!("Evaluate({outcome:?})")))
+                    Err(super::refused_evaluation(name, outcome))
                 }
                 Some(HoldsStop::RefusedUse {
                     evaluation, slot, ..
@@ -131,7 +137,7 @@ pub(super) fn package_requirement(
                     let outcome = context
                         .refused_at_slot(evaluation, &slot, ctx)
                         .map_err(|error| selection_failure(name, error, cancel))?;
-                    Err(super::non_temporal(name, format!("Evaluate({outcome:?})")))
+                    Err(super::refused_evaluation(name, outcome))
                 }
                 Some(HoldsStop::UseAt { failure, slot }) => {
                     return Err(selection_failure(
@@ -181,6 +187,9 @@ pub(super) fn package_requirement(
                     }
                 },
             };
+            if super::has_stop(&candidate) {
+                return super::temporal_verdict(name, candidate?, closed, cancel);
+            }
             let counterexample = crate::observed_counterexample::with_observed_counterexample(
                 clause,
                 &trace,
@@ -204,5 +213,5 @@ pub(super) fn package_requirement(
     let _binding = admitted_binding(bare.package(), name, Some(key), ctx.bounds(), ctx.builder())
         .map_err(|error| selection_failure(name, error, cancel))?;
     let _retained = retained_counterexample;
-    super::temporal_verdict(name, &candidate?, closed, cancel)
+    super::temporal_verdict(name, candidate?, closed, cancel)
 }

@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use filament_exact::{PhysicalStop, Stop, StorageBudget, StorageClass};
+use filament_exact::{Cancel, PhysicalStop, Stop, StorageBudget, StorageClass};
 use fsl_command::checked_handoff::{self, CheckedHandoffRequest, Corpus};
 use fsl_command::{command, package_inputs};
 use fsl_foundation::{Setting, SettingLimits};
@@ -221,7 +221,9 @@ fn source_supply_obeys_storage_after_the_strict_read() {
     )
     .expect("the strict source package read succeeds");
     assert_eq!(read.effective_limits().storage, source_storage);
-    read.evaluation_view().expect("the source witness joins");
+    let (bounds, storage) = read.effective_limits().execution_resources(&Cancel::new());
+    read.evaluation_view(&bounds, &storage)
+        .expect("the source witness joins");
     let need = smallest_sufficient(1 << 24, |bound| match supply_under_storage(&read, bound) {
         Ok(()) => true,
         Err(refusal) => match refusal.stop() {

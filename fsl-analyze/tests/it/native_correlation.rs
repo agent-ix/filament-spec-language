@@ -211,19 +211,20 @@ impl Fixture {
             CheckedPackageDispatchResult::AdmittedV2(package) => package,
             other => panic!("strict package read: {other:?}"),
         };
-        let mut budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+        let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+        let (_, witness_storage) = V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
         let identities = fsl_package::identity_rows(
             &emission,
             &admitted,
-            budget.bounds(),
-            budget.storage(),
+            witness_bounds,
+            &witness_storage,
         )
         .expect("identities");
         let equality = fsl_package::equality_witness(
             &emission,
             &admitted,
-            budget.bounds(),
-            budget.storage(),
+            witness_bounds,
+            &witness_storage,
         )
         .expect("equality");
         let bare = BarePackage::new(&admitted)
@@ -232,15 +233,16 @@ impl Fixture {
                     identities: &identities,
                     equality: Some(&equality),
                 },
-                &mut budget,
+                witness_bounds,
+                &witness_storage,
             )
             .expect("supply");
         let input = PackageModelInput::of_bounded(
             &bare,
             &self.documents.packages,
             ModelNormalizationLimits::default(),
-            budget.bounds(),
-            budget.storage(),
+            witness_bounds,
+            &witness_storage,
         )
         .expect("native input");
         let source = self.subject();
@@ -1216,12 +1218,13 @@ fn replay_both(
     )
     .expect("emission");
     let admitted = crate::protocol_projection::admitted(&fixture.checked, PACKAGE, &fixture.model);
-    let budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, witness_storage) = V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
     let identities = fsl_package::identity_rows(
         &emission,
         &admitted,
-        budget.bounds(),
-        budget.storage(),
+        witness_bounds,
+        &witness_storage,
     )
     .expect("identity rows")
     .to_bytes(&admitted, fixture_bounds(), fixture_storage())
@@ -1229,8 +1232,8 @@ fn replay_both(
     let equality = fsl_package::equality_witness(
         &emission,
         &admitted,
-        budget.bounds(),
-        budget.storage(),
+        witness_bounds,
+        &witness_storage,
     )
     .expect("equality rows")
     .to_bytes(&admitted, fixture_bounds(), fixture_storage())
