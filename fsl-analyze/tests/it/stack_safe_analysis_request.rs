@@ -170,7 +170,7 @@ fn stack_safe_analysis_request_deep() {
         let mut provision = SourceProvision::default();
         let mut top: Option<(String, Arc<CheckedPackage>)> = None;
         for index in 0..CHAIN {
-            let name = format!("test/chain{index}");
+            let name = format!("test/c{index:x}");
             let package = link(
                 &name,
                 LIBRARY,
@@ -239,7 +239,7 @@ fn stack_safe_analysis_request_deep() {
     let frame = String::from_utf8_lossy(&frames[0]);
     for link in [0, 1, CHAIN / 2, CHAIN - 2, CHAIN - 1] {
         assert!(
-            frame.contains(&format!("test/chain{link}")),
+            frame.contains(&format!("test/c{link:x}")),
             "chain{link} is in the frame"
         );
     }
