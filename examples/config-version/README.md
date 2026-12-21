@@ -49,7 +49,7 @@ clause-run request members are `models`, `program` and `clause`
 | below-range | refused: root version -1 is outside the model's bounds | 20 |
 | above-range | refused: child version 1001 is outside the model's bounds | 20 |
 | incomplete-population | incomplete: the data does not claim to hold every object | 22 |
-| value-limit-stop | incomplete: the one-bit integer value limit stops evaluation of `1 + 1` in `VersionAdvances` | 22 |
+| value-limit-stop | incomplete: the 10-bit integer value limit stops `versionNumber + 1023` at version 1 because 1024 needs 11 bits | 22 |
 
 [`tests/it/config_version_spine.rs`](../../tests/it/config_version_spine.rs)
 checks every row through the library, and runs `healthy-parent` and
