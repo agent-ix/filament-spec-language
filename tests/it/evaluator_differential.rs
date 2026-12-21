@@ -92,15 +92,6 @@ fn fixed_cases_have_their_hand_derived_outcomes() {
                     "{side} {}",
                     spec.case_id
                 ),
-                Expected::WorkUnitsIncomplete => {
-                    let outcome = &value["result"]["outcome"];
-                    assert_eq!(outcome["arm"], "incomplete", "{side} {}", spec.case_id);
-                    assert_eq!(
-                        outcome["limit_kind"], "work_units",
-                        "{side} {}",
-                        spec.case_id
-                    );
-                }
                 Expected::WrongValueKind => {
                     let result = &value["result"];
                     assert_eq!(result["kind"], "call_failure", "{side} {}", spec.case_id);

@@ -19,10 +19,8 @@ use serde_json::Value;
 #[test]
 fn counterexample_replay_from_package_bytes_rejects_single_mutations() {
     let world = counter_with(CONTRACT);
-    let written = crate::derived_request_support::written(
-        &world.subject(&["c"]),
-        &DerivedLimits::default(),
-    );
+    let written =
+        crate::derived_request_support::written(&world.subject(&["c"]), &DerivedLimits::default());
     let item = &written.items()[1];
     assert_eq!(item.item_kind(), Some(ItemKind::DeadlockFreedom));
     let occurrence = item.occurrence();
@@ -50,8 +48,21 @@ fn counterexample_replay_from_package_bytes_rejects_single_mutations() {
 
     let handoff = world.handoff();
     let bare = handoff.bare();
-    let input = PackageModelInput::of(&bare, binding.packages, ModelNormalizationLimits::default())
-        .expect("the package route reads every form");
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let mut context = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
+    let mut budget = fsl_package::V2ReadLimits::fixture()
+        .native_join_budget()
+        .with_execution(context.bounds(), context.builder());
+    let input = PackageModelInput::of(
+        &bare,
+        binding.packages,
+        ModelNormalizationLimits::default(),
+        &mut budget,
+    )
+    .expect("the package route reads every form");
     let package_item = || {
         PackageDeadlockSubject::new(
             &input,

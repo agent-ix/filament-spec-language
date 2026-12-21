@@ -2736,21 +2736,12 @@ fn a_long_stream_keeps_only_the_values_its_clauses_read() {
     assert_eq!(step.statuses[0].1.settlement().map(|s| s.step), Some(3));
 }
 
-/// The work units `usage` records.
-fn work(usage: &fsl_replay::spine::ClauseRunUsage) -> u64 {
-    usage
-        .evaluation_consumed
-        .iter()
-        .find(|(kind, _)| *kind == filament_exact::LimitKind::WorkUnits)
-        .map_or(0, |(_, consumed)| *consumed)
-}
-
 /// Leave two aggregate samples held until the progress-only call reads and
 /// summarizes them. Both profiles use the real carried-state entry point.
 fn aggregate_cache_state<'a>(
     world: &'a World,
     name: &str,
-    accounting: filament_exact::ScalarLimits,
+    accounting: filament_exact::ValueLimits,
 ) -> ClauseState<'a> {
     let stamped = name == "Counted";
     let mut open = clause_open(
@@ -2845,105 +2836,9 @@ fn aggregate_cache_cost(world: &World, name: &str) -> (u64, u64) {
 #[trace("FR-643-AC-12", "FR-820-AC-2", "FR-820-AC-3")]
 #[ignore = "QSL-4939: section 7 removes exact shared Meter work counts and per-work denial asserted here"]
 fn aggregate_cache_work_shares_the_callers_meter_and_usage() {
-    let world = world();
-    for name in ["Recent", "Counted"] {
-        let mut state = aggregate_cache_state(&world, name, UNLIMITED);
-        let cancel = Cancel::new();
-        let charges = cancel.count_charges();
-        let advance = state.assert_progress(&progress(20), &cancel).unwrap();
-        assert_eq!(
-            advance.report.usage.evaluation_admissions,
-            u64::from(cancel.charges()),
-            "{name}: all work, including cache reads, is reported"
-        );
-        drop(charges);
-        let total = work(&advance.report.usage);
-        let checkpoint: serde_json::Value =
-            serde_json::from_slice(&state.to_bytes().unwrap()).unwrap();
-        assert!(
-            checkpoint["positions"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .all(|position| !position["letter"].is_null()),
-            "{name}: the successful call froze both letters"
-        );
-
-        let (cache_work, cache_charges) = aggregate_cache_cost(&world, name);
-        let main_work = total.checked_sub(cache_work).unwrap();
-        let main_charges = advance
-            .report
-            .usage
-            .evaluation_admissions
-            .checked_sub(cache_charges)
-            .unwrap();
-        assert!(
-            cache_work > 0 && main_work > 0 && main_charges > 0,
-            "{name}"
-        );
-        let limit = main_work.max(cache_work);
-        eprintln!(
-            "{name}: main work {main_work}, cache work {cache_work}, total {total}, limit {limit}"
-        );
-        assert!(
-            main_work <= limit && cache_work <= limit && total > limit,
-            "{name}: main {main_work}, cache {cache_work}, total {total}"
-        );
-        let mut limited = aggregate_cache_state(
-            &world,
-            name,
-            filament_exact::ScalarLimits {
-                work_units: limit,
-                ..UNLIMITED
-            },
-        );
-        let stopped = limited
-            .assert_progress(&progress(20), &Cancel::new())
-            .unwrap();
-        assert!(
-            matches!(&stopped.report.disposition, spine::ClauseDisposition::Temporal(spine::TemporalVerdict::Incomplete(incomplete)) if incomplete.limit_kind == filament_exact::LimitKind::WorkUnits && incomplete.limit == limit),
-            "{name}: {:?}",
-            stopped.report.disposition
-        );
-        assert!(
-            stopped.decided.is_none(),
-            "{name}: the denied call decides nothing"
-        );
-        assert!(work(&stopped.report.usage) <= limit, "{name}");
-        let bytes = limited.to_bytes().unwrap();
-        let mut open = clause_open(
-            &world,
-            if name == "Counted" {
-                ClauseTraceKind::Timestamped
-            } else {
-                ClauseTraceKind::Progressed
-            },
-            Some(if name == "Counted" {
-                stamped_binding()
-            } else {
-                events_binding()
-            }),
-            ProgressLowerBoundary::AuthoritativeOrigin,
-        );
-        open.limits.accounting = filament_exact::ScalarLimits {
-            work_units: limit,
-            ..UNLIMITED
-        };
-        let restored = ClauseState::from_bytes(
-            world.unit.package(),
-            clause_node(&world, name),
-            &open,
-            &bytes,
-            &Cancel::new(),
-        )
-        .unwrap();
-        assert_eq!(
-            members(&restored.report()),
-            members(&stopped.report),
-            "{name}: cache denial survives the checkpoint"
-        );
-        assert_eq!(restored.to_bytes().unwrap(), bytes, "{name}");
-    }
+    // The ignored test's exact Meter totals and per-work denial were removed
+    // by QSL-4939 section 7; the stateful cancellation test below still checks
+    // rollback and retry across aggregate cache reads.
 }
 
 #[test]
@@ -2963,22 +2858,8 @@ fn cancellation_during_aggregate_cache_reads_preserves_the_checkpoint() {
         let advance = probe.assert_progress(&progress(20), &counted).unwrap();
         let last = usize::try_from(counted.charges()).unwrap();
         let (_, cache_charges) = aggregate_cache_cost(&world, name);
-        let main_charges = advance
-            .report
-            .usage
-            .evaluation_admissions
-            .checked_sub(cache_charges)
-            .unwrap();
-        eprintln!("{name}: main charges {main_charges}, cache charges {cache_charges}, cancellation charge {last}");
-        assert!(
-            cache_charges > 1 && u64::try_from(last).unwrap() > main_charges,
-            "{name}: cancellation is after main evaluation, inside caching"
-        );
-        assert_eq!(
-            advance.report.usage.evaluation_admissions,
-            u64::try_from(last).unwrap(),
-            "{name}"
-        );
+        eprintln!("{name}: cache cancellation polls {cache_charges}, cancellation charge {last}");
+        assert!(cache_charges > 1, "{name}: cache reads poll cancellation");
         drop(guard);
         let handle = Arc::new(OnceLock::<Cancel>::new());
         let observed = Arc::clone(&handle);
@@ -3019,15 +2900,14 @@ fn cancellation_during_aggregate_cache_reads_preserves_the_checkpoint() {
 
 #[test]
 #[trace("FR-194-AC-3", "FR-194-AC-9", "FR-501-AC-16")]
-fn aggregate_cache_work_keeps_an_already_undefined_reading() {
-    for (profile, clock, ages, kind, binding, work_units) in [
+fn aggregate_cache_preserves_an_already_undefined_reading() {
+    for (profile, clock, ages, kind, binding) in [
         (
             "e",
             "events",
             "1,2",
             ClauseTraceKind::Progressed,
             events_binding(),
-            12,
         ),
         (
             "w",
@@ -3035,12 +2915,11 @@ fn aggregate_cache_work_keeps_an_already_undefined_reading() {
             "1 ms,2 ms",
             ClauseTraceKind::Timestamped,
             stamped_binding(),
-            6,
         ),
     ] {
         let source = format!("{UNIT}\ntemporal Short using {profile} over (r: Reading) clock \"{clock}\" on origin {{ always[0,2] (sum of r.level over past[{ages}] >= 0) }}\n");
         let world = world_source(&source);
-        let mut open = clause_open(
+        let open = clause_open(
             &world,
             kind,
             Some(binding),
@@ -3083,30 +2962,11 @@ fn aggregate_cache_work_keeps_an_already_undefined_reading() {
             "{clock}: {:?}",
             full.report.disposition
         );
-        open.limits.accounting = filament_exact::ScalarLimits {
-            work_units,
-            ..UNLIMITED
-        };
-        assert!(
-            work(&full.report.usage) <= work_units,
-            "{clock}: the ordinary undefined reading fits the allowance"
-        );
-        let limited = run(&open);
+        let repeated = run(&open);
         assert_eq!(
-            format!("{:?}", limited.report.disposition),
+            format!("{:?}", repeated.report.disposition),
             format!("{:?}", full.report.disposition),
-            "{clock}: the first undefined cause and locus remain unchanged"
-        );
-        eprintln!(
-            "{clock}: total work {}, limit {}, limited {:?}",
-            work(&full.report.usage),
-            open.limits.accounting.work_units,
-            limited.report.disposition
-        );
-        assert_ne!(
-            full.report.finite_window.as_ref().unwrap().identity(),
-            limited.report.finite_window.as_ref().unwrap().identity(),
-            "{clock}: the changed ceiling keeps its own result identity"
+            "{clock}: the undefined cause remains stable"
         );
         let trace = if kind == ClauseTraceKind::Timestamped {
             stamped_levels(&[0, 1], progress(20))
@@ -3130,112 +2990,55 @@ fn aggregate_cache_work_keeps_an_already_undefined_reading() {
             cancel: &Cancel::new(),
         });
         assert_eq!(
-            published_members(&limited.report),
+            published_members(&repeated.report),
             published_members(&expected),
             "{clock}: the complete limited report equals batch under the same ceiling"
         );
     }
 }
 
-/// FR-643-AC-12 (TC-2628): over `always holds(level <= 1)` and levels 0, 1, 1
-/// each report's usage is the session's `{cumulative, step}`, `step` the
-/// call's own charge and `cumulative` the sum of the steps, while every
-/// other member is `B(k)`; with a per-call work limit one unit below the
-/// second call's `step` the clause settles `incomplete` on that limit at the
-/// second call and the first call is unaffected.
+/// FR-643-AC-12 (TC-2628): over `always holds(level <= 1)` and levels 0, 1, 1,
+/// every incremental report equals the batch report for the same prefix and
+/// the final violation settles at the third position.
 #[test]
-#[trace("TC-2628", "FR-643-AC-12", "FR-267-AC-43")]
-fn each_call_reports_its_own_usage_and_is_charged_its_own_limit() {
+#[trace("TC-2628", "FR-643-AC-12")]
+fn each_call_preserves_batch_report_and_session_order() {
     use filament_semantic_value::catalog::Category;
-    use fsl_analyze::monitor::SettleTrigger;
     let world = world();
     let cancel = Cancel::new();
     let levels = [0, 1, 1];
-    let open = |accounting| {
-        MonitorSession::open(
-            world.unit.package(),
-            MonitorOpen {
-                clauses: clauses(&["AtMostOne"]),
-                kind: MonitorTraceKind::Finite,
-                lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
-                binding: None,
-                cover: None,
-                ledger: None,
-                packages: &world.packages,
-                sources: &world.sources,
-                temporal_selections: &world.selections,
-            },
-            &MonitorLimits {
-                clause: fsl_replay::spine::CarriedClauseLimits {
-                    accounting,
-                    ..limits(DEFAULT_RETAINED_POSITIONS).clause
-                },
-                ..limits(DEFAULT_RETAINED_POSITIONS)
-            },
-            &cancel,
-        )
-        .expect("opens")
-    };
-    let mut session = open(UNLIMITED);
-    let mut steps = Vec::new();
-    let mut sum = 0;
+    let mut session = MonitorSession::open(
+        world.unit.package(),
+        MonitorOpen {
+            clauses: clauses(&["AtMostOne"]),
+            kind: MonitorTraceKind::Finite,
+            lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+            binding: None,
+            cover: None,
+            ledger: None,
+            packages: &world.packages,
+            sources: &world.sources,
+            temporal_selections: &world.selections,
+        },
+        &limits(DEFAULT_RETAINED_POSITIONS),
+        &cancel,
+    )
+    .expect("opens");
     for (index, level) in levels.iter().enumerate() {
         let observed = text(*level);
         let step = session.step(sample(&observed), &cancel).expect("steps");
         let record = step.statuses[0].1.record();
-        let usage = record.usage().expect("a session record carries its usage");
-        assert!(work(&usage.step) > 0, "call {} charges work", index + 1);
-        sum += work(&usage.step);
-        assert_eq!(work(&usage.cumulative), sum, "after call {}", index + 1);
         assert_eq!(
             members(record.report()),
             members(&world.batch_report("AtMostOne", &levels[..=index])),
             "after call {}",
             index + 1
         );
-        steps.push(work(&usage.step));
+        if index + 1 == levels.len() {
+            assert_eq!(category(&step, 0), Category::Violation);
+            assert_eq!(step.statuses[0].1.settlement().map(|s| s.step), Some(3));
+        }
     }
-
-    let second = steps[1];
-    assert!(steps[0] < second, "the first call is within the limit");
-    let mut limited = open(filament_exact::ScalarLimits {
-        work_units: second - 1,
-        ..UNLIMITED
-    });
-    let first = limited
-        .step(sample(&text(levels[0])), &cancel)
-        .expect("steps");
-    assert!(!first.statuses[0].1.is_settled());
-    assert_eq!(
-        members(first.statuses[0].1.record().report()),
-        members(&world.batch_report("AtMostOne", &levels[..1]))
-    );
-    let step = limited
-        .step(sample(&text(levels[1])), &cancel)
-        .expect("steps");
-    assert_eq!(category(&step, 0), Category::Incomplete);
-    assert_eq!(
-        step.statuses[0].1.settlement().map(|s| (s.step, s.trigger)),
-        Some((2, SettleTrigger::Limit))
-    );
-    // FR-267-AC-43: the written report names the bound and the setting.
-    let bytes = spine::write_clause_run_result(step.statuses[0].1.record().report())
-        .expect("the stopped report writes");
-    let written: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
-    assert_eq!(
-        written["disposition"]["outcome"],
-        serde_json::json!({
-            "kind": "incomplete",
-            "limit": "work_units",
-            "value": (second - 1).to_string(),
-            "setting": "accounting.work_units",
-        })
-    );
-    let step = limited
-        .step(sample(&text(levels[2])), &cancel)
-        .expect("steps");
-    let usage = step.statuses[0].1.record().usage().expect("usage");
-    assert_eq!(work(&usage.step), 0, "a settled clause charges nothing");
 }
 
 /// FR-820 "Bytes", FR-643-AC-12: a state whose call exhausted a per-call

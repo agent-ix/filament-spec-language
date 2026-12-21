@@ -1086,7 +1086,7 @@ fn spine_clause(case: &Case, extracted: bool) -> (Value, std::path::PathBuf) {
     (job, path)
 }
 
-fn clause_overrides_reach_accounting_and_stages(extracted: bool) {
+fn clause_overrides_reach_stages_and_clocks(extracted: bool) {
     let case = Case::new();
     let (job, path) = spine_clause(&case, extracted);
     let control = plain(&path);
@@ -1171,18 +1171,18 @@ fn clause_observation_document_limit_names_input_bytes() {
     );
 }
 
-/// FR-640-AC-14, FR-651-AC-1: an ordinary clause run honors the caller's
-/// accounting, S1 stage limits and clocks, and a just-enough limit completes.
+/// FR-640-AC-14: an ordinary clause run honors the caller's S1 stage limit
+/// and clocks override.
 #[test]
-#[trace("FR-640-AC-14", "FR-651-AC-1", "FR-287-AC-15")]
+#[trace("FR-640-AC-14", "FR-287-AC-15")]
 fn caller_overrides_reach_ordinary_clause_runs() {
-    clause_overrides_reach_accounting_and_stages(false);
+    clause_overrides_reach_stages_and_clocks(false);
 }
 
 /// The same caller overrides reach an extracted Markdown clause run.
 #[cfg(feature = "filament-extraction")]
 #[test]
-#[trace("FR-640-AC-14", "FR-651-AC-1", "FR-287-AC-15")]
+#[trace("FR-640-AC-14", "FR-287-AC-15")]
 fn caller_overrides_reach_extracted_clause_runs() {
-    clause_overrides_reach_accounting_and_stages(true);
+    clause_overrides_reach_stages_and_clocks(true);
 }

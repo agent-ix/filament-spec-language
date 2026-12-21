@@ -69,7 +69,9 @@ fn last(transition: &ProtocolTransition) -> String {
 
 /// The JSON of `state`'s key.
 fn key(system: &ProtocolSystem<'_, Sc>, state: &ProtocolState<Sc>) -> Json {
-    let (bytes, _) = system.state_key(state).expect("a key");
+    let root = TestRoot::new();
+    let exec = root.exec();
+    let (bytes, _) = system.state_key(state, &exec).expect("a key");
     json_of(&bytes)
 }
 
@@ -119,12 +121,16 @@ fn queues(system: &ProtocolSystem<'_, Sc>, state: &ProtocolState<Sc>) -> Vec<(Js
 fn state_after_send(system: &ProtocolSystem<'_, Sc>) -> ProtocolState<Sc> {
     const MAX_EXPANDED_STATES: usize = 32;
 
-    let mut pending = system.try_initial(&mut TestRoot::new().exec()).expect("initial states settle");
+    let mut pending = system
+        .try_initial(&mut TestRoot::new().exec())
+        .expect("initial states settle");
     for _ in 0..MAX_EXPANDED_STATES {
         let state = pending
             .pop()
             .unwrap_or_else(|| panic!("the initial protocol state was exhausted before S1"));
-        let expansion = system.successors(&state, &mut TestRoot::new().exec()).expect("the state expands");
+        let expansion = system
+            .successors(&state, &mut TestRoot::new().exec())
+            .expect("the state expands");
         for (transition, next) in expansion.successors {
             if transition.kind() == StepKind::Send && last(&transition) == "S1" {
                 return next;
@@ -1612,7 +1618,11 @@ fn a_send_step_is_written_with_its_send_record() {
     let system = sc_system(&subject);
     let reached = reachable(&system);
     let (first, after) = &reached[0].steps[0];
-    let (_, post_state) = system.state_key(&reached[*after].state).expect("a key");
+    let root = TestRoot::new();
+    let exec = root.exec();
+    let (_, post_state) = system
+        .state_key(&reached[*after].state, &exec)
+        .expect("a key");
     let found = TemporalCounterexample::<ProtocolTransition> {
         initial_state: 0,
         prefix: vec![ModelStep {
@@ -1632,7 +1642,9 @@ fn a_send_step_is_written_with_its_send_record() {
     let over = fsl_eval::simulation::protocol::over_reference(
         subject.model.simulation.clone(),
         &subject.protocol,
-        &subject.over, &mut TestRoot::new().exec())
+        &subject.over,
+        &mut TestRoot::new().exec(),
+    )
     .expect("the clause's `over` parameter is bound");
     let wire = |max_live_instances| {
         fsl_replay::protocol_temporal_wire(

@@ -11,9 +11,7 @@
 //! Each is checked in both directions: every name the parser accepts is
 //! listed, every listed name is accepted, and everything else is refused.
 
-use fsl_foundation::setting::{
-    parse_operands, AccountingSetting, Setting, SettingName, UsageCause,
-};
+use fsl_foundation::setting::{parse_operands, Setting, UsageCause};
 use fsl_foundation::SettingLimits;
 use fsl_replay::{CallerLimits, WorkerCounts};
 use ix_trace_rs::trace;
@@ -23,11 +21,7 @@ use super::Case;
 
 /// Every name the settings operation accepts.
 fn accepted() -> Vec<&'static str> {
-    Setting::ALL
-        .iter()
-        .map(|setting| setting.name())
-        .chain(AccountingSetting::ALL.iter().map(|setting| setting.name()))
-        .collect()
+    Setting::ALL.iter().map(|setting| setting.name()).collect()
 }
 
 /// The names the unknown-setting refusal lists as accepted.
@@ -74,9 +68,9 @@ fn every_limit_refusal_cause_is_reached() {
         (vec!["s3.nodes"], UsageCause::NotAnAssignment, "s3.nodes"),
         (vec!["s9.nodes=1"], UsageCause::UnknownSetting, "s9.nodes=1"),
         (
-            vec!["work_units=1"],
+            vec!["accounting.work_units=1"],
             UsageCause::UnknownSetting,
-            "work_units=1",
+            "accounting.work_units=1",
         ),
         (
             vec!["s3.nodes=ten"],
@@ -124,23 +118,12 @@ fn settings_preserve_each_typed_maximum_and_refuse_values_above_it() {
         .iter()
         .copied()
         .map(|setting| format!("{}={}", setting.name(), expected_stage[&setting]))
-        .chain(
-            AccountingSetting::ALL
-                .iter()
-                .map(|setting| format!("{}={U64_MAX}", setting.name())),
-        )
         .collect();
     let input: Vec<_> = operands.iter().map(String::as_str).collect();
     let expected: Vec<_> = Setting::ALL
         .iter()
         .copied()
-        .map(|setting| (SettingName::Stage(setting), expected_stage[&setting]))
-        .chain(
-            AccountingSetting::ALL
-                .iter()
-                .copied()
-                .map(|setting| (SettingName::Accounting(setting), U64_MAX)),
-        )
+        .map(|setting| (setting, expected_stage[&setting]))
         .collect();
     assert_eq!(
         parse_operands(input).expect("each maximum is representable"),
@@ -157,12 +140,6 @@ fn settings_preserve_each_typed_maximum_and_refuse_values_above_it() {
         };
         let operand = format!("{}={above}", setting.name());
         let refusal = parse_operands([operand.as_str()]).expect_err("the value exceeds its type");
-        assert_eq!(refusal.cause, UsageCause::NotAnInteger, "{operand}");
-        assert_eq!(refusal.operand, operand);
-    }
-    for setting in AccountingSetting::ALL {
-        let operand = format!("{}=18446744073709551616", setting.name());
-        let refusal = parse_operands([operand.as_str()]).expect_err("the value exceeds u64");
         assert_eq!(refusal.cause, UsageCause::NotAnInteger, "{operand}");
         assert_eq!(refusal.operand, operand);
     }
