@@ -6617,11 +6617,11 @@ pub struct RequestOverrides<'a> {
     /// names it (FR-810). Only a compile reads it; a request that also carries
     /// `output` is refused `invalid-request` at stage `request`.
     pub output: Option<&'a Path>,
-    /// The stage and observation settings the caller names (FR-312, FR-869,
-    /// FR-961), each with its value. A named setting replaces the published
-    /// default and the request's value, also when it equals the default; a
-    /// setting not named keeps the request's. A run that compiles refuses an
-    /// observation setting given beside `clause.observation_limits`.
+    /// The stage, value and observation settings the caller names (FR-312,
+    /// FR-869, FR-961), each with its value. A named setting replaces the
+    /// published default and the request's value, also when it equals the
+    /// default; a setting not named keeps the request's. A run that compiles
+    /// refuses an observation setting given beside `clause.observation_limits`.
     pub limits: Option<&'a std::collections::BTreeMap<fsl_foundation::Setting, u64>>,
 }
 
@@ -6639,6 +6639,21 @@ impl RequestOverrides<'_> {
             fsl_foundation::SettingLimits::set_bound(&mut limits, *setting, *bound);
         }
         limits
+    }
+
+    /// `value` with each caller-named value setting replaced.
+    pub(super) fn value_limits_over(
+        &self,
+        mut value: filament_exact::ValueLimits,
+    ) -> filament_exact::ValueLimits {
+        for (setting, bound) in self.limits.into_iter().flatten() {
+            if fsl_foundation::VALUE_SETTINGS.contains(setting) {
+                if let Some(field) = fsl_foundation::value_limit_field(&mut value, *setting) {
+                    *field = *bound;
+                }
+            }
+        }
+        value
     }
 
     /// Only a target-tool run takes these settings, after route admission.
