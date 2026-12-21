@@ -1685,9 +1685,19 @@ fn native_protocol_construction_retains_its_model_on_both_routes() {
     )
     .expect("strict byte admission");
     let mut admission = V2ReadLimits::fixture().native_join_budget();
-    let identities = fsl_package::identity_rows(&emission, &admitted, &mut admission)
+    let identities = fsl_package::identity_rows(
+        &emission,
+        &admitted,
+        admission.bounds(),
+        admission.storage(),
+    )
         .expect("native identity rows");
-    let equality = fsl_package::equality_witness(&emission, &admitted, &mut admission)
+    let equality = fsl_package::equality_witness(
+        &emission,
+        &admitted,
+        admission.bounds(),
+        admission.storage(),
+    )
         .expect("native equality witness");
     let bare = BarePackage::new(&admitted)
         .with_supply(

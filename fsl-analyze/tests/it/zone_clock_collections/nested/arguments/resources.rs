@@ -15,11 +15,12 @@ pub(super) fn check(
     edge: usize,
     clock: usize,
 ) {
-    let mut joins = fsl_package::NativeJoinBudget::new(10_000_000, 10_000_000);
+    let fixture = FixtureContext::new();
     let catalog = fsl_package::ReferenceCatalog::from_checked_model(
         &world.package,
         timed.system().reference_model(),
-        &mut joins,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .unwrap();
     let system = timed.system();

@@ -1330,6 +1330,7 @@ fn run(
         Err(
             fsl_replay::CauseCodecError::Stopped(stop)
             | fsl_replay::CauseCodecError::ProofBasisIdentityCopy(stop)
+            | fsl_replay::CauseCodecError::IdentityComparison(stop)
             | fsl_replay::CauseCodecError::ValueWire(
                 fsl_foundation::value_wire::ValueWireError::Stopped(stop),
             ),

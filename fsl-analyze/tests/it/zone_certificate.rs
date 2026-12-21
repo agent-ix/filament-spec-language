@@ -466,7 +466,8 @@ fn each_tampering_is_rejected_at_its_rule_and_locus() {
             rule: CertificateRule::InitialMissing,
             at: fsl_replay::SharedCertificateLocus::try_new(
                 CertificateLocus::ModelState(state_key),
-                &mut output_admission,
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
             )
             .expect("the actual fixture request admits its original locus"),
         }),
@@ -685,7 +686,11 @@ fn zone_loci_are_written_in_their_fr331_forms() {
             0,
         ),
     ] {
-        let locus = fsl_replay::SharedCertificateLocus::try_new(locus, &mut output_admission)
+        let locus = fsl_replay::SharedCertificateLocus::try_new(
+            locus,
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
             .expect("the actual fixture request admits its original locus");
         let mut cause = written_cause(
             TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at: locus }),

@@ -52,11 +52,11 @@ use super::{
     candidate_list, invalid_kind, resolve_one, unknown_option, ItemSelection, ResolvedClaim,
     ResolvedItem, SubjectSelection,
 };
-use fsl_eval::context::EvalContext;
 use crate::analyze::{
     AnalyzeLimits, ClaimItem, CompositionItem, DispositionDiagnostic, GraphUnavailable, ItemForm,
     ItemOptions, Payload, SubjectBinding,
 };
+use fsl_eval::context::EvalContext;
 
 /// A claim item the composition selection derives or settles (FR-1044),
 /// beside the ordinary [`ResolvedItem::Claim`].
@@ -316,7 +316,11 @@ impl CompositionFacts {
                 // The declaration moves the admitted facts; a native denial or
                 // an authenticated refusal refuses the request as the
                 // projection's own refusal does.
-                match PlannerDeclaration::from_admitted(projected, budget.bounds(), budget.storage()) {
+                match PlannerDeclaration::from_admitted(
+                    projected,
+                    budget.bounds(),
+                    budget.storage(),
+                ) {
                     Ok(declaration) => Settlement::Native(Box::new(declaration)),
                     Err(AdmittedDeclarationRefusal::Composition(refusal)) => return Err(refusal),
                     Err(_) => Settlement::Unavailable,
@@ -501,9 +505,7 @@ impl CompositionFront for Context<'_> {
             Err(crate::provider::NotAdmitted::Refused(refusal)) => {
                 Err(Unavailable::Refused(refusal))
             }
-            Err(crate::provider::NotAdmitted::Stopped(stop)) => {
-                Err(Unavailable::Stopped(stop))
-            }
+            Err(crate::provider::NotAdmitted::Stopped(stop)) => Err(Unavailable::Stopped(stop)),
             Err(crate::provider::NotAdmitted::Other(refusal)) => Err(Unavailable::Emission(
                 GraphUnavailable::of_not_admitted(refusal),
             )),
@@ -1183,7 +1185,7 @@ fn restate<F: CompositionFront>(
     caller: &Value,
 ) -> Result<Value, Box<ResolvedItem>> {
     use fsl_package_base::wire_id::{
-        component_key_structural_bounded, check_component_key_package, key_holds_index_segment,
+        check_component_key_package, component_key_structural_bounded, key_holds_index_segment,
     };
     let Value::Array(entries) = caller else {
         return Ok(caller.clone());

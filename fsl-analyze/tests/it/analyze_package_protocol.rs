@@ -248,13 +248,15 @@ fn package_protocol_graph_with_snapshot<M: crate::fill::Explored + Clone>(
     let identities = fsl_package::identity_rows(
         &emission,
         admitted,
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("identities");
     let equality = fsl_package::equality_witness(
         &emission,
         admitted,
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("equality");
     let bare = BarePackage::new(admitted)
@@ -2514,13 +2516,15 @@ fn with_capacity_subjects(
     let identities = fsl_package::identity_rows(
         &emission,
         compiled.admitted(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("identities");
     let equality = fsl_package::equality_witness(
         &emission,
         compiled.admitted(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("equality");
     let bare = BarePackage::new(compiled.admitted())
@@ -3186,13 +3190,15 @@ fn package_channel_send_parallel_combinations_match_both_routes() {
                 let identities = fsl_package::identity_rows(
                     &emission,
                     compiled.admitted(),
-                    &mut V2ReadLimits::fixture().native_join_budget(),
+                    fixture_bounds(),
+                    fixture_storage(),
                 )
                 .expect("native identity rows");
                 let equality = fsl_package::equality_witness(
                     &emission,
                     compiled.admitted(),
-                    &mut V2ReadLimits::fixture().native_join_budget(),
+                    fixture_bounds(),
+                    fixture_storage(),
                 )
                 .expect("native equality rows");
                 let bare = BarePackage::new(compiled.admitted())
@@ -4654,13 +4660,15 @@ fn a_helper_call_attempt_has_equal_tso_results_and_footprints() {
     let identities = fsl_package::identity_rows(
         &emission,
         admitted,
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("package identities admit");
     let equality = fsl_package::equality_witness(
         &emission,
         admitted,
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("package equality admits");
     let bare = BarePackage::new(admitted)
