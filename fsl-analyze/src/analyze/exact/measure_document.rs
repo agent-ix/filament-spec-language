@@ -601,7 +601,7 @@ mod tests {
             &Accumulator::Steps {
                 activated: true,
                 amount: Amount::Exact(
-                    fsl_replay_base::test_support::prelude::fixture_boxed_rational(1, 1),
+                    fsl_replay_base::test_support::fixture_boxed_rational(1, 1),
                 ),
             },
         )
@@ -640,7 +640,7 @@ mod tests {
         let steps = Accumulator::Steps {
             activated: false,
             amount: Amount::Exact(
-                fsl_replay_base::test_support::prelude::fixture_boxed_rational(0, 1),
+                fsl_replay_base::test_support::fixture_boxed_rational(0, 1),
             ),
         };
         let spaced = br#"{ "bounds":[]}"#;
