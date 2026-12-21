@@ -193,7 +193,7 @@ fn check_event_window_routes(
     .expect("the actual kernel-checked source, modulo function and policies emit");
 
     let limits = V2ReadLimits::fixture();
-    let mut join = limits.native_join_budget();
+    let mut join = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let evidence = checked_package_evidence(request.packages, &BTreeMap::new())
         .expect("the original model evidence");
     let document = admit_checked_package_with_evidence(

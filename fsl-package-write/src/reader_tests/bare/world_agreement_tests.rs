@@ -19,7 +19,7 @@ struct Owner {
 }
 
 fn budget() -> NativeJoinBudget {
-    crate::V2ReadLimits::fixture().native_join_budget()
+    crate::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds())
 }
 
 /// The package `name`, whose unit `ms` is `1/divisor` of a second.

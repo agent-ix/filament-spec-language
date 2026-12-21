@@ -695,7 +695,7 @@ fn an_authentic_selected_model_unit_round_trips_in_required_identity_handoff() {
         crate::ReadIdentityRows::read(
             &bytes,
             &package,
-            &mut crate::V2ReadLimits::fixture().native_join_budget()
+            &mut crate::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds())
         )
         .unwrap(),
         rows
@@ -707,7 +707,7 @@ fn an_authentic_selected_model_unit_round_trips_in_required_identity_handoff() {
         crate::ReadIdentityRows::read(
             &crate::emit::tests::wire_bytes(&kind).unwrap(),
             &package,
-            &mut crate::V2ReadLimits::fixture().native_join_budget()
+            &mut crate::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds())
         ),
         Err(crate::IdentityFileRefusal::Malformed {
             member: crate::IdentityMember::ExactIdentity
@@ -720,7 +720,7 @@ fn an_authentic_selected_model_unit_round_trips_in_required_identity_handoff() {
         crate::ReadIdentityRows::read(
             &crate::emit::tests::wire_bytes(&foreign).unwrap(),
             &package,
-            &mut crate::V2ReadLimits::fixture().native_join_budget()
+            &mut crate::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds())
         ),
         Err(crate::IdentityFileRefusal::Unjoined {
             member: crate::IdentityMember::Declarations,
@@ -733,7 +733,7 @@ fn an_authentic_selected_model_unit_round_trips_in_required_identity_handoff() {
         crate::ReadIdentityRows::read(
             &crate::emit::tests::wire_bytes(&wrong).unwrap(),
             &package,
-            &mut crate::V2ReadLimits::fixture().native_join_budget()
+            &mut crate::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds())
         ),
         Err(crate::IdentityFileRefusal::Unjoined {
             member: crate::IdentityMember::Declarations,

@@ -50,7 +50,7 @@ fn admit(
     // The execution owner is the one input that is not a `fsl_replay` root
     // item: it is the package reader's budget, which carries the route's
     // value bounds and cancellation handle.
-    let native = fsl_package::V2ReadLimits::fixture().native_join_budget();
+    let native = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     compile_admitted(
         fsl_replay::CompileRequest::new(
             fsl_replay::CompileUnit {

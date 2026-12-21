@@ -3189,7 +3189,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
         emit,
     )
     .unwrap();
-    let mut budget = read_limits.native_join_budget();
+    let mut budget = read_limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let supply = fsl_package::source_supply(&read, &mut budget).unwrap();
     let bare = supply.bare(&read, &mut budget).unwrap();
     let equality = supply.equality_bytes(&read).unwrap();

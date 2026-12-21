@@ -141,7 +141,7 @@ fn two_emitted_boolean_transitions_are_covered_and_cancellation_is_preserved() {
         assert_eq!(admitted_bounds.len(), 1);
         assert_eq!(admitted_bounds[0].maximum, 3);
     }
-    let mut budget = limits.native_join_budget();
+    let mut budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identities = fsl_package_read::source_read::identity_rows(&emitted, admitted, &mut budget)
         .expect("original identities");
     let equality = fsl_package_read::source_read::equality_witness(&emitted, admitted, &mut budget)
@@ -187,7 +187,7 @@ fn two_emitted_boolean_transitions_are_covered_and_cancellation_is_preserved() {
         .expect("both transition clauses project")
         .is_none());
 
-    let interrupted = limits.native_join_budget();
+    let interrupted = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     interrupted
         .bounds()
         .cancel()

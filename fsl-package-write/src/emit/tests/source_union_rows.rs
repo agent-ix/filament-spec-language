@@ -369,7 +369,7 @@ fn ir_projects_a_union_type_through_the_emitted_rows_and_refuses_without_them() 
         .project_exact_type(
             &row.structural_node,
             &identities,
-            &mut crate::V2ReadLimits::fixture().native_join_budget(),
+            &mut crate::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .expect("a union with its rows projects");
     assert_eq!(
@@ -382,7 +382,7 @@ fn ir_projects_a_union_type_through_the_emitted_rows_and_refuses_without_them() 
         .project_exact_type(
             &row.structural_node,
             &SelectedExactIdentities::empty(),
-            &mut crate::V2ReadLimits::fixture().native_join_budget(),
+            &mut crate::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .expect_err("a union cannot project without its rows");
     assert_eq!(

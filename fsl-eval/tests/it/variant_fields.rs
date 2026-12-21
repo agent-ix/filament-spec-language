@@ -125,7 +125,7 @@ fn selected_model_enum_values_match_source_and_bare_evaluation() {
             &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
         )
         .expect("selected enums emit");
-        let budget = || fsl_package::V2ReadLimits::fixture().native_join_budget();
+        let budget = || fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
         let read = fsl_package::read_evaluation_emission(
             &package,
             &emission,
@@ -926,7 +926,7 @@ fn selected_model_union_values_match_source_and_bare_evaluation() {
         &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
     )
     .expect("selected unions emit");
-    let budget = || fsl_package::V2ReadLimits::fixture().native_join_budget();
+    let budget = || fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let read = fsl_package::read_evaluation_emission(
         &package,
         &emission,

@@ -91,7 +91,7 @@ fn dispatch_equality_precheck_precedes_a_missing_sibling_table() {
     let foreign = ReadEqualityRows::of_rows(&other, vec![], vec![], vec![]);
     let empty = ReadEqualityRows::of_rows(&package, vec![], vec![], vec![]);
     let graph = fsl_package_read::internal::read::wire_graph(&package, &bounds, &storage).unwrap();
-    let mut budget = limits.native_join_budget();
+    let mut budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identities = fsl_package_read::source_read::identity_rows::identity_rows(
         &emission,
         &package,
@@ -110,7 +110,7 @@ fn dispatch_equality_precheck_precedes_a_missing_sibling_table() {
                     identities: &identities,
                     equality,
                 },
-                &mut limits.native_join_budget(),
+                &mut limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
             )
             .unwrap();
         let (_, rows) = bare.witness_for_test().unwrap();

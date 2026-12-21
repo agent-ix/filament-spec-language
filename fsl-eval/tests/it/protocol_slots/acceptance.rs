@@ -4612,7 +4612,7 @@ fn bare_rows(
         )
         .expect("emits")),
         v2,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .expect("final identity rows")
 }
@@ -4635,7 +4635,7 @@ fn the_bare_selection_equals_the_source_selection_for_every_tc1070_slot() {
         )
         .expect("emits")),
         v2,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .expect("fixture allowance materializes equality witness");
     let bare = fsl_package::BarePackage::new(v2)
@@ -4644,7 +4644,7 @@ fn the_bare_selection_equals_the_source_selection_for_every_tc1070_slot() {
                 identities: &rows,
                 equality: Some(&equality),
             },
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .expect("the fixture budget admits the supply");
     let view = fsl_package::evaluation_view::evaluation_view(&package);
@@ -4818,7 +4818,7 @@ fn rows_of_another_package_are_a_foreign_identity_witness() {
                 identities: &rows,
                 equality: None,
             },
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .expect("the fixture budget admits the supply");
     let clause = slot(&other, "Refunds", "Refunds", "activation.guard", None).node;
@@ -4853,7 +4853,7 @@ fn the_bare_selection_refuses_as_the_source_selection_does() {
                 identities: &rows,
                 equality: None,
             },
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .expect("the fixture budget admits the supply");
     let view = fsl_package::evaluation_view::evaluation_view(&package);
@@ -4941,7 +4941,7 @@ fn a_related_call_is_located_alike_on_both_routes() {
         )
         .expect("emits")),
         v2,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .expect("budgeted equality witness");
     let bare = fsl_package::BarePackage::new(v2)
@@ -4950,7 +4950,7 @@ fn a_related_call_is_located_alike_on_both_routes() {
                 identities: &rows,
                 equality: Some(&equality),
             },
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .expect("the fixture budget admits the supply");
     let view = fsl_package::evaluation_view::evaluation_view(&package);
@@ -5028,7 +5028,7 @@ fn the_two_record_related_variant_is_located_alike_in_each_clause_order() {
             )
             .expect("emits")),
             v2,
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .expect("budgeted equality witness");
         let bare = fsl_package::BarePackage::new(v2)
@@ -5037,7 +5037,7 @@ fn the_two_record_related_variant_is_located_alike_in_each_clause_order() {
                     identities: &rows,
                     equality: Some(&equality),
                 },
-                &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+                &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
             )
             .expect("the fixture budget admits the supply");
         let view = fsl_package::evaluation_view::evaluation_view(&package);
@@ -5121,7 +5121,7 @@ fn the_bare_route_names_fixture_l_decision_slots_by_node_member_and_index() {
         )
         .expect("emits")),
         v2,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .expect("fixture allowance materializes equality witness");
     let bare = fsl_package::BarePackage::new(v2)
@@ -5130,7 +5130,7 @@ fn the_bare_route_names_fixture_l_decision_slots_by_node_member_and_index() {
                 identities: &rows,
                 equality: Some(&equality),
             },
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .expect("the fixture budget admits the supply");
     let origin = |owner: &str, member: &str, index: usize| {

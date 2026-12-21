@@ -18,7 +18,7 @@ fn generate_executor_support_types_have_public_construction_paths() {
     let subject = fsl_analyze::analyze::document::SubjectSelection::default();
     let fixture = FixtureContext::new();
     let read = fsl_package::V2ReadLimits::fixture();
-    let mut native = read.native_join_budget().with_execution(fixture.bounds(), fixture.storage());
+    let mut native = read.native_join_budget(fsl_replay_base::test_support::fixture_bounds()).with_execution(fixture.bounds(), fixture.storage());
     let _context = GenerateRouteInputs {
         subject: &subject,
         model_input: None,

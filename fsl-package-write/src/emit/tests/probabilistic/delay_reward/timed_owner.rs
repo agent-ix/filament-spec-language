@@ -409,7 +409,7 @@ fn prepared<R>(
     ) -> R,
 ) -> R {
     let (bounds, storage) = crate::emit::tests::execution();
-    let mut budget = V2ReadLimits::fixture().native_join_budget();
+    let mut budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identities =
         crate::emit::identity_rows::identity_rows(emission, admitted, &mut budget).unwrap();
     let witness = crate::emit::equality_reader::equality_witness(emission, admitted, &mut budget)

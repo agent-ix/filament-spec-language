@@ -25,7 +25,7 @@ fn ieee_flags(package: &CheckedPackage) -> (bool, bool) {
                 identities: &rows,
                 equality: None,
             },
-            &mut crate::V2ReadLimits::fixture().native_join_budget(),
+            &mut crate::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .expect("the fixture budget admits the supply")
         .world(&bounds, &storage)

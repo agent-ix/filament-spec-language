@@ -971,7 +971,7 @@ pub(super) fn projected_bounded_claim(
 > {
     let (read, emission, claim) = read_bounded_claim(body, profiles);
     let (admitted, _) = admitted_of(read);
-    let mut budget = V2ReadLimits::fixture().native_join_budget();
+    let mut budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identities =
         crate::emit::identity_rows::identity_rows(&emission, &admitted, &mut budget).unwrap();
     let bare = crate::BarePackage::new(&admitted)
@@ -1221,7 +1221,7 @@ pub(super) fn mixed_long_run_profiles_read_each_claims_own_selection() {
                 .unwrap();
             let read = read_v2(&bytes, library(), V2ReadLimits::fixture(), &evidence);
             let (admitted, _) = admitted_of(read);
-            let mut budget = V2ReadLimits::fixture().native_join_budget();
+            let mut budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
             let identities =
                 crate::emit::identity_rows::identity_rows(&emission, &admitted, &mut budget)
                     .unwrap();
@@ -1949,10 +1949,10 @@ pub(super) fn a_source_random_parameter_and_workload_are_read_back_equal() {
     let emission = emit_checked(&package).expect("the package emits");
     let evidence = read_evidence(&emission);
     let (admitted, _) = admitted_of(read_with(&emission, &evidence));
-    let mut rows_budget = V2ReadLimits::fixture().native_join_budget();
+    let mut rows_budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let rows = crate::emit::identity_rows::identity_rows(&emission, &admitted, &mut rows_budget)
         .expect("the identity rows join the package");
-    let mut join_budget = V2ReadLimits::fixture().native_join_budget();
+    let mut join_budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let bare = crate::BarePackage::new(&admitted)
         .with_supply(
             crate::BareSupply {

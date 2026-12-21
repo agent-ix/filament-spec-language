@@ -65,7 +65,7 @@ fn package_protocol_forms_checker_proofs_keep_binders_and_application_provenance
                 identities: &fixture.identity_rows,
                 equality: None,
             },
-            &mut crate::V2ReadLimits::fixture().native_join_budget(),
+            &mut crate::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .expect("the authentic identity witness is admitted");
     let form = crate::AnalysisView::protocol_execution_named(&bare, "OrderFlow")
@@ -1343,7 +1343,7 @@ fn the_execution_view_reads_attempt_facts_from_package_nodes() {
                 identities: &fixture.identity_rows,
                 equality: None,
             },
-            &mut crate::V2ReadLimits::fixture().native_join_budget(),
+            &mut crate::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .expect("the fixture budget admits the supply");
     let via_analysis_view = crate::AnalysisView::protocol_execution_named(&bare, "OrderFlow")

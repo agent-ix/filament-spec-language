@@ -71,7 +71,7 @@ fn select(
                 identities,
                 equality,
             },
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .expect("the fixture budget admits the supply")
         .select_protocol_slot(&ProtocolSlotDescriptor::new(node, member, index))
@@ -114,7 +114,7 @@ fn the_directory_for_fixture_e_holds_the_equality_file_a_slot_call_reads() {
     let identities = ReadIdentityRows::read(
         &files["identities.json"],
         &package,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .expect("rows");
     let refund = node_key(&package, "Refunds", "Refund");
@@ -147,7 +147,7 @@ fn the_equality_witness_refusals_are_missing_foreign_and_unknown() {
     let identities = ReadIdentityRows::read(
         &files["identities.json"],
         &package,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .expect("rows");
     let refund = node_key(&package, "Refunds", "Refund");
@@ -324,7 +324,7 @@ fn decide_origin(
     let identities = ReadIdentityRows::read(
         &files["identities.json"],
         package,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .expect("rows");
     let decide = node_key(package, "Pipeline", "Decide");
@@ -347,7 +347,7 @@ fn projection_refusal(
     let identities = ReadIdentityRows::read(
         &files["identities.json"],
         package,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .expect("rows");
     let bare = BarePackage::new(package)
@@ -356,7 +356,7 @@ fn projection_refusal(
                 identities: &identities,
                 equality: None,
             },
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .expect("the fixture budget admits the supply");
     let slot = bare
@@ -495,7 +495,7 @@ fn related_calls_are_named_by_record_position() {
     let identities = ReadIdentityRows::read(
         &files["identities.json"],
         &package,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .expect("identities");
     let bare = BarePackage::new(&package)
@@ -504,7 +504,7 @@ fn related_calls_are_named_by_record_position() {
                 identities: &identities,
                 equality: None,
             },
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .expect("the fixture budget admits the supply");
     let mut roots = Vec::new();
@@ -683,7 +683,7 @@ fn equal_related_ends_of_distinct_records_take_their_own_origin() {
     let identities = ReadIdentityRows::read(
         &files["identities.json"],
         &package,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .expect("identities");
     let bare = BarePackage::new(&package)
@@ -692,7 +692,7 @@ fn equal_related_ends_of_distinct_records_take_their_own_origin() {
                 identities: &identities,
                 equality: None,
             },
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .expect("the fixture budget admits the supply");
     let mut locations = Vec::new();
@@ -811,7 +811,7 @@ fn tied_case_guards_take_their_own_origin_in_either_label_order() {
         let identities = ReadIdentityRows::read(
             &files["identities.json"],
             &package,
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .expect("identities");
         let bare = BarePackage::new(&package)
@@ -820,7 +820,7 @@ fn tied_case_guards_take_their_own_origin_in_either_label_order() {
                     identities: &identities,
                     equality: None,
                 },
-                &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+                &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
             )
             .expect("the fixture budget admits the supply");
         let world = bare.world().expect("world");
@@ -936,7 +936,7 @@ fn a_slot_without_rows_under_its_origin_refuses_missing_location_projection() {
     let identities = ReadIdentityRows::read(
         &files["identities.json"],
         &package,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .expect("rows");
     let bare = BarePackage::new(&package)
@@ -945,7 +945,7 @@ fn a_slot_without_rows_under_its_origin_refuses_missing_location_projection() {
                 identities: &identities,
                 equality: None,
             },
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .expect("the fixture budget admits the supply");
     let slot = ProtocolSlot {
@@ -984,7 +984,7 @@ fn a_slot_without_rows_under_its_origin_refuses_missing_location_projection() {
     let identities = ReadIdentityRows::read(
         &files["identities.json"],
         &all_missing,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .expect("identities");
     let bare = BarePackage::new(&all_missing)
@@ -993,7 +993,7 @@ fn a_slot_without_rows_under_its_origin_refuses_missing_location_projection() {
                 identities: &identities,
                 equality: None,
             },
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .expect("the fixture budget admits the supply");
     for (member, index) in [("visible", 0)] {
@@ -1041,7 +1041,7 @@ fn a_slot_is_named_by_control_node_member_and_index() {
     let identities = ReadIdentityRows::read(
         &files["identities.json"],
         &package,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .expect("rows");
     let decide = node_key(&package, "Pipeline", "Decide");
@@ -1085,7 +1085,7 @@ fn an_equality_witness_refusal_is_reported_before_a_node_refusal() {
     let identities = ReadIdentityRows::read(
         &serde_json::to_vec(&stripped).expect("bytes"),
         &package,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .expect("fewer rows still read");
     let refund = node_key(&package, "Refunds", "Refund");
@@ -1151,7 +1151,7 @@ fn an_equality_inside_a_called_function_is_part_of_the_slots_walk() {
     let identities = ReadIdentityRows::read(
         &files["identities.json"],
         &package,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .expect("rows");
     let rows = ReadEqualityRows::read(&files["equality.json"], &package).expect("rows");
@@ -1259,7 +1259,7 @@ fn the_retry_relation_evaluates_from_the_handoff_files_alone() {
     let identities = ReadIdentityRows::read(
         &files["identities.json"],
         &package,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .expect("rows");
     let rows = ReadEqualityRows::read(&files["equality.json"], &package).expect("rows");
@@ -1269,7 +1269,7 @@ fn the_retry_relation_evaluates_from_the_handoff_files_alone() {
                 identities: &identities,
                 equality: Some(&rows),
             },
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .expect("the fixture budget admits the supply");
     let without_rows = BarePackage::new(&package)
@@ -1278,7 +1278,7 @@ fn the_retry_relation_evaluates_from_the_handoff_files_alone() {
                 identities: &identities,
                 equality: None,
             },
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .expect("the fixture budget admits the supply");
     let world = with_rows.world().expect("the package declares its records");
@@ -1396,7 +1396,7 @@ fn a_package_refusal_found_after_a_node_refusal_in_the_walk_is_reported_first() 
     let full = ReadIdentityRows::read(
         &files["identities.json"],
         &package,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .expect("identities");
     let refund = node_key(&package, "Refunds", "Refund");
@@ -1414,7 +1414,7 @@ fn a_package_refusal_found_after_a_node_refusal_in_the_walk_is_reported_first() 
     let identities = ReadIdentityRows::read(
         &serde_json::to_vec(&stripped).expect("bytes"),
         &package,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .expect("fewer rows still read");
     let project = |equality: Option<&ReadEqualityRows>| {
@@ -1424,7 +1424,7 @@ fn a_package_refusal_found_after_a_node_refusal_in_the_walk_is_reported_first() 
                     identities: &identities,
                     equality,
                 },
-                &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+                &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
             )
             .expect("the fixture budget admits the supply")
             .project_protocol_slot(&slot)
@@ -1458,7 +1458,7 @@ fn equality_slots_reuse_the_decisions_retained_by_exact_budget_admission() {
     let identities = ReadIdentityRows::read(
         &files["identities.json"],
         &package,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .expect("original identities");
     let equality =
@@ -1470,7 +1470,7 @@ fn equality_slots_reuse_the_decisions_retained_by_exact_budget_admission() {
     let bare = BarePackage::new(&package)
         .with_supply(
             supply,
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .expect("bounded read budget admits");
     let descriptor = ProtocolSlotDescriptor::new(

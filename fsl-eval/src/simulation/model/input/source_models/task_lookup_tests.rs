@@ -38,7 +38,7 @@ fn fixture(
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let original =
         fsl_package::admit_checked_package(emission.package().bytes(), &packages, limits).unwrap();
-    let mut witness_budget = limits.native_join_budget();
+    let mut witness_budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identities = fsl_package::identity_rows(&emission, &original, &mut witness_budget)
         .unwrap()
         .to_bytes(&original, &kernel().0, &kernel().1)
@@ -69,7 +69,7 @@ fn fixture(
             &mut witness_budget,
         )
         .unwrap();
-    let mut original = limits.native_join_budget();
+    let mut original = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let (_, unavailable) =
         UnavailableSourceModels::read(&bare, true, true, &mut original, None)
             .unwrap();

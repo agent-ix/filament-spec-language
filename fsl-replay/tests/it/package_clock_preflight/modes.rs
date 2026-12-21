@@ -160,7 +160,7 @@ fn with_clockless_subject(
         admitted.temporal_bindings().is_none(),
         "the genuine writer omits the unused optional channel"
     );
-    let mut budget = limits.native_join_budget();
+    let mut budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identities = fsl_package_read::identity_rows(&emission, &admitted, &mut budget).unwrap();
     let bare = BarePackage::new(&admitted)
         .with_supply(

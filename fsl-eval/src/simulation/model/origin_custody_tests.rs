@@ -134,13 +134,13 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
     let identities = fsl_package::identity_rows(
         read.emission(),
         read.admitted(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        &mut V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .expect("actual joined native identities");
     let equality = fsl_package::equality_witness(
         read.emission(),
         read.admitted(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        &mut V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .expect("actual equality witness");
     let bare = BarePackage::new(read.admitted())
@@ -149,14 +149,14 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            &mut V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .expect("strict native Bare supply");
     let input = PackageModelInput::of(
         &bare,
         &models,
         ModelNormalizationLimits::default(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        &mut V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .expect("actual package model context");
     let mut package_request = request;
@@ -536,13 +536,13 @@ fn reference_operation_fixture(run: impl FnOnce(ModelSystem<'_>, ModelSystem<'_>
     let identities = fsl_package::identity_rows(
         read.emission(),
         read.admitted(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        &mut V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .expect("actual identities");
     let equality = fsl_package::equality_witness(
         read.emission(),
         read.admitted(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        &mut V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .expect("actual equality witness");
     let bare = BarePackage::new(read.admitted())
@@ -551,14 +551,14 @@ fn reference_operation_fixture(run: impl FnOnce(ModelSystem<'_>, ModelSystem<'_>
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            &mut V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .expect("strict Bare supply");
     let input = PackageModelInput::of(
         &bare,
         request.packages,
         ModelNormalizationLimits::default(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        &mut V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .expect("actual native package context");
     let mut bare_request = request;

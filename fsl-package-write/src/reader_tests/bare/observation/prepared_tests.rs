@@ -93,7 +93,7 @@ fn with_bare(
         EmitLimits::fixture(),
     )
     .expect("the emitted checked source strictly admits");
-    let mut budget = V2ReadLimits::fixture().native_join_budget();
+    let mut budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let rows =
         crate::emit::identity_rows::identity_rows(read.emission(), read.admitted(), &mut budget)
             .expect("the actual emitted native identity rows");
@@ -232,7 +232,7 @@ fn prepared_protocol_state_keeps_the_original_owner_model_and_exact_selection() 
         let foreign = BarePackage::new(bare.package())
             .with_supply(
                 *bare.supply().expect("original supply"),
-                &mut V2ReadLimits::fixture().native_join_budget(),
+                &mut V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
             )
             .expect("the identical package under another actual owner");
         assert_wrong_selection(foreign.admit_prepared_protocol_state(

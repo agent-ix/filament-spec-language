@@ -119,7 +119,7 @@ fn generated_replay_valuation_checks_live_counts_before_value_evaluation() {
         read_limits,
     )
     .unwrap();
-    let mut budget = read_limits.native_join_budget();
+    let mut budget = read_limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identities = fsl_package::identity_rows(&emission, &admitted_package, &mut budget).unwrap();
     let equality =
         fsl_package::equality_witness(&emission, &admitted_package, &mut budget).unwrap();

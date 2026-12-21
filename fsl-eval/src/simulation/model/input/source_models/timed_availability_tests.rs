@@ -39,7 +39,7 @@ fn fixture_with_provenance(
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let original =
         fsl_package::admit_checked_package(emission.package().bytes(), &packages, limits).unwrap();
-    let mut budget = limits.native_join_budget();
+    let mut budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identities = fsl_package::identity_rows(&emission, &original, &mut budget)
         .unwrap()
         .to_bytes(&original, &kernel().0, &kernel().1)

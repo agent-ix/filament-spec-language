@@ -92,13 +92,13 @@ fn with_bare_owners(
     let identities = fsl_package::identity_rows(
         read.emission(),
         read.admitted(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        &mut V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .expect("original strict native identity rows");
     let equality = fsl_package::equality_witness(
         read.emission(),
         read.admitted(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        &mut V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .expect("original strict native equality witness");
     let make_owner = || {
@@ -108,7 +108,7 @@ fn with_bare_owners(
                     identities: &identities,
                     equality: Some(&equality),
                 },
-                &mut V2ReadLimits::fixture().native_join_budget(),
+                &mut V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
             )
             .expect("an actual native package owner")
     };

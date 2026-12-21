@@ -312,7 +312,7 @@ fn required_identity_handoff_preserves_original_record_keys_and_native_views() {
     let read = crate::ReadIdentityRows::read(
         &bytes,
         &package,
-        &mut crate::V2ReadLimits::fixture().native_join_budget(),
+        &mut crate::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .expect("native joins accept the rows");
     assert_eq!(read, rows);
@@ -322,7 +322,7 @@ fn required_identity_handoff_preserves_original_record_keys_and_native_views() {
     let selected = read
         .selected(
             &package,
-            &mut crate::V2ReadLimits::fixture().native_join_budget(),
+            &mut crate::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .expect("the native record witness");
     for row in read.source_records() {
@@ -330,7 +330,7 @@ fn required_identity_handoff_preserves_original_record_keys_and_native_views() {
             .project_exact_type(
                 &row.structural_node,
                 &selected,
-                &mut crate::V2ReadLimits::fixture().native_join_budget(),
+                &mut crate::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
             )
             .expect("native source record projects");
         assert_eq!(projection.source_record_view(), Some(row));
@@ -398,7 +398,7 @@ fn required_source_record_rows_refuse_missing_fields_and_stale_native_bindings()
         crate::ReadIdentityRows::read(
             &crate::emit::tests::wire_bytes(&missing).unwrap(),
             &package,
-            &mut crate::V2ReadLimits::fixture().native_join_budget()
+            &mut crate::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds())
         ),
         Err(crate::IdentityFileRefusal::Malformed {
             member: crate::IdentityMember::SourceRecords,
@@ -409,7 +409,7 @@ fn required_source_record_rows_refuse_missing_fields_and_stale_native_bindings()
     let Err(crate::IdentityFileRefusal::Native(error)) = crate::ReadIdentityRows::read(
         &crate::emit::tests::wire_bytes(&stale).unwrap(),
         &package,
-        &mut crate::V2ReadLimits::fixture().native_join_budget(),
+        &mut crate::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     ) else {
         panic!("a stale binding must refuse natively");
     };
@@ -422,7 +422,7 @@ fn required_source_record_rows_refuse_missing_fields_and_stale_native_bindings()
     let Err(crate::IdentityFileRefusal::Native(error)) = crate::ReadIdentityRows::read(
         &crate::emit::tests::wire_bytes(&foreign).unwrap(),
         &package,
-        &mut crate::V2ReadLimits::fixture().native_join_budget(),
+        &mut crate::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     ) else {
         panic!("a foreign source owner must refuse natively");
     };
@@ -439,7 +439,7 @@ fn required_source_record_rows_refuse_missing_fields_and_stale_native_bindings()
     let Err(crate::IdentityFileRefusal::Native(error)) = crate::ReadIdentityRows::read(
         &crate::emit::tests::wire_bytes(&conflicting).unwrap(),
         &package,
-        &mut crate::V2ReadLimits::fixture().native_join_budget(),
+        &mut crate::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     ) else {
         panic!("duplicate source rows must refuse natively");
     };
@@ -452,13 +452,13 @@ fn required_source_record_rows_refuse_missing_fields_and_stale_native_bindings()
     let missing = crate::ReadIdentityRows::read(
         &crate::emit::tests::wire_bytes(&missing).unwrap(),
         &package,
-        &mut crate::V2ReadLimits::fixture().native_join_budget(),
+        &mut crate::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .expect("a carrier read is not a whole-witness validator");
     let incomplete = missing
         .selected(
             &package,
-            &mut crate::V2ReadLimits::fixture().native_join_budget(),
+            &mut crate::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .unwrap();
     let requested = &rows.source_records()[0].structural_node;
@@ -466,7 +466,7 @@ fn required_source_record_rows_refuse_missing_fields_and_stale_native_bindings()
         .project_exact_type(
             requested,
             &incomplete,
-            &mut crate::V2ReadLimits::fixture().native_join_budget(),
+            &mut crate::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .expect_err("the actual missing record request refuses natively");
     assert_eq!(
@@ -541,7 +541,7 @@ fn required_identity_handoff_refuses_deep_original_keys_without_stack_growth() {
             crate::ReadIdentityRows::read(
                 input.as_bytes(),
                 &package,
-                &mut crate::V2ReadLimits::fixture().native_join_budget()
+                &mut crate::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds())
             ),
             Err(crate::IdentityFileRefusal::Malformed { .. })
         ),

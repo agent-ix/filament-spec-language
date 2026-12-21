@@ -133,7 +133,7 @@ fn through_doctored_rows<T>(
     )
     .expect("the package emits and its bytes are admitted");
     let admitted = read.admitted();
-    let mut rows_budget = V2ReadLimits::fixture().native_join_budget();
+    let mut rows_budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let rows = fsl_package::identity_rows(read.emission(), admitted, &mut rows_budget)
         .expect("the identity rows join the package");
     let text = String::from_utf8(
@@ -145,11 +145,11 @@ fn through_doctored_rows<T>(
         .expect("the rows write"),
     )
     .expect("the rows are text");
-    let mut reread_budget = V2ReadLimits::fixture().native_join_budget();
+    let mut reread_budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let rows =
         fsl_package::ReadIdentityRows::read(doctor(text).as_bytes(), admitted, &mut reread_budget)
             .expect("the doctored rows still join the package");
-    let mut join_budget = V2ReadLimits::fixture().native_join_budget();
+    let mut join_budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let bare = BarePackage::new(admitted)
         .with_supply(
             BareSupply {
@@ -172,7 +172,7 @@ fn rebuilt(
             bare,
             &packages(),
             ModelNormalizationLimits::default(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            &mut V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
     })
 }
@@ -371,7 +371,7 @@ fn the_model_check_input_retains_source_object_declarations_and_effects() {
             bare,
             &packages(),
             ModelNormalizationLimits::default(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            &mut V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .expect("the carried source-object declarations admit");
         let owners = input
@@ -499,7 +499,7 @@ fn a_malformed_source_operation_identity_is_refused_at_the_row() {
                 bare,
                 &packages(),
                 ModelNormalizationLimits::default(),
-                &mut V2ReadLimits::fixture().native_join_budget(),
+                &mut V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
             )
         },
     ) else {

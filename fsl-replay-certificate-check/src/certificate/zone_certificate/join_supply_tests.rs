@@ -116,7 +116,7 @@ fn fixture() -> Fixture {
             V2ReadLimits::fixture(),
         )
         .expect("the checked package admits");
-    let mut join_budget = V2ReadLimits::fixture().native_join_budget();
+    let mut join_budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identities = fsl_package_read::source_read::identity_rows(
         compiled.emission(),
         &package,
@@ -176,7 +176,7 @@ fn source_fixture(source: &str) -> (Fixture, Vec<Vec<fsl_package_base::SourceObj
             V2ReadLimits::fixture(),
         )
         .expect("the compiled package admits");
-    let mut join_budget = V2ReadLimits::fixture().native_join_budget();
+    let mut join_budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identities = fsl_package_read::source_read::identity_rows(
         compiled.emission(),
         &package,
@@ -203,7 +203,7 @@ fn source_fixture(source: &str) -> (Fixture, Vec<Vec<fsl_package_base::SourceObj
 }
 
 fn gate(fixture: &Fixture, supply: &AbstractModelJoinSupply) -> bool {
-    let mut budget = V2ReadLimits::fixture().native_join_budget();
+    let mut budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     bare_from_abstract_model_join_supply::<()>(&fixture.package, supply, &mut budget).is_ok()
 }
 
@@ -223,7 +223,7 @@ fn read_identity_file(
     file: &serde_json::Value,
 ) -> Result<fsl_package_read::bare::ReadIdentityRows, fsl_package_read::bare::IdentityFileRefusal> {
     let bytes = serde_json::to_vec(file).expect("mutated identity rows serialize");
-    let mut budget = V2ReadLimits::fixture().native_join_budget();
+    let mut budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     fsl_package_read::bare::ReadIdentityRows::read(&bytes, &fixture.package, &mut budget)
 }
 
@@ -664,7 +664,7 @@ fn a_well_formed_alternate_source_record_key_changes_the_admitted_mapping() {
         gate(&fixture, &supply),
         "all other join inventory is complete"
     );
-    let mut budget = V2ReadLimits::fixture().native_join_budget();
+    let mut budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let bare = fsl_package_read::bare::BarePackage::new(&fixture.package)
         .with_supply(
             fsl_package_read::bare::BareSupply {

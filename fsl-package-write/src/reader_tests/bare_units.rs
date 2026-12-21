@@ -189,7 +189,7 @@ mod tests {
              unit ms : Time = rational(1, 1000) * s;\n\
              dimension Money; unit U : Money = rational(1, 1);",
         );
-        let mut budget = fsl_package_base::V2ReadLimits::fixture().native_join_budget();
+        let mut budget = fsl_package_base::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
         let identities =
             crate::emit::identity_rows::identity_rows(&emission, &package, &mut budget).unwrap();
         let equality =
@@ -416,7 +416,7 @@ mod tests {
                 .count(),
             1
         );
-        let mut budget = fsl_package_base::V2ReadLimits::fixture().native_join_budget();
+        let mut budget = fsl_package_base::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
         let root_equality =
             crate::emit::equality_reader::equality_witness(&root_emission, &admitted, &mut budget)
                 .expect("the original root's unit witnesses");

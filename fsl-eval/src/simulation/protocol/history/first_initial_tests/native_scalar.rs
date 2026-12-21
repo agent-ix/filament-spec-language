@@ -131,13 +131,13 @@ protocol Flow using p over (input: Boolean) on origin {
             let identities = fsl_package::identity_rows(
                 read.emission(),
                 read.admitted(),
-                &mut V2ReadLimits::fixture().native_join_budget(),
+                &mut V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
             )
             .expect("original identities");
             let equality = fsl_package::equality_witness(
                 read.emission(),
                 read.admitted(),
-                &mut V2ReadLimits::fixture().native_join_budget(),
+                &mut V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
             )
             .expect("original equality witness");
             let bare = BarePackage::new(read.admitted())
@@ -146,14 +146,14 @@ protocol Flow using p over (input: Boolean) on origin {
                         identities: &identities,
                         equality: Some(&equality),
                     },
-                    &mut V2ReadLimits::fixture().native_join_budget(),
+                    &mut V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
                 )
                 .expect("strict Bare supply");
             let input = PackageModelInput::of(
                 &bare,
                 &packages,
                 ModelNormalizationLimits::default(),
-                &mut V2ReadLimits::fixture().native_join_budget(),
+                &mut V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
             )
             .expect("original Bare model context");
             let mut request = request;

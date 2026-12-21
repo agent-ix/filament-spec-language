@@ -260,13 +260,13 @@ fn fixture_source_using_snapshot(
     let identities = fsl_package::identity_rows(
         read.emission(),
         read.admitted(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        &mut V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .expect("actual joined native identities");
     let equality = fsl_package::equality_witness(
         read.emission(),
         read.admitted(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        &mut V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .expect("actual equality witness");
     let bare = BarePackage::new(read.admitted())
@@ -275,14 +275,14 @@ fn fixture_source_using_snapshot(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            &mut V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .expect("strict native Bare supply");
     let input = PackageModelInput::of(
         &bare,
         models,
         ModelNormalizationLimits::default(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        &mut V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .expect("actual package model context");
     let mut package_request = request;

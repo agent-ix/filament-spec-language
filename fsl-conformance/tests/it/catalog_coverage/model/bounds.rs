@@ -76,7 +76,7 @@ invariant Both using v on M::Order at current {{
         let CheckedPackageDispatchResult::AdmittedV2(reordered) = read_checked_package(&bytes, limits.for_ir(), &evidence) else {
             panic!("the same bounds must admit in reversed carrier order");
         };
-        let mut supply_budget = limits.native_join_budget();
+        let mut supply_budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
         let identities = fsl_package::identity_rows(emission, admitted, &mut supply_budget).unwrap();
         let equality = fsl_package::equality_witness(emission, admitted, &mut supply_budget).unwrap();
         let supply = || BareSupply { identities: &identities, equality: Some(&equality) };

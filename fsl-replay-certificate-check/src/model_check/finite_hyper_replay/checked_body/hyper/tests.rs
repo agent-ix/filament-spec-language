@@ -225,7 +225,7 @@ fn admitted_package_atom_uses_its_own_projection_and_component_slots() {
     let one = environment(&unit, &reference, 1);
     let read_limits =
         fsl_package_base::V2ReadLimits::bounded(16_777_216).with_artifact_bytes(1_048_576);
-    let mut joins = read_limits.native_join_budget();
+    let mut joins = read_limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let evidence = fsl_package_read::internal::package_admission::checked_package_evidence(
         &packages,
         &std::collections::BTreeMap::new(),

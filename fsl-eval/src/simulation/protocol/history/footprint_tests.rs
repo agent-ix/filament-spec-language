@@ -501,13 +501,13 @@ fn exercise_selection(
     )
     .expect("actual checked source emits and strict bytes admit");
     let admitted = read.admitted();
-    let mut rows_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
+    let mut rows_budget = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let rows = fsl_package::identity_rows(read.emission(), admitted, &mut rows_budget)
         .expect("genuine emitted identity join");
-    let mut equality_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
+    let mut equality_budget = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let equality = fsl_package::equality_witness(read.emission(), admitted, &mut equality_budget)
         .expect("genuine emitted equality join");
-    let mut join_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
+    let mut join_budget = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let bare = fsl_package::BarePackage::new(admitted)
         .with_supply(
             fsl_package::BareSupply {

@@ -259,7 +259,7 @@ fn authored_interval_native_pairs_preserve_source_order_and_exact_brackets() {
             let admitted = crate::package_admission::admit_checked_package(emission.package().bytes(), &admission_documents(&fixture.documents),
                 crate::V2ReadLimits::fixture())
                 .unwrap();
-            let mut budget = crate::V2ReadLimits::fixture().native_join_budget();
+            let mut budget = crate::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
             let identities = crate::emit::identity_rows::identity_rows(&emission, &admitted, &mut budget).unwrap();
             let equality = crate::emit::equality_reader::equality_witness(&emission, &admitted, &mut budget).unwrap();
             let bare = crate::BarePackage::new(&admitted).with_supply(crate::BareSupply {
@@ -452,7 +452,7 @@ fn prepared_source_boundary_refuses_graph_only_and_poisoned_owners() {
         crate::V2ReadLimits::fixture(),
     )
     .unwrap();
-    let mut budget = crate::V2ReadLimits::fixture().native_join_budget();
+    let mut budget = crate::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identities =
         crate::emit::identity_rows::identity_rows(&plain, &admitted, &mut budget).unwrap();
     let equality =

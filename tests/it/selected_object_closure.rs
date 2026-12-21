@@ -55,7 +55,7 @@ fn fixture_with_source(document: &Value, source_text: &str) -> Fixture {
     let rows = ReadIdentityRows::read(
         &files["identities.json"],
         &package,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .expect("the required identity carrier joins the admitted package");
     Fixture {

@@ -207,7 +207,7 @@ fn selected_model_identity_rows_back_reference_projection_and_missing_rows_refus
         if let Ok(projected) = admitted.project_exact_type(
             &node.node_id,
             identities,
-            &mut crate::V2ReadLimits::fixture().native_join_budget(),
+            &mut crate::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         ) {
             if matches!(
                 projected.value_type(),
@@ -218,7 +218,7 @@ fn selected_model_identity_rows_back_reference_projection_and_missing_rows_refus
                     .project_exact_type(
                         &node.node_id,
                         &SelectedExactIdentities::empty(),
-                        &mut crate::V2ReadLimits::fixture().native_join_budget(),
+                        &mut crate::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
                     )
                     .expect_err("a reference cannot project without selected identity rows");
                 assert_eq!(

@@ -4807,7 +4807,7 @@ fn package_window_adapter_controls(
     use fsl_replay::spine::{self as replay, ClauseDisposition, TemporalVerdict};
     use fsl_replay_spine::spine::{TimestampedWindow, TraceInput};
     let limits = replay::SpineLimits::default();
-    let mut budget = limits.imports.native_join_budget();
+    let mut budget = limits.imports.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identities = fsl_package::ReadIdentityRows::read(
         &std::fs::read(directory.join("handoff/identities.json")).unwrap(),
         package,

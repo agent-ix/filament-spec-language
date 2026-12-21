@@ -138,13 +138,13 @@ protocol Lazy using p over (input: Boolean) on origin {
             let identities = fsl_package::identity_rows(
                 read.emission(),
                 read.admitted(),
-                &mut V2ReadLimits::fixture().native_join_budget(),
+                &mut V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
             )
             .expect("native identities");
             let equality = fsl_package::equality_witness(
                 read.emission(),
                 read.admitted(),
-                &mut V2ReadLimits::fixture().native_join_budget(),
+                &mut V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
             )
             .expect("native equality witness");
             let bare = BarePackage::new(read.admitted())
@@ -153,7 +153,7 @@ protocol Lazy using p over (input: Boolean) on origin {
                         identities: &identities,
                         equality: Some(&equality),
                     },
-                    &mut V2ReadLimits::fixture().native_join_budget(),
+                    &mut V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
                 )
                 .expect("actual strict Bare supply");
             let keys = source

@@ -39,7 +39,7 @@ fn through_probability_wire<T>(
             bare,
             world.packages(),
             fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .unwrap_or_else(|pending| panic!("the equality-supplied package input admits: {pending}"));
         use_input(input.input())
@@ -1972,10 +1972,10 @@ fn the_package_route_rebuilds_the_probabilistic_model_of_the_emitted_package() {
     )
     .expect("the package emits and its bytes are admitted");
     let admitted = read.admitted();
-    let mut rows_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
+    let mut rows_budget = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let rows = fsl_package::identity_rows(read.emission(), admitted, &mut rows_budget)
         .expect("the identity rows join the package");
-    let mut join_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
+    let mut join_budget = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let bare = fsl_package::BarePackage::new(admitted)
         .with_supply(
             fsl_package::BareSupply {
@@ -1989,7 +1989,7 @@ fn the_package_route_rebuilds_the_probabilistic_model_of_the_emitted_package() {
         &bare,
         world.packages(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .unwrap_or_else(|pending| panic!("the package route builds its input: {pending}"));
     let rebuilt = input.input().probabilistic;
@@ -2074,15 +2074,15 @@ fn with_bare_witnesses<T>(
     )
     .expect("the package emits and its bytes are admitted");
     let admitted = read.admitted();
-    let mut rows_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
+    let mut rows_budget = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let rows = fsl_package::identity_rows(read.emission(), admitted, &mut rows_budget)
         .expect("the identity rows join the package");
     let equality = matches!(equality_supply, EqualitySupply::Emitted).then(|| {
-        let mut equality_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
+        let mut equality_budget = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
         fsl_package::equality_witness(read.emission(), admitted, &mut equality_budget)
             .expect("the emitted equality witness joins the package")
     });
-    let mut join_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
+    let mut join_budget = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let bare = fsl_package::BarePackage::new(admitted)
         .with_supply(
             fsl_package::BareSupply {
@@ -2106,7 +2106,7 @@ fn through_the_wire<T>(
             bare,
             world.packages(),
             fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .unwrap_or_else(|pending| panic!("the package route builds its input: {pending}"));
         use_input(input.input())

@@ -74,7 +74,7 @@ fn read_recipe(
     let identities = fsl_package::ReadIdentityRows::read(
         &files["identities.json"],
         &package,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .expect("rows");
     let equality =
@@ -95,7 +95,7 @@ impl Recipe {
                     identities: &self.identities,
                     equality: Some(&self.equality),
                 },
-                &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+                &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
             )
             .expect("the fixture budget admits the supply")
     }
@@ -635,7 +635,7 @@ fn a_selected_union_with_an_unrepresented_payload_refuses_before_charging() {
                 identities: &identities_without_pair,
                 equality: Some(&recipe.equality),
             },
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .expect("omitting the tuple projection retains valid admitted wire and its union row");
     let slot = ProtocolSlot {
@@ -829,7 +829,7 @@ fn assert_case_arm_union(unrelated: &str) {
                 identities: &missing_union_rows,
                 equality: Some(&recipe.equality),
             },
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .expect("omitting union rows is a missing projection, not a malformed package");
     let selected = bare
@@ -1131,7 +1131,7 @@ impl Recipe {
                 identities: &self.identities,
                 equality: Some(equality),
             },
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
     }
 }

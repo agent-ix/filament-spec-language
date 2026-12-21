@@ -132,7 +132,7 @@ fn predicate_policy_requires_the_graph_of_the_held_package() {
     use crate::input_preparation::InputPreparation;
     use filament_contract_model::{CheckedOperandEntry, ScalarTypeForm};
 
-    let mut original = V2ReadLimits::fixture().native_join_budget();
+    let mut original = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     with_fixture(&PLACES, &mut original, |bare, context| {
         let claim = occurrence(bare, context, "Alpha");
         let held = bare.package();
@@ -297,7 +297,7 @@ fn predicate_policy_preserves_the_original_cancellation() {
 #[trace("FR-254-AC-14", "FR-230-AC-32")]
 #[test]
 fn clock_parts_preserve_the_original_place_order_and_package_predicates() {
-    let mut original = V2ReadLimits::fixture().native_join_budget();
+    let mut original = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     with_fixture(&PLACES, &mut original, |bare, context| {
         let [root] = context.roots else {
             panic!("one timed owner")
@@ -369,7 +369,7 @@ fn model_root<'a>(
 #[trace("FR-254-AC-14", "FR-230-AC-32")]
 #[test]
 fn the_decoder_rejects_a_foreign_place_model_without_losing_real_parts() {
-    let mut original = V2ReadLimits::fixture().native_join_budget();
+    let mut original = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     with_fixture(&FOREIGN, &mut original, |bare, context| {
         let left = model_root(bare, context, "example/config-version");
         let right = model_root(bare, context, "example/other-config");
@@ -414,7 +414,7 @@ fn the_decoder_rejects_a_foreign_place_model_without_losing_real_parts() {
 #[trace("FR-254-AC-14")]
 #[test]
 fn the_decoder_requires_its_joined_witness_while_policy_needs_no_witness() {
-    let mut original = V2ReadLimits::fixture().native_join_budget();
+    let mut original = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     with_fixture(&PLACES, &mut original, |bare, context| {
         let claim = occurrence(bare, context, "Alpha");
         assert_eq!(decode(bare, &claim, context).unwrap().occurrence, claim);
@@ -447,7 +447,7 @@ fn the_decoder_requires_its_joined_witness_while_policy_needs_no_witness() {
 #[trace("FR-254-AC-16", "FR-1012-AC-24")]
 #[test]
 fn ordinary_projection_refuses_a_physical_clock_predicate_at_its_original_node() {
-    let mut original = V2ReadLimits::fixture().native_join_budget();
+    let mut original = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     with_fixture(&PLACES, &mut original, |bare, context| {
         let claim = occurrence(bare, context, "Alpha");
         let source = &bare.package().resolved_graph().nodes[14].node_id;

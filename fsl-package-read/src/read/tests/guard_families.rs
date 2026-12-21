@@ -297,7 +297,7 @@ fn guard_families_direct_dense_consumer_names_the_guard_and_construct() {
         filament_semantic_value::declaration::TypeEnvironment::default(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
     );
-    let budget = V2ReadLimits::fixture().native_join_budget();
+    let budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let mut checked = 0;
     for case in vectors["reader_cases"].as_array().unwrap() {
         if case["expected"] != "admitted" {

@@ -264,7 +264,7 @@ fn both_routes_with(
     };
     check("source", read.admitted(), subject(source_input), &root);
 
-    let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
+    let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identities = fsl_package::identity_rows(&emission, read.admitted(), &mut budget)
         .expect("original identity rows");
     let equality = fsl_package::equality_witness(&emission, read.admitted(), &mut budget)

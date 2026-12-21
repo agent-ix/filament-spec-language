@@ -472,7 +472,7 @@ fn an_independent_package_plan_check_binds_its_actual_declaration_and_policy_occ
     .unwrap();
     let evidence = fsl_package::checked_package_evidence(&packages, &BTreeMap::new()).unwrap();
     let limits = V2ReadLimits::fixture();
-    let mut native_join = limits.native_join_budget();
+    let mut native_join = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let document = fsl_package::admit_checked_package_with_evidence(
         &read("handoff/checked-package.json"),
         &evidence,
@@ -1631,7 +1631,7 @@ fn directly_check_policy_admission(
     let source_policy = &package.checked().temporal_clauses()[0];
     let evidence = fsl_package::checked_package_evidence(&packages, &BTreeMap::new()).unwrap();
     let limits = V2ReadLimits::fixture();
-    let mut join = limits.native_join_budget();
+    let mut join = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let document = fsl_package::admit_checked_package_with_evidence(
         &read("handoff/checked-package.json"),
         &evidence,

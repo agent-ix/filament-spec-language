@@ -49,7 +49,7 @@ pub(super) fn with_input<T>(
     .unwrap();
     let context = FixtureContext::new();
     let mut budget = limits
-        .native_join_budget()
+        .native_join_budget(fsl_replay_base::test_support::fixture_bounds())
         .with_execution(context.bounds(), context.storage());
     let supply = fsl_package::source_supply(&read, context.bounds(), context.storage())
         .expect("the source witness supply admits");

@@ -17,7 +17,7 @@ fn read_repeated(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<usize, Box<ProbabilityReadFailure>> {
-    let mut original = V2ReadLimits::fixture().native_join_budget();
+    let mut original = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identities = crate::emit::identity_rows::identity_rows(emission, admitted, &mut original)
         .expect("the original identity rows join before the later predicate boundary");
     let bare = crate::BarePackage::new(admitted)

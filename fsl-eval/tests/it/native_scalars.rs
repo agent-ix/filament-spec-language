@@ -443,7 +443,7 @@ fn with_routes<T>(
     )
     .expect("strict checked-package/v2 admission accepts the native literals");
     let admitted = read.admitted();
-    let budget = || fsl_package::V2ReadLimits::fixture().native_join_budget();
+    let budget = || fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identities =
         fsl_package::identity_rows(&emission, admitted, &mut budget()).expect("identity rows");
     let equality = fsl_package::equality_witness(&emission, admitted, &mut budget())

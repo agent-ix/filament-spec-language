@@ -37,7 +37,7 @@ fn run_under(request: &Path, bound: u64) -> Result<command::RunResult, Box<comma
 fn supply(emission: &Emission, limits: V2ReadLimits, bound: u64) -> Result<(), NativeJoinFailure> {
     let context = FixtureContext::new();
     let mut budget = limits
-        .native_join_budget()
+        .native_join_budget(fsl_replay_base::test_support::fixture_bounds())
         .with_execution(context.bounds(), context.storage());
     let evidence = fsl_package::checked_package_evidence(&Default::default(), &BTreeMap::new())
         .expect("no dependencies");
@@ -58,7 +58,7 @@ fn supply(emission: &Emission, limits: V2ReadLimits, bound: u64) -> Result<(), N
             .expect("equality rows");
     let storage = StorageBudget::new(StorageClass::Workspace, bound);
     let mut supply = limits
-        .native_join_budget()
+        .native_join_budget(fsl_replay_base::test_support::fixture_bounds())
         .with_execution(context.bounds(), &storage);
     BarePackage::new(&admitted)
         .with_canonical_bytes(bytes)
@@ -185,7 +185,7 @@ fn tuple_and_union_member_types_project_under_bounded_storage() {
     ) -> Result<(), NativeJoinFailure> {
         let context = FixtureContext::new();
         let mut budget = limits
-            .native_join_budget()
+            .native_join_budget(fsl_replay_base::test_support::fixture_bounds())
             .with_execution(context.bounds(), context.storage());
         let mut evidence = emission.evidence().clone();
         evidence
@@ -271,7 +271,7 @@ fn tuple_and_union_member_types_project_under_bounded_storage() {
         ));
         let empty = StorageBudget::new(StorageClass::Workspace, 0);
         let mut short = limits
-            .native_join_budget()
+            .native_join_budget(fsl_replay_base::test_support::fixture_bounds())
             .with_execution(context.bounds(), &empty);
         let refusal = admitted
             .project_selected_type_declarations(

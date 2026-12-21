@@ -117,7 +117,7 @@ fn package_clock_preflight_binds_distinct_authorities_of_the_same_profile_kind()
         let admitted =
             fsl_package::admit_checked_package(&bytes, world.package_provision(), limits)
                 .expect("both exact same-kind selections are legitimate package input");
-        let mut budget = limits.native_join_budget();
+        let mut budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
         // These unchanged model/object/field identities come from the
         // shared owner; no source-body equality is asserted for the wire variant.
         let identities = fsl_package_read::identity_rows(&emission, &admitted, &mut budget)

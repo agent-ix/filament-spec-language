@@ -1218,7 +1218,7 @@ fn an_inherited_operation_row_lifts_its_receiver_against_its_target_subtype() {
         )
         .expect("the emitted package reads back");
         let admitted = read.admitted();
-        let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
+        let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
         let identities = fsl_package::identity_rows(&emitted, admitted, &mut budget)
             .expect("the package identity rows read");
         let equality = fsl_package::equality_witness(&emitted, admitted, &mut budget)

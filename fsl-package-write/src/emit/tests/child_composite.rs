@@ -171,7 +171,7 @@ fn selected_record_and_inherited_field_rows_join_ir_projection() {
         .project_exact_type(
             &record_node,
             &witnesses,
-            &mut crate::V2ReadLimits::fixture().native_join_budget(),
+            &mut crate::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .expect("the selected record has a complete Exact view");
     let view = projection.record_view().expect("the record projection");
@@ -212,7 +212,7 @@ fn selected_record_and_inherited_field_rows_join_ir_projection() {
         .project_exact_type(
             &record_node,
             &missing,
-            &mut crate::V2ReadLimits::fixture().native_join_budget(),
+            &mut crate::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .expect_err("a missing inherited-field witness refuses the whole view");
     assert_eq!(

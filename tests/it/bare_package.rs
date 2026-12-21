@@ -381,7 +381,7 @@ fn a_handoff_directory_gives_a_bare_package_and_an_identity_file() {
     let rows = ReadIdentityRows::read(
         &files["identities.json"],
         &package,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .expect("reads");
     assert_eq!(rows.package_name(), package.name());
@@ -437,7 +437,7 @@ fn a_public_record_projection_requires_its_original_carried_native_witness() {
     let rows = ReadIdentityRows::read(
         &files["identities.json"],
         &package,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .unwrap();
     let original = rows
@@ -467,7 +467,7 @@ fn a_public_record_projection_requires_its_original_carried_native_witness() {
             ReadIdentityRows::read(
                 &serde_json::to_vec(&forged).unwrap(),
                 &package,
-                &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+                &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
             ),
             Err(IdentityFileRefusal::Malformed {
                 member: IdentityMember::SourceRecords
@@ -514,7 +514,7 @@ fn a_public_record_projection_requires_its_original_carried_native_witness() {
                 identities: &rows,
                 equality: Some(&equality),
             },
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .expect("the fixture budget admits the supply");
     let kept = bare.select_protocol_slot(&descriptor(0)).unwrap();
@@ -558,7 +558,7 @@ fn a_public_record_projection_requires_its_original_carried_native_witness() {
                 identities: &missing,
                 equality: Some(&equality),
             },
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .expect("the fixture budget admits the supply");
     let selected = bare.select_protocol_slot(&descriptor(0)).unwrap();
@@ -589,7 +589,7 @@ fn the_identity_file_refuses_what_it_cannot_join() {
         ReadIdentityRows::read(
             &serde_json::to_vec(value).expect("bytes"),
             &package,
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
     };
     let rows = read(&good).expect("the genuine file reads");
@@ -599,7 +599,7 @@ fn the_identity_file_refuses_what_it_cannot_join() {
         ReadIdentityRows::read(
             b"not json",
             &package,
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget()
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds())
         ),
         malformed(IdentityMember::File)
     );
@@ -616,7 +616,7 @@ fn the_identity_file_refuses_what_it_cannot_join() {
         ReadIdentityRows::read(
             repeated.as_bytes(),
             &package,
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget()
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds())
         ),
         malformed(IdentityMember::Repeated("fields"))
     );
@@ -1192,10 +1192,10 @@ fn the_supplied_identity_rows_project_a_record_typed_capture_on_the_bare_route()
     let rows = fsl_package::identity_rows(
         &built.emission,
         read.admitted(),
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .expect("final identity rows");
-    let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
+    let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let bare = BarePackage::new(read.admitted())
         .with_canonical_bytes(read.canonical_bytes())
         .with_supply(
@@ -2303,7 +2303,7 @@ fn a_guard_and_a_holds_term_project_their_ieee_operand_binders_at_the_checkers_l
     let rows = ReadIdentityRows::read(
         &files["identities.json"],
         &package,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .unwrap();
     let bare = BarePackage::new(&package)
@@ -2312,7 +2312,7 @@ fn a_guard_and_a_holds_term_project_their_ieee_operand_binders_at_the_checkers_l
                 identities: &rows,
                 equality: None,
             },
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .expect("the fixture budget admits the supply");
     let row = package

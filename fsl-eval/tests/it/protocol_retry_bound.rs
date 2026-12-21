@@ -418,7 +418,7 @@ fn package_protocol_forms_two_attempt_compensation_graph_and_footprints_match_so
         fsl_package::SourceWitnessSupplier::new(&emission),
     )
     .expect("the authentic package admits");
-    let budget = || V2ReadLimits::fixture().native_join_budget();
+    let budget = || V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identities = fsl_package::identity_rows(&emission, read.admitted(), &mut budget())
         .expect("identity witness");
     let equality = fsl_package::equality_witness(&emission, read.admitted(), &mut budget())
@@ -552,7 +552,7 @@ fn package_route_resolves_authored_root_and_refuses_unknown_protocol_targets() {
         fsl_package::SourceWitnessSupplier::new(&emission),
     )
     .expect("the authentic package admits");
-    let budget = || V2ReadLimits::fixture().native_join_budget();
+    let budget = || V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identities = fsl_package::identity_rows(&emission, read.admitted(), &mut budget())
         .expect("identity witness");
     let equality = fsl_package::equality_witness(&emission, read.admitted(), &mut budget())

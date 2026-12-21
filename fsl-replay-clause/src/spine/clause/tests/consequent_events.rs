@@ -820,13 +820,13 @@ fn observed_source_and_admitted_package_share_native_recording() {
     let rows = fsl_package::identity_rows(
         read.emission(),
         read.admitted(),
-        &mut limits.native_join_budget(),
+        &mut limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .expect("admitted identity rows");
     let equality = fsl_package::equality_witness(
         read.emission(),
         read.admitted(),
-        &mut limits.native_join_budget(),
+        &mut limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .expect("admitted equality witness");
     let bare = fsl_package::BarePackage::new(read.admitted())
@@ -835,7 +835,7 @@ fn observed_source_and_admitted_package_share_native_recording() {
                 identities: &rows,
                 equality: Some(&equality),
             },
-            &mut limits.native_join_budget(),
+            &mut limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .expect("bare view");
     let fixture = FixtureContext::new();

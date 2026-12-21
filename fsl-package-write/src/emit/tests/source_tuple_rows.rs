@@ -205,7 +205,7 @@ fn ir_joins_the_emitted_tuple_rows_and_refuses_a_misdescribed_position_list() {
         .project_exact_type(
             &row.structural_node,
             &joined,
-            &mut crate::V2ReadLimits::fixture().native_join_budget(),
+            &mut crate::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .expect("the tuple projects");
     assert_eq!(
@@ -218,7 +218,7 @@ fn ir_joins_the_emitted_tuple_rows_and_refuses_a_misdescribed_position_list() {
         .project_exact_type(
             &row.structural_node,
             &SelectedExactIdentities::empty(),
-            &mut crate::V2ReadLimits::fixture().native_join_budget(),
+            &mut crate::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .expect_err("a tuple cannot project without its row");
     assert_eq!(
@@ -421,7 +421,7 @@ fn a_source_enum_carries_its_checked_shape_and_ir_joins_it() {
             .project_exact_type(
                 &row.declaration.structural_node,
                 &joined,
-                &mut crate::V2ReadLimits::fixture().native_join_budget(),
+                &mut crate::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
             )
             .expect("the enum projects");
         assert_eq!(projected.value_type(), &ValueType::Enum(shape.clone()));
@@ -487,7 +487,7 @@ fn ir_refuses_an_enum_row_with_a_reordered_or_missing_variant_or_flipped_flag() 
         .project_exact_type(
             &level.declaration.structural_node,
             &SelectedExactIdentities::empty(),
-            &mut crate::V2ReadLimits::fixture().native_join_budget(),
+            &mut crate::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .expect_err("no row, no projection");
     assert_eq!(

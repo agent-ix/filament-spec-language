@@ -1485,13 +1485,13 @@ fn clock_reference_enumeration_on_the_source_route() {
         let rows = fsl_package::identity_rows(
             &emission,
             read.admitted(),
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .expect("actual identity rows");
         let equality = fsl_package::equality_witness(
             &emission,
             read.admitted(),
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .expect("actual equality witness");
         let bare = fsl_package::BarePackage::new(read.admitted())
@@ -1500,7 +1500,7 @@ fn clock_reference_enumeration_on_the_source_route() {
                     identities: &rows,
                     equality: Some(&equality),
                 },
-                &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+                &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
             )
             .expect("the admitted supply joins")
             .with_call_model(
@@ -1651,13 +1651,13 @@ fn with_bare<R>(world: &World, check: impl FnOnce(fsl_package::BarePackage<'_>) 
     let rows = fsl_package::identity_rows(
         &emission,
         read.admitted(),
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .expect("actual identity rows");
     let equality = fsl_package::equality_witness(
         &emission,
         read.admitted(),
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .expect("actual equality witness");
     let bare = fsl_package::BarePackage::new(read.admitted())
@@ -1666,7 +1666,7 @@ fn with_bare<R>(world: &World, check: impl FnOnce(fsl_package::BarePackage<'_>) 
                 identities: &rows,
                 equality: Some(&equality),
             },
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )
         .expect("the admitted supply joins");
     check(bare)

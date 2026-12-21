@@ -32,7 +32,7 @@ fn with_closure<T>(refinement: &str, body: impl FnOnce(&CheckedClosureHandle, &W
     let world = World::new(refinement);
     let documents = packages(Variant::CAS);
     let text = unit_text(&documents, refinement, Variant::CAS);
-    let native = fsl_package::V2ReadLimits::fixture().native_join_budget();
+    let native = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let compiled = acquire_checked_closure(
         fsl_replay::CompileUnit {
             source: SourceIdentity::new("agent-ix", "refinement"),
@@ -197,7 +197,7 @@ fn with_zero_step_request(body: impl FnOnce(&RefinementQueryRequest<'_>)) {
             )
             .expect("operation-free fixture identities remain unique");
     }
-    let native = fsl_package::V2ReadLimits::fixture().native_join_budget();
+    let native = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -677,7 +677,7 @@ fn a_request_key_from_another_refinement_cannot_define_the_selected_rows() {
 fn removing_steps_from_a_model_with_operations_is_not_a_zero_row_selection() {
     use fsl_replay::{AdmittedRefusal, CompileRefusal};
     use fsl_semantics::check::{CheckCause, RefinementCause};
-    let native = fsl_package::V2ReadLimits::fixture().native_join_budget();
+    let native = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let documents = packages(Variant::CAS);
     let missing = cas_refines_counter()
         .lines()

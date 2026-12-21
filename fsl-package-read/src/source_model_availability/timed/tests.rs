@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 // These three byte files are emitted together by the source fixture in
 // fsl-eval's timed_availability_tests; only optional operation_effects is absent.
 fn fixture(duplicate_model: bool, check: impl FnOnce(&BarePackage<'_>)) {
-    let setup = fsl_package_base::V2ReadLimits::fixture().native_join_budget();
+    let setup = fsl_package_base::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let packages = fsl_model_intake::package_input(
         [include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -34,7 +34,7 @@ fn fixture(duplicate_model: bool, check: impl FnOnce(&BarePackage<'_>)) {
         limits,
     )
     .unwrap();
-    let mut authority = limits.native_join_budget();
+    let mut authority = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let original_identities = ReadIdentityRows::read(
         include_bytes!("fixtures/identities.json"),
         &original,

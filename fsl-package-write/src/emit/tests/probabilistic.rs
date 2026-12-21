@@ -751,10 +751,10 @@ fn try_read_back(
         .insert_domain_package_document(package_identity(document), document)
         .expect("a fresh evidence key");
     let (admitted, _) = admitted_of(read_with(&emission, &evidence));
-    let mut rows_budget = V2ReadLimits::fixture().native_join_budget();
+    let mut rows_budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let rows = crate::emit::identity_rows::identity_rows(&emission, &admitted, &mut rows_budget)
         .expect("the identity rows join the package");
-    let mut join_budget = V2ReadLimits::fixture().native_join_budget();
+    let mut join_budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let bare = crate::BarePackage::new(&admitted)
         .with_supply(
             crate::BareSupply {
