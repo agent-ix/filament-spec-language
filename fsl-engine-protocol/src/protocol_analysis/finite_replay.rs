@@ -656,7 +656,7 @@ impl<S> ReplayFault<S> {
     }
     /// The fault of an `over` instancing that was not simulated: the refusals
     /// FR-125-AC-13 names keep their own codes, as `instance_stop` maps them
-    /// for every other route; a stopped classification is a broken invariant.
+    /// for every other route; a stopped classification remains a kernel stop.
     #[implements("FR-125-AC-13", "FSpec-FR-785-AC-2")]
     fn instancing(error: fsl_eval::simulation::NotSimulated) -> Self {
         use fsl_eval::simulation::NotSimulated;
@@ -667,6 +667,10 @@ impl<S> ReplayFault<S> {
             NotSimulated::RequiresBound(_) => Self::RequiresBound,
             NotSimulated::UnboundCapacity(capacities) => Self::UnboundCapacity(capacities),
             NotSimulated::ConflictingIdentity(conflict) => Self::ConflictingIdentity(conflict),
+            NotSimulated::Stopped(stop)
+            | NotSimulated::Extent(fsl_semantics::family::ClassifyFailure::Stopped(stop)) => {
+                Self::kernel(stop)
+            }
             _ => Self::Broken,
         }
     }
@@ -1513,7 +1517,12 @@ pub fn package_replay_trace<'a, A: FiniteReplayEvaluator>(
         memory.clone(),
         ctx,
     )
-    .map_err(|_| ReplayFault::Broken)?;
+    .map_err(|refusal| match refusal {
+        fsl_eval::simulation::protocol::PackageProgramRefusal::Stopped(stop) => {
+            ReplayFault::kernel(stop)
+        }
+        _ => ReplayFault::Broken,
+    })?;
     let instances = {
         let model = admit(input.clone(), binding, limits, ctx)?;
         instances(&model, &program.over_type, ctx)?
