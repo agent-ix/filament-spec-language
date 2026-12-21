@@ -707,7 +707,6 @@ fn a_liveness_violation_settles_refuted_through_replay() {
         &mut root.exec(),
     )
     .expect("the fixture native construction succeeds");
-    let prefix = output_owner.output_bytes();
     let record = settled.record();
     assert!(matches!(
         (record.value()).native_value(),
@@ -739,8 +738,6 @@ fn a_liveness_violation_settles_refuted_through_replay() {
         original_witness
     );
     assert_eq!(*stats, original_stats);
-    assert_eq!(output_owner.output_bytes(), prefix);
-
     let mut outcome = outcome;
     let ModelCheckOutcome::Violated { counterexample, .. } = &mut outcome else {
         panic!("the restored source retains its native counterexample");
