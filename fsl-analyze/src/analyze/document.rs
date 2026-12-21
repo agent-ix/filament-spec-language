@@ -4663,6 +4663,24 @@ fn protocol_derived_items(
         .collect()
 }
 
+/// A request-item wire failure preserves a bounded kernel stop separately
+/// from ordinary JSON serialization errors.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum RequestItemWireError {
+    /// JSON data could not be serialized.
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+    /// Bounded request identity or reduction serialization stopped.
+    #[error("request item wire stopped: {0:?}")]
+    Stopped(filament_exact::Stop),
+}
+
+impl serde::ser::Error for RequestItemWireError {
+    fn custom<T: std::fmt::Display>(message: T) -> Self {
+        Self::Json(<serde_json::Error as serde::ser::Error>::custom(message))
+    }
+}
+
 impl ClaimItem {
     /// FR-620's canonical FSpec FR-331 request item of this item over
     /// `subject`: `request_index`, the `claim` occurrence key, the `kind`,
@@ -4684,7 +4702,9 @@ impl ClaimItem {
     pub fn request_item_wire(
         &self,
         subject: &SubjectSelection,
-    ) -> Result<Value, serde_json::Error> {
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Value, RequestItemWireError> {
         let mut item = Map::new();
         item.insert("request_index".to_owned(), json!(self.request_index.get()));
         item.insert("kind".to_owned(), json!(capability_wire(self.kind)));
@@ -4865,6 +4885,8 @@ impl ClaimItem {
                     super::reduction_item::wire(
                         &temporal.reductions,
                         temporal.constraint_node_key.as_ref(),
+                        bounds,
+                        storage,
                     )?,
                 );
             }
@@ -6711,8 +6733,13 @@ fn negotiate_items(
             (reads.admit)(&mut item, exec)?
         };
         let mut echo = item
-            .request_item_wire(&subject)
-            .map_err(|_| AnalyzeDocumentError::Fault)?;
+            .request_item_wire(&subject, exec.bounds(), exec.builder())
+            .map_err(|error| match error {
+                RequestItemWireError::Stopped(stop) => {
+                    AnalyzeDocumentError::CauseCodec(fsl_replay::CauseCodecError::Stopped(stop))
+                }
+                RequestItemWireError::Json(_) => AnalyzeDocumentError::Fault,
+            })?;
         if reads.operation == fsl_replay::Operation::Prove {
             if let Some(request) = echo.as_object_mut() {
                 if let Some(authored) = item

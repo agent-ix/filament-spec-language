@@ -280,7 +280,7 @@ fn shared_domains(
         let projection = package
             .project_refinement_row(&field.expression, region, input.refinement_world(), bounds, storage)
             .map_err(|failure| {
-                use fsl_package_read::refinement_view::RefinementRowRefusal;
+                use fsl_package::RefinementRowRefusal;
                 match failure {
                     RefinementRowRefusal::Preparation(failure) => failure
                         .stop()
