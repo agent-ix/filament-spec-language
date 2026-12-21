@@ -2402,15 +2402,13 @@ mod original_context_tests {
     /// The fixture package's dependency graphs, read under a test root
     /// reference context.
     fn graphs_of(fixture: &AdmittedCompositionFixture) -> DependencyGraphs {
-        let original = (
-            std::sync::Arc::new(std::sync::Mutex::new(ledger())),
-            IdentityLimits::default(),
-        );
+        let native = ledger();
         dependency_graphs(
             &fixture.source,
             fsl_package_base::EmitLimits::fixture(),
-            &original,
-            &filament_exact::Cancel::new(),
+            native.bounds(),
+            native.storage(),
+            IdentityLimits::default(),
         )
         .expect("original dependency graphs")
     }
@@ -2508,9 +2506,9 @@ mod original_context_tests {
             .bind_original_requests(
                 &originals,
                 &graphs,
-                &mut native,
+                native.bounds(),
+                native.storage(),
                 IdentityLimits::default(),
-                &filament_exact::Cancel::new(),
             )
             .expect("original source binding");
         let bare = fixture.bare(&mut native).expect("actual admitted owner");
@@ -2521,9 +2519,9 @@ mod original_context_tests {
             .bind_original_requests(
                 &originals,
                 &graphs,
-                &mut native,
+                native.bounds(),
+                native.storage(),
                 IdentityLimits::default(),
-                &filament_exact::Cancel::new(),
             )
             .expect("original package binding");
         assert_eq!(
@@ -2566,10 +2564,6 @@ mod original_context_tests {
                 .is_none());
         }
         let held = serde_json::to_vec(&held).expect("held request bytes");
-        let original = (
-            std::sync::Arc::new(std::sync::Mutex::new(native)),
-            IdentityLimits::default(),
-        );
         for bytes in [&structural, &held] {
             let source_request = SettlementRequest::read_bound_source(
                 &fixture.source,
@@ -2578,7 +2572,7 @@ mod original_context_tests {
                 bytes,
                 &ReadLimits::default(),
                 Budget::default(),
-                AccountingContext::new(&original, &filament_exact::Cancel::new()),
+                AccountingContext::new(native.bounds(), native.storage(), IdentityLimits::default()),
             )
             .expect("source bound admission");
             let admitted_request = SettlementRequest::read_bound_admitted(
@@ -2588,7 +2582,7 @@ mod original_context_tests {
                 bytes,
                 &ReadLimits::default(),
                 Budget::default(),
-                AccountingContext::new(&original, &filament_exact::Cancel::new()),
+                AccountingContext::new(native.bounds(), native.storage(), IdentityLimits::default()),
             )
             .expect("package bound admission");
             for request in [&source_request, &admitted_request] {
@@ -2613,21 +2607,17 @@ mod original_context_tests {
         let fixture = AdmittedCompositionFixture::new(CompositionCase::Acyclic);
         let graphs = graphs_of(&fixture);
         let mut declaration = source_declaration(&fixture);
-        let mut native = ledger();
+        let native = ledger();
         let originals = original_requests(&declaration);
         declaration
             .bind_original_requests(
                 &originals,
                 &graphs,
-                &mut native,
+                native.bounds(),
+                native.storage(),
                 IdentityLimits::default(),
-                &filament_exact::Cancel::new(),
             )
             .expect("original binding");
-        let original = (
-            std::sync::Arc::new(std::sync::Mutex::new(native)),
-            IdentityLimits::default(),
-        );
         let request = full_request(&declaration);
         let index = declaration
             .original_requests
@@ -2643,7 +2633,7 @@ mod original_context_tests {
                 &serde_json::to_vec(value).expect("bytes"),
                 &ReadLimits::default(),
                 Budget::default(),
-                AccountingContext::new(&original, &filament_exact::Cancel::new()),
+                AccountingContext::new(native.bounds(), native.storage(), IdentityLimits::default()),
             )
         };
         for (pointer, value) in [
@@ -2709,9 +2699,9 @@ mod original_context_tests {
                 .bind_original_requests(
                     &ambiguous,
                     &graphs,
-                    &mut ledger(),
+                    native.bounds(),
+                    native.storage(),
                     IdentityLimits::default(),
-                    &filament_exact::Cancel::new()
                 )
                 .expect_err("a component occurrence needs one original binding")
                 .pointer(),
@@ -2762,7 +2752,7 @@ mod original_context_tests {
             &serde_json::to_vec(&request).unwrap(),
             &ReadLimits::default(),
             Budget::default(),
-            AccountingContext::new(&original, &filament_exact::Cancel::new()),
+            AccountingContext::new(native.bounds(), native.storage(), IdentityLimits::default()),
         )
         .expect_err(
             "bound requests cannot fall back to the root graph when the component owner is absent",
@@ -2779,17 +2769,17 @@ mod original_context_tests {
         let originals = original_requests(&declaration);
         // A cancelled original operation stops the binding with its cause,
         // and stays stopped on a second binding.
-        let cancel = filament_exact::Cancel::new();
-        cancel.cancel(filament_exact::CancelCause::Deadline);
+        let cancelled = ledger();
+        cancelled.bounds().cancel().cancel(filament_exact::CancelCause::Deadline);
         for _ in 0..2 {
             let error = declaration
                 .clone()
                 .bind_original_requests(
                     &originals,
                     &graphs,
-                    &ledger(),
+                    cancelled.bounds(),
+                    cancelled.storage(),
                     IdentityLimits::default(),
-                    &cancel,
                 )
                 .expect_err("cancelled original operation");
             assert!(
@@ -2800,14 +2790,15 @@ mod original_context_tests {
                 "{error:?}"
             );
         }
+        let paid = ledger();
         let error = declaration
             .clone()
             .bind_original_requests(
                 &originals,
                 &graphs,
-                &mut ledger(),
+                paid.bounds(),
+                paid.storage(),
                 IdentityLimits::default().with_input_bytes(1),
-                &filament_exact::Cancel::new(),
             )
             .expect_err("original identity ceiling");
         assert!(matches!(
@@ -2816,15 +2807,14 @@ mod original_context_tests {
                 configured_bound: 1
             }
         ));
-        let mut paid = ledger();
         declaration
             .clone()
             .bind_original_requests(
                 &originals,
                 &graphs,
-                &mut paid,
+                paid.bounds(),
+                paid.storage(),
                 IdentityLimits::default(),
-                &filament_exact::Cancel::new(),
             )
             .expect("bound original requests");
     }

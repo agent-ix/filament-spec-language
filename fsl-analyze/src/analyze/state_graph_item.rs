@@ -325,7 +325,6 @@ fn run_with_accounting(
         let state_constraint = request.reductions.constraint.is_some();
         let run = crate::model_check::check_state_graph_with_accounting(
             request,
-            owner,
             Some(accounting),
             &mut *exec,
         )

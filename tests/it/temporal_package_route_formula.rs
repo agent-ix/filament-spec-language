@@ -544,8 +544,13 @@ fn supported_aggregate_samples_keep_exact_authored_use_labels() {
             fsl_package::SourceWitnessSupplier::new(&emission),
         )
         .unwrap();
-        let mut native_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
-        let package = EvidencePackage::from_emission(&emission, &read, &mut native_budget).unwrap();
+        let package = EvidencePackage::from_emission(
+            &emission,
+            &read,
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .unwrap();
         let row = read
             .admitted()
             .temporal_clause_names()

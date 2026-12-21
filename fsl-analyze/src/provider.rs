@@ -3812,7 +3812,6 @@ fn finish_supported(
                         universe_selectors,
                         &counterexample,
                         &mut exec,
-                        output,
                     )? {
                         EngineReport::Contract(report) => {
                             EngineReport::Provider(Box::new(ProviderReport::Contract(report)))

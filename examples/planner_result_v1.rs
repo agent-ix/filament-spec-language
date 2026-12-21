@@ -309,7 +309,7 @@ fn proved_entry(item: &RequestItem) -> Value {
 fn request(
     package: &CheckedPackage,
     include_proved_pool: bool,
-) -> (Vec<u8>, fsl_replay::planner::DependencyGraphs) {
+) -> Result<(Vec<u8>, fsl_replay::planner::DependencyGraphs), Box<dyn std::error::Error>> {
     let composition = &package.checker_record().compositions()[0];
     let declaration =
         fsl_replay::planner::PlannerDeclaration::from_package(package, composition.node())
@@ -372,12 +372,20 @@ fn request(
             {"slot": 4, "guarantee": 1}
         ]);
     }
-    let dependencies = dependency_graphs(package, EmitLimits::new(1 << 26))
-        .expect("the checked dependency graphs are available");
-    (
-        serde_json::to_vec(&wire).expect("settlement request serializes"),
-        dependencies,
-    )
+    let emit = EmitLimits::new(1 << 26);
+    let bounds = filament_exact::Bounds::new(emit.read_limits().value_limits(), filament_exact::Cancel::new());
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Workspace,
+        emit.use_location_storage,
+    );
+    let dependencies = dependency_graphs(
+        package,
+        emit,
+        &bounds,
+        &storage,
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    )?;
+    Ok((serde_json::to_vec(&wire)?, dependencies))
 }
 
 #[implements("FR-530-AC-14")]
@@ -613,7 +621,7 @@ fn producer_input(
     let producer = dependency("test/producer", PRODUCER);
     let consumer = dependency("test/consumer", CONSUMER);
     let package = composition(&producer, &consumer, members);
-    let (request_bytes, dependencies) = request(&package, include_proved_pool);
+    let (request_bytes, dependencies) = request(&package, include_proved_pool)?;
     Ok((package, request_bytes, dependencies))
 }
 

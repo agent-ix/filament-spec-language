@@ -221,9 +221,22 @@ pub(super) fn project(
     source: &ProofBasis,
     wire: &WireLimits<'_>,
 ) -> Result<ProofBasisOutput, CauseCodecError> {
+    project_using(source, wire, false)
+}
+
+/// Keep the native inspection view for a context-free outcome item.
+pub(super) fn project_native(source: &ProofBasis) -> Result<ProofBasisOutput, CauseCodecError> {
+    project_using(source, &writer_wire_limits(), true)
+}
+
+fn project_using(
+    source: &ProofBasis,
+    wire: &WireLimits<'_>,
+    keep_native_solver: bool,
+) -> Result<ProofBasisOutput, CauseCodecError> {
     let held = RetainedOutput::<FundedBasis>::reserve(wire.bounds, wire.storage)?;
     let mut admission = Admission { wire, held };
-    let basis = copy(source, &mut admission)?;
+    let basis = copy(source, &mut admission, keep_native_solver)?;
     Ok(ProofBasisOutput::Funded(RetainedOutput::from_reserved(
         basis,
         admission.held,
@@ -233,6 +246,7 @@ pub(super) fn project(
 fn copy(
     source: &ProofBasis,
     owner: &mut Admission<'_>,
+    keep_native_solver: bool,
 ) -> Result<FundedBasis, CauseCodecError> {
     Ok(match source {
         ProofBasis::Checks { success_checks } => FundedBasis::Native(ProofBasis::Checks {
@@ -286,6 +300,14 @@ fn copy(
             .map_err(|_| CauseCodecError::PathAdmissionSizeOverflow)?
             .size();
             storage(owner, bytes)?;
+            if keep_native_solver {
+                return Ok(FundedBasis::Native(ProofBasis::BoundedSolver {
+                    method: *method,
+                    horizon,
+                    jumps: *jumps,
+                    exhaustive: exhaustive.clone(),
+                }));
+            }
             let mut dimensions = Vec::new();
             dimensions
                 .try_reserve_exact(exhaustive.len())

@@ -430,7 +430,6 @@ fn single(
             max_depth: form.max_depth,
             seed: form.seed,
         },
-        output_owner,
         Some(accounting),
         &mut *exec,
     ) {

@@ -438,15 +438,15 @@ mod deep_tests {
         let bytes = serde_json::to_vec(&value).unwrap();
         const STORAGE: u64 = 8192;
         assert!(bytes.len() < STORAGE as usize);
-        let original = (
-            std::sync::Arc::new(std::sync::Mutex::new(
-                filament_contract_model::NativeJoinBudget::new(1_000_000, STORAGE),
-            )),
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        let bounds = filament_exact::Bounds::new(
+            fsl_package_base::V2ReadLimits::bounded(0).value_limits(),
+            filament_exact::Cancel::new(),
         );
+        let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, STORAGE);
         let context = super::super::accounting::AccountingContext::new(
-            &original,
-            &filament_exact::Cancel::new(),
+            &bounds,
+            &storage,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         let Err(error) = parse_strict_accounted(&bytes, Some(&context)) else {
             panic!("growing pointers must refuse before allocation");

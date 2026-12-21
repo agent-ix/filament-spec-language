@@ -2467,8 +2467,7 @@ fn loop_proof_failure(
         Evaluated::Undefined => Replayed::Undefined,
         Evaluated::VariantDidNotDecrease => Replayed::VariantDidNotDecrease,
         Evaluated::VariantBelowFloor => Replayed::VariantBelowFloor,
-        Evaluated::EvaluationIncomplete | Evaluated::EvaluationRefused => return None,
-        Evaluated::FamilyIncomplete(_) => return None,
+        Evaluated::EvaluationRefused | Evaluated::FamilyIncomplete(_) => return None,
     })
 }
 

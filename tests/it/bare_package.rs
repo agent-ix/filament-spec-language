@@ -2002,37 +2002,24 @@ fn the_view_the_constructors_and_the_writer_refuse_a_budget_one_short() {
     }
 
     // The evidence constructors that hold a source.
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
     for from_emission in [false, true] {
-        let construct = |budget: &mut NativeJoinBudget| {
+        let construct = |storage: &filament_exact::StorageBudget| {
             if from_emission {
-                EvidencePackage::from_emission(&built.emission, &ample, budget)
+                EvidencePackage::from_emission(&built.emission, &ample, fixture.bounds(), storage)
             } else {
-                EvidencePackage::from_read(&ample, budget)
+                EvidencePackage::from_read(&ample, fixture.bounds(), storage)
             }
         };
-        let mut measure = NativeJoinBudget::new(1 << 30, 1 << 30);
-        construct(&mut measure).expect("the complete constructor admits with ample limits");
-        let need = measure.consumed();
-        assert!(need.storage > 0 && need.work > 0);
-        let mut enough = NativeJoinBudget::new(need.work, need.storage);
-        construct(&mut enough).expect("exact work and storage admit");
-        assert_eq!(enough.consumed(), need);
-        for (work, storage, code) in [
-            (need.work - 1, need.storage, Code::ExhaustedWork),
-            (need.work, need.storage - 1, Code::ExhaustedStorage),
-        ] {
-            let mut one_short = NativeJoinBudget::new(work, storage);
-            match construct(&mut one_short) {
-                Err(PackageMismatch::Exhausted(denial)) => {
-                    assert!(
-                        matches!(denial.native(), fsl_package::NativeJoinCause::Projection(native) if native.code == code)
-                    );
-                    assert!(denial.limit().is_some());
-                }
-                other => panic!("expected the {code:?} denial, got {:?}", other.err()),
-            }
-            assert!(one_short.first_unpaid().is_some());
-        }
+        construct(fixture.storage()).expect("the complete constructor admits with ample storage");
+        let zero = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 0);
+        assert!(matches!(
+            construct(&zero),
+            Err(PackageMismatch::Stopped(filament_exact::Stop::Physical(
+                filament_exact::PhysicalStop::WorkspaceLimit { bound: 0, .. }
+            )))
+        ));
+        assert_eq!(zero.live(), 0);
     }
 }
 
@@ -2240,99 +2227,35 @@ fn the_writer_refuses_native_join_limits_that_cannot_pay_for_the_identity_join()
     }
 }
 
-/// Original opaque ceilings and cumulative attempted totals survive every
-/// caller-budget entry, including a budget reused after successful admission.
+/// Both source-backed evidence constructors preserve cancellation after an
+/// earlier join used the same route's bounds and storage owner.
 #[trace("TC-1331", "FR-531-AC-21")]
 #[trace("TC-1331", "FR-531-AC-24")]
 #[test]
-fn opaque_caller_budgets_preserve_original_bounds_after_prior_joins() {
-    use filament_contract_model::{ExactTypeProjectionErrorCode as Code, NativeJoinBudget};
+fn source_evidence_preserves_cancellation_after_an_admitted_join() {
+    use filament_exact::{CancelCause, Stop};
     use fsl_eval::temporal::evidence::{EvidencePackage, PackageMismatch};
-    use fsl_package::{NativeJoinCause, NativeJoinFailure, NativeJoinLimits};
+    use fsl_replay_base::test_support::FixtureContext;
     let built = record_capture();
     let read = built.read(&built.emission);
-    let (rows, _) = record_rows(&read);
-    for entry in 0..3 {
-        let construct = |budget: &mut NativeJoinBudget| -> Result<(), NativeJoinFailure> {
-            if entry == 0 {
-                BarePackage::new(read.admitted())
-                    .with_canonical_bytes(read.canonical_bytes())
-                    .with_supply(
-                        fsl_package::BareSupply {
-                            identities: &rows,
-                            equality: None,
-                        },
-                        budget,
-                    )
-                    .map(|_| ())
+    for from_emission in [false, true] {
+        let fixture = FixtureContext::new();
+        let construct = || {
+            if from_emission {
+                EvidencePackage::from_emission(&built.emission, &read, fixture.bounds(), fixture.storage())
             } else {
-                let result = if entry == 1 {
-                    EvidencePackage::from_read(&read, budget)
-                } else {
-                    EvidencePackage::from_emission(&built.emission, &read, budget)
-                };
-                result.map(|_| ()).map_err(|failure| match failure {
-                    PackageMismatch::Exhausted(error) => *error,
-                    other => panic!("authentic fixture refused before join: {other:?}"),
-                })
+                EvidencePackage::from_read(&read, fixture.bounds(), fixture.storage())
             }
         };
-        let mut measured = NativeJoinBudget::new(1 << 30, 1 << 30);
-        construct(&mut measured).expect("measure genuine successful entry");
-        let need = measured.consumed();
-        assert!(need.work > 0 && need.storage > 0);
-        // Only the bare entry reads the population catalog.
-        let room = if entry == 0 {
-            catalog_room(read.admitted())
-        } else {
-            filament_contract_model::NativeJoinCharge::default()
-        };
-        let mut exact =
-            NativeJoinBudget::new(2 * need.work + room.work, 2 * need.storage + room.storage);
-        construct(&mut exact).expect("first exact join");
-        construct(&mut exact).expect("second exact join");
-        assert_eq!(exact.consumed().work, 2 * need.work);
-        assert_eq!(exact.consumed().storage, 2 * need.storage);
-        for (work, storage, code, setting) in [
-            (
-                2 * need.work - 1,
-                2 * need.storage,
-                Code::ExhaustedWork,
-                "i2.work_units",
-            ),
-            (
-                2 * need.work,
-                2 * need.storage - 1,
-                Code::ExhaustedStorage,
-                "i2.native_join_storage",
-            ),
-        ] {
-            let mut budget = NativeJoinBudget::new(work, storage);
-            construct(&mut budget).expect("first join precharges the caller budget");
-            let error = construct(&mut budget).expect_err("second join is one unit short");
-            let NativeJoinCause::Projection(native) = error.native() else {
-                panic!("identity fixture must preserve the native projection refusal");
-            };
-            assert_eq!(native.code, code);
-            let (bound, consumed) = if code == Code::ExhaustedWork {
-                (work, budget.consumed().work)
-            } else {
-                (storage, budget.consumed().storage)
-            };
-            assert_eq!(native.configured_bound, Some(bound));
-            let diagnostic = error.limit().expect("admission attaches stage diagnostic");
-            assert_eq!(diagnostic.setting().name(), setting);
-            assert_eq!(diagnostic.configured_bound(), bound);
-            let unpaid = budget
-                .first_unpaid()
-                .expect("owner records first unpaid charge");
-            assert_eq!(diagnostic.actual(), u128::from(consumed) + unpaid.amount);
-            assert!(diagnostic.actual() > u128::from(bound));
-            assert_eq!(
-                NativeJoinLimits::from_budget(&budget),
-                NativeJoinLimits::new(work, storage)
-            );
-        }
+        let admitted = construct().expect("the first join admits the evidence");
+        let live = fixture.storage().live();
+        fixture.bounds().cancel().cancel(CancelCause::Deadline);
+        assert!(matches!(
+            construct(),
+            Err(PackageMismatch::Stopped(Stop::Cancelled { cause: CancelCause::Deadline }))
+        ));
+        assert_eq!(fixture.storage().live(), live);
+        assert!(!admitted.rows().names().is_empty());
     }
 }
 

@@ -655,7 +655,7 @@ impl BasisPreparation {
 
     fn take_or_legacy(&mut self, basis: &ProofBasis) -> ProofBasisOutput {
         match self {
-            Self::Legacy => proof_basis_funding::project(basis, &writer_wire_limits())
+            Self::Legacy => proof_basis_funding::project_native(basis)
                 .unwrap_or_else(|stop| ProofBasisOutput::Stopped(std::sync::Arc::new(stop))),
             Self::Funded(prepared) => prepared
                 .take()

@@ -2367,6 +2367,9 @@ pub enum AnalyzeRefusal {
     /// The original invocation refused preparing a new native contract input.
     #[error("native contract output admission refused: {0}")]
     ContractOutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
+    /// Preparing the contract inputs stopped under the active request context.
+    #[error("native contract input preparation stopped: {0}")]
+    ContractInputStop(filament_exact::Stop),
     /// Preserve the native completion when its terminal context cannot be retained.
     #[error("native contract terminal retention refused: {failure}")]
     ContractTerminalRetention {
@@ -2582,7 +2585,7 @@ pub enum AnalyzeRefusal {
         /// The untouched native stop, including its original cause and named limit.
         original: Box<fsl_replay::RunEnd>,
         /// The actual originating request admission refusal.
-        failure: fsl_foundation::budget::OutputAdmissionFailure,
+        failure: filament_exact::Stop,
     },
     /// The caller-supplied invocation reference has an empty label.
     #[error("the caller-selected invocation document reference is malformed")]
@@ -2988,7 +2991,8 @@ impl AnalyzeRefusal {
                         "finite replay source retention stopped",
                     )])
             }
-            Self::ClosedFormRetention { failure, .. }
+            Self::ContractInputStop(failure)
+            | Self::ClosedFormRetention { failure, .. }
             | Self::HybridCertificateRetention { failure, .. }
             | Self::HybridTerminalRetention { failure, .. }
             | Self::CertificateRetention { failure, .. }
@@ -2999,11 +3003,11 @@ impl AnalyzeRefusal {
             | Self::RefinementMetadataRetention { failure, .. }
             | Self::ProtocolMetadataRetention { failure, .. }
             | Self::ZoneValueRetention { failure, .. }
-            | Self::GraphValueRetention { failure, .. } => stopped_retention_document(operation, failure),
+            | Self::GraphValueRetention { failure, .. }
+            | Self::GraphStopRetention { failure, .. } => stopped_retention_document(operation, failure),
             Self::ProviderOutputAdmission(failure)
             | Self::ContractOutputAdmission(failure)
-            | Self::TaskProofRetention { failure, .. }
-            | Self::GraphStopRetention { failure, .. } => {
+            | Self::TaskProofRetention { failure, .. } => {
                 output_retention_document(operation, failure)
             }
             Self::ReplayMaterialization(error) => replay_materialization_document(operation, error),
@@ -4168,7 +4172,7 @@ pub(crate) enum Refusal {
     /// A graph stop whose original source survived refused request admission.
     GraphStopRetention {
         original: Box<fsl_replay::RunEnd>,
-        failure: fsl_foundation::budget::OutputAdmissionFailure,
+        failure: filament_exact::Stop,
     },
     /// The original product reconstruction failure with physical allocation evidence.
     NativeProduct(fsl_replay::ProductClosureRefusal),

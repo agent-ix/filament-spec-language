@@ -1193,7 +1193,7 @@ fn combine_runs_with_earlier<'a>(
             cancel: true,
         },
         ModelCheckOutcome::StoppedShared { cause, .. }
-            if matches!(cause.as_ref(), IncompleteCause::Cancelled { .. }) =>
+            if matches!(cause.as_ref().as_ref(), IncompleteCause::Cancelled { .. }) =>
         {
             InstanceVerdict::RunStop {
                 outcome: earlier,
@@ -5391,11 +5391,6 @@ where
                         Failure::Undefined => LoopProofFailure::Undefined,
                         Failure::VariantDidNotDecrease => LoopProofFailure::VariantDidNotDecrease,
                         Failure::VariantBelowFloor => LoopProofFailure::VariantBelowFloor,
-                        Failure::EvaluationIncomplete => {
-                            return Err(
-                                Finish::Undecided(UndecidedCause::UndecidedSuccessor).into()
-                            );
-                        }
                         Failure::FamilyIncomplete(cause) => {
                             return Err(Finish::Stopped(
                                 Box::new(IncompleteCause::SharedFamilySemanticIncomplete(
