@@ -81,11 +81,15 @@ fn select_in(
     use filament_contract_model::{CapabilityKind, RequirementRecord};
 
     let input = owner.input();
-    let clause = input
-        .state_clauses
-        .iter()
-        .find(|clause| &clause.identity == claim.node() && &clause.claim == claim.origin())
-        .ok_or(ContractSelection::NoForm)?;
+    let mut selected_clause = None;
+    for candidate in &input.state_clauses {
+        bounds.poll().map_err(Failure::Stopped)?;
+        if &candidate.identity == claim.node() && &candidate.claim == claim.origin() {
+            selected_clause = Some(candidate);
+            break;
+        }
+    }
+    let clause = selected_clause.ok_or(ContractSelection::NoForm)?;
     let target = if clause.invariant {
         Target::Invariant {
             clause: clause.identity.clone(),
@@ -111,6 +115,7 @@ fn select_in(
     }
     let mut row = None;
     for candidate in package.package().requirement_items() {
+        bounds.poll().map_err(Failure::Stopped)?;
         if candidate.kind == CapabilityKind::OperationContract
             && candidate.occurrence.role == CheckedOccurrenceRole::Claim
             && candidate.occurrence.ordinal == claim.origin().ordinal()
@@ -170,6 +175,7 @@ fn package_bindings(
         |fsl_package::AbstractionBindingRefusal::MalformedNode(_)| ContractSelection::MissingNode,
     )?;
     for object in &record.model_objects {
+        bounds.poll().map_err(Failure::Stopped)?;
         if !bindings.binds_object(object) {
             return Err(ContractSelection::Unbound(AbstractionKey::Object(
                 package
@@ -180,6 +186,7 @@ fn package_bindings(
         }
     }
     for population in &record.populations {
+        bounds.poll().map_err(Failure::Stopped)?;
         let declaration = fsl_eval::simulation::model::ModelCheckInput::contract_population(
             &owner.input(),
             &population.member_type,
@@ -188,6 +195,7 @@ fn package_bindings(
         .ok_or(ContractSelection::MissingNode)?;
         let mut bound = false;
         for node in &package.package().resolved_graph().nodes {
+            bounds.poll().map_err(Failure::Stopped)?;
             let Some(key) = node_key(owner, &node.node_id, bounds, storage)? else {
                 continue;
             };

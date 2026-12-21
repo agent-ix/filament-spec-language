@@ -184,6 +184,7 @@ impl CanonicalRows {
         // The names the package's own declaration nodes list, for a declaration
         // no identity row selects.
         for composite in declared {
+            bounds.poll()?;
             let key = composite.key.clone();
             if !rows.declarations.contains_key(&key) {
                 rows.declarations
@@ -204,6 +205,7 @@ impl CanonicalRows {
             }
         }
         for node in &expression.nodes {
+            bounds.poll()?;
             match &node.kind {
                 NodeKind::Call {
                     function: function_index,
@@ -255,6 +257,7 @@ impl<'a> CanonicalExpression<'a> {
         let mut visited = HashSet::new();
         let mut postorder = Vec::new();
         while let Some((node, exiting)) = pending.pop() {
+            bounds.poll()?;
             let id = node.id();
             if exiting {
                 postorder.push(node);
@@ -264,16 +267,23 @@ impl<'a> CanonicalExpression<'a> {
                 continue;
             }
             pending.push((node, true));
-            pending.extend(node.children_iter().rev().map(|child| (child, false)));
+            for child in node.children_iter().rev() {
+                bounds.poll()?;
+                pending.push((child, false));
+            }
         }
         let indices = postorder
             .iter()
             .enumerate()
-            .map(|(index, node)| (node.id(), index))
-            .collect::<HashMap<_, _>>();
+            .map(|(index, node)| {
+                bounds.poll()?;
+                Ok((node.id(), index))
+            })
+            .collect::<Result<HashMap<_, _>, Stop>>()?;
         let nodes = postorder
             .iter()
             .map(|node| {
+                bounds.poll()?;
                 let kind = node.kind().map_ref(
                     |child| indices.get(child).copied().unwrap_or(usize::MAX),
                     |literal| literal,
@@ -307,6 +317,7 @@ impl<'a> CanonicalExpression<'a> {
         let mut visited = HashSet::new();
         let mut postorder = Vec::new();
         while let Some((index, exiting)) = pending.pop() {
+            bounds.poll()?;
             if exiting {
                 postorder.push(index);
                 continue;
@@ -318,16 +329,23 @@ impl<'a> CanonicalExpression<'a> {
                 .children(index)
                 .ok_or(CanonicalAtomError::ReaderChildren)?;
             pending.push((index, true));
-            pending.extend(children.iter().rev().map(|child| (*child, false)));
+            for child in children.iter().rev() {
+                bounds.poll()?;
+                pending.push((*child, false));
+            }
         }
         let indices = postorder
             .iter()
             .enumerate()
-            .map(|(index, node)| (*node, index))
-            .collect::<HashMap<_, _>>();
+            .map(|(index, node)| {
+                bounds.poll()?;
+                Ok((*node, index))
+            })
+            .collect::<Result<HashMap<_, _>, Stop>>()?;
         let nodes = postorder
             .iter()
             .map(|index| {
+                bounds.poll()?;
                 let kind = projection
                     .kind(*index)
                     .ok_or(CanonicalAtomError::ReaderNode)?
@@ -388,6 +406,7 @@ impl<'a> CanonicalExpression<'a> {
         let mut scopes = Vec::<Scope>::new();
         let mut root_env: Env = None;
         for (slot, name) in binders {
+            bounds.poll()?;
             scopes.push(Scope {
                 parent: root_env,
                 slot: *slot,
@@ -407,6 +426,7 @@ impl<'a> CanonicalExpression<'a> {
         };
         let mut pending = vec![Step::Enter(self.root, root_env)];
         while let Some(step) = pending.pop() {
+            bounds.poll()?;
             match step {
                 Step::Enter(index, env) => {
                     let key = (index, env);
@@ -415,11 +435,10 @@ impl<'a> CanonicalExpression<'a> {
                     }
                     let plan = printer.plan(index, env)?;
                     pending.push(Step::Exit(index, env));
-                    pending.extend(
-                        plan.iter()
-                            .rev()
-                            .map(|(child, child_env)| Step::Enter(*child, *child_env)),
-                    );
+                    for (child, child_env) in plan.iter().rev() {
+                        bounds.poll()?;
+                        pending.push(Step::Enter(*child, *child_env));
+                    }
                     printer.plans.insert(key, plan);
                 }
                 Step::Exit(index, env) => {
@@ -619,11 +638,13 @@ impl Printer<'_> {
             } => {
                 let mut plan = vec![(*scrutinee, env)];
                 for arm in arms {
+                    self.bounds.poll()?;
                     if arm.names.len() != arm.binders.len() {
                         return Err(CanonicalAtomError::CaseArmBinders);
                     }
                     let mut inner = env;
                     for (slot, name) in arm.binders.iter().zip(&arm.names) {
+                        self.bounds.poll()?;
                         inner = self.bind(inner, *slot, Entry::Name(name.clone()));
                     }
                     plan.push((arm.body, inner));

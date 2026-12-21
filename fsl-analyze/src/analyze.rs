@@ -2412,6 +2412,9 @@ pub enum AnalyzeRefusal {
     /// Preparing the contract inputs stopped under the active request context.
     #[error("native contract input preparation stopped: {0:?}")]
     ContractInputStop(filament_exact::Stop),
+    /// Native value validation stopped outside portable incomplete causes.
+    #[error("native value validation stopped: {0:?}")]
+    ValueKernelStop(filament_exact::Stop),
     /// Recording settlement could not retain the native prefix stop record.
     #[error("native recording preparation stopped: {0:?}")]
     RecordingStop(filament_exact::Stop),
@@ -3073,6 +3076,22 @@ impl AnalyzeRefusal {
                         .unwrap_or(fsl_foundation::Code::RuntimeInvariant);
                     (code, stop.cause.cause())
                 };
+                OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
+                    .with_diagnostics(vec![OutcomeDiagnostic::new(
+                        Some(cause),
+                        code.as_str(),
+                        None,
+                        self.to_string(),
+                    )])
+            }
+            Self::ValueKernelStop(stop) => {
+                use fsl_replay_base::shared_wire::diagnostic::{
+                    stop_allocation_bytes, stop_catalog,
+                };
+                if let Some(requested) = stop_allocation_bytes(stop) {
+                    return OutcomeDocument::native_allocation(operation, requested, None);
+                }
+                let (code, cause) = stop_catalog(stop);
                 OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
                     .with_diagnostics(vec![OutcomeDiagnostic::new(
                         Some(cause),
@@ -4326,6 +4345,8 @@ pub(crate) enum Refusal {
     /// `incomplete`: the request's subject exhausted a resource bound before
     /// the engine ran.
     Incomplete(fsl_replay::IncompleteCause),
+    /// A kernel stop from the native value checker, retained until settlement.
+    KernelStop(filament_exact::Stop),
     /// `unsupported` with the refusal's own diagnostic.
     Unsupported(CatalogCode),
     /// `invalid-request` with the engine's typed request diagnostic.
@@ -7676,6 +7697,7 @@ fn settle(
                     terminal_by(|| TerminalRecord::incomplete(index, backend, cause)),
                     None,
                 ),
+                Refusal::KernelStop(stop) => return Err(AnalyzeRefusal::ValueKernelStop(stop)),
                 Refusal::Allocation {
                     requested,
                     location,

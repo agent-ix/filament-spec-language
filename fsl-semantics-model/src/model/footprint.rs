@@ -308,7 +308,10 @@ impl<'a> FootprintAdmission<'a> {
         output
             .try_reserve_exact(value.len())
             .map_err(|_| allocation(value.len()))?;
-        output.push_str(value);
+        for character in value.chars() {
+            self.work(1)?;
+            output.push(character);
+        }
         Ok(output)
     }
 
@@ -2541,8 +2544,14 @@ impl<'a, N: ReadNode<'a>> Derivation<'a, N> {
                 .reader
                 .model
                 .fields(type_key, &self.reader.bounds, &self.reader.storage)
-                .map_err(|_| FootprintRefusal::Unresolved {
-                    what: "object type fields",
+                .map_err(|failure| match failure {
+                    crate::model::observation::AdmissionFailure::Stopped(stop) => {
+                        FootprintDerivationError::Stopped(stop)
+                    }
+                    _ => FootprintRefusal::Unresolved {
+                        what: "object type fields",
+                    }
+                    .into(),
                 })?
                 .unwrap_or_default();
             for field in fields {

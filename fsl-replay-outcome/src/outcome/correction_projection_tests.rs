@@ -76,7 +76,12 @@ fn original(clause: &str) -> ClauseRunReport {
         fsl_replay_base::test_support::fixture_storage(),
     );
     settle_correction(&mut report, RunRelation::Original, None, false, &wire)
-        .expect("the native owner settles an original finite-window result");
+        .unwrap_or_else(|error| match error {
+            fsl_replay_spine::spine::NativeRunResultError::Stopped(stop) => {
+                std::panic::panic_any(stop)
+            }
+            other => std::panic::panic_any(other),
+        });
     report
 }
 
@@ -170,8 +175,13 @@ fn clause_schema_change_preserves_non_clause_item_routes() {
         fsl_replay_base::test_support::fixture_storage(),
     );
     let item = OutcomeItem::from_analyze_using(
-        &mut record, Some(serde_json::json!({})), None, &mut output, &limits,
-    ).unwrap();
+        &mut record,
+        Some(serde_json::json!({})),
+        None,
+        &mut output,
+        &limits,
+    )
+    .unwrap();
     let document =
         OutcomeDocument::settled(Operation::Analyze, None, vec![item]).with_empty_analyze_members();
     let mut wire = schema_frame(&document);
@@ -240,14 +250,13 @@ fn schema_accepts_both_empty_predecessor_relations_admitted_by_the_native_owner(
             fsl_replay_base::test_support::fixture_bounds(),
             fsl_replay_base::test_support::fixture_storage(),
         );
-        settle_correction(
-            &mut report,
-            relation.clone(),
-            Some(ledger),
-            false,
-            &limits,
-        )
-        .unwrap();
+        settle_correction(&mut report, relation.clone(), Some(ledger), false, &limits)
+            .unwrap_or_else(|error| match error {
+                fsl_replay_spine::spine::NativeRunResultError::Stopped(stop) => {
+                    std::panic::panic_any(stop)
+                }
+                other => std::panic::panic_any(other),
+            });
         let document =
             OutcomeDocument::from_clause_runs(Some(OutcomeStage::S6a), [("first", &report)])
                 .unwrap();

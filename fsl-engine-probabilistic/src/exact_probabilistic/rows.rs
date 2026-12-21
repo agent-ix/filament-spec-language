@@ -53,9 +53,16 @@ type Row<'p> = Vec<(&'p FreeDelayRow, Vec<&'p ProbEdge>)>;
 /// The rows of the `FreeDelays` state whose edges are `edges`, in canonical
 /// order; `None` when the state is not a `FreeDelays` state.
 #[implements("FR-204-AC-9", "FR-877-AC-21")]
-fn rows_of(edges: &[ProbEdge]) -> Result<Option<Vec<Row<'_>>>, RowsError> {
+fn rows_of<'p>(
+    edges: &'p [ProbEdge],
+    item: &ItemExec<'_>,
+) -> Result<Option<Vec<Row<'p>>>, RowsError> {
+    item.poll()
+        .map_err(|record| RowsError::Failed(Fail::Stopped(record)))?;
     let mut rows: Vec<Row<'_>> = Vec::new();
     for edge in edges {
+        item.poll()
+            .map_err(|record| RowsError::Failed(Fail::Stopped(record)))?;
         let Some(body) = row_choice(edge)? else {
             continue;
         };
@@ -79,11 +86,15 @@ fn rows_of(edges: &[ProbEdge]) -> Result<Option<Vec<Row<'_>>>, RowsError> {
             }
             continue;
         }
-        if rows.iter().any(|row| {
-            row.first()
+        for row in &rows {
+            item.poll()
+                .map_err(|record| RowsError::Failed(Fail::Stopped(record)))?;
+            if row
+                .first()
                 .is_some_and(|(first, _)| first.given == body.given)
-        }) {
-            return Err(RowsError::Malformed);
+            {
+                return Err(RowsError::Malformed);
+            }
         }
         rows.push(vec![(body, vec![edge])]);
     }
@@ -93,24 +104,46 @@ fn rows_of(edges: &[ProbEdge]) -> Result<Option<Vec<Row<'_>>>, RowsError> {
 /// Whether the state has unexpanded row choices, possibly beside ordinary
 /// source-control or objective-tail choices.
 #[implements("FR-877-AC-21")]
-pub(super) fn has_rows(product: &ProbProduct, state: ProbStateId) -> bool {
-    product
-        .outgoing(state)
-        .iter()
-        .any(|edge| matches!(&edge.choice, ProductAction::FreeDelays(rows) if !rows.is_empty()))
+pub(super) fn has_rows(
+    product: &ProbProduct,
+    state: ProbStateId,
+    item: &ItemExec<'_>,
+) -> Result<bool, Fail> {
+    for edge in product.outgoing(state) {
+        item.poll().map_err(Fail::Stopped)?;
+        if matches!(&edge.choice, ProductAction::FreeDelays(rows) if !rows.is_empty()) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Ordinary root choices in evaluator order; its row dispatch follows them.
 #[implements("FR-877-AC-21")]
-pub(super) fn ordinary_choices(product: &ProbProduct, state: ProbStateId) -> Vec<&ProductAction> {
+pub(super) fn ordinary_choices<'p>(
+    product: &'p ProbProduct,
+    state: ProbStateId,
+    item: &ItemExec<'_>,
+) -> Result<Vec<&'p ProductAction>, Fail> {
     let mut choices = Vec::new();
     for edge in product.outgoing(state) {
-        if !matches!(edge.choice, ProductAction::FreeDelays(_)) && !choices.contains(&&edge.choice)
-        {
+        item.poll().map_err(Fail::Stopped)?;
+        if matches!(edge.choice, ProductAction::FreeDelays(_)) {
+            continue;
+        }
+        let mut present = false;
+        for choice in &choices {
+            item.poll().map_err(Fail::Stopped)?;
+            if *choice == &edge.choice {
+                present = true;
+                break;
+            }
+        }
+        if !present {
             choices.push(&edge.choice);
         }
     }
-    choices
+    Ok(choices)
 }
 
 /// The one-row body of a row-choice edge; `None` for another kind of
@@ -130,16 +163,24 @@ fn row_choice(edge: &ProbEdge) -> Result<Option<&FreeDelayRow>, RowsError> {
 fn given_mass(row: &Row<'_>, item: &ItemExec<'_>) -> Result<Q, RowsError> {
     let mut masses = Vec::with_capacity(row.len());
     for (_, edges) in row {
+        item.poll().map_err(Fail::Stopped)?;
         let mut sum = item.zero()?;
         for edge in edges {
+            item.poll().map_err(Fail::Stopped)?;
             sum = item.add(&sum, &edge.probability)?;
         }
         masses.push(sum);
     }
     let mut masses = masses.into_iter();
     let mass = masses.next().ok_or(RowsError::Malformed)?;
-    if !is_positive(&mass) || masses.any(|other| other != mass) {
+    if !is_positive(&mass) {
         return Err(RowsError::Malformed);
+    }
+    for other in masses {
+        item.poll().map_err(Fail::Stopped)?;
+        if other != mass {
+            return Err(RowsError::Malformed);
+        }
     }
     Ok(mass)
 }
@@ -162,14 +203,17 @@ impl<'p> Evaluation<'p> {
         let states = product.states.len();
         // A product without row choices, or one that already carries its row
         // nodes (a dispatch edge), is its own evaluation.
-        let mut free_delays = product.edges.iter().filter_map(|edge| match &edge.choice {
-            ProductAction::FreeDelays(rows) => Some(rows.is_empty()),
-            _ => None,
-        });
-        let own = match free_delays.next() {
-            None => true,
-            Some(dispatch) => dispatch || free_delays.any(|dispatch| dispatch),
-        };
+        let mut own = true;
+        for edge in &product.edges {
+            item.poll().map_err(Fail::Stopped)?;
+            if let ProductAction::FreeDelays(rows) = &edge.choice {
+                if rows.is_empty() {
+                    own = true;
+                    break;
+                }
+                own = false;
+            }
+        }
         if own {
             return Ok(Self {
                 product: Cow::Borrowed(product),
@@ -184,17 +228,21 @@ impl<'p> Evaluation<'p> {
         let no_rewards = item.boxed(Vec::new())?;
         for state in product.ids() {
             let outgoing = product.outgoing(state);
-            let Some(rows) = rows_of(outgoing)? else {
-                edges.extend(outgoing.iter().cloned());
+            let Some(rows) = rows_of(outgoing, item)? else {
+                for edge in outgoing {
+                    item.poll().map_err(Fail::Stopped)?;
+                    edges.push(edge.clone());
+                }
                 continue;
             };
-            edges.extend(
-                outgoing
-                    .iter()
-                    .filter(|edge| !matches!(edge.choice, ProductAction::FreeDelays(_)))
-                    .cloned(),
-            );
+            for edge in outgoing {
+                item.poll().map_err(Fail::Stopped)?;
+                if !matches!(edge.choice, ProductAction::FreeDelays(_)) {
+                    edges.push(edge.clone());
+                }
+            }
             for row in &rows {
+                item.poll().map_err(Fail::Stopped)?;
                 let mass = given_mass(row, item)?;
                 let node = ProbStateId(states + parents.len());
                 parents.push(state);
@@ -210,6 +258,7 @@ impl<'p> Evaluation<'p> {
                 });
                 for (_, choice_edges) in row {
                     for edge in choice_edges {
+                        item.poll().map_err(Fail::Stopped)?;
                         let mut scaled = (*edge).clone();
                         scaled.from = node;
                         scaled.probability = item
@@ -240,11 +289,39 @@ impl<'p> Evaluation<'p> {
             states: keys,
             kind: product.kind,
             edges,
-            initial: product.initial.clone(),
-            decided: product.decided.clone(),
+            initial: {
+                let mut initial = Vec::with_capacity(product.initial.len());
+                for state in &product.initial {
+                    item.poll().map_err(Fail::Stopped)?;
+                    initial.push(state.clone());
+                }
+                initial
+            },
+            decided: {
+                let mut decided = Vec::with_capacity(product.decided.len());
+                for state in &product.decided {
+                    item.poll().map_err(Fail::Stopped)?;
+                    decided.push(*state);
+                }
+                decided
+            },
             labels,
-            fairness_operations: product.fairness_operations.clone(),
-            fairness: product.fairness.clone(),
+            fairness_operations: {
+                let mut operations = Vec::with_capacity(product.fairness_operations.len());
+                for operation in &product.fairness_operations {
+                    item.poll().map_err(Fail::Stopped)?;
+                    operations.push(operation.clone());
+                }
+                operations
+            },
+            fairness: {
+                let mut fairness = Vec::with_capacity(product.fairness.len());
+                for constraint in &product.fairness {
+                    item.poll().map_err(Fail::Stopped)?;
+                    fairness.push(constraint.clone());
+                }
+                fairness
+            },
         });
         Ok(evaluation)
     }
@@ -289,15 +366,28 @@ impl<'p> Evaluation<'p> {
 /// The index of the first evaluation node of the `FreeDelays` state `state`'s
 /// rows, and the rows; `None` when `state` is not a `FreeDelays` state.
 #[implements("FR-204-AC-9", "FR-877-AC-21")]
-fn rows_at(product: &ProbProduct, state: ProbStateId) -> Option<(usize, Vec<Row<'_>>)> {
+fn rows_at<'p>(
+    product: &'p ProbProduct,
+    state: ProbStateId,
+    item: &ItemExec<'_>,
+) -> Result<Option<(usize, Vec<Row<'p>>)>, Fail> {
     let mut node = product.states.len();
     for earlier in product.ids().take_while(|earlier| *earlier < state) {
-        node += rows_of(product.outgoing(earlier))
-            .ok()?
-            .map_or(0, |rows| rows.len());
+        item.poll().map_err(Fail::Stopped)?;
+        let rows = match rows_of(product.outgoing(earlier), item) {
+            Ok(rows) => rows,
+            Err(RowsError::Malformed) => return Ok(None),
+            Err(RowsError::Failed(fail)) => return Err(fail),
+        };
+        node += rows.map_or(0, |rows| rows.len());
     }
-    let rows = rows_of(product.outgoing(state)).ok()??;
-    Some((node, rows))
+    item.poll().map_err(Fail::Stopped)?;
+    let rows = match rows_of(product.outgoing(state), item) {
+        Ok(Some(rows)) => rows,
+        Ok(None) | Err(RowsError::Malformed) => return Ok(None),
+        Err(RowsError::Failed(fail)) => return Err(fail),
+    };
+    Ok(Some((node, rows)))
 }
 
 /// The whole `FreeDelays` action a policy takes at `state` (FR-204, FR-202):
@@ -317,10 +407,10 @@ pub fn free_delays_choice(
     policy: &[Option<usize>],
     item: &ItemExec<'_>,
 ) -> Result<Option<ProductAction>, Fail> {
-    let Some((node, rows)) = rows_at(product, state) else {
+    let Some((node, rows)) = rows_at(product, state, item)? else {
         return Ok(None);
     };
-    let ordinary = ordinary_choices(product, state).len();
+    let ordinary = ordinary_choices(product, state, item)?.len();
     if ordinary > 0 && policy.get(state.index()).copied().flatten() != Some(ordinary) {
         return Ok(None);
     }
@@ -397,8 +487,8 @@ pub(super) fn free_delays_distribution(
     item: &ItemExec<'_>,
 ) -> Result<Vec<(ProductAction, Q)>, DistributionFault> {
     const NO_CHOICE: DistributionFault = DistributionFault::NoChoice;
-    let (node, rows) = rows_at(product, state).ok_or(NO_CHOICE)?;
-    let ordinary = ordinary_choices(product, state);
+    let (node, rows) = rows_at(product, state, item)?.ok_or(NO_CHOICE)?;
+    let ordinary = ordinary_choices(product, state, item)?;
     let one = item.one()?;
     let root = if ordinary.is_empty() {
         vec![(0, one.clone())]

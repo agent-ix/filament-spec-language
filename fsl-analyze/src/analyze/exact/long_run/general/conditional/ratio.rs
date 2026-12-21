@@ -103,9 +103,9 @@ fn denominator<'item: 'exec, 'exec>(
         ));
         values.push(row);
     }
-    sort(&mut targets, |key| key, exec.cancel())?;
-    sort(&mut values, |row| &row.state, exec.cancel())?;
-    sort(&mut ranking, |(key, _)| key, exec.cancel())?;
+    sort(&mut targets, |key| key, exec)?;
+    sort(&mut values, |row| &row.state, exec)?;
+    sort(&mut ranking, |(key, _)| key, exec)?;
     Ok(ProbabilityCertificateDocument {
         cyclic_dtmc: true,
         identity,
@@ -290,12 +290,12 @@ pub(super) fn prepare<'item: 'exec, 'exec>(
     sort(
         &mut outer.certificate.predicate_states,
         |key| key,
-        exec.cancel(),
+        exec,
     )?;
     sort(
         &mut outer.certificate.values,
         |row| &row.state,
-        exec.cancel(),
+        exec,
     )?;
     if parts.iter().all(|part| part.roots.is_empty()) {
         outer.conditional = Some(ProbabilityConditional::Vacuous);
@@ -314,7 +314,7 @@ pub(super) fn prepare<'item: 'exec, 'exec>(
         fairness,
         candidate,
         exec,
-        |part, state, choice, candidate, exec| {
+        |part, state, choice, candidate, _eval| {
             action(
                 system,
                 &parts[part].source,
@@ -329,9 +329,9 @@ pub(super) fn prepare<'item: 'exec, 'exec>(
         },
     )?;
     let mut denominator = denominator_document.ok_or(ProbabilityDocumentError::Malformed)?;
-    sort(&mut denominator.targets, |key| key, exec.cancel())?;
-    sort(&mut denominator.values, |row| &row.state, exec.cancel())?;
-    sort(&mut denominator.ranking, |(key, _)| key, exec.cancel())?;
+    sort(&mut denominator.targets, |key| key, exec)?;
+    sort(&mut denominator.values, |row| &row.state, exec)?;
+    sort(&mut denominator.ranking, |(key, _)| key, exec)?;
     outer.conditional = Some(ProbabilityConditional::Ratio {
         numerator: write_general_long_run_probability_certificate(
             &numerator,

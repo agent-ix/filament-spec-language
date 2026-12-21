@@ -192,7 +192,15 @@ pub(crate) fn replay_state_clause(
     // A stop the check carried is the replay's refusal, never a verdict,
     // whatever the post snapshot holds.
     if let Some(stop) = check.report.disposition.take_stop(&ctx) {
-        return Err(stop.map_or_else(ReplayRefusal::Fault, ReplayRefusal::Stopped));
+        return Err(match stop {
+            Ok(record) => ReplayRefusal::Stopped(record),
+            Err(refusal) => match *refusal {
+                fsl_replay_spine::spine::RunRefusal::Fault(fault) => {
+                    ReplayRefusal::Fault(fault)
+                }
+                refusal => ReplayRefusal::PackageEvidence(Box::new(refusal)),
+            },
+        });
     }
     let package_name = compiled.package.clone();
     let payload = envelope.family_payload();

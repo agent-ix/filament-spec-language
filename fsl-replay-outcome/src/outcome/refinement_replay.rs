@@ -392,7 +392,12 @@ mod tests {
                 expected: Box::new(wrong),
                 recomputed: Box::new(recomputed),
             };
-            assert!(cause.to_json(None, crate::outcome::writer_wire_limits()).is_err(), "{member}");
+            assert!(
+                cause
+                    .to_json(None, crate::outcome::writer_wire_limits())
+                    .is_err(),
+                "{member}"
+            );
         }
     }
 

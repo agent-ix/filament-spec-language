@@ -431,8 +431,8 @@ pub(super) fn new_bounded<'a>(
     storage: &filament_exact::StorageBudget,
 ) -> Result<WireGraph, WireIdError> {
     let mut index_free = HashSet::new();
-    build_with_indices(ids, &mut BoundedKey { bounds, storage }, |id, _| {
-        Ok(indices_with_empty_memo(id, &mut index_free))
+    build_with_indices(ids, &mut BoundedKey { bounds, storage }, |id, provision| {
+        indices_with_empty_memo(id, &mut index_free, provision)
     })
 }
 
@@ -440,16 +440,18 @@ pub(super) fn new_bounded<'a>(
 /// Borrowed roots and their immutable Arc operands keep these addresses live
 /// throughout one constructor call. This proves absence, not ID validity.
 #[implements("FR-356-AC-5")]
-fn indices_with_empty_memo(
+fn indices_with_empty_memo<P: KeyWork>(
     id: &CheckedNodeId,
     index_free: &mut HashSet<*const CheckedNodeId>,
-) -> Vec<u64> {
+    provision: &mut P,
+) -> Result<Vec<u64>, P::Error> {
     let mut found = Vec::new();
     if index_free.contains(&std::ptr::from_ref(id)) {
-        return found;
+        return Ok(found);
     }
     let mut pending = vec![(id, id.path.iter(), 0)];
     while let Some((current, segments, entered)) = pending.last_mut() {
+        provision.work()?;
         match segments.next() {
             Some(CheckedNodePathSegment::Index(index)) => found.push(*index),
             Some(CheckedNodePathSegment::Node(nested)) => {
@@ -470,7 +472,7 @@ fn indices_with_empty_memo(
             }
         }
     }
-    found
+    Ok(found)
 }
 
 #[implements("FR-226-AC-13")]
@@ -1021,7 +1023,8 @@ mod tests {
             .expect("native expected identity")
     }
 
-    fn assert_index_memo_matches_scanner_across_shared_positive_and_empty_roots() {
+    fn assert_index_memo_matches_scanner_across_shared_positive_and_empty_roots(
+    ) -> Result<(), WireIdError> {
         use CheckedNodePathSegment::{Dependency, Index, Node, Operand};
         let (bounds, storage) = limits();
         let empty = Arc::new(id("empty", Vec::new()));
@@ -1062,16 +1065,28 @@ mod tests {
             )
             .unwrap();
             assert_eq!(original, expected);
-            assert_eq!(indices_with_empty_memo(root, &mut memo), original);
+            assert_eq!(
+                indices_with_empty_memo(
+                    root,
+                    &mut memo,
+                    &mut BoundedKey {
+                        bounds: &bounds,
+                        storage: &storage,
+                    },
+                )?,
+                original
+            );
         }
         assert!(!memo.contains(&std::ptr::from_ref(&roots[0])));
         assert!(memo.contains(&std::ptr::from_ref(&roots[1])));
+        Ok(())
     }
 
     #[trace("FSpec-FR-322-AC-280")]
     #[test]
-    fn ordinary_index_memo_admits_forward_reference_with_original_resolved_key() {
-        assert_index_memo_matches_scanner_across_shared_positive_and_empty_roots();
+    fn ordinary_index_memo_admits_forward_reference_with_original_resolved_key(
+    ) -> Result<(), WireIdError> {
+        assert_index_memo_matches_scanner_across_shared_positive_and_empty_roots()?;
         use CheckedNodePathSegment::{Index, Node};
         let (bounds, storage) = limits();
         let shared = Arc::new(id("shared", Vec::new()));
@@ -1086,6 +1101,7 @@ mod tests {
             WireGraph::new(ids.iter(), &bounds, &storage).expect("ordinary forward index admits");
         assert_eq!(graph.keys(), &[root.clone(), later]);
         assert_eq!(graph.key(&ids[0], &bounds, &storage).unwrap(), root);
+        Ok(())
     }
 
     #[trace("FSpec-FR-322-AC-279", "FSpec-FR-322-AC-280")]

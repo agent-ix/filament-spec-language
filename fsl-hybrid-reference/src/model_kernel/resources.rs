@@ -64,7 +64,7 @@ impl<'a> Resources<'a> {
     /// Poll the original controls before an expression read begins and at a
     /// deep continuation: a cancellation or the deadline stops the read.
     #[implements("FR-276-AC-7")]
-    pub(super) fn poll(&self) -> Result<(), Stop> {
+    pub(crate) fn poll(&self) -> Result<(), Stop> {
         poll_handles(self.cancel, self.deadline)
     }
 

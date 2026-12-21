@@ -43,21 +43,22 @@ pub(super) fn refute<'exec>(
         Err(crate::exact_probabilistic::Fail::Kernel(_)) => return Some(broken()),
     };
     for state in product.ids() {
+        if let Err(record) = exec.poll() {
+            return Some(stopped(&record));
+        }
         if let Err(error) = cx.tick() {
             return Some(document_failure(error, request.subject, exec));
         }
-        if exec.cancel().poll() {
-            if let Some(cause) = exec.cancel().tripped() {
-                return Some(settled(
-                    ExactProbBuildIssue::Cancelled(cause),
-                    request.subject,
-                    exec,
-                ));
-            }
-        }
         let edges = product.outgoing(state);
+        let choices = match crate::exact_probabilistic::choices_at(product, state, exec) {
+            Ok(choices) => choices,
+            Err(crate::exact_probabilistic::Fail::Stopped(record)) => {
+                return Some(stopped(&record))
+            }
+            Err(crate::exact_probabilistic::Fail::Kernel(_)) => return Some(broken()),
+        };
         let action = |wanted: &ProductAction| {
-            crate::exact_probabilistic::choices_at(product, state)
+            choices
                 .iter()
                 .position(|choice| crate::exact_probabilistic::same_action(choice, wanted))
                 .map(ActionChoice)
@@ -246,16 +247,32 @@ pub(super) fn refute<'exec>(
         };
         let choice = match choice {
             EntryChoice::Action(action) => {
-                let Some(action) = replay_action(request.system, &action) else {
-                    return Some(broken());
+                let action = match replay_action(request.system, &action) {
+                    Ok(Some(action)) => action,
+                    Ok(None) => return Some(broken()),
+                    Err(error) => {
+                        return Some(document_failure(
+                            super::schedule_failure(error),
+                            request.subject,
+                            exec,
+                        ));
+                    }
                 };
                 fsl_replay::ProbabilisticSchedulerChoice::Deterministic(action)
             }
             EntryChoice::Randomized(alternatives) => {
                 let mut copied = Vec::with_capacity(alternatives.len());
                 for (action, weight) in alternatives {
-                    let Some(action) = replay_action(request.system, &action) else {
-                        return Some(broken());
+                    let action = match replay_action(request.system, &action) {
+                        Ok(Some(action)) => action,
+                        Ok(None) => return Some(broken()),
+                        Err(error) => {
+                            return Some(document_failure(
+                                super::schedule_failure(error),
+                                request.subject,
+                                exec,
+                            ));
+                        }
                     };
                     let copy_bytes = std::mem::size_of::<Rational>().saturating_add(
                         usize::try_from(
@@ -404,14 +421,14 @@ pub(super) fn refute<'exec>(
 fn replay_action(
     system: &ModelSystem<'_>,
     action: &ProductAction,
-) -> Option<fsl_replay::ProductAction> {
+) -> Result<Option<fsl_replay::ProductAction>, fsl_replay::ProductActionError> {
     match action {
         ProductAction::Identity(identity) => fsl_replay::Schedule::of(system, identity)
-            .ok()
-            .map(fsl_replay::ProductAction::Identity),
-        ProductAction::EnterIdleDelay => Some(fsl_replay::ProductAction::EnterIdleDelay),
-        ProductAction::IdleDelay => Some(fsl_replay::ProductAction::IdleDelay),
-        ProductAction::IdleObserve => Some(fsl_replay::ProductAction::IdleObserve),
-        _ => None,
+            .map(fsl_replay::ProductAction::Identity)
+            .map(Some),
+        ProductAction::EnterIdleDelay => Ok(Some(fsl_replay::ProductAction::EnterIdleDelay)),
+        ProductAction::IdleDelay => Ok(Some(fsl_replay::ProductAction::IdleDelay)),
+        ProductAction::IdleObserve => Ok(Some(fsl_replay::ProductAction::IdleObserve)),
+        _ => Ok(None),
     }
 }

@@ -92,6 +92,7 @@ pub(super) fn report(
         Err(ValueRefusal::Fault(fault)) => {
             EngineReport::Refused(Refusal::Failed(fault.catalog_code()))
         }
+        Err(ValueRefusal::KernelStop(stop)) => EngineReport::Refused(Refusal::KernelStop(stop)),
         // `confirm_reported` replays at the reported integers and never
         // asks for a bound.
         Err(ValueRefusal::RequiresBound) => EngineReport::Refused(Refusal::Failed(

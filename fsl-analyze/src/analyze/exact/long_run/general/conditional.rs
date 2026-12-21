@@ -442,7 +442,6 @@ fn reset<'item: 'exec, 'exec>(
             }
             Err(_) => return Err(ProbabilityDocumentError::Malformed.into()),
         };
-        exec = route.ctx_mut();
         let choice = match selected {
             ProductAction::Reset => {
                 LongRunPolicyChoice::Deterministic(fsl_replay::ProductAction::Reset)
@@ -453,13 +452,14 @@ fn reset<'item: 'exec, 'exec>(
                 self::state(product, source)?,
                 &other,
                 candidate,
-                &*exec,
+                route,
             )?),
         };
         output.policy.push(LongRunPolicyRow {
             state: key.clone(),
             choice,
         });
+        exec = route.ctx_mut();
     }
     let ExtRational::Finite(value) = &solution.values[initial] else {
         return Err(ProbabilityDocumentError::Malformed.into());
@@ -828,7 +828,7 @@ fn prepare<'item: 'exec, 'exec>(
         fairness.clone(),
         candidate,
         route,
-        |part, state, choice, candidate, exec| {
+        |part, state, choice, candidate, _exec| {
             let data = &parts[included[part]];
             action(
                 system,
@@ -836,7 +836,7 @@ fn prepare<'item: 'exec, 'exec>(
                 self::state(&data.source.product, data.original[state.index()])?,
                 choice,
                 candidate,
-                exec,
+                route,
             )
         },
     )?;
@@ -873,7 +873,7 @@ fn prepare<'item: 'exec, 'exec>(
             }
         }
     }
-    sort(&mut outer.certificate.predicate_states, |key| key, cancel)?;
+    sort(&mut outer.certificate.predicate_states, |key| key, route)?;
     if parts.iter().all(|part| part.solution.is_none()) {
         outer.conditional = Some(ProbabilityConditional::Vacuous);
         return Ok((parts, outer));
@@ -971,11 +971,11 @@ fn prepare<'item: 'exec, 'exec>(
     sort(
         &mut reset_document.certificate.values,
         |row| &row.state,
-        cancel,
+        route,
     )?;
-    sort(&mut reset_document.ranking, |(key, _)| key, cancel)?;
-    sort(&mut reset_document.policy, |row| &row.state, cancel)?;
-    sort(&mut outer.certificate.values, |row| &row.state, cancel)?;
+    sort(&mut reset_document.ranking, |(key, _)| key, route)?;
+    sort(&mut reset_document.policy, |row| &row.state, route)?;
+    sort(&mut outer.certificate.values, |row| &row.state, route)?;
     let post_bytes =
         write_general_long_run_probability_certificate(&post, document_limits, cancel)?;
     let reset_bytes = fsl_replay::write_general_long_run_reset_probability_certificate(

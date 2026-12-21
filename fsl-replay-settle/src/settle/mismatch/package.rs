@@ -590,11 +590,13 @@ fn read_bounded(
     }
     let mut declared_refs = Vec::new();
     for &at in &declared {
+        work.visit()?;
         work.room(&mut declared_refs)?;
         declared_refs.push(&clauses[at].reference);
     }
     let mut need_refs = Vec::new();
     for (at, need) in needs.iter().enumerate() {
+        work.visit()?;
         work.room(&mut need_refs)?;
         need_refs.push(MismatchNeed {
             premise: declared.len() + at,
@@ -603,6 +605,7 @@ fn read_bounded(
     }
     let mut clause_refs = Vec::new();
     for clause in &clauses {
+        work.visit()?;
         work.room(&mut clause_refs)?;
         clause_refs.push(MismatchClauseFairness {
             peer: &clause.reference,
@@ -611,6 +614,7 @@ fn read_bounded(
     }
     let mut supply_refs = Vec::new();
     for supply in &supplies {
+        work.visit()?;
         work.room(&mut supply_refs)?;
         supply_refs.push(MismatchSupply {
             context: &supply.context,
@@ -717,6 +721,7 @@ fn read<'a, 'p>(
     // reader; move them instead of copying or reconstructing attribution.
     for member in view.members(work.bounds, work.storage) {
         let member = member?;
+        work.visit()?;
         authored.push(member.into_parts());
     }
     for end in 1..authored.len() {
