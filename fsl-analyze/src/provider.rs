@@ -71,7 +71,6 @@ pub struct ProviderResults {
 mod scalar_smt_model_tests {
     use super::{parse_scalar_value, ScalarSexpParser};
     use filament_exact::{Integer, Value};
-    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
     use ix_trace_rs::trace;
 
     #[test]
@@ -93,20 +92,21 @@ mod scalar_smt_model_tests {
         let super::ScalarSexp::List(pair) = &entries[1] else {
             panic!("value entry is a pair");
         };
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: 100_000,
-        });
-        let decoded = parse_scalar_value(&pair[1], 4096, &mut owner)
+        let root = crate::test_context::TestRoot::with_cancel(&cancel);
+        let context = root.exec();
+        let decoded = parse_scalar_value(&pair[1], 4096, &context)
             .expect("funded exact parse")
             .expect("integer model value");
         let Value::Integer(decoded) = decoded else {
             panic!("the model value is an exact integer")
         };
-        let expected = "-1267650600228229401496703205376"
-            .parse::<Integer>()
-            .expect("exact integer");
-        assert_eq!(decoded.to_string(), expected.to_string());
+        let expected = Integer::parse_canonical(
+            "-1267650600228229401496703205376",
+            context.bounds(),
+            context.builder(),
+        )
+        .expect("exact integer");
+        assert_eq!(decoded, expected);
     }
 }
 

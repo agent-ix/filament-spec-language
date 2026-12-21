@@ -1241,16 +1241,15 @@ mod mask_retention_tests {
     use super::*;
     use crate::test_context::TestRoot;
     use filament_exact::CancelCause;
+    use fsl_foundation::stop_record::StopCause;
     use ix_trace_rs::trace;
 
     fn with_native_source(
         activate: bool,
-        check: impl FnOnce(
+        check: impl for<'route> FnOnce(
             &kernel::Source,
-            &mut CandidateBudget<'_, '_>,
-            &mut EvalContext<'_>,
-            &Cancel,
-            ProbabilityDocumentLimits,
+            &mut CandidateBudget<'route, 'route>,
+            &'route ItemExec<'route>,
         ),
     ) {
         let world = crate::timed_world::world(
@@ -1272,11 +1271,12 @@ mod mask_retention_tests {
         let mut exec = root.exec();
         let system = base.probability_worker(&mut exec).unwrap();
         let timed = TimedSystem::for_subject(&system, &claim.subject(), &exec).unwrap();
+        let item = ItemExec::new(exec, u64::MAX);
         let limits = ExactProbLimits::default();
         let document = ProbabilityDocumentLimits::for_exact(&limits);
-        let mut candidate = CandidateBudget::new(document, &exec);
+        let mut candidate = CandidateBudget::new(document, &item);
         let grid =
-            kernel::derive_grid(&timed, claim, &limits, &cancel, candidate.admission()).unwrap();
+            kernel::derive_grid(&timed, claim, &limits, candidate.admission()).unwrap();
         let instance = system
             .claim_bindings(&claim.over().unwrap().1)
             .unwrap()
@@ -1298,13 +1298,13 @@ mod mask_retention_tests {
             candidate.admission(),
         )
         .unwrap();
-        check(&source, &mut candidate, &mut exec, &cancel, document);
+        check(&source, &mut candidate, &item);
     }
 
     #[trace("FR-196-AC-15", "FR-196-AC-16", "FR-204-AC-45")]
     #[test]
     fn conditional_mask_family_keeps_native_phase_root_and_same_buffer_provenance() {
-        with_native_source(true, |source, candidate, exec, _, _| {
+        with_native_source(true, |source, candidate, _| {
             let count = source.product.states.len();
             let root = source.product.initial[0].2;
             let phase = phase_mask(source, candidate).unwrap();
@@ -1337,29 +1337,29 @@ mod mask_retention_tests {
         });
     }
 
-    fn exact_layout<T>(
+    fn exact_layout<'route, T>(
         source: &kernel::Source,
-        candidate: &mut CandidateBudget<'_, '_>,
-        exec: &mut EvalContext<'_>,
+        candidate: &mut CandidateBudget<'route, 'route>,
+        item: &ItemExec<'_>,
     ) {
         let count = source.product.states.len();
         assert!(count > 0 && std::mem::size_of::<T>() > 0);
         let bytes = count.checked_mul(std::mem::size_of::<T>()).unwrap();
-        let before = candidate.retained;
+        let before = item.storage().live();
         let buffer = scalar_buffer::<T>(count, candidate).unwrap();
-        assert_eq!(candidate.retained - before, u64::try_from(bytes).unwrap());
+        assert_eq!(item.storage().live() - before, u64::try_from(bytes).unwrap());
         assert!(buffer.is_empty() && buffer.capacity() >= count);
     }
 
     #[trace("FR-204-AC-45")]
     #[test]
     fn conditional_scalar_family_admits_exact_native_destination_layouts() {
-        with_native_source(true, |source, candidate, exec, _, _| {
-            exact_layout::<bool>(source, candidate, exec);
-            exact_layout::<usize>(source, candidate, exec);
-            exact_layout::<Vec<usize>>(source, candidate, exec);
-            exact_layout::<(u32, ProbStateId)>(source, candidate, exec);
-            exact_layout::<(&ProbProduct, &LongRunResult)>(source, candidate, exec);
+        with_native_source(true, |source, candidate, item| {
+            exact_layout::<bool>(source, candidate, item);
+            exact_layout::<usize>(source, candidate, item);
+            exact_layout::<Vec<usize>>(source, candidate, item);
+            exact_layout::<(u32, ProbStateId)>(source, candidate, item);
+            exact_layout::<(&ProbProduct, &LongRunResult)>(source, candidate, item);
         });
     }
 
@@ -1367,8 +1367,8 @@ mod mask_retention_tests {
     #[test]
     fn conditional_accepting_indices_preserve_native_mapping_and_child_first_stops() {
         for case in 0..4 {
-            with_native_source(true, |source, candidate, exec, cancel, document| {
-                let components = source.accepting_components(&*exec, cancel).unwrap();
+            with_native_source(true, |source, candidate, item| {
+                let components = source.accepting_components(item).unwrap();
                 assert!(
                     !components.is_empty(),
                     "the original timed cycle has a real accepting component"
@@ -1394,51 +1394,36 @@ mod mask_retention_tests {
                     .len()
                     .checked_mul(std::mem::size_of::<usize>())
                     .unwrap();
+                let bytes = u64::try_from(bytes).unwrap();
+                let storage = item.storage();
                 if case == 1 {
                     mapped[component[0]] = None;
-                    let paid = candidate.retained;
+                    let before = storage.live();
                     assert!(matches!(
                         accepting_indices(&components[..1], &mask, &mapped, candidate),
                         Err(ProbabilityDocumentError::Malformed)
                     ));
-                    assert_eq!(candidate.retained, paid + u64::try_from(bytes).unwrap());
+                    assert_eq!(storage.live(), before + bytes);
                     return;
                 }
-                let available = if case == 2 {
-                    u64::try_from(bytes).unwrap()
-                } else {
-                    0
-                };
-                let fill = document
-                    .storage_bytes
-                    .checked_sub(candidate.retained)
-                    .unwrap()
-                    .checked_sub(available)
-                    .unwrap();
-                candidate.reserve(usize::try_from(fill).unwrap()).unwrap();
-                let paid = candidate.retained;
+                let available = if case == 2 { bytes } else { 0 };
+                let _fill = storage.reserve(storage.bound() - storage.live() - available).unwrap();
+                let before = storage.live();
                 if case == 3 {
-                    cancel.cancel(CancelCause::Deadline);
+                    item.cancel().cancel(CancelCause::Deadline);
                 }
                 let result = accepting_indices(&components[..1], &mask, &mapped, candidate);
                 match (case, result) {
-                    (
-                        2,
-                        Err(ProbabilityDocumentError::Limit {
-                            limit: fsl_replay::ProbabilityDocumentLimit::StorageBytes,
-                            bound,
-                            actual,
-                        }),
-                    ) => {
-                        assert_eq!(bound, document.storage_bytes);
-                        assert_eq!(
-                            actual,
-                            bound + u64::try_from(std::mem::size_of::<Vec<usize>>()).unwrap()
-                        );
-                        assert_eq!(candidate.retained, bound);
+                    (2, Err(ProbabilityDocumentError::Stopped(record))) => {
+                        assert_eq!(storage.live(), storage.bound());
+                        let parent_bytes = u64::try_from(std::mem::size_of::<Vec<usize>>()).unwrap();
+                        let stopped = storage.reserve(parent_bytes).unwrap_err();
+                        assert_eq!(record, item.stop_record(stopped).unwrap());
                     }
-                    (3, Err(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))) => {
-                        assert_eq!(candidate.retained, paid);
+                    (3, Err(ProbabilityDocumentError::Stopped(record))) => {
+                        assert_eq!(record.cause, StopCause::Deadline);
+                        assert_eq!(record, item.poll().unwrap_err());
+                        assert_eq!(storage.live(), before);
                     }
                     (_, result) => panic!("original nested scalar cause survives: {result:?}"),
                 }
@@ -1448,20 +1433,20 @@ mod mask_retention_tests {
     #[trace("FR-196-AC-15", "FR-196-AC-16", "FR-204-AC-45")]
     #[test]
     fn conditional_accepting_filter_keeps_original_lazy_unmapped_branch() {
-        with_native_source(false, |source, candidate, exec, cancel, _| {
-            let components = source.accepting_components(&*exec, cancel).unwrap();
+        with_native_source(false, |source, candidate, item| {
+            let components = source.accepting_components(item).unwrap();
             assert!(!components.is_empty());
             let mask = phase_mask(source, candidate).unwrap();
             assert!(mask.iter().all(|active| !active));
             let (post, _, mapped) = project(&source.product, &mask, candidate).unwrap();
             assert!(post.states.is_empty());
             assert!(mapped.iter().all(Option::is_none));
-            let paid = candidate.retained;
+            let before = item.storage().live();
             assert!(accepting_indices(&components, &mask, &mapped, candidate)
                 .unwrap()
                 .is_empty());
             assert_eq!(
-                candidate.retained, paid,
+                item.storage().live(), before,
                 "an inactive original component neither maps a child nor allocates a parent row"
             );
         });
