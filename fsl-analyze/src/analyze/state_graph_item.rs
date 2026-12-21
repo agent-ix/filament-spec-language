@@ -1674,7 +1674,7 @@ impl<'a> PackageStateGraphSubject<'a> {
         limits: AnalyzeLimits,
         key: &OccurrenceKey,
         bounds: &filament_exact::Bounds,
-        storage: &fsl_eval::StorageBudget,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Self, PendingClauseForm> {
         let claim = package.state_graph_claim(
             key,

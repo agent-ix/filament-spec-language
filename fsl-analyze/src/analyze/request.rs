@@ -1454,7 +1454,7 @@ fn work<'a>(
     } = evidence;
     let (package, input) = (analysis.package, &analysis.model);
     let root = limits.route_root(cancel);
-    let exec = root.exec();
+    let mut exec = root.exec();
     use super::AnalyzeItem;
     let item = &negotiated.item;
     let temporal_kind = item.temporal_kind();
@@ -1854,14 +1854,18 @@ fn work<'a>(
                     .get(backend.id())
                     .is_some_and(|engine| engine.provider().is_some())
             }) {
-                let routed = crate::provider::routed_item(
+                let routed = match crate::provider::routed_item(
                     package,
                     engines.registrations(),
                     item.request_index,
                     &item.claim,
                     item.backend.as_ref(),
-                )
-                .map(|routed| routed.with_options(item.options.backend_options.clone()));
+                    &mut exec,
+                ) {
+                    Ok(routed) => routed
+                        .map(|routed| routed.with_options(item.options.backend_options.clone())),
+                    Err(stop) => return stopped(stop, backend.id().as_str()),
+                };
                 crate::provider::provider_item_over(
                     item.request_index,
                     backend.id(),
@@ -1955,14 +1959,18 @@ fn work<'a>(
                     .is_some_and(|engine| engine.provider().is_some())
         }) =>
         {
-            let routed = crate::provider::routed_contract_item(
+            let routed = match crate::provider::routed_contract_item(
                 package,
                 engines.registrations(),
                 item.request_index,
                 &item.claim,
                 item.backend.as_ref(),
-            )
-            .map(|routed| routed.with_options(item.options.backend_options.clone()));
+                &mut exec,
+            ) {
+                Ok(routed) => routed
+                    .map(|routed| routed.with_options(item.options.backend_options.clone())),
+                Err(stop) => return stopped(stop, backend.id().as_str()),
+            };
             let selected = match fsl_engine_kernel::contract_selection::select_contract(
                 package,
                 &item.claim,
@@ -2393,8 +2401,8 @@ fn operation_contract_unbounded_name(
             candidate.identity() == clause.identity() && candidate.claim() == clause.claim();
         let inherited_invariant = candidate.is_invariant()
             && types.conforms(
-                receiver.clone(),
-                candidate.context().clone(),
+                &receiver,
+                candidate.context(),
                 bounds,
                 storage,
             )?;
@@ -2404,8 +2412,8 @@ fn operation_contract_unbounded_name(
             if let (Some(effective), Some(selected)) = (candidate.operation(), operation) {
                 effective.declaration().name() == selected.declaration().name()
                     && types.conforms(
-                        selected.declaring().clone(),
-                        effective.declaring().clone(),
+                        selected.declaring(),
+                        effective.declaring(),
                         bounds,
                         storage,
                     )?

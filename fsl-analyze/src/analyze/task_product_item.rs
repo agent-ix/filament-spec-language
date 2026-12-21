@@ -410,10 +410,10 @@ pub(super) fn prepared_item_selected<'a>(
                         search_limits.max_work,
                     )
                 });
-                let mut outcome = match crate::zone_check::check_task_product_with_cancel(
+                let mut outcome = match crate::zone_check::check_task_product(
                     &product,
                     search_limits,
-                    cancel,
+                    &mut exec,
                 ) {
                     Ok(outcome) => outcome,
                     Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
@@ -889,6 +889,7 @@ fn task_search_evidence(
         expanded: bool,
     }
     let mut nodes: Vec<Node> = Vec::new();
+    let mut lookup = std::collections::HashMap::new();
     // Rationals have bounded equality but intentionally have no Rust `Ord`;
     // compare the retained values directly instead of building an ordered key.
     let mut add = |state: &fsl_eval::simulation::model::TaskProductState,

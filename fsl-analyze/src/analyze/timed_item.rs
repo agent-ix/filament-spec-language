@@ -71,7 +71,6 @@ pub(super) fn zone_clause_item<'a>(
         .iter()
         .find(|node| node.identity() == key.node() && node.claim() == key.origin())?;
     let model = timed_model(package)?;
-    clause_name(node).ok()?;
     let (binding, form, input, invocation) = (
         binding.clone(),
         form.clone(),
@@ -177,7 +176,7 @@ fn run(
         }
         Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
     };
-    let Ok(name) = clause_name(node) else {
+    let Ok(name) = clause_name(node, exec.bounds(), exec.builder()) else {
         return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
     };
     let replay_exploration = fsl_eval::simulation::ExplorationLimits::default();
@@ -421,7 +420,7 @@ pub(super) fn zone_derived_item<'a>(
     provision: &'a SourceProvision,
     claim: &OccurrenceKey,
     index: RequestIndex,
-    form: &TemporalItem,
+    form: &'a TemporalItem,
 ) -> Option<AnalyzeItem<'a>> {
     let input = &analysis.model;
     let model = match form.item_kind {
@@ -466,7 +465,7 @@ pub(super) fn package_zone_time_lock_item<'a>(
     source: &'a filament_checked::model::timed::CheckedTimeSourceRef,
     claim: &OccurrenceKey,
     index: RequestIndex,
-    form: &TemporalItem,
+    form: &'a TemporalItem,
 ) -> AnalyzeItem<'a> {
     zone_derived(
         DerivedZoneInput {

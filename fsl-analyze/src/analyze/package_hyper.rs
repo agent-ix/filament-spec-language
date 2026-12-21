@@ -239,9 +239,9 @@ impl<'a> PackageHyperSubject<'a> {
                     reductions: form.reductions.clone(),
                     retained: Some(&retained),
                 },
-                cancel,
                 &used_reductions,
                 &mut accounting,
+                &mut exec,
             ) {
                 Ok(outcome) => outcome,
                 Err(refusal) => return Ok(EngineReport::Refused(model_refusal(refusal))),
@@ -536,7 +536,11 @@ impl<'a> PackageHyperSubject<'a> {
         }
         Ok(super::reference_output::graph(
             system,
-            super::instance_records::single_existential_item(reports),
+            super::instance_records::single_existential_item(
+                reports,
+                exec.bounds(),
+                exec.builder(),
+            ),
             exec,
         ))
     }

@@ -382,9 +382,6 @@ pub(super) fn protocol_clause_item<'a>(
     {
         return None;
     }
-    if let Some(node) = node {
-        clause_name(node).ok()?;
-    }
     let family = claim_family(package, form.item_kind, claim);
     let anchored = claim_for(node, claim);
     let model_subject_package = model_subject_route.flatten();
@@ -501,7 +498,7 @@ pub(super) fn protocol_clause_item<'a>(
                     source_observation: source_observation.as_ref(),
                 };
                 let shape = match node {
-                    Some(node) => clause_name(node)
+                    Some(node) => clause_name(node, exec.bounds(), exec.builder())
                         .map(|name| ReplayShape {
                             target: RequestTargetWire::state_clause(name.clone()),
                             members: ReplayTargetMembers::state_clause(name),

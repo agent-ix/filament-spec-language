@@ -61,6 +61,15 @@ pub(crate) fn settle_product_refusal(
             | NotSimulated::ConflictingIdentity(_)
             | NotSimulated::ProtocolInitial(_),
         ) => return Err(request),
+        ProductRefusal::NotSimulated(NotSimulated::Stopped(stop)) => {
+            return match item.stop_record(stop) {
+                Ok(record) => Err(ProductRefusal::Stopped(ProductStop::Record(record))),
+                Err(_) => Err(ProductRefusal::Internal(InternalFault::new(
+                    "exact-probability",
+                    "subject-stop-record-is-not-a-stop",
+                ))),
+            };
+        }
         // FR-204's digital product exposes these recognized unsupported
         // forms as typed EN-5 terminal causes.
         ProductRefusal::StrictClockConstraint { span } => {
@@ -152,6 +161,7 @@ pub(crate) fn settle_product_refusal(
         ProductRefusal::Stopped(ProductStop::Cancelled(source)) => {
             ExactProbBuildIssue::Cancelled(source)
         }
+        request @ ProductRefusal::Stopped(ProductStop::Record(_)) => return Err(request),
     };
     settle_exact_prob_build_issue(issue, subject, item.ctx().route())
         .map_err(|issue| ProductRefusal::BuildIssue(Box::new(issue)))

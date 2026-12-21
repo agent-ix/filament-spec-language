@@ -1362,7 +1362,7 @@ fn run_zone_item<'a>(
 pub(super) fn zone_certificate_with_provision<'a>(
     request: &ZoneCertificateRequest<'a>,
     cancel: &Cancel,
-) -> Result<Option<fsl_replay::PackageProvision>, fsl_package::ImportViewRefusal> {
+) -> Result<Option<fsl_package::PackageProvision>, fsl_package::ImportViewRefusal> {
     if let SubjectPackage::Source { package, .. } = request.subject.package {
         return crate::provider::package_provision_for_analysis(
             package,
