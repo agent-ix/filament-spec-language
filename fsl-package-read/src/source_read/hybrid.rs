@@ -535,7 +535,7 @@ pub fn value_type_of(
     storage: &filament_exact::StorageBudget,
 ) -> Result<ValueType, HybridReadError> {
     let graph = super::wire_graph(package, bounds, storage).map_err(wire_refusal)?;
-    Reader::new(package, Some(100_000), &graph, bounds, storage).value_type(id)
+    Reader::new(package, None, &graph, bounds, storage).value_type(id)
 }
 
 /// A term operation by its identity.
