@@ -866,9 +866,11 @@ impl ValueSink for Bounded<'_, '_> {
                 object,
                 ..
             } => {
+                self.scope.poll()?;
                 let (effective, universe) = model
-                    .reference_components_with_work(object_type, &mut |_| self.scope.poll())?
+                    .reference_components(object_type)
                     .ok_or(ModelKeyError::Unsupported("unresolved object reference"))?;
+                self.scope.poll()?;
                 let universe = universe
                     .identity_view()
                     .map_err(|_| ModelKeyError::Unsupported("universe identity"))?;

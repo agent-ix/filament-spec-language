@@ -85,7 +85,7 @@ fn funded_lock_projection_exact_and_short_storage_keep_original_prefix_and_shape
                 assert_eq!(storage_bound(&error), Some(bound));
                 assert_eq!(storage_needed(&error), Some(bytes));
             }
-            (_, other) => panic!("native projection storage disposition changed: {other:?}"),
+            (_, other) => std::panic::panic_any(other),
         }
         assert_eq!(item.storage().live(), if short { 0 } else { bytes });
         drop(admission);

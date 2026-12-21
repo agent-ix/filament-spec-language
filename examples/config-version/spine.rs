@@ -383,8 +383,9 @@ pub fn request(directory: &Path, case: Case) -> io::Result<ClauseRunRequest> {
         selection: written.selection,
         limits: SpineLimits::default(),
         observation_limits: ObservationLimits::default(),
-        // `value-limit-stop`'s own `value.integer_bits` 0 (FR-108's Corpus
-        // table); every other case runs at the published value limits.
+        // `value-limit-stop`'s own `value.integer_bits` 1 (FR-108's Corpus
+        // table): the source literal `1` fits, while evaluated version 2 does
+        // not. Every other case runs at the published value limits.
         accounting: filament_exact::ValueLimits {
             integer_bits: case
                 .spec()

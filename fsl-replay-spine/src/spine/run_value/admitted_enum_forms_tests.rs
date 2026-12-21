@@ -13,12 +13,8 @@ fn fixture(test: impl FnOnce(&fsl_package::CheckedPackage, &fsl_package::BareWor
         filament_exact::StorageClass::Builder,
         crate::route::DEFAULT_BUILDER_BYTES,
     );
-    let packages = fsl_model_intake::package_input(
-        std::iter::empty::<&[u8]>(),
-        &bounds,
-        &storage,
-    )
-    .unwrap();
+    let packages =
+        fsl_model_intake::package_input(std::iter::empty::<&[u8]>(), &bounds, &storage).unwrap();
     let text = b"language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\nenum Status { READY, DONE }\nordered enum Level { LOW, MID, HIGH }\ntuple Pair(Status, Option<Level>);\nfunction status using v(s: Status): Status pure { s }\nfunction level using v(l: Level): Level pure { l }\nfunction pair using v(p: Pair): Pair pure { p }\n";
     let compiled = crate::spine::compose(
         fsl_foundation::SourceIdentity::new("test", "admitted-enum-forms"),
@@ -103,26 +99,11 @@ fn admitted_forms_match_source_names_variants_ranks_and_canonical_arguments() {
                 assert_eq!(member.rank(), u32::try_from(rank).unwrap());
                 assert_eq!(Some(member.variant()), binding.shape().variants().nth(rank));
                 assert_eq!(admitted.write(&actual).unwrap(), form);
-                let bounds = crate::route::test_bounds();
-                let storage = filament_exact::StorageBudget::new(
-                    filament_exact::StorageClass::Builder,
-                    crate::route::DEFAULT_BUILDER_BYTES,
-                );
-                let run = std::sync::Mutex::new(
-                    filament_semantic_value::supplied_stop::SuppliedRun::new(
-                        filament_semantic_value::supplied_stop::SuppliedLimits::default(),
-                        bounds.clone(),
-                        storage,
-                    )
-                    .unwrap(),
-                );
                 let canonical_name =
                     fsl_eval::simulation::model::run_declaration_name(member.variant().owner())
                         .unwrap();
                 let canonical = json!({"type":"enum","name":canonical_name,"member":case});
-                let canonical_value = admitted
-                    .read_canonical(&canonical, &declared, 0, &run)
-                    .unwrap();
+                let canonical_value = admitted.read_canonical(&canonical, &declared).unwrap();
                 let Value::Enum(canonical_member) = canonical_value else {
                     panic!("canonical enum value")
                 };
@@ -159,12 +140,8 @@ fn permission_is_required_only_for_requested_enum_forms() {
             .find(|binding| binding.name == "Level")
             .unwrap()
             .shape();
-        let nested = ValueType::option(
-            ValueType::Enum(shape),
-            &bounds,
-            exec.storage().budget(),
-        )
-        .unwrap();
+        let nested =
+            ValueType::option(ValueType::Enum(shape), &bounds, exec.storage().budget()).unwrap();
         let error = forms.has_form_scoped(&nested).unwrap_err();
         assert!(
             matches!(error.as_ref(), super::super::RunRefusal::SourceEnum(error)

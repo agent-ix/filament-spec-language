@@ -20,7 +20,11 @@ pub(super) fn fixtures() -> (TypeEnvironment, Vec<(ValueType, Json, Json)>) {
         &storage,
     )
     .expect("sequence descriptor is admitted");
-    let sequence_copy = || sequence.checked_copy(&bounds, &storage).expect("sequence copy");
+    let sequence_copy = || {
+        sequence
+            .checked_copy(&bounds, &storage)
+            .expect("sequence copy")
+    };
     let types = TypeEnvironment::bounded(
         [
             CompositeDeclaration::new(

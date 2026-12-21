@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Canonical conversion borrows the invocation's actual route resources.
 
-use std::cell::{Cell, RefCell};
-
 use crate::reference_budget::{NormalizationReferenceBudget, ReferenceResources};
 use crate::reference_codec::ReferenceCodecError;
 
@@ -77,62 +75,6 @@ pub(crate) fn write_run_value(
         None => crate::reference_codec::admit_native_value_bytes(&written, resources, usize::MAX),
     }
     .map_err(|cause| super::WriteStop::Refusal(reference_refusal(cause)))
-}
-
-/// A supplied argument's reference conversion charges each unit of codec work
-/// to the call's supplied run as a descriptor query. The run's own stop is
-/// kept here and reported in place of the codec's refusal.
-pub(crate) struct SuppliedReferenceAdmission<'a> {
-    run: RefCell<&'a mut filament_semantic_value::supplied_stop::SuppliedRun>,
-    argument: usize,
-    node: u64,
-    stopped: Cell<Option<Box<filament_semantic_value::supplied_stop::SuppliedStop>>>,
-}
-
-impl<'a> SuppliedReferenceAdmission<'a> {
-    pub(crate) fn new(
-        run: &'a mut filament_semantic_value::supplied_stop::SuppliedRun,
-        argument: usize,
-        node: u64,
-    ) -> Self {
-        Self {
-            run: RefCell::new(run),
-            argument,
-            node,
-            stopped: Cell::new(None),
-        }
-    }
-
-    /// Charge `units` of conversion work to the supplied run; `false` once the
-    /// run stopped, its stop kept.
-    pub(crate) fn charge(&self, units: u64) -> bool {
-        use filament_semantic_value::supplied_stop::{SuppliedEvent, SuppliedLocus};
-        let stopped = self.stopped.take();
-        if stopped.is_some() {
-            self.stopped.set(stopped);
-            return false;
-        }
-        let mut run = self.run.borrow_mut();
-        for _ in 0..units {
-            if let Err(stop) = run.charge_conversion(
-                self.argument,
-                SuppliedEvent::DescriptorQuery,
-                SuppliedLocus::Witness {
-                    argument: self.argument,
-                    position: self.node,
-                },
-            ) {
-                self.stopped.set(Some(stop));
-                return false;
-            }
-        }
-        true
-    }
-
-    /// The supplied run's stop, if conversion work stopped it.
-    pub(crate) fn into_stopped(self) -> Option<Box<filament_semantic_value::supplied_stop::SuppliedStop>> {
-        self.stopped.into_inner()
-    }
 }
 
 #[doc(hidden)]

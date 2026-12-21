@@ -318,10 +318,9 @@ fn a_region_key_writes_the_bytes_of_the_value_path() {
     for _ in 0..200 {
         let monitor = json!(["window", stream.value(5)]);
         let key = region(Some(monitor.clone().into()));
-        if let Ok(bytes) = key.encode() {
-            assert_region_bytes(&monitor, bytes.as_bytes());
-            encoded_count += 1;
-        }
+        let bytes = key.encode().unwrap_or_else(std::panic::panic_any);
+        assert_region_bytes(&monitor, bytes.as_bytes());
+        encoded_count += 1;
     }
     assert!(encoded_count > 0);
 }
