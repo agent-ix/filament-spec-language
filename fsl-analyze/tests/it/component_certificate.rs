@@ -560,7 +560,7 @@ fn a_backward_edge_rejection_is_written_in_the_fspec_locus_form() {
                     .expect("native checked owner")
                 })
                 .collect(),
-            claim: (&world.extra.clause)
+            claim: (&world.extra.clauses[0])
                 .occurrence()
                 .expect("authored claim occurrence")
                 .clone(),

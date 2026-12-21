@@ -114,7 +114,8 @@ fn prepared_native_bytes_match_every_actual_regression_and_control_path_state() 
     let system = world.system();
     let root = TestRoot::new();
     let mut exec = root.exec();
-    let product = TaskProductSystem::new(TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).unwrap(), "BFp").unwrap();
+    let timed = TimedSystem::new(&system, "M", &exec).expect("the timed subject admits");
+    let product = TaskProductSystem::new(timed, "BFp", &exec).expect("the product admits");
     let TaskProductSearchOutcome::Refuted(refutation) =
         check_task_product(&product, TaskProductSearchLimits { max_work: 100_000 }, &mut exec).unwrap()
     else {
@@ -157,8 +158,9 @@ fn prepared_native_bytes_match_every_actual_regression_and_control_path_state() 
         "analyze-unit",
     );
     let once_system = once.system();
-    let once_product =
-        TaskProductSystem::new(TimedSystem::new(&once_system, "M", &crate::route::TestRoot::new().exec()).unwrap(), "OnceFp").unwrap();
+    let once_timed = TimedSystem::new(&once_system, "M", &exec).expect("the timed subject admits");
+    let once_product = TaskProductSystem::new(once_timed, "OnceFp", &exec)
+        .expect("the one-shot product admits");
     let TaskProductSearchOutcome::Refuted(once_refutation) =
         check_task_product(&once_product, TaskProductSearchLimits { max_work: 100_000 }, &mut exec).unwrap()
     else {

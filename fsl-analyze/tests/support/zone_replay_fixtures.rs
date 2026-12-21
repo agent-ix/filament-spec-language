@@ -160,6 +160,8 @@ pub(crate) fn replay_with_hints(
     } else {
         (node.identity().clone(), fsl_replay::node_occurrence(node))
     };
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let replayed = fsl_replay::replay_timed_counterexample(
         &subject,
         &fsl_replay::TimedReplay {
@@ -169,7 +171,7 @@ pub(crate) fn replay_with_hints(
             digital: false,
         },
         &crate::model_settle_support::envelope_at(payload.fixture_copy(), key, occurrence),
-        &mut TestRoot::new().exec(),
+        &mut exec,
     )?;
     let (observation, hints, _) = replayed.into_observations();
     Ok((observation, hints))

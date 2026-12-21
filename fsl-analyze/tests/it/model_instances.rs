@@ -496,7 +496,7 @@ fn instance(population: &str, key: &str) -> ModelInstance {
 /// names a population root.
 fn population_root(population: &str) -> DomainKey {
     DomainKey::Node {
-        node: filament_exact::NodeKey::new(
+        node: fsl_replay_base::test_support::fixture_key(
             PACKAGE,
             vec![
                 filament_exact::PathSegment::Text("relation".to_owned()),
@@ -504,8 +504,7 @@ fn population_root(population: &str) -> DomainKey {
                 filament_exact::PathSegment::Text(ident(population)),
             ],
             0,
-        )
-        .expect("a population node is admissible"),
+        ),
         path: Vec::new(),
     }
 }
@@ -612,9 +611,11 @@ fn excluded_keys_are_initially_unadmitted_and_deduplicated_in_instance_order() {
         ("P1", &["d", "u", "w"]),
     ]);
     let package = world.formula("Thing", "always holds(true)");
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let system = ModelSystem::new(
         world.subject(&package, universes).simulation,
-        &mut crate::route::TestRoot::new().exec(),
+        &mut exec,
     )
     .expect("the bounded subject admits");
     let [clause] = package.checked().temporal_clauses() else {
@@ -720,9 +721,11 @@ fn state_graph_claims_share_temporal_instance_and_excluded_key_order() {
         ("P1", &["d", "u", "w"]),
     ]);
     let package = world.formula("Thing", "always holds(true)");
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let system = ModelSystem::new(
         world.subject(&package, bounded.clone()).simulation,
-        &mut crate::route::TestRoot::new().exec(),
+        &mut exec,
     )
     .expect("the bounded subject admits");
     let [temporal] = package.checked().temporal_clauses() else {
@@ -772,9 +775,11 @@ fn hyper_parameters_read_the_held_most_specific_type_or_absent_key() {
         .unwrap_or_else(|refusals| panic!("hyper clauses check: {refusals:?}"));
     let package = CheckedPackage::link(graph);
     let universe = universes(&[("P1", &["l", "s"])]);
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let system = ModelSystem::new(
         world.subject(&package, universe).simulation,
-        &mut crate::route::TestRoot::new().exec(),
+        &mut exec,
     )
     .expect("the subject admits");
     let state = &system
@@ -1050,6 +1055,8 @@ fn model_instancing_checks_bounds_initials_and_cross_snapshot_identity_first() {
         ),
         Ok(vec![instance("animals", "c")])
     );
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let system = ModelSystem::new(
         agreeing
             .subject(
@@ -1057,12 +1064,16 @@ fn model_instancing_checks_bounds_initials_and_cross_snapshot_identity_first() {
                 universes(&[("animals", &["c"]), ("moreAnimals", &["c"])]),
             )
             .simulation,
-        &mut crate::route::TestRoot::new().exec(),
+        &mut exec,
     )
     .expect("agreeing shared reference admits");
-    let initials = fsl_eval::simulation::TransitionSystem::try_initial(&system)
+    let initials = fsl_eval::simulation::TransitionSystem::try_initial(&system, &mut exec)
         .expect("the fixture native initial domain constructs");
-    let expansion = fsl_eval::simulation::TransitionSystem::successors(&system, &initials[0]);
+    let expansion = fsl_eval::simulation::TransitionSystem::successors(
+        &system,
+        &initials[0],
+        &mut exec,
+    );
     assert!(expansion.is_ok(), "{expansion:?}");
     assert!(matches!(
         agreeing.run(
@@ -2079,9 +2090,11 @@ fn the_populations_a_guard_names_join_the_clauses() {
             .flat_map(|key| {
                 package
                     .checker_record()
-                    .item_elements(key)
+                    .item_elements(key, fixture_bounds(), fixture_storage())
+                    .expect("bounded item elements")
                     .expect("a record")
                     .expect("resolves")
+                    .into_iter()
             })
             .filter(|element| matches!(element, fsl_semantics::check::AbstractionKey::Object(_)))
             .count()

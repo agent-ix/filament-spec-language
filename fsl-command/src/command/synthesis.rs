@@ -2093,8 +2093,8 @@ mod tests {
         IntegerInterval::construct(
             fixture_integer_value(0),
             fixture_integer_value(9),
-            &fixture.bounds(),
-            &fixture.storage(),
+            fixture.bounds(),
+            fixture.storage(),
         )
             .expect("digit range")
     }
@@ -2261,7 +2261,7 @@ mod tests {
             panic!("expected an integer candidate");
         };
         (0_i64..=9_i64)
-            .find(|value| *candidate == fixture_integer_value(*value))
+            .find(|value| *candidate == fixture_integer_value(i128::from(*value)))
             .expect("a small integer")
     }
 
