@@ -162,12 +162,8 @@ fn guard_families_typed_writer_retains_domains_alternatives_and_legacy_bytes() {
                 .map(|index| reread.resolved_graph().nodes[index].node_id.clone())
         });
         let mut expected_wire = written_wire.clone();
-        fsl_package_base::wire_id::resolve_operand_slots(
-            &mut expected_wire,
-            &filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX),
-            Default::default(),
-            &filament_exact::Cancel::new(),
-        ).unwrap();
+        fsl_package_base::wire_id::resolve_operand_slots_bounded(&mut expected_wire, &bounds, &storage)
+            .unwrap();
         expected_wire["semantic_graph"]["nodes"][output_index]["body"] =
             serde_json::to_value(&expected.body).unwrap();
         expected_wire["semantic_graph"]["nodes"][output_index]["node_id"] = old_layout;
@@ -326,13 +322,9 @@ fn read_fixture(path: &Path) -> Value {
 }
 
 fn resolved_fixture(value: &Value) -> Value {
+    let (bounds, storage) = crate::emit::tests::execution();
     let mut resolved = value.clone();
-    fsl_package_base::wire_id::resolve_operand_slots(
-            &mut resolved,
-            &filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX),
-            Default::default(),
-            &filament_exact::Cancel::new(),
-        )
+    fsl_package_base::wire_id::resolve_operand_slots_bounded(&mut resolved, &bounds, &storage)
         .expect("valid fixture operand rows resolve in their holders");
     resolved
 }

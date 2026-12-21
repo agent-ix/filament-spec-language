@@ -14,13 +14,22 @@ fn encode(c: &mut Criterion) {
     let mut group = c.benchmark_group("key/encode");
     for (n, f) in SHAPES {
         let world = mc::keys(n, f, &fsl_cst::ParserContext::new()).expect("the state builds");
-        let system = ModelSystem::new(world.simulation()).expect("the subject admits");
-        let work = mc::run_encode(&system).expect("the key encodes");
+        let bounds = fsl_bench::route::bounds(fsl_bench::world::AMPLE);
+        let mut admission = fsl_bench::route::root(&bounds);
+        let system =
+            ModelSystem::new(world.simulation(), &mut admission).expect("the subject admits");
+        let mut preparation = fsl_bench::route::root(&bounds);
+        let work = mc::run_encode(&system, &mut preparation).expect("the key encodes");
         group.throughput(Throughput::Bytes(work.key_bytes));
         group.bench_with_input(
             BenchmarkId::from_parameter(format!("{n}x{f}")),
             &(),
-            |b, ()| b.iter(|| mc::run_encode(&system)),
+            |b, ()| {
+                b.iter(|| {
+                    let mut context = fsl_bench::route::root(&bounds);
+                    mc::run_encode(&system, &mut context)
+                })
+            },
         );
     }
     group.finish();

@@ -121,7 +121,7 @@ impl Recipe {
             fixture.storage(),
         )
         .expect("wire ids")
-        .key(&node.node_id)
+        .key(&node.node_id, fixture.bounds(), fixture.storage())
         .expect("key")
     }
 
@@ -201,6 +201,8 @@ impl Recipe {
                     "receipts",
                     FieldValue::Present(receipts),
                 )],
+                fixture.bounds(),
+                fixture.storage(),
             )
             .expect("Recovery")
     }
@@ -482,12 +484,12 @@ fn a_supply_for_an_introduced_binder_is_refused_as_unknown() {
         .iter()
         .filter(|node| &*node.semantic_form == "parameter")
         .find(|node| {
-            let key = graph.key(&node.node_id).expect("key");
+            let key = graph.key(&node.node_id, fixture.bounds(), fixture.storage()).expect("key");
             let text = format!("{:?}", node.body);
             text.contains("\"receipt\"") && !selected.sources().iter().any(|s| *s.binder() == key)
         })
         .expect("the introduced binder");
-    let mut binders: Vec<_> = selected
+    let binders: Vec<_> = selected
         .sources()
         .iter()
         .map(|source| {
@@ -499,22 +501,18 @@ fn a_supply_for_an_introduced_binder_is_refused_as_unknown() {
             (source.binder().clone(), SuppliedValue::Value(value).into())
         })
         .collect();
-    let given = ProtocolSupply {
-        binders: binders.clone().into_iter().collect(),
+    let mut given = ProtocolSupply {
+        binders,
         observation: None,
     };
     let result = fsl_eval::simulation::test_route::with_ctx(|ctx| {
         bare.evaluate_protocol_slot(&slot, &given, ctx)
     });
     assert!(result.is_ok());
-    binders.push((
-        graph.key(&introduced.node_id).expect("key"),
+    given.binders.push((
+        graph.key(&introduced.node_id, fixture.bounds(), fixture.storage()).expect("key"),
         SuppliedValue::Value(int(1)).into(),
     ));
-    let given = ProtocolSupply {
-        binders: binders.into_iter().collect(),
-        observation: None,
-    };
     let result = fsl_eval::simulation::test_route::with_ctx(|ctx| {
         bare.evaluate_protocol_slot(&slot, &given, ctx)
     });
@@ -804,7 +802,7 @@ fn assert_case_arm_union(unrelated: &str) {
         assert_eq!(row.members.len(), members.len());
         for (carried, declared) in row.members.iter().zip(members) {
             assert_eq!(Some(&carried.member), declared.member());
-            assert_eq!(carried.payload.as_slice(), declared.positions());
+            assert_eq!(carried.payload.as_ref(), declared.positions());
         }
     }
     let world = bare.world(fixture_bounds(), fixture_storage()).expect("the admitted source unions project");
@@ -814,7 +812,10 @@ fn assert_case_arm_union(unrelated: &str) {
             filament_semantic_value::declaration::CompositeShape::Union(_)
         ) {
             assert_eq!(
-                world.types().composite(declaration.key().clone()),
+                world
+                    .types()
+                    .composite(&declaration.key(), fixture_bounds(), fixture_storage())
+                    .expect("the bounded type lookup finishes"),
                 Some(declaration),
                 "the original union handle, sealed member identities and payload order survive the bytes route, including an unselected union with an unrepresented payload"
             );

@@ -240,10 +240,11 @@ pub mod origin {
 /// Explicit population admission, typed-reference queries and invocation/frame decisions.
 pub mod population {
     pub use fsl_semantics_model::model::population::{
-        admit_binding, admit_invocation, admit_invocation_bound, all_instances, decide_frame,
-        lookup, AdmissionChargePoint, AdmissionIncomplete, AdmissionLimitKind, AdmissionMeter,
-        AdmissionOutcome, AllInstancesOutcome, FrameCharge, FrameDecision, FrameDelta, FrameObject,
-        FrameStop, InvocationBinding, InvocationContext, InvocationDelta, LookupKey, LookupOutcome,
+        admit_binding, admit_binding_bounded, admit_invocation, admit_invocation_bound,
+        all_instances, decide_frame, lookup, AdmissionChargePoint, AdmissionIncomplete,
+        AdmissionLimitKind, AdmissionMeter, AdmissionOutcome, AllInstancesOutcome,
+        BoundedAdmissionOutcome, FrameCharge, FrameDecision, FrameDelta, FrameObject, FrameStop,
+        InvocationBinding, InvocationContext, InvocationDelta, LookupKey, LookupOutcome,
         MemberFieldValues, PopulationAdmissionLimits, PopulationBinding, PopulationDocument,
         PopulationId, PopulationMember, ReferenceKey, ReferenceSet, SubtypeClosureIncomplete,
         TypedReference, ADMISSION_OWNER,

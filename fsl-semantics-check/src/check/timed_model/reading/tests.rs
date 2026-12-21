@@ -35,13 +35,6 @@ fn folded(result: Result<Option<Known>, Unfolded>) -> Result<Option<Known>, Fold
     }
 }
 
-fn bounded_fold(result: Result<Known, u64>) -> Result<Option<Known>, FoldFailure> {
-    match result {
-        Ok(known) => Ok(Some(known)),
-        Err(bits) => Err(FoldFailure::Wide(bits)),
-    }
-}
-
 fn completed<T>(result: Result<T, FoldFailure>) -> Result<T, filament_exact::Stop> {
     match result {
         Ok(value) => Ok(value),
@@ -66,7 +59,7 @@ fn fold_recursive<'k>(
             let integer = value
                 .to_integer(bounds(), storage())
                 .map_err(FoldFailure::Stopped)?;
-            bounded_fold(bounded(integer, bits))
+            folded(bounded(integer, bits))
         }
         ExprNode::Boolean(value) => Ok(Some(Known::Boolean(*value))),
         ExprNode::Name(name) if name.segments.len() == 1 => resolve(id)
@@ -93,7 +86,7 @@ fn fold_recursive<'k>(
         ExprNode::Negate(operand) => match again(*operand)? {
             Some(Known::Integer(ref value)) => {
                 let negated = exact().neg(value).map_err(FoldFailure::Stopped)?;
-                bounded_fold(bounded(negated, bits))
+                folded(bounded(negated, bits))
             }
             _ => Ok(None),
         },

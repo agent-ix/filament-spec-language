@@ -169,7 +169,8 @@ impl ClauseIdentity {
                     package,
                     domain_packages,
                     temporal_clock_selections,
-                    bounds.cancel(),
+                    bounds,
+                    storage,
                     emit,
                 )
             },
@@ -226,6 +227,7 @@ impl ClauseIdentity {
                     package,
                     temporal_clock_selections,
                     bounds,
+                    storage,
                 )
             },
         )
@@ -353,6 +355,7 @@ fn read_for_run<'a>(
     package: &CheckedPackage,
     temporal_clock_selections: &[TemporalClockSelection],
     bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<IdentityRead<'a>, ClauseRootRefusal> {
     let held = simulation.input.source_read.and_then(|read| {
         read.admitted_for(
@@ -368,7 +371,8 @@ fn read_for_run<'a>(
             package,
             simulation.packages,
             temporal_clock_selections,
-            bounds.cancel(),
+            bounds,
+            storage,
             simulation.limits.emit,
         );
     };
@@ -376,19 +380,20 @@ fn read_for_run<'a>(
     Ok(IdentityRead::Held(held))
 }
 
-/// `package` emitted under `cancel` and read back through the I2 reader.
+/// `package` emitted and read back under the caller's execution resources.
 #[implements("FR-621-AC-31")]
 fn read_back<'a>(
     provide: ProvidePackage,
     package: &CheckedPackage,
     domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
     temporal_clock_selections: &[TemporalClockSelection],
-    cancel: &Cancel,
+    bounds: &Bounds,
+    storage: &StorageBudget,
     emit: fsl_package_base::EmitLimits,
 ) -> Result<IdentityRead<'a>, ClauseRootRefusal> {
     // Only request emission after the declaration and held-read checks.
-    let provision =
-        provide(package, temporal_clock_selections, emit, cancel).map_err(import_refusal)?;
+    let provision = provide(package, temporal_clock_selections, emit, bounds.cancel())
+        .map_err(import_refusal)?;
     let emission = match provision.emission {
         AnalysisEmission::Complete(emission) => emission,
         AnalysisEmission::GraphOnly { graph, .. } => {
@@ -422,12 +427,10 @@ fn read_back<'a>(
         library.clone(),
         domain_packages,
         &mut admitted,
-        // The clause-root lookup reads nodes and performs no native identity
-        // join, so it asks for no native storage: a join attempted here is
-        // refused at once rather than allowed an invented allowance. Every
-        // other I2 bound is the caller's (`i2.*`, FR-255), carried by `emit`.
-        emit.read_limits().with_storage(0),
+        emit.read_limits(),
         &provision.closure,
+        bounds,
+        storage,
     )
     .map_err(import_refusal)?;
     Ok(IdentityRead::Own(admitted, library))
@@ -493,7 +496,8 @@ impl StateGraphIdentity {
                 package,
                 domain_packages,
                 temporal_clock_selections,
-                bounds.cancel(),
+                bounds,
+                storage,
                 emit,
             )
         })
@@ -540,6 +544,7 @@ impl StateGraphIdentity {
                 package,
                 temporal_clock_selections,
                 bounds,
+                storage,
             )
         })
     }
@@ -611,7 +616,8 @@ impl ClauseHyperIdentity {
                 package,
                 domain_packages,
                 temporal_clock_selections,
-                bounds.cancel(),
+                bounds,
+                storage,
                 emit,
             )
         })

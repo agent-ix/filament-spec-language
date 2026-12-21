@@ -423,7 +423,7 @@ impl Product<'_, '_> {
                 self.abstract_system,
                 index,
                 state.state(),
-                &mut run.ctx(),
+                run.ctx_mut(),
             );
             let mut q = match self.judge(verdict, run)? {
                 Judgement::Passes(q, _) => q,
@@ -479,7 +479,9 @@ impl Product<'_, '_> {
                 && match run.timed.tick_period() {
                     Some(_) => run.steps_for(&node.state)?.is_empty(),
                     None => {
-                        run.timed(run.timed.is_quiescent(&node.state, &mut run.ctx()))?
+                        let timed = run.timed;
+                        let read = timed.is_quiescent(&node.state, run.ctx_mut());
+                        run.timed(read)?
                             && run.elapses(&node.state)?
                     }
                 };
@@ -523,7 +525,9 @@ impl Product<'_, '_> {
             run.steps_for(&node.state)?
         };
         for (index, step) in steps.iter().enumerate() {
-            let target = run.timed(run.timed.invariants(step.post(), &mut run.ctx()))?;
+            let timed = run.timed;
+            let read = timed.invariants(step.post(), run.ctx_mut());
+            let target = run.timed(read)?;
             let tick = run
                 .timed
                 .tick_of(step.operation())
@@ -608,7 +612,9 @@ impl Product<'_, '_> {
             // arrival: the delay is then a silent death edge to the pruned
             // position (FR-899 "Timed subjects"), and a cell where none
             // holds is time-locked, no behaviour.
-            let invariants = run.timed(run.timed.invariants(&node.state, &mut run.ctx()))?;
+            let timed = run.timed;
+            let read = timed.invariants(&node.state, run.ctx_mut());
+            let invariants = run.timed(read)?;
             let mut later = node.zone.clone();
             let position = self
                 .positions
@@ -789,7 +795,7 @@ impl Product<'_, '_> {
     /// it.
     fn delay_pieces(
         &mut self,
-        run: &Run<'_, '_, '_, '_>,
+        run: &mut Run<'_, '_, '_, '_>,
         q: usize,
         zone: Dbm,
     ) -> Result<Vec<DelayPiece>, Halt> {
@@ -869,9 +875,10 @@ impl Product<'_, '_> {
         if let Some(moved) = live.judged.get(&key) {
             return Ok(Moved::To(moved.clone()));
         }
+        let concrete = run.timed.system();
         let result = check_step(
             &self.refinement,
-            run.timed.system(),
+            concrete,
             self.abstract_system,
             &self.positions[node.q],
             &ConcreteStep {
@@ -879,7 +886,7 @@ impl Product<'_, '_> {
                 transition: transition.map(|(_, transition)| fsl_replay_base::certificate::simulation::vocabulary::ConcreteTransition::Model(transition.clone())).as_ref(),
                 post,
             },
-            &mut run.ctx(),
+            run.ctx_mut(),
         );
         let moved = match self.judge(result.verdict, run)? {
             Judgement::Passes(q, taken) => Some((q, taken)),
@@ -897,13 +904,13 @@ impl Product<'_, '_> {
     /// mapped states (ADR-020 CO-2).
     fn abstract_enabled(
         &self,
-        run: &Run<'_, '_, '_, '_>,
+        run: &mut Run<'_, '_, '_, '_>,
         q: usize,
     ) -> Result<Result<Vec<ModelTransition>, Decided>, Halt> {
         let mut here = Vec::new();
         for candidate in &self.positions[q].abstract_states {
             run.poll()?;
-            let expanded = self.abstract_system.expand_state(candidate, &mut run.ctx());
+            let expanded = self.abstract_system.expand_state(candidate, run.ctx_mut());
             let expansion = match expanded {
                 Ok(expansion) => expansion,
                 Err(stop) if stop.is_internal_failure() => {
@@ -948,7 +955,7 @@ impl Product<'_, '_> {
     /// clocks, computed once (FR-899 "Timed subjects").
     fn abstract_view(
         &self,
-        run: &Run<'_, '_, '_, '_>,
+        run: &mut Run<'_, '_, '_, '_>,
         live: &mut Live,
         q: usize,
     ) -> Result<std::rc::Rc<AbstractView>, Halt> {
@@ -964,7 +971,7 @@ impl Product<'_, '_> {
     /// position `q` with its enabling parts (FR-232) on the zone's clocks,
     /// and the guard constants of the `F_A` operations' steps as cell atoms.
     /// Empty with an untimed abstract side.
-    fn build_view(&self, run: &Run<'_, '_, '_, '_>, q: usize) -> Result<AbstractView, Halt> {
+    fn build_view(&self, run: &mut Run<'_, '_, '_, '_>, q: usize) -> Result<AbstractView, Halt> {
         let mut view = AbstractView::default();
         let Some(timed) = run.auxiliary_timed else {
             return Ok(view);
@@ -1000,7 +1007,8 @@ impl Product<'_, '_> {
                 .system()
                 .pre_state(candidate.clone(), timed.system().declared_anchor());
             let offset = run.timed.places().len() + block * timed.places().len();
-            let guarded = run.timed(timed.guarded_steps(&state, &mut run.ctx()))?;
+            let read = timed.guarded_steps(&state, run.ctx_mut());
+            let guarded = run.timed(read)?;
             for step in guarded {
                 let parts: Vec<Vec<PlaceConstraint>> = run
                     .enabling_parts_in(timed, &step)?
@@ -1090,7 +1098,7 @@ impl Product<'_, '_> {
                     fsl_eval::simulation::StateKeyError::Stopped(stop) => run.stopped(stop),
                     _ => Halt::from(ZoneCheckRefusal::Fault("candidate-loop-state-key")),
                 })?;
-            let expanded = self.abstract_system.expand_state(candidate, &mut run.ctx());
+            let expanded = self.abstract_system.expand_state(candidate, run.ctx_mut());
             let expansion = match expanded {
                 Ok(expansion) => expansion,
                 Err(stop) if stop.is_internal_failure() => {
@@ -1877,7 +1885,9 @@ fn stage(run: &mut Run<'_, '_, '_, '_>, live: &mut Live, arc: usize) -> Result<S
     };
     let source = live.nodes[from].clone();
     let target = live.nodes[to].clone();
-    let invariants = run.timed(run.timed.invariants(&source.state, &mut run.ctx()))?;
+    let timed = run.timed;
+    let read = timed.invariants(&source.state, run.ctx_mut());
+    let invariants = run.timed(read)?;
     let elapses = run.elapses(&source.state)?;
     let source_atoms = extra_atoms(live, source.q);
     let target_atoms = extra_atoms(live, target.q);
@@ -1889,7 +1899,9 @@ fn stage(run: &mut Run<'_, '_, '_, '_>, live: &mut Live, arc: usize) -> Result<S
                 .cloned()
                 .ok_or(ZoneCheckRefusal::Fault("edge-step"))?;
             let post = step.post().clone();
-            let post_invariants = run.timed(run.timed.invariants(&post, &mut run.ctx()))?;
+            let timed = run.timed;
+            let read = timed.invariants(&post, run.ctx_mut());
+            let post_invariants = run.timed(read)?;
             Stage {
                 invariants,
                 elapses,

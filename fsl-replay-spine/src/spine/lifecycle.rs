@@ -4426,6 +4426,7 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
             .clocks
             .filter(|_| self.temporal_selections_for(&frame.raw).is_empty());
         let mut source_use = W::begin(limits.package.emit(), self.bounds, self.storage);
+        let expected_owner = source_use.source_use_owner();
         let mut checked = None;
         let graph = match charged_check(cancel, &mut self.work.s3, self.authoring, || {
             source_use.prepare(fsl_semantics::check::SourcePreparation::new_with_execution(
@@ -4519,7 +4520,6 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
             authoring_function_tokens(&frame.source_units, observation, Some(&graph));
         }
         let original = graph.source_use_identity();
-        let expected_owner = source_use.source_use_owner();
         charged(cancel, &mut self.work.s4, || {
             let package = source_use.link(graph, links, self.limits.package.emit())?;
             if !original.matches(package.checker_record())
@@ -4644,20 +4644,35 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
                         &mut self.admitted,
                         self.limits.imports,
                         &closure,
+                        self.bounds,
+                        self.storage,
                     )
                 })
                 .map_err(|refusal| {
-                unwind(
-                    &libraries,
-                    Box::new(CompileRefusal::Import {
-                        refusal: ImportRefusal::View {
-                            identity: done.identity.clone(),
-                            refusal: Box::new(refusal),
+                    use fsl_package_read::ImportViewRefusal;
+                    let refusal = match refusal {
+                        ImportViewRefusal::Read { package, refusal } => match *refusal {
+                            StageFailure::Stopped(stop) => {
+                                return emit_refusal(pkg::EmitRefusal::Stopped(Box::new(stop)));
+                            }
+                            refusal => ImportViewRefusal::Read {
+                                package,
+                                refusal: Box::new(refusal),
+                            },
                         },
-                        region: at_import,
-                    }),
-                )
-            })?;
+                        refusal => refusal,
+                    };
+                    unwind(
+                        &libraries,
+                        Box::new(CompileRefusal::Import {
+                            refusal: ImportRefusal::View {
+                                identity: done.identity.clone(),
+                                refusal: Box::new(refusal),
+                            },
+                            region: at_import,
+                        }),
+                    )
+                })?;
             let library = Arc::new(ResolvedLibrary {
                 package: Arc::new(package),
                 view,

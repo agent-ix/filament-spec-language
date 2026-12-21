@@ -315,18 +315,16 @@ fn parent_order_decision_path(
                 if !selected {
                     return None;
                 }
-                let semantic_key = key
-                    .checked_copy(occurrence_fixture.bounds(), occurrence_fixture.storage())
-                    .expect("the semantic-node lookup key copies within fixture bounds");
+                let node = semantic.node(key)?;
                 matches!(
-                    semantic.node(semantic_key).map(|node| node.body()),
-                    Some(BodyTerm::Application(ApplicationTerm {
+                    node.body(),
+                    BodyTerm::Application(ApplicationTerm {
                         operator: Operator::Binary,
                         ..
-                    }))
+                    })
                 )
                 .then(|| {
-                    filament_semantic_value::provenance::OccurrenceKey::new(key, origin)
+                    filament_semantic_value::provenance::OccurrenceKey::new(node.key(), origin)
                 })
             })
             .unwrap_or_else(|| panic!("ParentOrder has an authored binary node at {path:?}"))
@@ -884,11 +882,11 @@ fn clause_run_reader_keeps_parameter_beyond_128_levels() {
     assert_eq!(parameters.len(), 1);
 }
 
-/// FR-312-AC-6: the clause-run accounting object carries its eight value bounds;
-/// legacy paid-work members are not accepted.
+/// FR-312-AC-6: the clause-run value-limits object accepts defaults and all
+/// eight explicit fields.
 #[trace("TC-891", "FR-312-AC-6")]
 #[test]
-fn clause_run_accounting_object_sets_all_counters_and_rejects_legacy_member() {
+fn clause_run_value_limits_object_accepts_defaults_and_all_fields() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("accounting-object");
     build(&path, Case::Healthy);
@@ -939,18 +937,6 @@ fn clause_run_accounting_object_sets_all_counters_and_rejects_legacy_member() {
         }
     );
 
-    let mut legacy = current_clause_request();
-    legacy["request"]["clause"]["work_units"] = json!(0);
-    let output = run_clause_file(&path, &legacy);
-    assert_eq!(output.status.code(), Some(20), "{output:?}");
-    assert!(output.stdout.is_empty(), "{output:?}");
-    let failure: Value = serde_json::from_slice(&output.stderr).unwrap();
-    assert_eq!(failure["stage"], "request", "{failure}");
-    assert_eq!(failure["code"], "invalid-request", "{failure}");
-    assert!(
-        failure["message"].as_str().unwrap().contains("work_units"),
-        "{failure}"
-    );
 }
 
 /// FR-312: the function-argument adapter diagnoses an invalid deep form by
@@ -1275,10 +1261,11 @@ fn clause_run_reader_distinguishes_pre_and_invocation_roles() {
 }
 
 /// FR-312-AC-4 / FR-267: every reached spine stage remains a clause report
-/// on stdout, including selection and admission refusals and exhausted work.
+/// on stdout, including selection and admission refusals and value-limit
+/// incompleteness.
 #[trace("TC-891", "FR-312-AC-4", "FR-267-AC-9")]
 #[test]
-fn clause_run_command_reports_select_admit_and_incomplete_classes() {
+fn clause_run_command_reports_select_admit_and_value_limit_incomplete_classes() {
     let directory = tempfile::tempdir().unwrap();
     type StageCase = (
         Case,

@@ -4901,16 +4901,23 @@ fn clause_run_cause(report: &ClauseRunReport, clause: &str) -> Option<ItemCause>
                 |location| ItemCause::undefined_evaluation_at(location, *reason),
             ))
         }
-        ClauseDisposition::Compile(refusal) if has_timed_trace_subject_refusal(refusal) => {
-            classify_clause_run(report)
-                .classification
-                .causes
-                .first()
-                .map(|cause| ItemCause {
-                    code: Some(cause.code.as_str().to_owned()),
-                    message: Some(refusal.to_string()),
-                    ..ItemCause::kind(cause.cause.unwrap_or_else(|| cause.code.as_str()))
-                })
+        ClauseDisposition::Compile(refusal) => {
+            if let Some(cause) = checker_stop_cause(refusal) {
+                return Some(cause);
+            }
+            if has_timed_trace_subject_refusal(refusal) {
+                classify_clause_run(report)
+                    .classification
+                    .causes
+                    .first()
+                    .map(|cause| ItemCause {
+                        code: Some(cause.code.as_str().to_owned()),
+                        message: Some(refusal.to_string()),
+                        ..ItemCause::kind(cause.cause.unwrap_or_else(|| cause.code.as_str()))
+                    })
+            } else {
+                classified_cause(report)
+            }
         }
         ClauseDisposition::Evaluate(CallOutcome::Incomplete(incomplete)) => Some(stop_cause(
             &incomplete.stop,
@@ -4947,6 +4954,53 @@ fn clause_run_cause(report: &ClauseRunReport, clause: &str) -> Option<ItemCause>
         }
         _ => classified_cause(report),
     }
+}
+
+/// Project the checker refusal's retained kernel stop before its catalog
+/// classification loses the bound and needed size.
+fn checker_stop_cause(refusal: &CompileRefusal) -> Option<ItemCause> {
+    use filament_exact::{PhysicalStop, Stop};
+    let CompileRefusal::Check { refusals } = refusal else {
+        return None;
+    };
+    let fsl_semantics::check::CheckCause::Stopped(stop) = refusals.head().cause.unwrapped() else {
+        return None;
+    };
+    let mut item = ItemCause {
+        code: Some(refusal.code().as_str().to_owned()),
+        ..ItemCause::kind("limit-reached")
+    };
+    match stop {
+        Stop::ValueLimit { limit, bound, needed } => {
+            let setting = fsl_foundation::stop_record::limit_setting(*limit);
+            fill_bound_stop(
+                &mut item,
+                setting.rsplit('.').next().unwrap_or(setting),
+                Some(setting),
+                Some(*bound),
+                Some(*needed),
+            );
+        }
+        Stop::Physical(PhysicalStop::WorkspaceLimit { bound, requested, .. }) => {
+            // A kernel storage stop retains the byte bound. The checker
+            // refusal does not name the particular route storage setting.
+            fill_bound_stop(
+                &mut item,
+                StopCause::StorageLimit.as_str(),
+                None,
+                Some(*bound),
+                Some(*requested),
+            );
+        }
+        Stop::Cancelled { cause } => {
+            item.kind = Some("cancelled");
+            item.source = Some(*cause);
+        }
+        // Keep the established allocation, capacity and semantic diagnostics.
+        Stop::Physical(PhysicalStop::Allocation { .. } | PhysicalStop::Capacity { .. })
+        | Stop::Semantic(_) => return None,
+    }
+    Some(item)
 }
 
 /// The first cause the clause-run classification names.
@@ -5006,14 +5060,6 @@ fn stop_source(stop: &StopRecord) -> Option<CancelCause> {
     }
 }
 
-/// What a bound stop needed, as the decimal counter an item cause carries.
-fn stop_counter(stop: &StopRecord) -> Option<String> {
-    stop.needed.map(|needed| match needed.amount {
-        Needed::Exact(amount) | Needed::AtLeast(amount) => amount.to_string(),
-        Needed::Unrepresentable => "unrepresentable".to_owned(),
-    })
-}
-
 /// Fill `item` from a stop record (FR-286): a bound names its limit, the
 /// configured bound, the setting that raises it and what was needed; a
 /// deadline or cancellation names its source. A stop is never a verdict.
@@ -5022,13 +5068,31 @@ fn fill_stop(item: &mut ItemCause, stop: &StopRecord) {
         item.source = Some(source);
         return;
     }
-    let limit = stop_limit_name(stop);
+    fill_bound_stop(
+        item,
+        stop_limit_name(stop),
+        stop.setting,
+        stop.bound,
+        stop.needed.map(|needed| needed.amount),
+    );
+}
+
+fn fill_bound_stop(
+    item: &mut ItemCause,
+    limit: &'static str,
+    setting: Option<&'static str>,
+    bound: Option<u64>,
+    needed: Option<Needed>,
+) {
     item.limit = Some(CauseLimit::Name(limit));
-    item.value = stop.bound;
-    item.counter = stop_counter(stop);
-    item.bound = stop.bound.map(|bound| bound.to_string());
+    item.value = bound;
+    item.counter = needed.map(|needed| match needed {
+        Needed::Exact(amount) | Needed::AtLeast(amount) => amount.to_string(),
+        Needed::Unrepresentable => "unrepresentable".to_owned(),
+    });
+    item.bound = bound.map(|bound| bound.to_string());
     item.field = Some(limit);
-    item.setting = stop.setting;
+    item.setting = setting;
 }
 
 /// The item cause of an FR-331 incomplete cause.
@@ -5273,11 +5337,6 @@ impl From<&fsl_replay_base::outcome::front_end_values::ParseReport> for ParsedOu
                     setting: "s1.nodes",
                     bound: count(report.limits.nodes),
                     used: count(report.nodes),
-                },
-                ParseUsage {
-                    setting: "s1.work_units",
-                    bound: report.parser_work.budget.to_string(),
-                    used: report.parser_work.steps.to_string(),
                 },
             ],
         }
@@ -8849,8 +8908,7 @@ mod tests {
                     "usage": [
                         {"setting": "s1.input_bytes", "bound": parsed.limits.source_bytes.to_string(), "used": parsed.bytes.to_string()},
                         {"setting": "s1.tokens", "bound": parsed.limits.tokens.to_string(), "used": parsed.tokens.to_string()},
-                        {"setting": "s1.nodes", "bound": parsed.limits.nodes.to_string(), "used": parsed.nodes.to_string()},
-                        {"setting": "s1.work_units", "bound": parsed.parser_work.budget.to_string(), "used": parsed.parser_work.steps.to_string()}
+                        {"setting": "s1.nodes", "bound": parsed.limits.nodes.to_string(), "used": parsed.nodes.to_string()}
                     ]
                 }
             }),

@@ -43,6 +43,7 @@ jsonschema = { version = "0.17.1", default-features = false, features = ["draft2
 
 [dev-dependencies]
 fsl-eval = { path = "../fsl-eval", features = ["test-support"] }
+fsl-package = { path = "../fsl-package", features = ["test-support"] }
 fsl-replay-base = { workspace = true, features = ["test-support"] }
 fsl-replay-spine = { workspace = true, features = ["test-support"] }
 fsl-model-intake = { path = "../fsl-model-intake" }

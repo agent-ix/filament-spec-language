@@ -153,9 +153,11 @@ fn observation(c: &mut Criterion) {
         let world =
             mc::observation(records, &fsl_cst::ParserContext::new()).expect("the model builds");
         let (system, state) = mc::observation_case(&world).expect("the system observes its state");
+        let bounds = fsl_bench::route::bounds(fsl_bench::world::AMPLE);
+        let context = fsl_bench::route::root(&bounds);
         group.throughput(Throughput::Elements(1));
         group.bench_with_input(BenchmarkId::from_parameter(records), &(), |b, ()| {
-            b.iter(|| system.observe(black_box(&state)))
+            b.iter(|| system.observe(black_box(&state), &context))
         });
     }
     group.finish();
