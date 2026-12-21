@@ -34,6 +34,7 @@ fsl-forms = { path = "../fsl-forms" }
 fsl-replay = { path = "../fsl-replay", features = ["test-support"] }
 filament-eval = { workspace = true }
 fsl-replay-spine = { workspace = true, features = ["test-support"] }
+fsl-engine-kernel = { path = "../fsl-engine-kernel" }
 
 [lints.rust]
 unsafe_code = "forbid"
