@@ -136,7 +136,7 @@ pub(crate) fn handoff_package(
 ) -> Handoff {
     let emission = fsl_package::emit(
         package,
-        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()).through_original_operation(),
     )
     .expect("emits");
     let bytes = emission.package().bytes().to_vec();
