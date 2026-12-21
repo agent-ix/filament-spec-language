@@ -2,18 +2,32 @@
 //! Typed projections of producer results that are not package or node views.
 
 use alloc::{string::String, vec::Vec};
-use filament_exact::Cancel;
+use filament_exact::{Cancel, Stop, StorageBudget};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{diagnostic::StageFailure, source::provenance::SourceRegion};
 use fsl_package_base::Emission;
 
 use crate::query::OmittedEntry;
-use crate::{check_cancel, EntryBudget, InspectCause};
+use crate::{check_cancel, EntryBudget, InspectCause, InspectFailure};
 #[cfg(test)]
 use crate::{InspectLimits, View};
 #[cfg(test)]
 use fsl_foundation::diagnostic::Staged;
+
+fn occurrence_text(
+    occurrence: &OccurrenceKey,
+    bounds: &filament_exact::Bounds,
+    storage: &StorageBudget,
+) -> Result<String, Stop> {
+    let node = fsl_foundation::node_wire::node_key_to_text(occurrence.node(), bounds, storage)?;
+    Ok(alloc::format!(
+        "({}, {}, {})",
+        node.as_str(),
+        occurrence.origin().role().as_str(),
+        occurrence.origin().ordinal(),
+    ))
+}
 
 /// An outcome document and source loci resolved from its producing values.
 #[derive(Clone, Debug)]
@@ -33,8 +47,8 @@ pub(crate) fn inspect_outcome<'a>(
     limits: InspectLimits,
     cancel: &Cancel,
     bounds: &filament_exact::Bounds,
-    storage: &filament_exact::StorageBudget,
-) -> Result<Staged<View<'a>>, crate::InspectFailure> {
+    storage: &StorageBudget,
+) -> Result<Staged<View<'a>>, InspectFailure<InspectCause>> {
     let mut budget = EntryBudget::new(limits);
     outcome_view(document, occurrence_keys, emission, &mut budget, cancel, bounds, storage)
         .map(|view| Staged::new(View::Outcome(view)))
@@ -49,8 +63,8 @@ pub(crate) fn outcome_view<'a>(
     budget: &mut EntryBudget,
     cancel: &Cancel,
     bounds: &filament_exact::Bounds,
-    storage: &filament_exact::StorageBudget,
-) -> Result<OutcomeView<'a>, crate::InspectFailure<InspectCause>> {
+    storage: &StorageBudget,
+) -> Result<OutcomeView<'a>, InspectFailure<InspectCause>> {
     check_cancel(cancel)?;
     if occurrence_keys.len() != document.diagnostics().len() {
         return Err(StageFailure::Refused(InspectCause::IncompatibleSelection {
@@ -84,21 +98,21 @@ pub(crate) fn outcome_view<'a>(
                 ]
             }
             (Some(fsl_replay::OutcomeLocus::Occurrence { occurrence }), Some(key)) => {
-                if occurrence != &key.render(bounds, storage)? {
+                if occurrence != &occurrence_text(key, bounds, storage)? {
                     return Err(StageFailure::Refused(InspectCause::IncompatibleSelection {
                         selector: String::from("outcome occurrence identity mismatch"),
                     }).into());
                 }
                 let Some(emission) = emission else {
                     return Err(StageFailure::Refused(InspectCause::SourceCorrespondence {
-                        selector: key.render(bounds, storage)?,
+                        selector: occurrence_text(key, bounds, storage)?,
                     }).into());
                 };
                 match Emission::source_map(emission).regions(key) {
                     Some(regions) => regions.to_vec(),
                     None => {
                         return Err(StageFailure::Refused(InspectCause::SourceCorrespondence {
-                            selector: key.render(bounds, storage)?,
+                            selector: occurrence_text(key, bounds, storage)?,
                         }).into());
                     }
                 }
@@ -195,21 +209,12 @@ pub(crate) fn counterexample_view<'a>(
     certification: Option<fsl_replay::Certification>,
     budget: &mut EntryBudget,
     cancel: &Cancel,
-    bounds: &filament_exact::Bounds,
-    storage: &filament_exact::StorageBudget,
-) -> Result<CounterexampleView<'a>, crate::InspectFailure<InspectCause>> {
+) -> Result<CounterexampleView<'a>, StageFailure<InspectCause>> {
     check_cancel(cancel)?;
     let mut named = Vec::with_capacity(assignments.len());
-    for assignment in assignments {
-        let parameter: String = fsl_foundation::node_wire::node_key_to_text(
-            &assignment.parameter,
-            bounds,
-            storage,
-        )?
-        .as_str()
-        .into();
+    for (index, assignment) in assignments.iter().enumerate() {
         if !budget.admit(cancel, || {
-            OmittedEntry::named("assignment", parameter)
+            OmittedEntry::named("assignment", alloc::format!("assignment {index}"))
         })? {
             continue;
         }
@@ -221,7 +226,7 @@ pub(crate) fn counterexample_view<'a>(
         else {
             return Err(StageFailure::Refused(InspectCause::IncompatibleSelection {
                 selector: String::from("counterexample"),
-            }).into());
+            }));
         };
         named.push(AssignmentView {
             parameter: name.as_str(),

@@ -611,7 +611,7 @@ pub(super) fn run_package(
         Ok,
     )?;
     let package = bare.package().name();
-    let pending = |original| super::analyze::package_input_refusal(original, package);
+    let pending = |original| super::analyze::package_input_refusal(original, package, ctx);
     // The package plan search is its own route root: the request's value
     // limits over the run's cancellation handle.
     let (mut result, rendered, objective) = {

@@ -41,7 +41,7 @@ use fsl_cst::ParserContext;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_semantics::model::domain_package::DomainPackageRecord;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_semantics::model::population::AdmissionOutcome;
+use fsl_semantics::model::population::BoundedAdmissionOutcome;
 use ix_trace_rs::{implements, string_edge};
 
 /// The parser volume sizes the probe reports (functions per source).
@@ -557,10 +557,11 @@ fn probe_model(shape: ModelShape, members: usize) -> ExitCode {
     println!("model.universe ok={}", universe.is_some());
     let population = model::population_document(shape, members);
     match model::admit_population(&view, &population) {
-        AdmissionOutcome::Admitted(binding) => {
+        Ok(BoundedAdmissionOutcome::Admitted(binding)) => {
             println!("model.admit members={}", binding.members().len());
         }
-        other => println!("model.admit not admitted: {other:?}"),
+        Ok(other) => println!("model.admit not admitted: {other:?}"),
+        Err(stop) => println!("model.admit stopped: {stop:?}"),
     }
     ExitCode::SUCCESS
 }
