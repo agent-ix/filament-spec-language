@@ -1520,9 +1520,7 @@ fn general_each_keeps_over_binding_distinct_from_the_activation_instance() {
     ));
     let mut swapped = copy_witness(&world.system(), witness);
     swapped.instance = swapped.binding.as_ref().map(|reference| {
-        reference
-            .checked_copy(fixture_bounds(), fixture_storage())
-            .expect("fixture binding fits")
+        super::copy_object_reference(reference)
     });
     assert!(
         !matches!(
@@ -2385,10 +2383,7 @@ fn general_actual_race_post_preserves_the_undefined_predicate_refutation() {
                 .unwrap();
             identities.push(serde_json::from_slice::<Value>(&bytes).unwrap());
         }
-        let binding = timed.places()[0]
-            .object()
-            .checked_copy(fixture_bounds(), fixture_storage())
-            .expect("fixture binding fits");
+        let binding = super::copy_object_reference(timed.places()[0].object());
         let binding_json: Value = serde_json::from_str(
             &fsl_eval::simulation::model::reference_canonical_text(&binding).unwrap(),
         )

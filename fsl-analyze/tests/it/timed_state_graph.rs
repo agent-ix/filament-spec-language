@@ -2937,7 +2937,7 @@ fn fr852_gap_analyze(_name: &str, source: &str, items: Value) -> Fr852GapRun {
                     .backend()
                     .expect("the graph item names its backend");
                 output_admission
-                    .admit_output_materialization(backend.as_str().len())
+                    .admit_projected_nodes(1)
                     .expect("the original request admits its output association identity");
                 let backend = backend.clone();
                 fsl_analyze::analyze::analyze_item(
