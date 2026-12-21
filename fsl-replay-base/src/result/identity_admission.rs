@@ -159,7 +159,8 @@ pub(crate) fn effective_matches_node(
         bounds.poll()?;
         let (package, node) = effective_component(part, owner)?;
         if let Some(original) = native.owner_chain().get(index) {
-            equal &= package == original.package() && node == original.node();
+            let package_equal = text_equal(package, original.package(), bounds)?;
+            equal &= package_equal && text_equal(node, original.node(), bounds)?;
         } else {
             equal = false;
         }
@@ -230,6 +231,17 @@ fn effective_component<'d>(
         string("package").ok_or(CauseCodecError::Shape("type"))?,
         string("node").ok_or(CauseCodecError::Shape("type"))?,
     ))
+}
+
+pub(crate) fn text_equal(left: &str, right: &str, bounds: &Bounds) -> Result<bool, Stop> {
+    for (left, right) in left.bytes().zip(right.bytes()) {
+        bounds.poll()?;
+        if left != right {
+            return Ok(false);
+        }
+    }
+    bounds.poll()?;
+    Ok(left.len() == right.len())
 }
 
 #[cfg(test)]
