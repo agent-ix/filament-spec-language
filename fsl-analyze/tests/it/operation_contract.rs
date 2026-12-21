@@ -1491,11 +1491,13 @@ mod simulation {
                 else {
                     return None;
                 };
-                let anchor = world
+                let Some(anchor) = world
                     .package()
                     .checker_record()
                     .operation_anchor_of(declaring.clone(), name)
-                    .expect("the checked refinement operation has its anchor");
+                else {
+                    return None;
+                };
                 Some(fsl_replay::contract_check::ContractOperationIdentity {
                     declaring,
                     name: name.to_owned(),

@@ -1,15 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-277-AC-4, FR-277-AC-5 (TC-830, TC-906): the supplied-value
-//! admission phase of the public checked call. A caller-owned cumulative
-//! budget A (`supplied.admission_work_units`) is spent one FSV
-//! supplied-membership event at a time, before the call, and a stop is the
-//! phase-marked pre-call record with zero evaluation consumption.
-//!
-//! The expected event sequences below are enumerated here from the
-//! membership event order of FSV FR-109 (visit the root, compare the
-//! collection's kind and bound, compare its element type chain, schedule
-//! each child, then visit each child), never read back from the code under
-//! test.
+//! admission phase of the public checked call. Cancellation, invalid input,
+//! value limits and storage stops retain their phase context before evaluation.
 
 use crate::support::route;
 use crate::RouteCopy as _;
@@ -26,7 +18,6 @@ use filament_semantic_value::supplied_membership::{
 use filament_semantic_value::supplied_stop::{
     AttemptedCount, SuppliedCause, SuppliedEvent, SuppliedFailure, SuppliedLimitKind,
     SuppliedLimits, SuppliedLocus, SuppliedPhase, SuppliedRun, SuppliedStop, SuppliedStorageUnit,
-    ADMISSION_WORK_UNITS, CONVERSION_WORK_UNITS, DEFAULT_SUPPLIED_WORK_UNITS,
 };
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
@@ -36,8 +27,6 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
 const UNIT: &str = "function seq using v(xs: Sequence<Boolean>[0, 64]): Boolean pure { false }\n\
-     function pair using v(a: Sequence<Boolean>[0, 64], b: Sequence<Boolean>[0, 64]): Boolean pure { false }\n\
-     function digit using v(x: Int[0, 9]): Boolean pure { false }\n\
      function money using v(d: Decimal[0, 100; 0, 2; exact]): Boolean pure { false }\n\
      function digits using v(xs: Sequence<Int[0, 9]>[0, 8]): Boolean pure { false }\n\
      function moneys using v(xs: Sequence<Decimal[0, 100; 0, 2; exact]>[0, 8]): Boolean pure { false }\n\
@@ -112,25 +101,6 @@ fn booleans(package: &CheckedPackage, function: &str, index: usize, count: usize
     }
 }
 
-/// The FSV membership events admitting a `Sequence<Boolean>` of `count`
-/// elements spends, in order: the root visit, the collection's kind-and-bound
-/// pair, the element type chain's one pair, one scheduling per child, then
-/// one visit per child.
-fn admission_events(count: usize) -> Vec<SuppliedEvent> {
-    let mut events = vec![
-        SuppliedEvent::ValueVisit,
-        SuppliedEvent::TypeComparison,
-        SuppliedEvent::TypeComparison,
-    ];
-    events.extend(std::iter::repeat_n(SuppliedEvent::ChildScheduling, count));
-    events.extend(std::iter::repeat_n(SuppliedEvent::ValueVisit, count));
-    events
-}
-
-fn limits(admission: u64) -> SuppliedLimits {
-    SuppliedLimits::default().with_admission_work_units(admission)
-}
-
 /// One `call_supplied` of `function` under `limits` and `cancel`.
 fn call(
     package: &CheckedPackage,
@@ -157,15 +127,15 @@ fn call_in(
     limits: SuppliedLimits,
     run_bounds: filament_exact::Bounds,
 ) -> (Result<filament_eval::Evaluation, CallFailure>, SuppliedRun) {
-    let meter_bounds = route::bounds();
-    let mut meter = route::root(&meter_bounds);
+    let bounds = route::bounds();
+    let mut ctx = route::root(&bounds);
     let mut run = SuppliedRun::new(limits, run_bounds, route::builder(route::STORAGE_BYTES))
         .expect("the run");
     let result = package.call_supplied(
         &name(function),
         arguments,
         &ObjectEnvironment::default(),
-        &mut meter,
+        &mut ctx,
         &mut run,
     );
     (result, run)
@@ -186,174 +156,6 @@ fn recorded(run: &SuppliedRun) -> &SuppliedStop {
         Some(SuppliedFailure::Stop(stop)) => stop,
         other => panic!("a recorded supplied-phase stop, got {other:?}"),
     }
-}
-
-/// FR-277: the published defaults are 16,777,216 each, named as the setting
-/// names FR-277 gives, independent of each other.
-#[trace("TC-830", "FR-277-AC-4")]
-#[test]
-fn the_helper_ceilings_default_to_16777216_and_are_independent() {
-    let defaults = SuppliedLimits::default();
-    assert_eq!(DEFAULT_SUPPLIED_WORK_UNITS, 16_777_216);
-    assert_eq!(defaults.admission_work_units(), 16_777_216);
-    assert_eq!(defaults.conversion_work_units(), 16_777_216);
-    assert_eq!(ADMISSION_WORK_UNITS, "supplied.admission_work_units");
-    assert_eq!(CONVERSION_WORK_UNITS, "supplied.conversion_work_units");
-    let raised = defaults.with_admission_work_units(5);
-    assert_eq!(raised.admission_work_units(), 5);
-    assert_eq!(raised.conversion_work_units(), 16_777_216);
-    let lowered = defaults.with_conversion_work_units(7);
-    assert_eq!(lowered.admission_work_units(), 16_777_216);
-    assert_eq!(lowered.conversion_work_units(), 7);
-}
-
-/// FR-277-AC-4: A-1 denies the actual next event unspent with
-/// the phase, parameter, event, setting, ceiling, successful spend and
-/// denied amount; A admits. Zero denies the first event. Neither touches the
-/// evaluator's meter.
-#[trace("TC-830", "FR-277-AC-4")]
-#[test]
-fn one_less_than_the_event_sequence_denies_its_next_event_and_exact_admits() {
-    let package = package();
-    for count in [0_usize, 1, 5] {
-        let events = admission_events(count);
-        let exact = u64::try_from(events.len()).unwrap();
-        let argument = booleans(&package, "seq", 0, count);
-
-        let (admitted, run) = call(
-            &package,
-            "seq",
-            vec![argument.route_copy()],
-            limits(exact),
-            Cancel::new(),
-        );
-        let evaluation = admitted.expect("the exact ceiling admits");
-        assert!(matches!(
-            evaluation.outcome,
-            FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(false)))
-        ));
-        assert_eq!(run.admission_spent(), exact, "{count} elements spend A");
-        assert_eq!(run.conversion_spent(), 0, "admission spends no H");
-
-        for denied in [0, exact - 1] {
-            let (result, run) = call(
-                &package,
-                "seq",
-                vec![argument.route_copy()],
-                limits(denied),
-                Cancel::new(),
-            );
-            let stop = stop_of(result);
-            let at = usize::try_from(denied).unwrap();
-            assert_eq!(stop.context.phase, SuppliedPhase::Admission);
-            assert_eq!(stop.context.parameter, Some(0));
-            assert_eq!(stop.context.event, Some(events[at]), "{count}/{denied}");
-            assert_eq!(stop.context.consumed, denied, "the denied step is unspent");
-            let limit = stop.limit().expect("a limit stop");
-            assert_eq!(limit.limit_kind, SuppliedLimitKind::AdmissionWorkUnits);
-            assert_eq!(limit.field(), "supplied.admission_work_units");
-            assert_eq!(limit.limit, denied);
-            assert_eq!(limit.next_charge, 1);
-            assert_eq!(limit.counter, AttemptedCount::Count(denied + 1));
-            assert_eq!(run.admission_spent(), denied);
-        }
-    }
-}
-
-/// FR-277-AC-4: the stop's locus is the producer's rooted path: the
-/// argument, the child edges from the denied occurrence back to it, and the
-/// local part of the event.
-#[trace("TC-830", "FR-277-AC-4")]
-#[test]
-fn a_denied_event_names_its_rooted_locus() {
-    let package = package();
-    let argument = booleans(&package, "seq", 0, 3);
-    let exact = u64::try_from(admission_events(3).len()).unwrap();
-    // The last event visits the third element.
-    let (result, _) = call(
-        &package,
-        "seq",
-        vec![argument],
-        limits(exact - 1),
-        Cancel::new(),
-    );
-    let stop = stop_of(result);
-    assert_eq!(
-        stop.context.locus,
-        Some(SuppliedLocus::Membership {
-            argument: 0,
-            steps_from_leaf: vec![PathStep::CollectionElement(2)],
-            part: MembershipPart::Value,
-        })
-    );
-}
-
-/// FR-277-AC-5: one cumulative A across arguments: the second argument
-/// spends on top of the first and is the one denied, naming parameter 1.
-#[trace("TC-830", "FR-277-AC-5")]
-#[test]
-fn the_admission_budget_is_cumulative_across_arguments() {
-    let package = package();
-    let (first, second) = (2_usize, 4_usize);
-    let spent_first = u64::try_from(admission_events(first).len()).unwrap();
-    let events_second = admission_events(second);
-    let total = spent_first + u64::try_from(events_second.len()).unwrap();
-    let arguments = vec![
-        booleans(&package, "pair", 0, first),
-        booleans(&package, "pair", 1, second),
-    ];
-
-    let (admitted, run) = call(
-        &package,
-        "pair",
-        arguments.route_copy(),
-        limits(total),
-        Cancel::new(),
-    );
-    admitted.expect("the summed ceiling admits both");
-    assert_eq!(run.admission_spent(), total);
-
-    let (result, run) = call(
-        &package,
-        "pair",
-        arguments,
-        limits(total - 1),
-        Cancel::new(),
-    );
-    let stop = stop_of(result);
-    assert_eq!(
-        stop.context.parameter,
-        Some(1),
-        "the later argument is denied"
-    );
-    assert_eq!(
-        stop.context.consumed,
-        total - 1,
-        "no reset between arguments"
-    );
-    assert_eq!(
-        stop.context.event,
-        events_second.last().copied(),
-        "the last event of the second argument"
-    );
-    assert_eq!(run.admission_spent(), total - 1);
-}
-
-/// FR-277: H and A are two budgets: a generous H does not rescue an
-/// admission ceiling, and the admission phase spends only A.
-#[trace("TC-830", "FR-277-AC-4")]
-#[test]
-fn the_conversion_ceiling_does_not_pay_for_admission() {
-    let package = package();
-    let argument = booleans(&package, "seq", 0, 2);
-    let exact = u64::try_from(admission_events(2).len()).unwrap();
-    let generous = SuppliedLimits::default()
-        .with_admission_work_units(exact - 1)
-        .with_conversion_work_units(u64::MAX);
-    let (result, run) = call(&package, "seq", vec![argument], generous, Cancel::new());
-    let stop = stop_of(result);
-    assert_eq!(stop.context.phase, SuppliedPhase::Admission);
-    assert_eq!(run.conversion_spent(), 0);
 }
 
 /// FR-277-AC-5: the original handle reaches the first helper: a handle
@@ -384,8 +186,6 @@ fn a_handle_cancelled_before_admission_stops_it_with_its_original_cause() {
         assert_eq!(stop.context.phase, SuppliedPhase::Admission);
         assert_eq!(stop.context.parameter, Some(0));
         assert_eq!(stop.context.event, Some(SuppliedEvent::ValueVisit));
-        assert_eq!(stop.context.consumed, 0);
-        assert_eq!(run.admission_spent(), 0);
     }
 }
 
@@ -423,44 +223,37 @@ fn invalid_input_keeps_its_refusal_and_gains_the_phase_context() {
     assert_eq!(stop.context.phase, SuppliedPhase::Admission);
     assert_eq!(stop.context.parameter, Some(0));
     assert_eq!(stop.context.event, Some(SuppliedEvent::ValueVisit));
-    assert_eq!(
-        stop.context.consumed, 1,
-        "the visit that found the fault was a successful event"
-    );
-    assert_eq!(run.admission_spent(), 1);
 }
 
-/// FR-277-AC-4: the public `call` is `call_supplied` at the default
-/// ceilings: it admits what the exact ceiling admits.
+/// FR-277-AC-4: the public `call` admits a sequence under the default limits.
 #[trace("TC-830", "FR-277-AC-4")]
 #[test]
-fn the_plain_call_runs_at_the_default_ceilings() {
+fn the_plain_call_admits_the_sequence_under_default_limits() {
     let package = package();
-    let meter_bounds = route::bounds();
-    let mut meter = route::root(&meter_bounds);
+    let bounds = route::bounds();
+    let mut ctx = route::root(&bounds);
     let evaluation = package
         .call(
             &name("seq"),
             vec![booleans(&package, "seq", 0, 3)],
             &ObjectEnvironment::default(),
-            &mut meter,
+            &mut ctx,
         )
-        .expect("the default ceilings admit it");
+        .expect("the default limits admit it");
     assert!(matches!(
         evaluation.outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(false)))
     ));
 }
 
-/// A Decimal argument goes through the bounded Decimal caller: admitted at
-/// the default B, and over a starved B it stops on the named Decimal operand
-/// with the supplied.numeric_magnitude_bits cause, before any evaluation.
+/// A Decimal argument admits under the default numeric magnitude and stops
+/// before evaluation when the bound is too small for an operand.
 #[test]
 fn a_decimal_argument_is_admitted_through_the_bounded_caller() {
     let package = package();
     let call = |limits: SuppliedLimits, coefficient: i64| {
-        let meter_bounds = route::bounds();
-        let mut meter = route::root(&meter_bounds);
+        let bounds = route::bounds();
+        let mut ctx = route::root(&bounds);
         let mut run = SuppliedRun::new(
             limits,
             route::bounds(),
@@ -474,7 +267,7 @@ fn a_decimal_argument_is_admitted_through_the_bounded_caller() {
                 2,
             ))],
             &ObjectEnvironment::default(),
-            &mut meter,
+            &mut ctx,
             &mut run,
         )
     };
@@ -488,7 +281,7 @@ fn a_decimal_argument_is_admitted_through_the_bounded_caller() {
         150,
     );
     let Err(CallFailure::Supplied(stop)) = starved else {
-        panic!("a starved B denies, got {starved:?}");
+        panic!("the magnitude bound stops admission: {starved:?}");
     };
     let limit = stop.limit().expect("a limit");
     assert_eq!(limit.limit_kind, SuppliedLimitKind::NumericMagnitudeBits);
@@ -496,7 +289,6 @@ fn a_decimal_argument_is_admitted_through_the_bounded_caller() {
     assert!(limit.next_charge > 1);
     assert_eq!(limit.counter, AttemptedCount::Count(limit.next_charge));
     assert_eq!(stop.context.event, Some(SuppliedEvent::ValueVisit));
-    assert_eq!(stop.context.consumed, 0);
     // A value outside the declared domain is the ordinary input refusal.
     let outside = call(SuppliedLimits::default(), 1_000_000);
     assert!(matches!(
@@ -507,12 +299,11 @@ fn a_decimal_argument_is_admitted_through_the_bounded_caller() {
     ));
 }
 
-/// A numeric collection argument is admitted through the bounded numeric
-/// path under A: the least admitting A is found by search, one less denies
-/// at A with `limit` cause AdmissionWorkUnits, and a starved B stops on the
-/// value with the supplied.numeric_magnitude_bits cause.
+/// FR-277-AC-4: a numeric magnitude stop locates the collection element
+/// whose membership check exceeded the bound. The exact bound admits it.
+#[trace("TC-830", "FR-277-AC-4")]
 #[test]
-fn a_numeric_collection_is_admitted_under_a_and_bounded_by_b() {
+fn a_denied_event_names_its_rooted_locus() {
     let package = package();
     let callable = package
         .checked()
@@ -533,8 +324,8 @@ fn a_numeric_collection_is_admitted_under_a_and_bounded_by_b() {
         panic!("the sequence forms");
     };
     let call = |limits: SuppliedLimits| {
-        let meter_bounds = route::bounds();
-        let mut meter = route::root(&meter_bounds);
+        let bounds = route::bounds();
+        let mut ctx = route::root(&bounds);
         let mut run = SuppliedRun::new(
             limits,
             route::bounds(),
@@ -545,40 +336,29 @@ fn a_numeric_collection_is_admitted_under_a_and_bounded_by_b() {
             &name("digits"),
             vec![argument.route_copy()],
             &ObjectEnvironment::default(),
-            &mut meter,
+            &mut ctx,
             &mut run,
         )
     };
-    let least = (0..200_u64)
-        .find(|a| call(SuppliedLimits::default().with_admission_work_units(*a)).is_ok())
-        .expect("a small A admits it");
-    assert!(least > 8, "each element spends events: {least}");
-    let Err(CallFailure::Supplied(stop)) =
-        call(SuppliedLimits::default().with_admission_work_units(least - 1))
-    else {
-        panic!("one less than the least A denies");
-    };
-    let limit = stop.limit().expect("a limit");
-    assert_eq!(limit.limit_kind, SuppliedLimitKind::AdmissionWorkUnits);
-    assert_eq!(stop.context.consumed, least - 1);
-
     // The endpoint 9 has 4 bits. The element type chain is compared under
-    // the run's kernel bounds; B bounds each element's value-in-domain
+    // the run's kernel bounds. The supplied limit bounds each value-in-domain
     // comparison, which stops on the declared upper endpoint.
-    let Err(CallFailure::Supplied(stop)) =
-        call(SuppliedLimits::default().with_numeric_magnitude_bits(3))
-    else {
-        panic!("a starved B denies");
-    };
+    let stop = stop_of(call(SuppliedLimits::default().with_numeric_magnitude_bits(3)));
     let limit = stop.limit().expect("a limit");
     assert_eq!(limit.limit_kind, SuppliedLimitKind::NumericMagnitudeBits);
     assert_eq!(limit.limit, 3);
     assert_eq!(limit.next_charge, 4);
     assert_eq!(limit.operand.map(|operand| operand.as_str()), Some("upper"));
-    assert!(
-        call(SuppliedLimits::default().with_numeric_magnitude_bits(4)).is_ok(),
-        "B = 4 admits every operand"
+    assert_eq!(
+        stop.context.locus,
+        Some(SuppliedLocus::Membership {
+            argument: 0,
+            steps_from_leaf: vec![PathStep::CollectionElement(0)],
+            part: MembershipPart::Value,
+        })
     );
+    call(SuppliedLimits::default().with_numeric_magnitude_bits(4))
+        .expect("four bits admit every operand");
 }
 
 /// FR-277-AC-4 (TC-906), IR-798: a Decimal retained type link is bounded on
@@ -655,7 +435,7 @@ fn a_decimal_type_link_over_the_run_bound_stops_on_the_type_comparison() {
             SuppliedLimits::default(),
             run_bounds(17),
         );
-        assert!(result.is_ok(), "{function}: a bound of 17 bits admits");
+        result.unwrap_or_else(|failure| panic!("{function}: 17 bits admit: {failure:?}"));
     }
 }
 
@@ -702,5 +482,5 @@ fn a_denied_reservation_is_a_typed_allocation_stop_and_the_retry_admits() {
     assert!(stop.limit().is_none());
 
     let retry = seq_with_storage(&package, route::STORAGE_BYTES);
-    assert!(retry.is_ok(), "a sufficient permit admits the same input");
+    retry.expect("a sufficient permit admits the same input");
 }

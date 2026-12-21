@@ -34,6 +34,15 @@ mod family_incomplete_call_wire_tests {
         }
     }
 
+    fn write(report: &ClauseRunReport) -> Vec<u8> {
+        write_clause_run_result(report).unwrap_or_else(|error| match error {
+            fsl_replay_spine::spine::NativeRunResultError::Stopped(stop) => {
+                std::panic::panic_any(stop)
+            }
+            other => panic!("the fixture clause report is writable: {other:?}"),
+        })
+    }
+
     #[test]
     #[trace("FR-710-AC-16", "FR-109-AC-2")]
     fn missing_name_guidance_is_selection_aware_and_round_trips() {
@@ -151,14 +160,10 @@ mod family_incomplete_call_wire_tests {
             !fsl_replay_spine::spine::same_clause_run_disposition(&before, &changed, None)
                 .expect("valid public refusal fields")
         );
-        let before_wire: serde_json::Value = serde_json::from_slice(
-            &write_clause_run_result(&before).expect("public before report"),
-        )
-        .expect("native JSON");
-        let after_wire: serde_json::Value = serde_json::from_slice(
-            &write_clause_run_result(&changed).expect("public after report"),
-        )
-        .expect("native JSON");
+        let before_wire: serde_json::Value =
+            serde_json::from_slice(&write(&before)).expect("native JSON");
+        let after_wire: serde_json::Value =
+            serde_json::from_slice(&write(&changed)).expect("native JSON");
         assert_eq!(
             before_wire["disposition"]["outcome"]["fields"]["bound"],
             "9"
@@ -198,10 +203,9 @@ mod family_incomplete_call_wire_tests {
             ),
         ];
         for (error, code, cause, fields) in cases {
-            let bytes = write_clause_run_result(&report(ClauseDisposition::TemporalRefusal(
+            let bytes = write(&report(ClauseDisposition::TemporalRefusal(
                 TemporalTraceRefusal::Encoding(error),
-            )))
-            .expect("a resource refusal writes");
+            )));
             let value: serde_json::Value = serde_json::from_slice(&bytes).expect("native JSON");
             assert_eq!(value["disposition"]["outcome"]["code"], code);
             assert_eq!(value["disposition"]["outcome"]["cause"], cause);
@@ -225,10 +229,9 @@ mod family_incomplete_call_wire_tests {
             value_path: None,
             source: None,
         };
-        let bytes = write_clause_run_result(&report(ClauseDisposition::Evaluate(
+        let bytes = write(&report(ClauseDisposition::Evaluate(
             CallOutcome::FamilyIncomplete(cause),
-        )))
-        .expect("the call writer emits the semantic-incomplete outcome");
+        )));
         let NativeRunResult::Clause(record) = read_native_run_result(&bytes)
             .expect("the strict reader accepts the call writer's semantic-incomplete row")
         else {
@@ -265,8 +268,7 @@ mod family_incomplete_call_wire_tests {
             },
             location: None,
         });
-        let bytes = write_clause_run_result(&report(ClauseDisposition::Evaluate(incomplete)))
-            .expect("the search-limit incomplete writer remains available");
+        let bytes = write(&report(ClauseDisposition::Evaluate(incomplete)));
         let NativeRunResult::Clause(record) = read_native_run_result(&bytes).unwrap() else {
             panic!("a clause result")
         };
@@ -283,8 +285,7 @@ mod family_incomplete_call_wire_tests {
             code: CatalogCode::new("wrong_snapshot", "wrong-anchor"),
             location: None,
         });
-        let bytes = write_clause_run_result(&report(ClauseDisposition::Evaluate(refused)))
-            .expect("the refusal writer remains available");
+        let bytes = write(&report(ClauseDisposition::Evaluate(refused)));
         let NativeRunResult::Clause(record) = read_native_run_result(&bytes).unwrap() else {
             panic!("a clause result")
         };
@@ -332,7 +333,7 @@ mod execution_refusal_tests {
             disposition: crate::spine::clause::ClauseDisposition::ArgumentRefusal(Box::new(refusal)),
         };
         let fields = |refusal: RunRefusal| -> serde_json::Value {
-            let bytes = fsl_replay_spine::spine::write_clause_run_result(&report(refusal)).expect("writes");
+            let bytes = write(&report(refusal));
             let document: serde_json::Value = serde_json::from_slice(&bytes).expect("JSON");
             document["disposition"]["refusal"].clone()
         };

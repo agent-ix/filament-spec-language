@@ -770,8 +770,18 @@ fn an_exhausted_integer_bit_bound_propagates_stop() {
         ..UNLIMITED
     };
     let refusal = refused(world.run(&["P"], trace.as_bytes(), value_limits, &Cancel::new()));
-    let MonitorRefusal::Admission { position: 0, failure } = refusal else {
-        panic!("the first position carries the value-limit stop: {refusal:?}");
+    let failure = match refusal {
+        MonitorRefusal::Admission { position: 0, failure } => failure,
+        MonitorRefusal::Admission {
+            failure,
+            ..
+        } => match *failure {
+            fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
+                std::panic::panic_any(stop)
+            }
+            other => panic!("the first position carries the value-limit stop: {other:?}"),
+        },
+        other => panic!("the first position carries the value-limit stop: {other:?}"),
     };
     assert!(matches!(
         *failure,

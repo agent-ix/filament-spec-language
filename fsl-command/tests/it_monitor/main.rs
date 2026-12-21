@@ -31,12 +31,13 @@ mod negotiation;
 /// Read package documents under a fresh bounded fixture context.
 pub(crate) fn fixture_package_input<'a>(
     documents: impl IntoIterator<Item = &'a [u8]>,
-) -> Result<
-    fsl_model_intake::ModelPackageInput,
-    impl std::fmt::Debug,
-> {
+) -> Result<fsl_model_intake::ModelPackageInput, fsl_semantics::model::normalize::ModelRefusal> {
     let context = fsl_replay_base::test_support::FixtureContext::new();
-    fsl_model_intake::package_input(documents, context.bounds(), context.storage())
+    match fsl_model_intake::package_input(documents, context.bounds(), context.storage()) {
+        Ok(packages) => Ok(packages),
+        Err(fsl_model_intake::ReadFailure::Refused(refusal)) => Err(refusal),
+        Err(fsl_model_intake::ReadFailure::Stopped(stop)) => std::panic::panic_any(stop),
+    }
 }
 
 /// Run one package temporal request under a fresh bounded fixture context.
@@ -82,7 +83,7 @@ pub(crate) fn expect_completed(
 ) -> filament_exact::Value {
     match outcome {
         filament_exact::Outcome::Completed(value) => value,
-        filament_exact::Outcome::Stopped(stop) => panic!("fixture value construction stopped: {stop:?}"),
+        filament_exact::Outcome::Stopped(stop) => std::panic::panic_any(stop),
     }
 }
 

@@ -35,7 +35,6 @@ const SAME_IDENTITY: Clause = Clause {
 const ADVANCES: Clause = Clause {
     name: "VersionAdvances",
 };
-const VALUE_LIMIT: Clause = Clause { name: "ValueLimitProbe" };
 
 #[derive(Clone, Copy)]
 pub(crate) enum Input {
@@ -59,6 +58,7 @@ pub(crate) struct CaseSpec {
     pub complete: bool,
     pub include_model: bool,
     pub integer_bits: Option<u64>,
+    pub value_occurrences: Option<u64>,
 }
 
 const PARENT_CASE: CaseSpec = CaseSpec {
@@ -72,6 +72,7 @@ const PARENT_CASE: CaseSpec = CaseSpec {
     complete: true,
     include_model: true,
     integer_bits: None,
+    value_occurrences: None,
 };
 
 // Defining a case adds it to both the enum and generated list; the test oracle's
@@ -152,15 +153,16 @@ cases! {
     MissingModel => CaseSpec { id: "missing-model", include_model: false, ..PARENT_CASE },
     ValueLimit => CaseSpec {
         id: "value-limit-stop",
-        clause: VALUE_LIMIT,
-        input: Input::Current {
-            rows: &[ROOT],
-            self_key: "root",
-            other: None,
+        clause: ADVANCES,
+        input: Input::Update {
+            pre: &[ROOT, Row { version: 1, ..CHILD }],
+            post: &[ROOT, Row { version: 1, ..CHILD }],
+            result: true,
         },
-        // The field and 1023 literal fit in 10 bits; their evaluated sum 1024
-        // needs 11 bits and stops in the selected invariant.
-        integer_bits: Some(10),
+        integer_bits: None,
+        // One occurrence admits the first compile-time value; evaluation
+        // needs another occurrence and stops at the bounded expression.
+        value_occurrences: Some(1),
         ..PARENT_CASE
     },
     Unchanged => CaseSpec {

@@ -976,6 +976,7 @@ fn translated() -> front_end::CheckedUnit {
 /// Which code blocks the test backend admitted and retained.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Step {
+    TranslatedNode,
     ChargedBlock(u64),
     KeptBlock(u64),
 }
@@ -1031,11 +1032,9 @@ impl Translator {
         None
     }
 
-    /// Record a block charge and the block it admitted.
-    fn record(&self, step: Step, effect: Step) {
-        let mut log = self.log.lock().expect("the log lock");
-        log.push(step);
-        log.push(effect);
+    /// Record a translated node or block admission event.
+    fn record(&self, step: Step) {
+        self.log.lock().expect("the log lock").push(step);
     }
 }
 
@@ -1078,6 +1077,7 @@ impl ExecutionBackend for Translator {
                     refused = Some((construct, node.location().clone()));
                     break;
                 }
+                self.record(Step::TranslatedNode);
                 nodes.push(node.id());
                 pending.extend(node.children().into_iter().rev());
             }
@@ -1097,10 +1097,8 @@ impl ExecutionBackend for Translator {
             for _ in &nodes {
                 meter.charge_block(BLOCK_BYTES)?;
                 let seen = self.observed.fetch_add(1, Ordering::SeqCst) + 1;
-                self.record(
-                    Step::ChargedBlock(BLOCK_BYTES),
-                    Step::KeptBlock(BLOCK_BYTES),
-                );
+                self.record(Step::ChargedBlock(BLOCK_BYTES));
+                self.record(Step::KeptBlock(BLOCK_BYTES));
                 if self.pause_at == Some(seen) {
                     while cancel.cause().is_none() {
                         std::thread::yield_now();
@@ -1151,8 +1149,11 @@ fn prepare_code_byte_limits_and_cancellation_keep_their_outcomes() {
         .prepare(unit.package(), &entries, &at_count, &Cancel::new())
         .expect("at the byte ceiling prepare succeeds");
     let steps = exact.steps();
-    assert_eq!(steps.len() as u64, 2 * nodes);
-    for pair in steps.chunks(2) {
+    assert_eq!(steps.len() as u64, 3 * nodes);
+    assert!(steps[..nodes as usize]
+        .iter()
+        .all(|step| *step == Step::TranslatedNode));
+    for pair in steps[nodes as usize..].chunks(2) {
         assert!(
             matches!(pair, [Step::ChargedBlock(BLOCK_BYTES), Step::KeptBlock(BLOCK_BYTES)]),
             "a byte charge precedes its block: {pair:?}"

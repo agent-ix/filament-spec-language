@@ -21,14 +21,14 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use filament_eval::{CallFailure, FamilyOutcome};
 use filament_exact::{
     CardinalityBound, CollectionKind, CollectionType, DecimalType, Integer, IntegerInterval,
-    Outcome, RationalDomain, RoundingMode, Value, ValueType,
+    Outcome, RationalDomain, RoundingMode, Stop, Value, ValueType,
 };
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_forms::Expression;
 use fsl_package::CheckedPackage;
 use fsl_proptest_policy as prop;
-use fsl_semantics::check::PackageDeclarations;
+use fsl_semantics::check::{CheckCause, PackageDeclarations};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 use proptest::prelude::*;
@@ -459,8 +459,8 @@ fn parsed_unit(function: &str) -> PackageDeclarations {
     .expect("the unit assembles")
 }
 
-/// The refusal text when the checker refuses the expression.
-fn check(case: &Case) -> Result<Checked, String> {
+/// The checked expression, a skipped semantic refusal, or a typed stop.
+fn check(case: &Case) -> Result<Option<Checked>, Stop> {
     // The body is read from a function that is never checked; the package
     // that is checked holds a trivial function.
     let body: Expression = parsed_unit(&format!(
@@ -478,15 +478,20 @@ fn check(case: &Case) -> Result<Checked, String> {
             &fsl_eval::value::S6aRewardEvaluator,
         )
         .expect("a trivial package checks");
-    let expression = graph
-        .check_expression(
-            parameters(case),
-            &body,
-            None,
-            CheckMode::Linked,
-            CheckingLimits::default(),
-        )
-        .map_err(|refusal| format!("{refusal:?}"))?;
+    let expression = match graph.check_expression(
+        parameters(case),
+        &body,
+        None,
+        CheckMode::Linked,
+        CheckingLimits::default(),
+    ) {
+        Ok(expression) => expression,
+        Err(refusal) => match *refusal.cause {
+            CheckCause::Stopped(stop) => return Err(stop),
+            CheckCause::TypeCheckStorage(stop) => return Err(Stop::Physical(stop)),
+            _ => return Ok(None),
+        },
+    };
     let node_type = built(
         expression
             .term()
@@ -495,11 +500,11 @@ fn check(case: &Case) -> Result<Checked, String> {
             .value_type()
             .checked_copy(&bounds(), &storage()),
     );
-    Ok(Checked {
+    Ok(Some(Checked {
         package: CheckedPackage::link(graph),
         expression,
         node_type,
-    })
+    }))
 }
 
 /// A copy of `value` under the roomy fixture limits.
@@ -524,6 +529,7 @@ fn admits(ty: &ValueType, value: &Value) -> bool {
 enum Run {
     Completed(Value),
     NotCompleted(String),
+    Stopped(Stop),
     Failed(String),
 }
 
@@ -540,8 +546,12 @@ fn run(case: &Case, checked: &Checked) -> Run {
     match result {
         Ok(evaluation) => match evaluation.outcome {
             FamilyOutcome::Evaluated(Outcome::Completed(value)) => Run::Completed(value),
+            FamilyOutcome::Evaluated(Outcome::Stopped(
+                stop @ (Stop::Cancelled { .. } | Stop::ValueLimit { .. } | Stop::Physical(_)),
+            )) => Run::Stopped(stop),
             other => Run::NotCompleted(format!("{other:?}")),
         },
+        Err(CallFailure::Cancelled(cause)) => Run::Stopped(Stop::Cancelled { cause }),
         Err(CallFailure::Fault(fault)) => Run::Failed(format!("internal fault: {fault:?}")),
         Err(other) => Run::Failed(format!("call failure: {other:?}")),
     }
@@ -619,19 +629,25 @@ fn p1_completed_values_lie_inside_the_checked_type() {
         prop::config(256),
         &cases(),
         move |case| {
-            let Ok(checked) = check(&case) else {
-                return Ok(());
+            let checked = match check(&case) {
+                Ok(Some(checked)) => checked,
+                Ok(None) => return Ok(()),
+                Err(stop) => return Err(TestCaseError::fail(format!("{stop:?}\n{case:?}"))),
             };
-            if let Run::Completed(value) = run(&case, &checked) {
-                *counter.borrow_mut().entry(case.family).or_default() += 1;
-                inside(&value, &checked.node_type).map_err(|why| {
-                    TestCaseError::fail(format!(
-                        "{why}\n{}\nvalue: {value:?}",
-                        describe(&case, &checked)
-                    ))
-                })?;
+            match run(&case, &checked) {
+                Run::Completed(value) => {
+                    *counter.borrow_mut().entry(case.family).or_default() += 1;
+                    inside(&value, &checked.node_type).map_err(|why| {
+                        TestCaseError::fail(format!(
+                            "{why}\n{}\nvalue: {value:?}",
+                            describe(&case, &checked)
+                        ))
+                    })
+                }
+                Run::Stopped(stop) => Err(TestCaseError::fail(format!("{stop:?}\n{case:?}"))),
+                Run::Failed(why) => Err(TestCaseError::fail(format!("{why}\n{case:?}"))),
+                Run::NotCompleted(_) => Ok(()),
             }
-            Ok(())
         },
     )
     .unwrap();
@@ -651,20 +667,23 @@ fn p2_no_completed_call_returns_runtime_invariant() {
         &cases(),
         move |case| {
             let outcome = catch_unwind(AssertUnwindSafe(|| {
-                check(&case).ok().map(|checked| {
-                    let result = run(&case, &checked);
-                    (describe(&case, &checked), result)
+                check(&case).map(|checked| {
+                    checked.map(|checked| {
+                        let result = run(&case, &checked);
+                        (describe(&case, &checked), result)
+                    })
                 })
             }));
-            let Ok(checked) = outcome else {
-                return Err(TestCaseError::fail(format!("panic\n{case:?}")));
-            };
-            let Some((shown, result)) = checked else {
-                return Ok(());
+            let (shown, result) = match outcome {
+                Ok(Ok(Some(checked))) => checked,
+                Ok(Ok(None)) => return Ok(()),
+                Ok(Err(stop)) => return Err(TestCaseError::fail(format!("{stop:?}\n{case:?}"))),
+                Err(_) => return Err(TestCaseError::fail(format!("panic\n{case:?}"))),
             };
             *counter.borrow_mut().entry(case.family).or_default() += 1;
             match result {
                 Run::Completed(_) => Ok(()),
+                Run::Stopped(stop) => Err(TestCaseError::fail(format!("{stop:?}\n{shown}"))),
                 Run::Failed(why) => Err(TestCaseError::fail(format!("{why}\n{shown}"))),
                 Run::NotCompleted(why) => {
                     let allowed = RUN_TIME_ONLY.iter().any(|(name, refusal)| {

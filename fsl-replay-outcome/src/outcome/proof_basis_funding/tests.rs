@@ -44,9 +44,9 @@ fn number() -> ExactRational {
         fixture_bounds(),
         fixture_storage(),
     )
-    .expect("the fixture rational fits the fixture bounds");
+    .unwrap_or_else(std::panic::panic_any);
     ExactRational::new(value, fixture_bounds(), fixture_storage())
-        .expect("the fixture rational spells under the fixture bounds")
+        .unwrap_or_else(std::panic::panic_any)
 }
 
 fn dynamic_basis() -> ProofBasis {
@@ -132,7 +132,8 @@ fn basis_projection_exact_and_one_byte_short_preserve_original_and_same_wire() {
     let identity = entries_pointer(&source);
     let measured = storage(1_000_000);
     let seed = measured.reserve(7).unwrap();
-    let projected = project(&source, &WireLimits::new(fixture_bounds(), &measured)).unwrap();
+    let projected = project(&source, &WireLimits::new(fixture_bounds(), &measured))
+        .unwrap_or_else(std::panic::panic_any);
     let retained = measured.live();
     let expected = serde_json::to_value(&source).unwrap();
     assert_eq!(serde_json::to_value(&projected).unwrap(), expected);
@@ -155,7 +156,8 @@ fn basis_projection_exact_and_one_byte_short_preserve_original_and_same_wire() {
     }
     let exact = storage(lower);
     let _exact_seed = exact.reserve(seed.bytes()).unwrap();
-    let exact_copy = project(&source, &WireLimits::new(fixture_bounds(), &exact)).unwrap();
+    let exact_copy = project(&source, &WireLimits::new(fixture_bounds(), &exact))
+        .unwrap_or_else(std::panic::panic_any);
     assert_eq!(exact.live(), retained);
     assert_eq!(serde_json::to_value(exact_copy).unwrap(), expected);
 
@@ -220,7 +222,7 @@ fn basis_projection_canonical_frame_preserves_every_variant_and_bounded_dimensio
                     fixture_bounds(),
                     fixture_storage(),
                 )
-                .unwrap(),
+                .unwrap_or_else(std::panic::panic_any),
                 jumps: 19,
                 exhaustive: [fsl_replay_base::proof_result::bound_dimension::BoundDimension::Jumps, fsl_replay_base::proof_result::bound_dimension::BoundDimension::Time]
                     .into_iter()
@@ -264,7 +266,7 @@ fn basis_projection_canonical_frame_preserves_every_variant_and_bounded_dimensio
     let storage = storage(1_000_000);
     let limits = WireLimits::new(fixture_bounds(), &storage);
     for (kind, source) in cases {
-        let copied = project(&source, &limits).unwrap();
+        let copied = project(&source, &limits).unwrap_or_else(std::panic::panic_any);
         let wire = serde_json::to_value(&copied).unwrap();
         assert_eq!(wire, serde_json::to_value(&source).unwrap());
         assert_eq!(wire["type"], kind);
@@ -304,10 +306,11 @@ fn basis_projection_existing_shared_source_does_not_copy_owned_basis() {
         certification: Certification::Certified,
     }
     .try_split_for_retention(limits.bounds, limits.storage)
-    .unwrap();
+    .unwrap_or_else(std::panic::panic_any);
     let record = TerminalRecord::from_value(RequestIndex::new(0), shared);
     let used = storage.live();
-    let item = OutcomeItem::terminal_item_using(&record, &mut output, &limits).unwrap();
+    let item = OutcomeItem::terminal_item_using(&record, &mut output, &limits)
+        .unwrap_or_else(std::panic::panic_any);
     assert_eq!(storage.live(), used);
     let Some(ProofBasisOutput::SharedSource(source)) = item.basis else {
         panic!("existing native source view")

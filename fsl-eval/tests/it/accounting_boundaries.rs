@@ -18,7 +18,7 @@ use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::supplied_stop::SuppliedCause;
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_forms::Expression;
-use fsl_foundation::QualifiedName;
+use fsl_foundation::{QualifiedName, QualifiedNameError};
 use fsl_package::CheckedPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
@@ -80,8 +80,7 @@ fn package_of(declarations: &str) -> CheckedPackage {
         fsl_cst::SyntaxLimits::default()
             .with_tokens(1 << 24)
             .with_nodes(1 << 24)
-            .with_source_bytes(1 << 26)
-            .with_work_units(1 << 40),
+            .with_source_bytes(1 << 26),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -108,8 +107,12 @@ fn package_of(declarations: &str) -> CheckedPackage {
 }
 
 fn name(function: &str) -> QualifiedName {
-    QualifiedName::unqualified(function, &kernel::bounds(), &kernel::storage())
-        .expect("an identifier")
+    QualifiedName::unqualified(function, &kernel::bounds(), &kernel::storage()).unwrap_or_else(
+        |error| match error {
+            QualifiedNameError::Stopped(stop) => std::panic::panic_any(stop),
+            invalid => panic!("fixture name {function:?} is invalid: {invalid}"),
+        },
+    )
 }
 
 fn int(value: i64) -> Value {
@@ -191,7 +194,7 @@ fn call(
         &route::bounds_of(limits),
         route::STORAGE_BYTES,
     )
-    .expect("the call admits its arguments")
+    .unwrap_or_else(std::panic::panic_any)
 }
 
 /// One fixture per value-size limit: the function and its arguments.
@@ -377,7 +380,7 @@ fn a_checked_constant_completes_with_every_value_limit_at_zero() {
             &ObjectEnvironment::default(),
             &mut ctx,
         )
-        .expect("the checked constant evaluates under zero value limits");
+        .unwrap_or_else(std::panic::panic_any);
     assert!(matches!(
         kernel_outcome(evaluation),
         Outcome::Completed(Value::Boolean(true))
@@ -445,7 +448,7 @@ fn a_cancelled_call_and_evaluate_stop_with_the_cause_and_a_fresh_retry_completes
     let retry = call(&package, "link2", vec![int(1)], route::LIMITS);
     assert!(matches!(retry, Outcome::Completed(Value::Boolean(true))));
     let evaluation = evaluate_link0(&package, &route::bounds(), route::STORAGE_BYTES)
-        .expect("a fresh evaluate retry completes");
+        .unwrap_or_else(std::panic::panic_any);
     assert!(matches!(
         kernel_outcome(evaluation),
         Outcome::Completed(Value::Boolean(true))
@@ -563,7 +566,7 @@ fn a_hundred_thousand_record_deep_input_completes_on_a_512_kib_stack() {
         }
         let copy = deep
             .checked_copy(&bounds, &storage)
-            .expect("the deep input copies");
+            .unwrap_or_else(std::panic::panic_any);
         let first = call(&package, "head_above", vec![copy], route::LIMITS);
         assert!(
             matches!(first, Outcome::Completed(Value::Boolean(false))),

@@ -2,7 +2,6 @@
 //! Both canonical consumers use Exact's one finite-binary64 JSON owner.
 
 use super::*;
-use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
 use ix_trace_rs::trace;
 
 #[trace("FSpec-FR-181-AC-26")]
@@ -53,42 +52,24 @@ fn canonical_json_numeric_admission_matches_the_bounded_oracle_and_single_exact_
         let owned = JsonObject::from_json_text(text, &bounds, exec.storage().budget());
         match canonical {
             Some(expected) => assert_eq!(owned.unwrap().canonical_text(), expected),
-            None => assert!(matches!(
-                owned,
-                Err(filament_exact::Stop::Semantic(_))
-            )),
+            None => assert!(matches!(owned, Err(filament_exact::Stop::Semantic(_)))),
         }
         let form = json!({"type":"json_object", "value":text});
         for oracle in [false, true] {
-            let run = std::sync::Mutex::new(
-                SuppliedRun::new(
-                    SuppliedLimits::default(),
-                    bounds.clone(),
-                    filament_exact::StorageBudget::new(
-                        filament_exact::StorageClass::Builder,
-                        crate::route::DEFAULT_BUILDER_BYTES,
-                    ),
-                )
-                .unwrap(),
-            );
-            let mut position = Position {
-                argument: 0,
-                next: 0,
-                run: &run,
-            };
+            let mut conversion = Conversion::new(&exec).unwrap();
             let result = if oracle {
                 forms.oracle_canonical_input(
                     &form,
                     &ValueType::JsonObject,
                     &mut Path::new(),
-                    &mut position,
+                    &mut conversion,
                 )
             } else {
                 forms.canonical_input(
                     &form,
                     &ValueType::JsonObject,
                     &mut Path::new(),
-                    &mut position,
+                    &mut conversion,
                 )
             };
             if admitted {
