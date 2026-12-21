@@ -720,7 +720,12 @@ temporal Projection using inf over (c: M::Call) clock \"model-steps\" on origin 
                 fixture_bounds(),
                 fixture_storage(),
             )
-            .expect("model selection");
+            .unwrap_or_else(|refusal| match refusal.cause {
+                fsl_semantics::model::intake::UnitIntakeCause::Stopped(stop) => {
+                    std::panic::panic_any(stop)
+                }
+                cause => panic!("model selection is admitted: {cause:?}"),
+            });
             let declarations = PackageDeclarations::assemble(
                 parsed.source().reference().clone(),
                 "zone-refusal".to_owned(),

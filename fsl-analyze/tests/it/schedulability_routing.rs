@@ -57,9 +57,9 @@ fn en_7_registers_and_a_schedulability_claim_routes_to_it() {
             })
         })
     .collect::<Result<Vec<_>, _>>()
-    .expect("the source requirement records fit fixture bounds");
+    .unwrap_or_else(|stop| std::panic::panic_any(stop));
     let records = RequirementMap::from_records(records, fixture.bounds(), fixture.storage())
-        .expect("the source requirement map fits fixture bounds");
+        .unwrap_or_else(|stop| std::panic::panic_any(stop));
     let items = items_from_requirements(&records, &registry, None);
     assert_eq!(items.len(), 2);
     for item in &items {
@@ -693,13 +693,13 @@ fn three_task_claim_records_and_package_rows_preserve_occurrence_order() {
             .map(|record| (occurrence, record))
         })
         .collect::<Result<Vec<_>, _>>()
-        .expect("the admitted package requirements fit fixture bounds");
+        .unwrap_or_else(|stop| std::panic::panic_any(stop));
     let package_records = RequirementMap::from_records(
         package_records,
         fixture.bounds(),
         fixture.storage(),
     )
-    .expect("the admitted package requirement map fits fixture bounds");
+    .unwrap_or_else(|stop| std::panic::panic_any(stop));
     let package_items = items_from_requirements(&package_records, &registry, None);
     assert_eq!(
         package_items, source_items,
