@@ -176,7 +176,10 @@ pub(crate) mod ir;
 mod key_order;
 mod temporal_source;
 pub use key_order::{node_keys_within, source_use_text_order, SourceUseKeyOrder};
-pub use temporal_source::{SourcePreparation, SourcePreparedCheckRefusal, SourceUseIdentity};
+pub use temporal_source::{
+    ContextSourcePreparedCheckRefusal, SourcePreparation, SourcePreparedCheckRefusal,
+    SourceUseIdentity,
+};
 mod layer;
 pub(crate) mod lowering;
 mod source_declarations;
@@ -2427,12 +2430,34 @@ impl PackageDeclarations {
         policy: ProtocolRefusals,
         protocol_check_refusals: &mut Vec<ProtocolCheckRefusal>,
     ) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
+        self.check_retaining_protocols_with_execution(
+            mode,
+            limits,
+            cancel,
+            reward_evaluator,
+            policy,
+            protocol_check_refusals,
+            None,
+        )
+    }
+
+    fn check_retaining_protocols_with_execution(
+        self,
+        mode: CheckMode,
+        limits: CheckingLimits,
+        cancel: &Cancel,
+        reward_evaluator: &dyn RewardEvaluator,
+        policy: ProtocolRefusals,
+        protocol_check_refusals: &mut Vec<ProtocolCheckRefusal>,
+        execution: Option<(&filament_exact::Bounds, &filament_exact::StorageBudget)>,
+    ) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
         let run = CheckRun {
             mode,
             limits,
             cancel: cancel.clone(),
             reward_evaluator,
             policy,
+            execution,
         };
         let admitted = retaining::admission::admit(self, &run)?;
         let (mut environment, mut spans, function_inputs, clause_inputs, task_sets, remaining) =

@@ -64,8 +64,7 @@ pub(super) fn execute(
     let bounds = fsl_replay_spine::route::route_bounds(limits.value, cancel);
     let exec = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let mut output = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: super::OUTPUT_WORK_UNITS,
-        output_bytes: fsl_package_base::internal::emit_limit_values(&limits.spine.package.emit()).0,
+        projected_nodes: super::OUTPUT_PROJECTED_NODES,
     });
     command::with_analyze_execution(
         &path.path().join(&request.path),
@@ -97,7 +96,6 @@ pub(super) fn execute(
                     max_input_bytes: limits.replay.input_bytes,
                     bounds: &bounds,
                     storage: exec.builder(),
-                    output: &mut output,
                 },
             );
             match checked {
@@ -107,6 +105,7 @@ pub(super) fn execute(
                         output: &mut output,
                         exec: &exec,
                         path: &file.path,
+                        storage: Vec::new(),
                     }
                     .claims(claims)?;
                     Ok(Execution {
@@ -139,6 +138,7 @@ struct Comparison<'a, 'b> {
     output: &'a mut OutputAdmission,
     exec: &'a fsl_eval::context::EvalContext<'b>,
     path: &'a str,
+    storage: Vec<filament_exact::StorageLease>,
 }
 
 impl Comparison<'_, '_> {
@@ -153,25 +153,40 @@ impl Comparison<'_, '_> {
         }
     }
 
-    fn admit(&mut self, work: usize, storage: usize) -> Result<(), Failure> {
+    fn admit(&mut self, projected_nodes: usize) -> Result<(), Failure> {
         self.exec
             .bounds()
             .poll()
             .map_err(|stop| super::kernel_stop_failure(self.exec, stop))?;
-        let work = u64::try_from(work).map_err(|error| Failure::decode(self.path, error))?;
+        let projected_nodes = u64::try_from(projected_nodes)
+            .map_err(|error| Failure::decode(self.path, error))?;
         self.output
-            .admit_work(work)
-            .map_err(|error| self.denied(error))?;
-        self.output
-            .admit_output_materialization(storage)
+            .admit_projected_nodes(projected_nodes)
             .map_err(|error| self.denied(error))
     }
 
+    fn reserve_storage(&mut self, bytes: usize) -> Result<(), Failure> {
+        self.storage
+            .try_reserve(1)
+            .map_err(|error| Failure::decode(self.path, error))?;
+        let lease = self
+            .exec
+            .builder()
+            .reserve(filament_exact::length_amount(bytes))
+            .map_err(|stop| super::kernel_stop_failure(self.exec, stop))?;
+        self.storage.push(lease);
+        Ok(())
+    }
+
     fn array(&mut self, entries: usize) -> Result<Vec<Value>, Failure> {
+        let projected_nodes = entries
+            .checked_add(1)
+            .ok_or_else(|| Failure::decode(self.path, "attachment comparison array size"))?;
         let bytes = entries
             .checked_mul(std::mem::size_of::<Value>())
             .ok_or_else(|| Failure::decode(self.path, "attachment comparison array size"))?;
-        self.admit(entries, bytes)?;
+        self.admit(projected_nodes)?;
+        self.reserve_storage(bytes)?;
         let mut output = Vec::new();
         output
             .try_reserve_exact(entries)
@@ -180,7 +195,8 @@ impl Comparison<'_, '_> {
     }
 
     fn text(&mut self, value: &'static str) -> Result<Value, Failure> {
-        self.admit(value.len(), value.len())?;
+        self.admit(1)?;
+        self.reserve_storage(value.len())?;
         Ok(Value::String(value.to_owned()))
     }
 
@@ -188,10 +204,14 @@ impl Comparison<'_, '_> {
         &mut self,
         fields: [(&'static str, Value); N],
     ) -> Result<Value, Failure> {
-        // Each closed object has at most four entries. Charge its field
-        // slots and key text before constructing the comparison view.
-        let keys = fields.iter().map(|(name, _)| name.len()).sum::<usize>();
-        self.admit(N + keys, N * std::mem::size_of::<(String, Value)>() + keys)?;
+        self.admit(N + 1)?;
+        let bytes = fields
+            .iter()
+            .try_fold(N * std::mem::size_of::<(String, Value)>(), |bytes, (key, _)| {
+                bytes.checked_add(key.len())
+            })
+            .ok_or_else(|| Failure::decode(self.path, "attachment comparison object size"))?;
+        self.reserve_storage(bytes)?;
         Ok(Value::Object(Map::from_iter(
             fields.map(|(key, value)| (key.to_owned(), value)),
         )))
@@ -242,7 +262,7 @@ impl Comparison<'_, '_> {
         }
         let format = self.text("evidence-attachment-result/1")?;
         let document = self.object([("claims", Value::Array(entries)), ("format", format)])?;
-        self.admit(0, 0)?;
+        self.admit(0)?;
         Ok(fsl_foundation::unique_json::Deep::new(document))
     }
 }

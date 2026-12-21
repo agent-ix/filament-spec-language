@@ -136,6 +136,54 @@ impl UseEmissionBudget {
         ))
     }
 
+    /// Check source under the caller's live route bounds and storage.
+    pub fn check_source_with_execution(
+        &mut self,
+        declarations: fsl_semantics::check::PackageDeclarations,
+        mode: filament_semantic_value::checking::CheckMode,
+        limits: filament_semantic_value::checking::CheckingLimits,
+        evaluator: &dyn fsl_semantics::model::reward::RewardEvaluator,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+        continue_protocols: bool,
+    ) -> Result<
+        fsl_semantics::check::SourceCheckedGraph,
+        fsl_semantics::check::ContextSourcePreparedCheckRefusal<EmitRefusal>,
+    > {
+        let mut checked = None;
+        self.prepare_source_in_context(fsl_semantics::check::SourcePreparation::new_with_execution(
+            declarations,
+            mode,
+            limits,
+            evaluator,
+            bounds,
+            storage,
+            continue_protocols,
+            &mut checked,
+        ))?;
+        checked.ok_or(fsl_semantics::check::ContextSourcePreparedCheckRefusal::Source(
+            SourceUseRefusal::Budget(EmitRefusal::SourceUseOwnerRequired),
+        ))
+    }
+
+    pub(super) fn prepare_source_in_context(
+        &mut self,
+        request: fsl_semantics::check::SourcePreparation<'_>,
+    ) -> Result<(), fsl_semantics::check::ContextSourcePreparedCheckRefusal<EmitRefusal>> {
+        if self
+            .with_state(|state| {
+                state.prepared_graph.is_some() || state.bounds.cancel() != request.cancel()
+            })
+        {
+            return Err(fsl_semantics::check::ContextSourcePreparedCheckRefusal::Source(
+                SourceUseRefusal::Budget(EmitRefusal::SourceUseContextChanged),
+            ));
+        }
+        let identity = request.check_in_context(self)?;
+        self.with_state_mut(|state| state.prepared_graph = Some(identity));
+        Ok(())
+    }
+
     #[implements("FSpec-FR-322-AC-666")]
     pub(super) fn prepare_source(
         &mut self,
