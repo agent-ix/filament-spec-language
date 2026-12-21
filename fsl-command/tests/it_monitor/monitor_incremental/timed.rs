@@ -183,6 +183,95 @@ fn late_ack_settles_at_the_observation_and_keeps_the_batch_report() {
     assert_eq!(members(later.statuses[0].1.record().report()), frozen);
 }
 
+/// FR-820-AC-3: a timed snapshot checkpoint keeps its persisted incomplete
+/// report when readback recomputes the snapshot.
+#[test]
+#[trace("TC-2320", "FR-820-AC-3")]
+fn an_exhausted_timed_snapshot_reads_back_with_its_limit() {
+    use fsl_replay::spine::{CarriedClauseLimits, ClauseTraceKind, OverObject};
+    use fsl_replay_clause::spine::clause::{ClauseOpen, ClauseState};
+
+    let document = timed_world::document(&[], &[]);
+    let profiles = "profile tt = \"filament.temporal.timed/v1\";\n";
+    let body = "dimension Time;\n\
+        unit ms : Time = rational(1, 1);\n\
+        time M dense unit ms;\n\
+        temporal Timed using tt over (c: M::Call) clock \"model-time\" on origin { \
+            eventually[0 ms, 10 ms] holds(c.phase = 3) }\n";
+    let world = timed_world::world(&document, profiles, body);
+    let text = timed_world::unit_text(timed_world::PACKAGE, profiles, body);
+    let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
+        SourceIdentity::new("test", "fr-239"),
+        "fr-239.native",
+        text.as_bytes(),
+        fsl_cst::SyntaxLimits::default(),
+    )
+    .expect("the unit parses");
+    let source = parsed.source().clone();
+    let sources = [source];
+    let request = world.request();
+    let (reference, snapshot) = world
+        .documents
+        .snapshots
+        .iter()
+        .next()
+        .expect("initial snapshot is provisioned");
+    let node = world
+        .package
+        .checked()
+        .temporal_clauses()
+        .iter()
+        .find(|node| node.clause().name() == "Timed")
+        .expect("the timed clause is declared");
+    let open = ClauseOpen {
+        kind: ClauseTraceKind::Timed,
+        lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+        binding: None,
+        cover: None,
+        ledger: None,
+        sources: &sources,
+        authentication: None,
+        packages: request.packages,
+        over: Some(OverObject {
+            population: fsl_semantics::model::key::PopulationKey::decode(timed_world::ident(
+                "calls",
+            )),
+            key: "c".to_owned(),
+        }),
+        limits: CarriedClauseLimits {
+            model: ModelNormalizationLimits::default(),
+            observation: ObservationLimits::default(),
+            accounting: UNLIMITED,
+            max_window_values: 0,
+            covered_positions: 0,
+        },
+    };
+    let cancel = Cancel::new();
+    let mut state = ClauseState::open(&world.package, node, &open).expect("opens");
+    let advance = state
+        .advance_timed(
+            AdmittedPosition {
+                reference: reference.clone(),
+                stamp: 0,
+                order_key: None,
+                absent: Vec::new(),
+                value: AdmittedValue::Snapshot(snapshot),
+            },
+            stamp(0, 1),
+            &cancel,
+        )
+        .expect("advances");
+    assert!(matches!(
+        advance.report.disposition,
+        spine::ClauseDisposition::Temporal(spine::TemporalVerdict::Incomplete(_))
+    ));
+
+    let bytes = state.to_bytes().expect("writes");
+    let resumed =
+        ClauseState::from_bytes(&world.package, node, &open, &bytes, &cancel).expect("reads back");
+    assert_eq!(members(&resumed.report()), members(&state.report()));
+}
 #[test]
 #[trace("FR-643-AC-10", "FR-643-AC-4")]
 fn through_decides_a_deadline_and_resumes_with_the_same_counted_call() {

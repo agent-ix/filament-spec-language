@@ -216,7 +216,8 @@ impl Fixture {
     /// mapping, with the sources in `byte_provision` files.
     fn request_file(&self, package: &Value) -> PathBuf {
         let site = self.site();
-        let graph = fsl_replay::WireGraph::of_package_value(package).unwrap();
+        let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+        let graph = fsl_replay::WireGraph::of_package_value(package, bounds, storage).unwrap();
         let occurrence = &site.site.declaration;
         let obligation = site.site.obligation_identity();
         let invocation = filament_semantic_value::value_path::InvocationDocumentRef {
@@ -740,7 +741,8 @@ fn a_source_checked_frame_request_requires_the_separate_frame_replay_entry() {
     )
     .expect("the real source and domain independently admit the selected operation frame");
     let package: Value = serde_json::from_slice(&site.package).unwrap();
-    let graph = fsl_replay::WireGraph::of_package_value(&package).unwrap();
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    let graph = fsl_replay::WireGraph::of_package_value(&package, bounds, storage).unwrap();
     let obligation = site.site.obligation_identity();
     std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
     std::fs::write(

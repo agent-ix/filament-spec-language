@@ -750,6 +750,30 @@ fn monitor_agrees_with_layer_6_replay() {
     }
 }
 
+/// FR-283-AC-12: an exhausted integer-bit value bound is incomplete.
+#[trace("TC-766", "FR-283-AC-12")]
+#[test]
+fn an_exhausted_integer_bit_bound_is_incomplete() {
+    let mut world = world(&[("P", "", ALWAYS_SMALL)]);
+    let prefix = world.positions("w", &[0, 1, 2]);
+    let trace = json!({"format": TRACE_FORMAT, "prefix": prefix}).to_string();
+    let accounting = ValueLimits {
+        integer_bits: 0,
+        ..UNLIMITED
+    };
+    let outcome = world
+        .run(&["P"], trace.as_bytes(), accounting, &Cancel::new())
+        .expect("the request completes");
+    assert_eq!(outcome.records[0].verdict, MonitorVerdict::Incomplete);
+    assert_eq!(outcome.records[0].category, Category::Incomplete);
+    assert_eq!(outcome.records[0].report().disposition.exit_code(), 22);
+    let ClauseDisposition::Temporal(TemporalVerdict::Incomplete(incomplete)) =
+        &outcome.records[0].report().disposition
+    else {
+        panic!("an incomplete verdict");
+    };
+    assert_eq!(incomplete.limit_kind.setting().name(), "value.integer_bits");
+}
 /// FR-275: a cancelled request stops with its cause and no record.
 #[test]
 fn a_cancelled_request_stops_with_its_cause() {

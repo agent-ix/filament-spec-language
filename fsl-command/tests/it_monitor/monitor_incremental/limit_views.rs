@@ -89,9 +89,9 @@ fn a_population_refusal_leaves_the_public_monitor_checkpoint_unchanged() {
 
 #[test]
 #[trace("FSpec-FR-370-AC-23")]
-fn generated_replay_valuation_checks_live_counts_before_simulation() {
+fn generated_replay_valuation_checks_live_counts_before_value_evaluation() {
     use crate::counter::{clause_text, document, instance, package, subject};
-    use filament_exact::{BoundViolation, CardinalityBound, Refusal};
+    use filament_exact::{BoundViolation, CardinalityBound, Refusal, ValueLimits};
     use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
     use fsl_eval::temporal::TemporalRefusal;
     use fsl_package::{BarePackage, BareSupply, EmitLimits, EmitRequest, V2ReadLimits};
@@ -151,7 +151,7 @@ fn generated_replay_valuation_checks_live_counts_before_simulation() {
     // These are possible identities. The snapshots above hold only one or
     // two live objects, and both generated behaviours retain those counts.
     let keys = ["c1", "c2", "future"];
-    let run = |initial, strict| {
+    let run = |initial, value_limits, strict| {
         let mut request = subject(&package, &documents, vec![initial], &keys, UNLIMITED).simulation;
         if strict {
             request.input = owned.input();
@@ -167,24 +167,37 @@ fn generated_replay_valuation_checks_live_counts_before_simulation() {
         } else {
             (clause.clause(), system.clause_letters(clause).unwrap())
         };
-        let fixture = FixtureContext::new();
-        let mut exec = fixture.exec();
+        let fixture = FixtureContext::new().with_limits(value_limits);
+        let mut context = fixture.exec();
         fsl_replay::behaviour_valuations(
             &system,
             formula,
             &letters,
             &[instance("c1")],
             1,
-            &mut exec,
+            &mut context,
         )
     };
+    let bounded_value = ValueLimits {
+        integer_bits: 0,
+        ..UNLIMITED
+    };
     for strict in [false, true] {
-        let runs = run(admitted.clone(), strict).unwrap();
+        let runs = run(admitted.clone(), UNLIMITED, strict).unwrap();
         assert!(
             !runs.traces.is_empty(),
             "a larger universe does not refuse a live count of one"
         );
-        let error = run(denied.clone(), strict).expect_err("the bound refuses before atom work");
+        let bounded_expansion = run(admitted.clone(), bounded_value, strict).unwrap();
+        assert!(
+            matches!(
+                bounded_expansion.end,
+                fsl_replay::BehaviourValuationEnd::Halted(_)
+            ),
+            "the bounded integer value stops evaluation before the first atom"
+        );
+        let error = run(denied.clone(), bounded_value, strict)
+            .expect_err("the live population bound refuses before value evaluation");
         assert!(
             matches!(&error, fsl_replay::ReplayRefusal::ObservedTemporalRefusal(
         TemporalRefusal::PopulationRefused { at, refusal: Refusal::CardinalityOutOfBound {

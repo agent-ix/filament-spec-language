@@ -9,6 +9,7 @@
 //! on each (x: M::Level)` triggers on the four values of `Level`.
 
 use crate::fill::CellStarts as _;
+use crate::route::TestRoot;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::temporal::FormulaNodeId;
@@ -940,7 +941,7 @@ fn an_on_each_protocol_starts_with_no_instance() {
     let world = World::new(&stuck(), &["c"], &[0, 1]);
     let subject = world.subject();
     let system = sc_system(&subject);
-    let initial = system.try_initial().expect("initial states settle");
+    let initial = system.try_initial(&mut TestRoot::new().exec()).expect("initial states settle");
     assert_eq!(initial.len(), 2);
     for state in &initial {
         assert!(!state.has_live_instance());
@@ -1286,9 +1287,9 @@ fn protocol_successor_retained_bytes_include_component_and_instances() {
         &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the model admits");
-    let system = ProtocolSystem::new(model, &subject, Tso::default()).expect("the protocol builds");
+    let system = ProtocolSystem::new(model, &subject, Tso::default(), &mut TestRoot::new().exec()).expect("the protocol builds");
     let state = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the protocol's initial state builds")
         .into_iter()
         .next()
@@ -2479,7 +2480,7 @@ fn an_undecided_protocol_capture_is_a_finding_on_each() {
     let reached = reachable(&system);
     let findings = reached
         .iter()
-        .flat_map(|state| system.successors(&state.state).expect("expands").findings)
+        .flat_map(|state| system.successors(&state.state, &mut TestRoot::new().exec()).expect("expands").findings)
         .collect::<Vec<_>>();
     assert!(
         findings.iter().any(|finding| matches!(
@@ -2549,11 +2550,11 @@ fn an_undecided_initial_choice_guard_is_a_finding_on_origin_and_each() {
         &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the subject admits");
-    let system = ProtocolSystem::new(model, &subject, Sc)
+    let system = ProtocolSystem::new(model, &subject, Sc, &mut TestRoot::new().exec())
         .unwrap_or_else(|refusal| panic!("the system is built: {refusal:?}"));
     let reached = reachable(&system);
     let findings = system
-        .successors(&reached[0].state)
+        .successors(&reached[0].state, &mut TestRoot::new().exec())
         .expect("expands")
         .findings;
     assert!(
@@ -2591,7 +2592,7 @@ fn an_undecided_initial_choice_guard_is_a_finding_on_origin_and_each() {
     let reached = reachable(&system);
     let findings = reached
         .iter()
-        .flat_map(|state| system.successors(&state.state).expect("expands").findings)
+        .flat_map(|state| system.successors(&state.state, &mut TestRoot::new().exec()).expect("expands").findings)
         .collect::<Vec<_>>();
     assert!(
         findings.iter().any(|finding| matches!(
@@ -2708,14 +2709,14 @@ fn a_non_object_over_ranges_over_each_finite_value() {
         &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the subject admits");
-    let system = ProtocolSystem::new(model, &subject, Sc)
+    let system = ProtocolSystem::new(model, &subject, Sc, &mut TestRoot::new().exec())
         .unwrap_or_else(|refusal| panic!("the system is built: {refusal:?}"));
     assert_eq!(
-        system.try_initial().expect("initial states settle").len(),
+        system.try_initial(&mut TestRoot::new().exec()).expect("initial states settle").len(),
         4
     );
     let outcomes = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("initial states settle")
         .iter()
         .map(|state| {
@@ -2727,7 +2728,7 @@ fn a_non_object_over_ranges_over_each_finite_value() {
                 .parse::<i64>()
                 .expect("the small bounded value fits i64");
             let blocked = system
-                .successors(state)
+                .successors(state, &mut TestRoot::new().exec())
                 .expect("expands")
                 .successors
                 .is_empty();
@@ -2750,14 +2751,14 @@ fn a_non_object_over_ranges_over_each_finite_value() {
         &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the subject admits");
-    let system = ProtocolSystem::new(model, &subject, Sc)
+    let system = ProtocolSystem::new(model, &subject, Sc, &mut TestRoot::new().exec())
         .unwrap_or_else(|refusal| panic!("the system is built: {refusal:?}"));
     assert_eq!(
-        system.try_initial().expect("initial states settle").len(),
+        system.try_initial(&mut TestRoot::new().exec()).expect("initial states settle").len(),
         2
     );
     let mut booleans = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("initial states settle")
         .iter()
         .map(|state| {
@@ -2770,12 +2771,12 @@ fn a_non_object_over_ranges_over_each_finite_value() {
     booleans.sort_unstable();
     assert_eq!(booleans, [false, true]);
     assert!(system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("initial states settle")
         .iter()
         .all(|state| {
             !system
-                .successors(state)
+                .successors(state, &mut TestRoot::new().exec())
                 .expect("expands")
                 .successors
                 .is_empty()
@@ -2800,7 +2801,7 @@ fn an_attempt_binder_is_bound() {
         &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the subject admits");
-    let system = ProtocolSystem::new(model, &subject, Sc)
+    let system = ProtocolSystem::new(model, &subject, Sc, &mut TestRoot::new().exec())
         .unwrap_or_else(|refusal| panic!("the system is built: {refusal:?}"));
     let reached = reachable(&system);
     // Placement advances through the check immediately, so the binder has
@@ -2812,7 +2813,7 @@ fn an_attempt_binder_is_bound() {
     }));
     assert!(reached.iter().all(|state| {
         system
-            .successors(&state.state)
+            .successors(&state.state, &mut TestRoot::new().exec())
             .expect("expands")
             .findings
             .iter()
@@ -2849,7 +2850,7 @@ fn an_effect_enables_whatever_the_binder_type() {
             &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the subject admits");
-        let system = ProtocolSystem::new(model, &subject, Sc)
+        let system = ProtocolSystem::new(model, &subject, Sc, &mut TestRoot::new().exec())
             .unwrap_or_else(|refusal| panic!("the system is built: {refusal:?}"));
         assert!(
             reachable(&system).iter().any(|state| {
@@ -2900,7 +2901,7 @@ fn no_required_construct_settles_unsupported() {
                     &mut crate::route::TestRoot::new().exec(),
                 )
                 .expect("the subject admits");
-                ProtocolSystem::new(model, &subject, Sc).is_ok()
+                ProtocolSystem::new(model, &subject, Sc, &mut TestRoot::new().exec()).is_ok()
             }
             Unsupported::PackageControl(_)
             | Unsupported::PackageCorrelation
@@ -2982,13 +2983,13 @@ fn a_conformance_counterexample_replays_under_the_runs_instance_budget() {
         .expect("it is built");
     let mut prefix = Vec::new();
     for _ in 0..4 {
-        let (expansion, _) = system.successors_bounded(&state).expect("successors");
+        let (expansion, _) = system.successors_bounded(&state, &mut TestRoot::new().exec()).expect("successors");
         let (transition, next) = expansion
             .successors
             .into_iter()
             .find(|(transition, _)| transition.kind() == StepKind::Activate)
             .expect("an activation");
-        let (_, post_state) = system.state_key(&next).expect("a key");
+        let (_, post_state) = system.state_key(&next, &TestRoot::new().exec()).expect("a key");
         prefix.push(fsl_replay::ModelStep {
             transition,
             post_state,

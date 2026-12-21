@@ -130,8 +130,8 @@ impl ExternalProvider for Witness {
                 answers.push(selection.proof_answer().unwrap());
                 continue;
             }
-            let zero = Scalar::Integer(0_i64.into());
-            let one = Scalar::Integer(1_i64.into());
+            let zero = Scalar::Integer(fsl_replay_base::test_support::fixture_integer_value(0));
+            let one = Scalar::Integer(fsl_replay_base::test_support::fixture_integer_value(1));
             let assignments = if selected && self.part == Part::Base {
                 vec![(base, zero)]
             } else if selected {

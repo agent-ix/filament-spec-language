@@ -3055,8 +3055,9 @@ fn each_call_preserves_batch_report_and_session_order() {
     }
 }
 
-/// FR-820 "Bytes": a value-limited state retains its incomplete report after
-/// reading the serialized checkpoint back.
+/// FR-820 "Bytes": a state whose call reaches its per-call integer-bit
+/// value limit writes that stop into its bytes, and the state read back
+/// reports the same `incomplete` report.
 #[test]
 #[trace("TC-2320", "FR-820-AC-3")]
 fn a_value_limited_state_reads_back_from_its_bytes() {
@@ -3064,37 +3065,51 @@ fn a_value_limited_state_reads_back_from_its_bytes() {
 
     let world = world();
     let cancel = Cancel::new();
-    let name = "AtMostOne";
-    let mut open = clause_open(
-        &world,
-        ClauseTraceKind::Finite,
-        None,
-        ProgressLowerBoundary::AuthoritativeOrigin,
-    );
-    open.limits.accounting = ValueLimits {
-        integer_bits: 0,
-        ..UNLIMITED
-    };
-    let node = clause_node(&world, name);
-    let mut state = ClauseState::open(world.unit.package(), node, &open).expect("opens");
-    let advance = state
-        .advance(admitted(&world, name, &text(0), 0), &cancel)
-        .expect("advances to the value bound");
-    let spine::ClauseDisposition::Temporal(spine::TemporalVerdict::Incomplete(stop)) =
-        advance.report.disposition
-    else {
-        panic!("the value bound stops this call");
-    };
-    assert_eq!(
-        stop.cause,
-        fsl_foundation::stop_record::StopCause::ValueLimit
-    );
-
-    let bytes = state.to_bytes().expect("writes");
-    let resumed = ClauseState::from_bytes(world.unit.package(), node, &open, &bytes, &cancel)
-        .expect("reads back");
-    assert_eq!(members(&resumed.report()), members(&state.report()));
-    assert_eq!(resumed.to_bytes().expect("writes again"), bytes);
+    for name in ["AtMostOne", "Bounded"] {
+        let mut open = clause_open(
+            &world,
+            ClauseTraceKind::Finite,
+            None,
+            ProgressLowerBoundary::AuthoritativeOrigin,
+        );
+        open.limits.accounting = filament_exact::ValueLimits {
+            integer_bits: 0,
+            ..UNLIMITED
+        };
+        let node = clause_node(&world, name);
+        let mut state = ClauseState::open(world.unit.package(), node, &open).expect("opens");
+        let mut exhausted = false;
+        for (index, level) in [0, 1, 1, 0].iter().enumerate() {
+            let observed = text(*level);
+            let advance = state
+                .advance(admitted(&world, name, &observed, index as u64), &cancel)
+                .expect("advances");
+            if matches!(
+                advance.report.disposition,
+                spine::ClauseDisposition::Temporal(spine::TemporalVerdict::Incomplete(_))
+            ) {
+                exhausted = true;
+                break;
+            }
+        }
+        assert!(exhausted, "{name}: the value limit ends the evaluation");
+        let bytes = state.to_bytes().expect("writes");
+        let document: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+        assert!(
+            document["exhausted"]
+                .to_string()
+                .contains("value.integer_bits"),
+            "{name}: the bytes carry the value limit: {document}"
+        );
+        let resumed = ClauseState::from_bytes(world.unit.package(), node, &open, &bytes, &cancel)
+            .expect("reads back");
+        assert_eq!(
+            members(&resumed.report()),
+            members(&state.report()),
+            "{name}"
+        );
+        assert_eq!(resumed.to_bytes().expect("writes"), bytes, "{name}");
+    }
 }
 
 /// FR-820 "No partial state": `restore` puts back the state a `mark` was
@@ -3784,7 +3799,7 @@ fn each_snapshot_advance_reports_the_batch_report_over_the_prefix() {
     let mut steps = Vec::new();
     for index in 5..values.len() {
         let advance = held.advance(position(index), &cancel).expect("advances");
-        steps.push(work(&advance.report.usage));
+        steps.push(advance.report.usage.temporal_visits);
         if index % 40 == 0 || index + 1 == values.len() {
             let batch = run_package_temporal(&PackageTemporalRequest {
                 bounds: Default::default(),
@@ -3809,7 +3824,7 @@ fn each_snapshot_advance_reports_the_batch_report_over_the_prefix() {
     let late = &steps[steps.len() - 20..];
     assert!(
         late.iter().all(|step| *step <= steps[10]),
-        "per-step work stays flat: {steps:?}"
+        "per-step temporal visits stay flat: {steps:?}"
     );
 }
 
@@ -4159,7 +4174,7 @@ fn ledger_state<'a>(
 /// twice the first steps', and each report equals FR-330's over the prefix.
 #[test]
 #[trace("TC-2320", "FR-820-AC-1", "FR-820-AC-2")]
-fn a_finite_observed_state_does_flat_work_per_step() {
+fn a_finite_observed_state_does_flat_temporal_visits_per_step() {
     let world = world();
     let cancel = Cancel::new();
     let count: u64 = 200;
@@ -4175,13 +4190,13 @@ fn a_finite_observed_state_does_flat_work_per_step() {
             let advance = state
                 .advance(admitted(&world, name, &observed, index), &cancel)
                 .expect("advances");
-            let decided = advance.decided.as_ref().map_or(0, |decided| {
-                decided.usage.temporal_visits + work(&decided.usage)
-            });
+            let decided = advance
+                .decided
+                .as_ref()
+                .map_or(0, |decided| decided.usage.temporal_visits);
             steps.push(
                 advance.report.usage.temporal_visits
                     + advance.report.usage.trace_positions
-                    + work(&advance.report.usage)
                     + decided,
             );
             assert_eq!(state.retained(), 0, "{name} at {index}");

@@ -669,11 +669,14 @@ fn not_markov_evidence_uses_the_actual_filtered_digital_posts() {
     let system = world.system();
     let [initial] = <[_; 1]>::try_from(
         system
-            .try_initial()
+            .try_initial(&mut crate::route::TestRoot::new().exec())
             .expect("the fixture native initial domain constructs"),
     )
     .expect("one initial model state");
-    let actions = system.actions(&initial).expect("expands").expect("decided");
+    let actions = system
+        .actions(&initial, &mut crate::route::TestRoot::new().exec())
+        .expect("expands")
+        .expect("decided");
     let draw = actions
         .iter()
         .flat_map(|action| &action.draws)
@@ -1586,9 +1589,16 @@ fn free_delay_refusal_names_product_key_and_transition() {
     };
     use fsl_eval::simulation::TransitionSystem;
     let system = world.system();
-    let [initial] = <[_; 1]>::try_from(system.try_initial().expect("the initial states construct"))
+    let [initial] = <[_; 1]>::try_from(
+        system
+            .try_initial(&mut crate::route::TestRoot::new().exec())
+            .expect("the initial states construct"),
+    )
         .expect("one initial state");
-    let actions = system.actions(&initial).expect("expands").expect("decided");
+    let actions = system
+        .actions(&initial, &mut crate::route::TestRoot::new().exec())
+        .expect("expands")
+        .expect("decided");
     assert!(actions
         .iter()
         .flat_map(|action| &action.draws)
@@ -2702,7 +2712,7 @@ fn operation_weight_is_shared_among_tied_identities() {
     let enabled = system
         .actions(
             &system
-                .initial_states()
+                .initial_states(&crate::route::TestRoot::new().exec())
                 .expect("the fixture native initial domain constructs")[0],
         )
         .expect("the single-object Pair initial state expands")
@@ -2759,7 +2769,7 @@ fn pair_population_weight_is_shared_across_all_binding_roots() {
     let enabled = system
         .actions(
             &system
-                .initial_states()
+                .initial_states(&crate::route::TestRoot::new().exec())
                 .expect("the fixture native initial domain constructs")[0],
         )
         .expect("the Pair initial state expands")

@@ -731,8 +731,8 @@ fn assert_case_arm_union(unrelated: &str) {
         fixture.bounds(),
         fixture.storage(),
     )
-        .expect("the model is selected")
-        .into_value();
+    .expect("the model is selected")
+    .into_value();
     let checked = spine::check(
         &parsed,
         spine::UnitCheckOptions::new(
