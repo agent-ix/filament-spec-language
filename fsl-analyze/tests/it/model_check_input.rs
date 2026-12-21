@@ -9,7 +9,7 @@ use crate::shared_world::ModelDocuments;
 use fsl_eval::simulation::model::{ModelCheckInput, ModelSystem, PackageModelInput};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_package::{BarePackage, BareSupply, CheckedPackage, EmitLimits, V2ReadLimits};
-use fsl_replay_base::test_support::prelude::*;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
 
@@ -157,11 +157,12 @@ fn package_dense_union_clock_matches_source_guard_presence_and_reset() {
                 .is_some(),
             "the model-union identity row reconstructs Phase"
         );
-        let input = PackageModelInput::of(
+        let input = PackageModelInput::of_bounded(
             &package,
             request.packages,
             ModelNormalizationLimits::default(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("dense union clock tables and clauses are admitted");
         let source_system = world.system();
@@ -334,11 +335,12 @@ fn package_direct_dense_clocks_preserve_initial_and_delay_identity() {
         equality,
     };
     let bare = bare(&handoff);
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         request.packages,
         ModelNormalizationLimits::default(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("dense tables");
     let source = world.system();
@@ -533,11 +535,12 @@ fn package_direct_dense_reader_reads_derived_units_and_timed_guards() {
         let request = world.request();
         let handoff = direct_handoff(&world);
         let bare = bare(&handoff);
-        let read = PackageModelInput::of(
+        let read = PackageModelInput::of_bounded(
             &bare,
             request.packages,
             ModelNormalizationLimits::default(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            fixture_bounds(),
+            fixture_storage(),
         );
         assert!(
             PackageModelInput::of_timed_trace(
@@ -710,11 +713,12 @@ fn a_clockful_terminal_package_reaches_model_admission() {
         equality,
     };
     let bare = bare(&handoff);
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         request.packages,
         ModelNormalizationLimits::default(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("clockful terminal input admits");
     let mut package_request = request;
@@ -759,11 +763,12 @@ fn package_dense_reader_preserves_empty_and_live_clock_collection_slots() {
         let handoff = direct_handoff(&world);
         let bare = bare(&handoff);
         let mut request = world.request();
-        let input = PackageModelInput::of(
+        let input = PackageModelInput::of_bounded(
             &bare,
             request.packages,
             ModelNormalizationLimits::default(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the bounded slot model is admitted");
         request.input = input.input();
@@ -924,11 +929,12 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
         equality,
     };
     let bare = bare(&handoff);
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         request.packages,
         ModelNormalizationLimits::default(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("dense tables and complete data declarations");
     let reach = world
@@ -1390,11 +1396,12 @@ fn the_package_route_input_builds_the_source_route_model_system() {
     let source = subject(&package, &documents, vec![start], &["a", "b"]);
     let handoff = handoff(&package, &documents);
     let bare = bare(&handoff);
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         &documents.packages,
         ModelNormalizationLimits::default(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the package route reads every form");
     let mut request = source.simulation.clone();
@@ -1446,11 +1453,12 @@ fn package_operation_parameters_read_admitted_unit_names() {
     let documents = ModelDocuments::new(model);
     let handoff = handoff(&package, &documents);
     let bare = bare(&handoff);
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         &documents.packages,
         ModelNormalizationLimits::default(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the admitted unit names rebuild quantity-parameter operations");
     let source = ModelCheckInput::source(&package);
@@ -1540,11 +1548,12 @@ fn terminal_when_population_and_self_classify_equally_on_both_routes() {
             let source = subject(&package, &documents, vec![start], &keys);
             let handoff = handoff(&package, &documents);
             let bare = bare(&handoff);
-            let input = PackageModelInput::of(
+            let input = PackageModelInput::of_bounded(
                 &bare,
                 &documents.packages,
                 ModelNormalizationLimits::default(),
-                &mut V2ReadLimits::fixture().native_join_budget(),
+                fixture_bounds(),
+                fixture_storage(),
             )
             .expect("package input");
             let mut request = source.simulation.clone();
@@ -1590,11 +1599,12 @@ fn a_package_route_input_reads_a_terminal_declaration_as_the_source_does() {
         let source = subject(&package, &documents, vec![start], &["a"]);
         let handoff = handoff(&package, &documents);
         let bare = bare(&handoff);
-        let input = PackageModelInput::of(
+        let input = PackageModelInput::of_bounded(
             &bare,
             &documents.packages,
             ModelNormalizationLimits::default(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the package route reads the terminal declaration");
         let mut request = source.simulation.clone();
@@ -1678,11 +1688,12 @@ fn a_package_route_system_steps_the_operations_of_its_domain_packages() {
     let source = subject(&package, &documents, vec![start], &["a"]);
     let handoff = handoff(&package, &documents);
     let bare = bare(&handoff);
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         &documents.packages,
         ModelNormalizationLimits::default(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the package holds no unread node");
     assert_eq!(
@@ -1765,11 +1776,12 @@ fn the_model_checker_decides_a_package_form_clause_as_its_source_form() {
     let source = subject(&package, &documents, vec![start], &["a"]);
     let handoff = handoff(&package, &documents);
     let bare = bare(&handoff);
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         &documents.packages,
         ModelNormalizationLimits::default(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the package holds no unread node");
     let mut over_bytes = source.simulation.clone();
@@ -1861,11 +1873,12 @@ fn the_model_checker_decides_deadlock_freedom_over_the_package_route_as_over_sou
         let source = subject(&package, &documents, vec![start], &["a"]);
         let handoff = handoff(&package, &documents);
         let bare = bare(&handoff);
-        let input = PackageModelInput::of(
+        let input = PackageModelInput::of_bounded(
             &bare,
             &documents.packages,
             ModelNormalizationLimits::default(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the package holds no unread node");
         let mut over_bytes = source.simulation.clone();
@@ -2027,11 +2040,12 @@ fn deadlock_parity_with_terminal_variant(
     };
     let handoff = world.handoff();
     let bare = handoff.bare();
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         world.binding(&["c"]).packages,
         ModelNormalizationLimits::default(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the package route reads every form");
     let package_item = || {
@@ -2212,11 +2226,12 @@ fn deadlock_parity_with_terminal_variant(
 
         let terminal_handoff = terminal_world.handoff();
         let terminal_bare = terminal_handoff.bare();
-        let terminal_input = PackageModelInput::of(
+        let terminal_input = PackageModelInput::of_bounded(
             &terminal_bare,
             terminal_world.binding(&["c"]).packages,
             ModelNormalizationLimits::default(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the terminal variant is admissible");
         let terminal_item = PackageDeadlockSubject::new(
@@ -2363,11 +2378,12 @@ fn a_package_route_run_over_another_terminal_declaration_is_refused_as_the_sourc
     let join = |world: &crate::model_world::World| {
         let handoff = world.handoff();
         let bare = handoff.bare();
-        let input = PackageModelInput::of(
+        let input = PackageModelInput::of_bounded(
             &bare,
             world.binding(&["c"]).packages,
             ModelNormalizationLimits::default(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the package route reads the unit");
         let item = PackageDeadlockSubject::new(
@@ -2414,11 +2430,12 @@ fn a_package_route_finds_the_terminal_whose_predicate_is_at_a_locus() {
     let documents = ModelDocuments::new(model);
     let handoff = handoff(&package, &documents);
     let bare = bare(&handoff);
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         &documents.packages,
         ModelNormalizationLimits::default(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the package route reads the terminal");
     let terminals = fsl_package::resolve_terminals(&package).expect("the terminals resolve");
@@ -2501,11 +2518,12 @@ fn a_package_route_terminal_self_is_the_populations_canonical_member() {
     let context = format!("{:?}", predicate.context());
     assert!(context.contains("/Counter"), "{context}");
 
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         &documents.packages,
         ModelNormalizationLimits::default(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the package route reads the terminal");
     let mut request = source.simulation.clone();

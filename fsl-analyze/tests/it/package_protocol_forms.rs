@@ -165,11 +165,12 @@ pub(crate) fn with_routes<'c>(
             &mut budget,
         )
         .expect("admitted supply");
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         source.model.simulation.packages,
         source.model.simulation.limits.normalization,
-        &mut budget,
+        budget.bounds(),
+        budget.storage(),
     )
     .expect("package model input");
     let mut package = subject();

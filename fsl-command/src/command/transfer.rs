@@ -305,7 +305,14 @@ impl Transfer<'_> {
             refinement_transfer: wire::RefinementTransferRecord {
                 refinement: wire::refinement_transfer_result::RefinementFact {
                     name: result.refinement_name().to_owned(),
-                    node: result.refinement_node().clone(),
+                    node: fsl_foundation::node_wire::node_key_to_text(
+                        result.refinement_node(),
+                        context.bounds(),
+                        context.builder(),
+                    )
+                    .map_err(|stop| super::ctx_stop(&context, stop))?
+                    .as_str()
+                    .to_owned(),
                     step_for_step: result.step_for_step().clone(),
                 },
                 transfers,

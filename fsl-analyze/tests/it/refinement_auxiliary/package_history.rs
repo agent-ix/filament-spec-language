@@ -44,14 +44,12 @@ fn with_package_history<T>(
             .refinement_with_fairness(&declaration.node_id)
             .expect("the admitted RegisterHistory view");
         let fixture = FixtureContext::new();
-        let mut budget = fsl_package::V2ReadLimits::fixture()
-            .native_join_budget()
-            .with_execution(fixture.bounds(), fixture.storage());
-        let input = PackageModelInput::of(
+        let input = PackageModelInput::of_bounded(
             bare,
             simulation.packages,
             simulation.limits.normalization,
-            &mut budget,
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("the admitted RegisterHistory model input");
         let refinement = fsl_analyze::read_package_refinement(

@@ -133,8 +133,8 @@ pub(super) fn run_bytes(
             let package = checked.package();
             let plans = emit_verification_plans(package, intake.bounds(), intake.storage())
                 .map_err(|refusal| {
-                RunCause::AnalyzeEmission(GraphUnavailable::EmitRefused(Box::new(refusal)))
-            })?;
+                    RunCause::AnalyzeEmission(GraphUnavailable::EmitRefused(Box::new(refusal)))
+                })?;
             let non_plan_form = plan_request
                 .plan
                 .as_deref()
@@ -680,7 +680,9 @@ pub(super) fn plan_refusal(
             format!("domain {package}::{name} has no retained declaration: domain-declaration-not-retained"),
         ),
         PlanRefusal::PackageInput { package, failure } => {
-            super::analyze::package_input_refusal(*failure, &package, route_ctx)
+            super::analyze::package_input_refusal(*failure, &package, |stop| {
+                super::ctx_stop(route_ctx, stop)
+            })
         }
         PlanRefusal::InvalidMember { pointer, reason } => refuse(
             Code::InvalidRuntimeInput, &format!("/document{pointer}"), "invalid-value", reason,
@@ -816,19 +818,20 @@ mod tests {
             fsl_replay_base::limits::default_value_limits(),
             &cancel,
         );
-        let ctx = fsl_replay_spine::route::route_ctx(
-            &bounds,
-            filament_eval::StorageLimits::default(),
-        );
-        let cause = super::plan_refusal(fsl_foundation::diagnostic::StageFailure::Refused(
-            fsl_analyze::plan::PlanRefusal::OutputAdmission(
-                fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
-                    limit: 5,
-                    consumed: 4,
-                    requested: 2,
-                },
+        let ctx =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+        let cause = super::plan_refusal(
+            fsl_foundation::diagnostic::StageFailure::Refused(
+                fsl_analyze::plan::PlanRefusal::OutputAdmission(
+                    fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
+                        limit: 5,
+                        consumed: 4,
+                        requested: 2,
+                    },
+                ),
             ),
-        ), &ctx);
+            &ctx,
+        );
         assert_eq!(cause.code(), Code::StageLimitExceeded);
         let error = super::super::RunError::new(
             fsl_replay::Operation::Execute,
@@ -861,10 +864,8 @@ mod tests {
             fsl_replay_base::limits::default_value_limits(),
             &cancel,
         );
-        let ctx = fsl_replay_spine::route::route_ctx(
-            &bounds,
-            filament_eval::StorageLimits::default(),
-        );
+        let ctx =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         for original in [
             filament_exact::CancelCause::Requested,
             filament_exact::CancelCause::Deadline,

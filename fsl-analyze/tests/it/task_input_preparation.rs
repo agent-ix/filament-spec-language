@@ -41,8 +41,14 @@ fn with_input(body: &str, run: impl FnOnce(&BarePackage<'_>, &PackageModelInput<
             &mut original,
         )
         .expect("genuine admitted task supply");
-    let owner = PackageModelInput::of(&bare, source.packages, ModelNormalizationLimits::default(), &mut original)
-        .expect("original retained task input");
+    let owner = PackageModelInput::of_bounded(
+        &bare,
+        source.packages,
+        ModelNormalizationLimits::default(),
+        original.bounds(),
+        original.storage(),
+    )
+    .expect("original retained task input");
     run(&bare, &owner);
 }
 

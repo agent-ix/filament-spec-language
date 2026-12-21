@@ -216,6 +216,7 @@ fn read_with_source(
     {
         timestamped.late.evidence_ledger = evidence_ledger;
     }
+    let value_limits = limits.value;
     fsl_replay::spine::read_canonical_clause_run_request(
         ClauseRequestParts {
             package_name: super::package_name(&source_identity),
@@ -226,7 +227,7 @@ fn read_with_source(
             selection,
             limits,
             observation_limits,
-            accounting: super::call_accounting(&clause.accounting),
+            accounting: value_limits,
             cancel: intake.bounds().cancel().clone(),
             clocks: request.clocks.clone(),
             ledger,

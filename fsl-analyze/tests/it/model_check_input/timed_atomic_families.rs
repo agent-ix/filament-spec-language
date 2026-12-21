@@ -131,14 +131,12 @@ fn admitted_atomic_each_and_some_keep_live_slot_and_empty_semantics() {
             .find(|member| member["name"] == "name")
             .expect("parameter name");
         assert_eq!(name["value"]["value"], "e", "the authored name survives");
-        let mut budget = fsl_package::V2ReadLimits::fixture()
-            .native_join_budget()
-            .with_execution(exec.bounds(), exec.builder());
-        let owner = PackageModelInput::of(
+        let owner = PackageModelInput::of_bounded(
             &bare,
             world.request().packages,
             ModelNormalizationLimits::default(),
-            &mut budget,
+            exec.bounds(),
+            exec.builder(),
         )
         .expect("strictly admitted atomic family input");
         assert!(owner.input().source_package().is_none());

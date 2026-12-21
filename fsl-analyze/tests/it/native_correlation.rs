@@ -228,11 +228,12 @@ impl Fixture {
                 &mut budget,
             )
             .expect("supply");
-        let input = PackageModelInput::of(
+        let input = PackageModelInput::of_bounded(
             &bare,
             &self.documents.packages,
             ModelNormalizationLimits::default(),
-            &mut budget,
+            budget.bounds(),
+            budget.storage(),
         )
         .expect("native input");
         let source = self.subject();

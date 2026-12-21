@@ -128,11 +128,12 @@ fn local_task_conversion_refusal_preserves_required_and_optional_siblings() {
             &mut original,
         )
         .expect("authentic source-free task supply");
-    let direct = PackageModelInput::of(
+    let direct = PackageModelInput::of_bounded(
         &bare,
         &packages,
         ModelNormalizationLimits::default(),
-        &mut original,
+        original.bounds(),
+        original.storage(),
     );
     assert!(
         matches!(

@@ -18,6 +18,19 @@ fn witness(raw: &[u8], limit: usize) -> Result<WitnessValue, ReplayLeafReadError
     )
 }
 
+fn exact_integer_text(value: &filament_exact::Integer) -> String {
+    let cancel = Cancel::new();
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        &cancel,
+    );
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    crate::bounded::integer_text(value, exec.bounds(), exec.storage().budget())
+        .expect("fixture integer fits the route defaults")
+        .as_str()
+        .to_owned()
+}
+
 #[trace("FR-862-AC-10")]
 #[test]
 fn corpus_leaf_raw_exact_and_one_short_are_typed_before_parse() {
@@ -48,6 +61,11 @@ fn corpus_complex_converted_bytes_are_larger_than_raw_and_exactly_bounded() {
     let raw = br#"{"kind":"option","value":{"kind":"float32","bits":"0"}}"#;
     let value = fsl_foundation::unique_json::read(raw).unwrap();
     let cancel = Cancel::new();
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        &cancel,
+    );
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let (converted, _) = witness_json(
         &value,
         "",
@@ -55,7 +73,8 @@ fn corpus_complex_converted_bytes_are_larger_than_raw_and_exactly_bounded() {
         WitnessForm::Option,
         &LeafRead {
             limits: ReplayLimits::default(),
-            cancel: &cancel,
+            bounds: exec.bounds(),
+            storage: exec.storage().budget(),
         },
     )
     .unwrap();
@@ -336,7 +355,7 @@ fn corpus_public_values_keep_scalar_exact_and_nested_native_representations() {
         }),
         (
             json!({"kind":"exact_integer","decimal":"340282366920938463463374607431768211456"}),
-            |v| matches!(v, WitnessValue::ExactInteger(n) if n.to_string() == "340282366920938463463374607431768211456"),
+            |v| matches!(v, WitnessValue::ExactInteger(n) if exact_integer_text(n) == "340282366920938463463374607431768211456"),
         ),
         (
             json!({"kind":"text","value":"λ"}),
@@ -356,11 +375,11 @@ fn corpus_public_values_keep_scalar_exact_and_nested_native_representations() {
         ),
         (
             json!({"kind":"rational","numerator":"1","denominator":"3"}),
-            |v| matches!(v, WitnessValue::Rational { numerator, denominator } if numerator.to_string() == "1" && denominator.to_string() == "3"),
+            |v| matches!(v, WitnessValue::Rational { numerator, denominator } if exact_integer_text(numerator) == "1" && exact_integer_text(denominator) == "3"),
         ),
         (
             json!({"kind":"decimal","coefficient":"-123","scale":"2"}),
-            |v| matches!(v, WitnessValue::Decimal { coefficient, scale } if coefficient.to_string() == "-123" && scale.to_string() == "2"),
+            |v| matches!(v, WitnessValue::Decimal { coefficient, scale } if exact_integer_text(coefficient) == "-123" && exact_integer_text(scale) == "2"),
         ),
         (json!({"kind":"float32","bits":"1065353216"}), |v| {
             matches!(v, WitnessValue::Float32(0x3f800000))
@@ -378,7 +397,7 @@ fn corpus_public_values_keep_scalar_exact_and_nested_native_representations() {
         ),
         (
             json!({"kind":"tuple","declaration":declaration,"components":[{"kind":"boolean","value":true},{"kind":"integer","decimal":"9"}]}),
-            |v| matches!(v, WitnessValue::Tuple { components, .. } if matches!(&components[..], [WitnessValue::Boolean(true), WitnessValue::ExactInteger(n)] if n.to_string() == "9")),
+            |v| matches!(v, WitnessValue::Tuple { components, .. } if matches!(&components[..], [WitnessValue::Boolean(true), WitnessValue::ExactInteger(n)] if exact_integer_text(n) == "9")),
         ),
         (
             json!({"kind":"union","declaration":declaration,"member":"Arm","components":[{"kind":"boolean","value":false}]}),
@@ -386,7 +405,7 @@ fn corpus_public_values_keep_scalar_exact_and_nested_native_representations() {
         ),
         (
             json!({"kind":"quantity","unit":declaration,"magnitude":{"kind":"rational","numerator":"1","denominator":"3"}}),
-            |v| matches!(v, WitnessValue::Quantity { magnitude: fsl_replay::QuantityMagnitude::Rational { numerator, denominator }, .. } if numerator.to_string() == "1" && denominator.to_string() == "3"),
+            |v| matches!(v, WitnessValue::Quantity { magnitude: fsl_replay::QuantityMagnitude::Rational { numerator, denominator }, .. } if exact_integer_text(numerator) == "1" && exact_integer_text(denominator) == "3"),
         ),
         (
             json!({"kind":"reference","universe":declaration,"object_type":declaration,"identity":"0001ff"}),

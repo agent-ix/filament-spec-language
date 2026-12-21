@@ -166,11 +166,12 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
     );
     let selection = fsl_analyze::analyze::document::SubjectSelection::default_over(&snapshots);
     let binding = selection.binding(&packages, &snapshots);
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         &packages,
         ModelNormalizationLimits::default(),
-        &mut budget,
+        root.bounds(),
+        exec.builder(),
     )
     .expect("package input");
     let (package_source_clause, package_metadata) = input

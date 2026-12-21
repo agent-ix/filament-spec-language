@@ -45,11 +45,12 @@ fn native_general_analysis_input_certifies_the_carried_package_claim() {
             &mut native,
         )
         .expect("the actual package supply joins");
-    let owner = PackageModelInput::of_with_native_budget(
+    let owner = PackageModelInput::of_bounded(
         &bare,
         original.packages,
         original.limits.normalization,
-        &mut native,
+        exec.bounds(),
+        exec.builder(),
     )
     .expect("the original package tables prepare once");
     let input = owner.input();
