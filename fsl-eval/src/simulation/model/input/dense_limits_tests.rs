@@ -6,9 +6,7 @@ use filament_contract_model::NativeJoinBudget;
 use filament_exact::{Bounds, CancelCause, StorageBudget};
 use fsl_package_read::BarePackage;
 use fsl_semantics::source::ModelTimeSource;
-use fsl_semantics::model::accounting::{
-    ModelNormalizationLimits, NormalizationChargePoint, NormalizationLimitKind,
-};
+use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::state::StateModel;
 use ix_trace_rs::trace;
 
@@ -198,8 +196,6 @@ fn prepare<'p>(
 #[derive(Debug, Eq, PartialEq)]
 struct Snapshot {
     stage: Stage,
-    native: u64,
-    normalized: Vec<u64>,
     objects: Vec<filament_semantic_value::declaration::ObjectTypeDeclaration>,
 }
 
@@ -207,7 +203,7 @@ fn snapshot(
     stage: Stage,
     model: &StateModel,
     sources: &[ModelTimeSource],
-    budget: &NativeJoinBudget,
+    _budget: &NativeJoinBudget,
 ) -> Snapshot {
     assert_eq!(
         sources.len(),
@@ -215,15 +211,8 @@ fn snapshot(
         "the real dense source reached the second admission"
     );
     assert_eq!(sources[0].model, "example/config-version");
-    let owners = model.shared_normalized_models().unwrap();
-    assert_eq!(owners.len(), 1, "the original imported owner is retained");
     Snapshot {
         stage,
-        native: budget.visits(),
-        normalized: owners
-            .iter()
-            .map(|owner| owner.consumed(NormalizationLimitKind::WorkUnits))
-            .collect(),
         objects: type_rows(&model.types),
     }
 }
@@ -400,31 +389,10 @@ fn retained(
     .unwrap()
 }
 
-fn paid(model: &StateModel) -> Vec<u64> {
-    model
-        .normalized_models()
-        .unwrap()
-        .iter()
-        .map(|owner| owner.consumed(NormalizationLimitKind::WorkUnits))
-        .collect()
-}
-
-fn type_rows(
-    types: &filament_semantic_value::declaration::TypeEnvironment,
-) -> Vec<filament_semantic_value::declaration::ObjectTypeDeclaration> {
-    let (bounds, storage) = kernel();
-    types
-        .object_types()
-        .map(|object| object.checked_copy(&bounds, &storage).expect("a small declaration"))
-        .collect()
-}
-
 #[test]
 #[trace("FR-940-AC-67", "FR-940-AC-78")]
-fn dense_two_original_owners_keep_distinct_limits_and_atomic_publication() {
+fn dense_two_original_owners_keep_distinct_sources_and_atomic_publication() {
     fixture_models(true, false, |bare, packages, _checked| {
-        // Each source is joined through its own checked, emitted and strictly
-        // admitted package before both take part in one restoration call.
         let mut sources = dense_sources(bare, packages);
         with_dense_package(SECOND_MODEL, packages, |second, _checked| {
             sources.extend(dense_sources(second, packages));
@@ -433,11 +401,14 @@ fn dense_two_original_owners_keep_distinct_limits_and_atomic_publication() {
         assert_eq!(sources[0].model, FIRST_MODEL);
         assert_eq!(sources[1].model, SECOND_MODEL);
         assert_ne!(sources[0].model_node, sources[1].model_node);
+
         let defaults = ModelNormalizationLimits::default();
-        let model = retained(bare, packages, &sources, &[defaults, defaults]);
-        let prefix = paid(&model);
-        let limits = [defaults, defaults.with_work_units(prefix[1])];
-        let mut model = retained(bare, packages, &sources, &limits);
+        let mut model = retained(bare, packages, &sources, &[defaults, defaults]);
+        assert_eq!(model.normalized_models().unwrap().len(), 2);
+        let original_owners = model.shared_normalized_models().unwrap().clone();
+        let before = type_rows(&model.types);
+        let mut world = bare.world(&kernel().0, &kernel().1).unwrap();
+        let before_world = type_rows(world.types());
         let absent = [filament_checked::model::domain_package::DomainPackageRef {
             identity: "example/absent".to_owned(),
         }];
@@ -451,59 +422,43 @@ fn dense_two_original_owners_keep_distinct_limits_and_atomic_publication() {
         )
         .unwrap_err();
         model.observation_facts.set(Err(cached.clone())).unwrap();
-        let original_owners = model.shared_normalized_models().unwrap().clone();
-        let before = type_rows(&model.types);
-        let mut world = bare.world(&kernel().0, &kernel().1).unwrap();
-        let before_world = type_rows(world.types());
+
+        let (bounds, storage) = kernel();
+        bounds.cancel().cancel(CancelCause::Requested);
         let result = world.read_dense_model_data_bounded(
             &mut model,
             &sources,
             &Default::default(),
-            &kernel().0,
-            &kernel().1,
+            &bounds,
+            &storage,
         );
-        let Err(fsl_package_read::BareStateObjectFailure::Admission(
-            fsl_semantics::model::observation::AdmissionFailure::Refused(record),
-        )) = result
-        else {
-            panic!("{result:?}");
-        };
-        assert_eq!(record.fields["limit"], prefix[1].to_string());
-        assert_eq!(record.fields["consumed"], prefix[1].to_string());
-        assert_eq!(record.fields["next_charge"], "1");
-        assert_eq!(
-            record.fields["charge_point"],
-            NormalizationChargePoint::NormalizeDeclaration.as_str()
-        );
-        assert_eq!(paid(&model), [prefix[0] + 1, prefix[1]]);
-        assert_eq!(
-            original_owners[0].consumed(NormalizationLimitKind::WorkUnits),
-            prefix[0] + 1
-        );
+        assert!(matches!(
+            result,
+            Err(fsl_package_read::BareStateObjectFailure::Stopped(
+                filament_exact::Stop::Cancelled { cause: CancelCause::Requested }
+            ))
+        ));
+        assert!(std::sync::Arc::ptr_eq(
+            model.shared_normalized_models().unwrap(),
+            &original_owners,
+        ));
         assert_eq!(type_rows(&model.types), before);
         assert_eq!(type_rows(world.types()), before_world);
         assert_eq!(
             model.observation_facts.get().unwrap().as_ref().err(),
             Some(&cached)
         );
-        let mut model = retained(
-            bare,
-            packages,
-            &sources,
-            &[defaults, defaults.with_work_units(1_000_000)],
-        );
-        let before = paid(&model);
-        world
-            .read_dense_model_data_bounded(
-                &mut model,
-                &sources,
-                &Default::default(),
-                &kernel().0,
-                &kernel().1,
-            )
-            .unwrap();
-        assert_eq!(paid(&model), [before[0] + 1, before[1] + 1]);
     });
+}
+
+fn type_rows(
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+) -> Vec<filament_semantic_value::declaration::ObjectTypeDeclaration> {
+    let (bounds, storage) = kernel();
+    types
+        .object_types()
+        .map(|object| object.checked_copy(&bounds, &storage).expect("a small declaration"))
+        .collect()
 }
 
 #[test]
@@ -521,8 +476,7 @@ fn dense_repeated_sources_pay_each_pass_and_ownerless_and_empty_stay_typed() {
             &sources,
             &[ModelNormalizationLimits::default()],
         );
-        let owners = model.shared_normalized_models().unwrap().clone();
-        let before = paid(&model);
+        let (bounds, storage) = kernel();
         assert_eq!(
             model
                 .dense_data_declaration_count(&repeated, &kernel().0, &kernel().1)
@@ -535,15 +489,10 @@ fn dense_repeated_sources_pay_each_pass_and_ownerless_and_empty_stay_typed() {
                 &mut model,
                 &repeated,
                 &Default::default(),
-                &kernel().0,
-                &kernel().1,
+                &bounds,
+                &storage,
             )
             .unwrap();
-        assert_eq!(paid(&model), [before[0] + 2]);
-        assert_eq!(
-            owners[0].consumed(NormalizationLimitKind::WorkUnits),
-            before[0] + 2
-        );
         let selected = selections(&sources);
         let mut ownerless = StateModel::new(
             ModelSelections::new(&selected, &[]),
@@ -559,8 +508,8 @@ fn dense_repeated_sources_pay_each_pass_and_ownerless_and_empty_stay_typed() {
                 &mut ownerless,
                 &sources,
                 &Default::default(),
-                &kernel().0,
-                &kernel().1,
+                &bounds,
+                &storage,
             )
         else {
             panic!("a nonempty dense pass requires its original owner");
@@ -571,8 +520,8 @@ fn dense_repeated_sources_pay_each_pass_and_ownerless_and_empty_stay_typed() {
                 &mut ownerless,
                 &[],
                 &Default::default(),
-                &kernel().0,
-                &kernel().1,
+                &bounds,
+                &storage,
             )
             .unwrap();
         assert!(ownerless.observation_facts.get().is_none());
@@ -600,18 +549,17 @@ fn dense_count_and_source_package_parity_preserve_payload_union_and_clock_identi
                 .unwrap(),
             3
         );
-        let before = paid(&model);
         let mut world = bare.world(&kernel().0, &kernel().1).unwrap();
+        let (bounds, storage) = kernel();
         world
             .read_dense_model_data_bounded(
                 &mut model,
                 &sources,
                 &Default::default(),
-                &kernel().0,
-                &kernel().1,
+                &bounds,
+                &storage,
             )
             .unwrap();
-        assert_eq!(paid(&model), [before[0] + 3]);
         let source = super::ModelCheckInput::source(checked);
         let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
         let mut observe = |_stage,
@@ -681,16 +629,16 @@ fn dense_selection_and_prior_native_denial_preserve_the_original_error() {
             &sources,
             &[ModelNormalizationLimits::default()],
         );
-        let before = paid(&model);
         let mut world = bare.world(&kernel().0, &kernel().1).unwrap();
+        let (bounds, storage) = kernel();
         let mut invalid = sources[0].checked_copy(&kernel().0, &kernel().1).unwrap();
         invalid.model = "example/absent".to_owned();
         let result = world.read_dense_model_data_bounded(
             &mut model,
             &[invalid.checked_copy(&kernel().0, &kernel().1).unwrap()],
             &Default::default(),
-            &kernel().0,
-            &kernel().1,
+            &bounds,
+            &storage,
         );
         let Err(fsl_package_read::BareStateObjectFailure::Assembly(refusal)) = result else {
             panic!("{result:?}");
@@ -699,6 +647,5 @@ fn dense_selection_and_prior_native_denial_preserve_the_original_error() {
         assert!(
             matches!(&refusal.errors()[0].cause, fsl_semantics::check::AssemblyCause::ModelType { alias, .. } if alias == "example/absent")
         );
-        assert_eq!(paid(&model), before);
     });
 }

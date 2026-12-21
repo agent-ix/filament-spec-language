@@ -412,8 +412,7 @@ fn requests_for(
     };
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: u64::MAX,
-            output_bytes: request.subject.simulation.limits.emit.output_bytes,
+            projected_nodes: request.subject.simulation.limits.emit.projected_nodes,
         },
     );
     let counterexample = matches!(offering, Offering::Counterexample(_));

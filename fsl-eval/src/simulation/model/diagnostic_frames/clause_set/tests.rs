@@ -44,7 +44,6 @@ fn projected(names: [&str; 2]) -> Vec<ProjectedClause> {
             &supply_storage,
         )
         .expect("admitted owner");
-    let (bounds, storage) = crate::test_support::context();
     let rows: Vec<_> = bare
         .state_clause_declarations(&bounds, &storage)
         .expect("claim rows")

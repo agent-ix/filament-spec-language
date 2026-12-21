@@ -168,7 +168,6 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
             &witness_storage,
         )
         .expect("strict native Bare supply");
-    let (kit_bounds, kit_storage) = crate::simulation::protocol::history::test_kit::kit();
     let bare = bare
         .with_call_model(
             &packages,

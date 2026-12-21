@@ -141,8 +141,9 @@ fn two_emitted_boolean_transitions_are_covered_and_cancellation_is_preserved() {
         assert_eq!(admitted_bounds.len(), 1);
         assert_eq!(admitted_bounds[0].maximum, 3);
     }
-    let fixture = FixtureContext::new();
-    let (bounds, storage) = (fixture.bounds(), fixture.storage());
+    let fixture = crate::exec_fixture::Root::new();
+    let exec = fixture.exec();
+    let (bounds, storage) = (exec.bounds(), exec.storage().budget());
     let identities = fsl_package_read::source_read::identity_rows(&emitted, admitted, bounds, storage)
         .expect("original identities");
     let equality = fsl_package_read::source_read::equality_witness(&emitted, admitted, bounds, storage)

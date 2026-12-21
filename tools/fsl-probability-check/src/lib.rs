@@ -1181,14 +1181,14 @@ mod tests {
             context.bounds(),
             context.storage(),
         )
-        .expect("the fixture threshold fits the context");
+        .expect("the bounded threshold fixture is admitted");
         let level = Rational::from_parts(
             &Integer::from(1_i64),
             &Integer::from(2_i64),
             context.bounds(),
             context.storage(),
         )
-        .expect("the fixture level fits the context");
+        .expect("the bounded level fixture is admitted");
         let bound = checker_bound_from_parts(
             "quantile",
             &Bound::AtMost(threshold),

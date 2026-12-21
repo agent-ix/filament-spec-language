@@ -7,16 +7,6 @@ use fsl_package::ReferenceCatalog;
 use serde_json::json;
 use super::fixture::fixture;
 
-/// Trace: FR-650-AC-21
-#[test]
-#[ignore = "QSL-4939: section 7 removes the separate paid-work denial from reference catalog conversion"]
-fn canonical_run_catalog_preserves_normalization_work_denial() {}
-
-/// Review FND-003: zero conversion allowance stops before collection staging.
-#[test]
-#[ignore = "QSL-4939: section 7 removes the separate conversion-work denial before collection allocation"]
-fn review_fix_canonical_staging_admits_conversion_before_allocation() {}
-
 /// Review FND-002: a genuine catalog obeys the caller rather than a hidden64.
 #[test]
 fn review_fix_codec_depth_policy_has_no_implicit_ceiling() {

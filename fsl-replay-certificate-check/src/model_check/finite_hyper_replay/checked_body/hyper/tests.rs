@@ -242,6 +242,8 @@ fn admitted_package_atom_uses_its_own_projection_and_component_slots() {
             context.builder(),
         )
         .expect("the genuine emitted package admits");
+    let root = crate::exec_fixture::Root::new();
+    let mut context = root.ctx();
     let identities = fsl_package_read::source_read::identity_rows(
         unit.emitted_unit.emission(),
         &admitted,

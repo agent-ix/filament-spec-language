@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::simulation::model::{ModelCheckInput, PackageModelInput};
-use filament_exact::LimitKind;
+use filament_exact::{LimitKind, StorageBudget, StorageClass};
 use fsl_package::{BarePackage, BareSupply, V2ReadLimits};
 
 fn with_text_product(mut run: impl FnMut(&str, ModelSystem<'_>)) {
@@ -154,12 +154,17 @@ protocol Flow using p over (input: Boolean) on origin {
                     &witness_storage,
                 )
                 .expect("strict Bare supply");
+            let input_bounds = crate::simulation::test_route::bounds();
+            let input_storage = StorageBudget::new(
+                StorageClass::Builder,
+                crate::simulation::test_route::storage().builder_bytes,
+            );
             let input = PackageModelInput::of_bounded(
                 &bare,
                 &packages,
                 ModelNormalizationLimits::default(),
-                &witness_bounds,
-                &witness_storage,
+                &input_bounds,
+                &input_storage,
             )
             .expect("original Bare model context");
             let mut request = request;
