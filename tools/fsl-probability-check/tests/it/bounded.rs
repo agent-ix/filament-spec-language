@@ -403,7 +403,7 @@ fn requests_for(
     .unwrap();
     let subject = checker(package, &simulation);
     let binding = with_item_exec(&cancel, exact.max_state_edge_visits, |execution| {
-        claim_binding(&system, claim, execution)
+        claim_binding(&system, claim, execution).map_err(|_| ())
     })
     .unwrap_or_else(|_| panic!("the fixture claim binding resolves"));
     if let Some(over) = claim.over() {
@@ -1862,7 +1862,7 @@ fn replace_source_and_rebind_with_mode(
         let binding = with_item_exec(
             &cancel,
             fsl_replay::ExactProbLimits::default().max_state_edge_visits,
-            |execution| claim_binding(&system, claim, execution),
+            |execution| claim_binding(&system, claim, execution).map_err(|_| ()),
         )
         .unwrap_or_else(|_| panic!("the fixture claim binding resolves"))
         .unwrap();
