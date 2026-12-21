@@ -423,7 +423,7 @@ pub(in crate::command) fn input_stop_cause(
                 location: None,
             }
         }
-        value_limit @ Stop::ValueLimit { .. } => crate::command::bare_stop(value_limit),
+        value_limit @ Stop::ValueLimit { .. } => RunCause::NativeStop(value_limit),
         Stop::Physical(PhysicalStop::WorkspaceLimit {
             class,
             bound,

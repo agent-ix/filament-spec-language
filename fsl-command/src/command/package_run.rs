@@ -2236,7 +2236,6 @@ fn execute_inner(
                     &call.function,
                     outcome,
                     Some(output_owner(emit_output_bytes)),
-                    &route_ctx,
                 )?;
                 result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
                 return Ok(result);
@@ -2313,7 +2312,6 @@ fn execute_inner(
         outcome,
         settled,
         Some(output_owner(emit_output_bytes)),
-        &route_ctx,
     )?;
     result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
     Ok(result)
