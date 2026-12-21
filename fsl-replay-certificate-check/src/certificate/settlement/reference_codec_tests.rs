@@ -10,6 +10,7 @@ use filament_exact::Integer;
 use fsl_eval::simulation::model::ModelKeyError;
 use fsl_foundation::exec::Exec;
 use fsl_replay_base::reference_budget::ReferenceResources;
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 fn resources<'a>(exec: &'a Exec<'_>) -> ReferenceResources<'a> {
@@ -188,7 +189,7 @@ fn call_reference_adapter_uses_checked_admission_and_environment() {
     let key = fsl_eval::simulation::StateKey::from_canonical_bytes(b"null".to_vec());
     let certificate = crate::certificate::zone_certificate::ZoneCertificate {
         obligation: (),
-        scale: filament_exact::Integer::from(1_i64),
+        scale: fixture_integer_value(1),
         lu_bounds: crate::LuBounds {
             lower: Vec::new(),
             upper: Vec::new(),

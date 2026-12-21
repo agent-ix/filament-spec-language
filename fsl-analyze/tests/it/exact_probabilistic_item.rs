@@ -4,11 +4,12 @@
 //! adapter, which builds the product, solves it exactly, has the core's
 //! checker accept the certificate and only then settles `proved`.
 //!
-use filament_exact::{Cancel, CancelCause, Integer, Rational};
+use filament_exact::{Cancel, CancelCause, Rational};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use fsl_analyze::analyze::{
     analyze_items, exact_probabilistic_item, exact_probabilistic_item_tampered, Engines,
 };
-use fsl_analyze::analyze::{claim_binding, claim_identity, monitor_context};
+use fsl_analyze::analyze::{claim_identity, monitor_context};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::{ExplorationLimits, TransitionSystem};
 use fsl_foundation::RequestIndex;
@@ -114,7 +115,7 @@ fn reidentified_base(
 }
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).unwrap()
+    fixture_rational(numerator, denominator)
 }
 
 fn settle(
@@ -126,7 +127,7 @@ fn settle(
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
-    let item = exact_probabilistic_item(RequestIndex::new(0), world.request(claim, limits));
+    let item = exact_probabilistic_item(RequestIndex::new(0), world.request(claim, limits), crate::route::value_limits());
     let mut records = {
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
@@ -376,6 +377,7 @@ fn cancellation_at_the_checker_acceptance_boundary_settles_incomplete_without_ev
         let item = exact_probabilistic_item(
             RequestIndex::new(0),
             world.request("Likely", ModelCheckLimits::default()),
+            crate::route::value_limits(),
         );
         {
             let mut output_admission =
@@ -449,6 +451,7 @@ fn cancelling_after_the_solver_finishes_is_observed_by_the_independent_checker()
                 reached_checker.set(true);
                 cancel.cancel(source);
             },
+            crate::route::value_limits(),
         );
         let record = {
             let mut output_admission =
@@ -512,6 +515,7 @@ fn a_rejected_certificate_never_settles_proved() {
                 .expect("the two-loss state")
                 .value = ratio(1, 1);
         },
+        crate::route::value_limits(),
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
@@ -539,8 +543,7 @@ fn a_rejected_certificate_never_settles_proved() {
         &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the model admits");
-    let binding = claim_binding(&system, world.claim("Likely"))
-        .unwrap()
+    let binding = crate::exact_probabilistic::fixture_claim_binding(&system, world.claim("Likely"))
         .unwrap();
     let accepted = settle(&world, "Likely", ModelCheckLimits::default());
     let certificate = &accepted.exact_probabilistic.as_ref().unwrap().certificate;
@@ -600,6 +603,7 @@ fn a_malformed_probability_certificate_settles_a_typed_rejection() {
                 .expect("a noninitial reachable state");
             certificate.values.remove(omitted);
         },
+        crate::route::value_limits(),
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
@@ -645,19 +649,25 @@ fn unsorted_reachable_typed_values_reject_at_the_values_member() {
         .as_ref()
         .unwrap()
         .certificate
-        .clone();
+        .checked_copy(fixture_bounds(), fixture_storage())
+        .expect("the certificate copies within fixture limits");
     assert!(certificate.values.len() > 1);
     let subject = world.checker();
     let item = claim_identity(world.claim("Likely")).unwrap();
     let check = |certificate: &fsl_replay::ExactProbabilityCertificate| {
+        use fsl_replay_certificate_check::probability_certificate::{ExactGraphLimits, ProbabilityBounds, ProbabilityCheck};
+        let cancel = Cancel::new();
+        let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(&fsl_analyze::exact_probabilistic::ExactProbLimits::default());
+        let bounds = ProbabilityBounds::new(&limits, &cancel);
+        let check = ProbabilityCheck::start(&bounds);
         subject
             .check_exact_reachability(
                 world.package.checked().probabilistic_model().claims(),
                 &item,
                 certificate,
-                128,
-                1024,
-                &Cancel::new(),
+                ExactGraphLimits { max_states: 128, max_edges: 1024 },
+                &cancel,
+                &check,
             )
             .unwrap()
     };
@@ -699,9 +709,9 @@ fn missing_document_values_reject_but_identity_and_objective_mismatches_refuse()
                 states: 128,
                 edges: 1024,
                 scalar_bits: 128,
-                state_edge_visits: u64::MAX,
+                state_edge_visits: fsl_analyze::exact_probabilistic::ExactProbLimits::default().max_state_edge_visits,
             },
-            &mut crate::route::TestRoot::new().exec(),
+            &Cancel::new(),
         )
     };
     assert!(matches!(
@@ -785,7 +795,7 @@ fn analyzer_document_budgets_preserve_stage_specific_stops_without_certification
         );
         let item = exact_probabilistic_item_tampered(RequestIndex::new(0), request, move |_| {
             observed.store(true, Ordering::Relaxed);
-        });
+        }, crate::route::value_limits());
         let record = {
             let mut output_admission =
                 crate::analyze_cli_support::output_admission_for_limits(&output_limits);
@@ -838,8 +848,7 @@ fn the_bound_reference_is_part_of_the_product_key() {
         &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the model admits");
-    let binding = claim_binding(&system, world.claim("Likely"))
-        .expect("one instance")
+    let binding = crate::exact_probabilistic::fixture_claim_binding(&system, world.claim("Likely"))
         .expect("the claim has an over");
     let model = system
         .state_key(
@@ -990,7 +999,45 @@ pub(crate) fn undefined_evidence(
         found.wire.as_ref().unwrap()["evidence"]["undefined"]["where"]["product_state"]["key"],
         base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(witness.product_state.as_bytes())
     );
-    witness.clone()
+    copy_undefined_witness(world, witness)
+}
+
+/// Copy replayed evidence through the bounded model and number constructors.
+fn copy_undefined_witness(
+    world: &World,
+    witness: &fsl_replay::ProbabilityUndefinedWitness,
+) -> fsl_replay::ProbabilityUndefinedWitness {
+    let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec())
+        .expect("the undefined witness subject admits");
+    copy_undefined_with_system(&system, witness)
+}
+
+fn copy_undefined_with_system(
+    system: &ModelSystem<'_>,
+    witness: &fsl_replay::ProbabilityUndefinedWitness,
+) -> fsl_replay::ProbabilityUndefinedWitness {
+    let context = FixtureContext::new();
+    let site = &witness.evaluation.site;
+    fsl_replay::ProbabilityUndefinedWitness {
+        path: crate::state_probabilistic_replay::copy_witness_with_system(system, &witness.path),
+        evaluation: fsl_replay::UndefinedEvaluation {
+            site: fsl_replay::UndefinedSite {
+                position: site.position,
+                state_key: site.state_key.clone(),
+                locus: site.locus.clone(),
+                transition: site.transition.as_ref().map(|transition| {
+                    system.clone_transition_within(transition, Default::default(), context.bounds(), context.storage())
+                        .expect("the transition copies within fixture bounds")
+                }),
+                time: site.time.as_ref().map(|time| Box::new(fsl_replay::TimedPoint {
+                    stamp: time.stamp.fixture_copy(),
+                    clocks: time.clocks.iter().map(FixtureCheckedCopy::fixture_copy).collect(),
+                })),
+            },
+            cause: witness.evaluation.cause.clone(),
+        },
+        product_state: witness.product_state.clone(),
+    }
 }
 
 /// An on-each undefined read has no path-set mass to report.
@@ -1050,26 +1097,26 @@ fn undefined_replay_checks_first_read_location_control_and_package_ownership() {
         Ok(ProbabilityWitnessReplay::Reproduced(_))
     ));
     assert_eq!(witness.evaluation.site.position, 1);
-    let mut forged = witness.clone();
+    let mut forged = copy_undefined_witness(&world, &witness);
     forged.evaluation.site.position = 0;
     assert!(matches!(
         replay(&forged),
         Ok(ProbabilityWitnessReplay::Parity)
     ));
-    let mut forged = witness.clone();
+    let mut forged = copy_undefined_witness(&world, &witness);
     forged.evaluation.cause =
         fsl_eval::temporal::UndefinedCause::Kernel(filament_exact::Undefined::DivisionByZero);
     assert!(matches!(
         replay(&forged),
         Ok(ProbabilityWitnessReplay::Parity)
     ));
-    let mut forged = witness.clone();
+    let mut forged = copy_undefined_witness(&world, &witness);
     forged.product_state = forged.path.initial_key.clone();
     assert!(matches!(
         replay(&forged),
         Ok(ProbabilityWitnessReplay::Parity)
     ));
-    let mut forged = witness.clone();
+    let mut forged = copy_undefined_witness(&world, &witness);
     forged.evaluation.site.locus =
         fsl_replay::UndefinedLocus::ClaimPredicate(fsl_replay::ClaimPredicate::Target);
     assert!(matches!(
@@ -1105,8 +1152,10 @@ fn undefined_replay_refuses_a_witness_that_names_an_instance() {
         replay(&witness),
         Ok(ProbabilityWitnessReplay::Reproduced(_))
     ));
-    let mut named = witness.clone();
-    named.path.instance = Some(named.path.binding.clone().expect("the claim binds `c`"));
+    let mut named = copy_undefined_witness(&world, &witness);
+    let fixture = FixtureContext::new();
+    named.path.instance = Some(named.path.binding.as_ref().expect("the claim binds `c`")
+        .checked_copy(fixture.bounds(), fixture.storage()).expect("the reference copies"));
     assert!(matches!(
         replay(&named),
         Err(ProbabilityWitnessError::Refused)
@@ -1162,7 +1211,7 @@ fn undefined_replay_distinguishes_workload_repeated_keys_and_scheduler_choices()
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let workload_decl = system.input().probabilistic.workload("Even").unwrap();
-    let returning = system.weighted_steps_with_cancel(&initial, workload_decl, &Cancel::new()).unwrap().unwrap().into_iter().find(|step| matches!(step.random.as_slice(), [filament_exact::Value::Integer(value)] if value == &Integer::from(1_i64))).unwrap();
+    let returning = system.weighted_steps(&initial, workload_decl, &mut crate::route::TestRoot::new().exec()).unwrap().unwrap().into_iter().find(|step| matches!(step.random.as_slice(), [filament_exact::Value::Integer(value)] if value == &fixture_integer_value(1))).unwrap();
     let TransitionId::Operation(transition) = returning.transition else {
         panic!("operation");
     };
@@ -1190,13 +1239,13 @@ fn undefined_replay_distinguishes_workload_repeated_keys_and_scheduler_choices()
     assert_eq!(token.mass().expect("replayed path-set mass"), &ratio(1, 4));
     let mut repeated = workload;
     repeated.path.item = every.path.item.clone();
-    repeated.path.scheduler = every.path.scheduler.clone();
+    repeated.path.scheduler = crate::state_probabilistic_replay::copy_witness_with_system(&system, &every.path).scheduler;
     assert!(matches!(
         replay(&repeated),
         Ok(ProbabilityWitnessReplay::Parity)
     ));
     let keep = system
-        .actions_with_cancel(&initial, &Cancel::new())
+        .actions(&initial, &mut crate::route::TestRoot::new().exec())
         .unwrap()
         .unwrap()
         .into_iter()
@@ -1216,6 +1265,7 @@ fn undefined_replay_distinguishes_workload_repeated_keys_and_scheduler_choices()
                 path.scheduler[0].1 =
                     fsl_replay::ProbabilisticSchedulerChoice::Deterministic(choice.clone());
             },
+            crate::route::value_limits(),
         );
         let record = {
             let mut output_admission =
@@ -1235,7 +1285,7 @@ fn undefined_replay_distinguishes_workload_repeated_keys_and_scheduler_choices()
                 if *code == fsl_foundation::diagnostic::Code::InvalidRuntimeInput));
         assert!(record.probabilistic_counterexample.is_none());
     }
-    for mut wrong in [every.clone(), bounded] {
+    for mut wrong in [copy_undefined_witness(&world, &every), bounded] {
         wrong.path.scheduler[0].1 = fsl_replay::ProbabilisticSchedulerChoice::Deterministic(
             fsl_replay::ProductAction::Identity(
                 fsl_replay::Schedule::of(&system, &keep.identity).unwrap(),
@@ -1290,7 +1340,7 @@ fn undefined_replay_preserves_limits_and_cancellation_at_the_final_poll() {
                 crate::analyze_cli_support::output_admission_for_limits(&output_limits);
             analyze_items(
                 &Engines::fsl().unwrap(),
-                vec![exact_probabilistic_item(RequestIndex::new(0), request)],
+                vec![exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits())],
                 &Cancel::new(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
@@ -1318,7 +1368,7 @@ fn undefined_replay_preserves_limits_and_cancellation_at_the_final_poll() {
         let replay_subject = fsl_replay::ProbabilityCheckSubject::from_checked(
             &world.package,
             input,
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("limited replay subject admits without rebuilding evidence");
         let error = replay_subject
@@ -1330,6 +1380,7 @@ fn undefined_replay_preserves_limits_and_cancellation_at_the_final_poll() {
         let settled = fsl_replay::settle_exact_prob_build_issue(
             *issue,
             fsl_replay::statistical::SubjectLimits { expansion },
+            &FixtureContext::new().exec(),
         )
         .expect("the fixture native construction succeeds");
         assert!(
@@ -1426,7 +1477,7 @@ fn rekey_undefined(
     .unwrap();
     let claim = world.claim(name);
     witness.path.item = claim_identity(claim).unwrap();
-    let binding = claim_binding(&system, claim).unwrap();
+    let binding = crate::exact_probabilistic::fixture_claim_binding(&system, claim);
     let reference = binding.as_ref().map(|b| &b.reference);
     let context = monitor_context(claim, reference).unwrap();
     let ProbForm::Probability {
@@ -1450,7 +1501,7 @@ fn rekey_undefined(
             &witness.path.paths[0].steps[position - 1].post
         };
         let readings = system
-            .state_predicates_with_cancel(state, &[(predicate, reference)], &Cancel::new())
+            .state_predicates(state, &[(predicate, reference)], &mut crate::route::TestRoot::new().exec())
             .unwrap();
         match readings.as_slice() {
             [PredicateReading::True] | [PredicateReading::False] => {
@@ -1511,7 +1562,7 @@ fn undefined_replay_stops_at_decisions_with_matching_claim_keys() {
     let subject = world.checker();
     let mut decisions = Vec::new();
     for name in ["Initial", "Later"] {
-        let mut forged = witness.clone();
+        let mut forged = copy_undefined_witness(&world, &witness);
         rekey_undefined(&world, name, &mut forged);
         let limits = world.request(name, ModelCheckLimits::default()).limits;
         decisions.push((
@@ -1569,7 +1620,7 @@ fn defined_horizon_zero_always_items_settle_with_checked_exact_evidence() {
             fsl_replay::ProbabilityDocumentLimits::for_exact(
                 &world.request("True", ModelCheckLimits::default()).limits,
             ),
-            &mut crate::route::TestRoot::new().exec(),
+            &Cancel::new(),
         )
         .expect("the independent checker reads bounded always evidence");
     let ExactProbabilityCertificateCheck::Accepted(accepted) = checked else {
@@ -1653,7 +1704,7 @@ fn external_always_initial_key(world: &World, system: &ModelSystem<'_>) -> Proba
     use filament_checked::model::probabilistic::ProbForm;
     use fsl_eval::automaton::QualifiedBoundedMonitor;
     let claim = world.claim("External");
-    let binding = claim_binding(system, claim).unwrap();
+    let binding = crate::exact_probabilistic::fixture_claim_binding(system, claim);
     let reference = binding.as_ref().map(|binding| &binding.reference);
     let context = monitor_context(claim, reference).unwrap();
     let ProbForm::Probability {
@@ -1720,12 +1771,12 @@ fn external_always_probability_certificate_is_accepted_and_a_tampered_one_reject
         states: 100,
         edges: 100,
         scalar_bits: 256,
-        state_edge_visits: u64::MAX,
+        state_edge_visits: fsl_analyze::exact_probabilistic::ExactProbLimits::default().max_state_edge_visits,
     };
     let bytes = fsl_replay::write_probability_certificate(
         &document,
         limits,
-        &mut crate::route::TestRoot::new().exec(),
+        &Cancel::new(),
     )
     .expect("well-formed externally offered certificate");
     let checked = subject.check_document(
@@ -1733,7 +1784,7 @@ fn external_always_probability_certificate_is_accepted_and_a_tampered_one_reject
         &identity,
         &bytes,
         limits,
-        &mut crate::route::TestRoot::new().exec(),
+        &Cancel::new(),
     );
     let ExactProbabilityCertificateCheck::Accepted(accepted) =
         checked.expect("the bounded always document is admitted")
@@ -1748,7 +1799,7 @@ fn external_always_probability_certificate_is_accepted_and_a_tampered_one_reject
     let tampered = fsl_replay::write_probability_certificate(
         &tampered,
         limits,
-        &mut crate::route::TestRoot::new().exec(),
+        &Cancel::new(),
     )
     .unwrap();
     assert!(matches!(
@@ -1757,7 +1808,7 @@ fn external_always_probability_certificate_is_accepted_and_a_tampered_one_reject
             &identity,
             &tampered,
             limits,
-            &mut crate::route::TestRoot::new().exec(),
+            &Cancel::new(),
         ),
         Ok(ExactProbabilityCertificateCheck::Rejected(_))
     ));
@@ -1774,7 +1825,7 @@ fn external_always_path_set_replays_and_refutes_the_upper_bound() {
     let subject = world.checker();
     let key = external_always_initial_key(&world, &system);
     let identity = claim_identity(world.claim("External")).unwrap();
-    let binding = claim_binding(&system, world.claim("External")).unwrap();
+    let binding = crate::exact_probabilistic::fixture_claim_binding(&system, world.claim("External"));
     let witness = fsl_replay::ProbabilisticCounterexample {
         item: identity.clone(),
         binding: binding.map(|binding| binding.reference),
@@ -1818,7 +1869,7 @@ fn a_bounded_claim_past_the_rational_budget_proves_with_value_bounds() {
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
-    let item = exact_probabilistic_item(RequestIndex::new(0), request);
+    let item = exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits());
     let record = {
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
@@ -1854,20 +1905,21 @@ fn a_bounded_claim_past_the_rational_budget_proves_with_value_bounds() {
     let fsl_replay::ExactBound::Finite(upper) = upper else {
         panic!("complete product interval has a finite upper endpoint");
     };
+    let fixture = FixtureContext::new();
     let exact = ratio(9_999_999, 10_000_000)
-        .pow(&Integer::from(1000_i64))
+        .pow(&fixture_integer_value(1000), fixture.bounds(), fixture.storage())
         .expect("positive integer exponent");
-    assert!(lower.value() <= &exact && &exact <= upper.value());
-    assert!(lower.value() > &ratio(999, 1000));
+    assert!(!fixture_less(&exact, lower.value()) && !fixture_less(upper.value(), &exact));
+    assert!(fixture_less(&ratio(999, 1000), lower.value()));
     assert!(
-        upper.value().sub(lower.value()) <= ratio(2 * 1001, 1).divided_by_power_of_two(64),
+        !fixture_less(&fixture_rational(2 * 1001, 1_i128 << 64), &fixture_sub(upper.value(), lower.value())),
         "the interval is no wider than FR-197-AC-3's"
     );
     assert_eq!(entries.len(), 1);
     assert!(matches!(
         &entries[0].value,
-        ExactOrBounds::Bounds { lower: l, upper: u }
-            if l == lower && u == &fsl_replay::ExactBound::Finite(upper.clone())
+        ExactOrBounds::Bounds { lower: l, upper: fsl_replay::ExactBound::Finite(u) }
+            if l == lower && u == upper
     ));
     let kind = |bytes: Option<&[u8]>| {
         let document: serde_json::Value =
@@ -1904,7 +1956,7 @@ fn a_value_bounds_document_is_accepted_only_for_the_side_it_certifies() {
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
-    let item = exact_probabilistic_item(RequestIndex::new(0), request);
+    let item = exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits());
     let record = {
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
@@ -1938,7 +1990,7 @@ fn a_value_bounds_document_is_accepted_only_for_the_side_it_certifies() {
             bytes,
             role,
             limits,
-            &mut crate::route::TestRoot::new().exec(),
+            &Cancel::new(),
         )
     };
     let (claim, counterpart) = (
@@ -1984,7 +2036,7 @@ fn settle_interval_claim<'a>(
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
-    let item = exact_probabilistic_item_tampered(RequestIndex::new(0), request, tamper);
+    let item = exact_probabilistic_item_tampered(RequestIndex::new(0), request, tamper, crate::route::value_limits());
     {
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
@@ -2008,7 +2060,7 @@ fn interior_value(
     certificate
         .values
         .iter_mut()
-        .find(|entry| ratio(0, 1) < entry.value && entry.value < ratio(1, 1))
+        .find(|entry| fixture_less(&ratio(0, 1), &entry.value) && fixture_less(&entry.value, &ratio(1, 1)))
         .expect("an undecided state")
 }
 
@@ -2032,9 +2084,9 @@ fn a_raised_lower_end_or_a_lowered_upper_end_is_rejected_by_its_inequality() {
             }
             let entry = interior_value(certificate);
             entry.value = if corrupted_side == 0 {
-                entry.value.add(&ratio(1, 1)).divided_by_power_of_two(1)
+                fixture_mul(&fixture_add(&entry.value, &ratio(1, 1)), &ratio(1, 2))
             } else {
-                entry.value.divided_by_power_of_two(1)
+                fixture_mul(&entry.value, &ratio(1, 2))
             };
             *touched.borrow_mut() = Some(entry.state.clone());
         });
@@ -2064,7 +2116,7 @@ fn a_rejected_interval_document_raises_the_precision_and_then_proves() {
         calls.set(call + 1);
         if call == 0 {
             let entry = interior_value(certificate);
-            entry.value = entry.value.add(&ratio(1, 1)).divided_by_power_of_two(1);
+            entry.value = fixture_mul(&fixture_add(&entry.value, &ratio(1, 1)), &ratio(1, 2));
         }
     });
     let TerminalValue::Proved {
@@ -2097,7 +2149,7 @@ fn the_lower_document_ranks_by_remaining_horizon_and_a_changed_rank_is_broken() 
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
-    let item = exact_probabilistic_item(RequestIndex::new(0), request);
+    let item = exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits());
     let record = {
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
@@ -2141,7 +2193,7 @@ fn the_lower_document_ranks_by_remaining_horizon_and_a_changed_rank_is_broken() 
             &identity,
             &serde_json::to_vec(&lower).unwrap(),
             limits,
-            &mut crate::route::TestRoot::new().exec(),
+            &Cancel::new(),
         )
         .expect("a well-formed document");
     let ExactProbabilityCertificateCheck::Rejected(rejection) = checked else {
@@ -2229,7 +2281,7 @@ fn a_refutation_settles_refuted_or_incomplete_at_every_storage_budget_and_cancel
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
             fsl_analyze::analyze::DeadlineSupply::Unbounded,
         );
-        let item = exact_probabilistic_item(RequestIndex::new(0), request);
+        let item = exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits());
         {
             let mut output_admission =
                 crate::analyze_cli_support::output_admission_for_limits(&output_limits);

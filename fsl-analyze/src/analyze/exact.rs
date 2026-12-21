@@ -1342,13 +1342,13 @@ fn settled(
 #[implements("FR-940-AC-39")]
 #[implements("FR-621-AC-37")]
 #[implements("FR-197-AC-4", "FR-203-AC-23")]
-fn run_timed(
-    request: ProductRequest<'_>,
-    cancel: &Cancel,
-    exec: &ItemExec<'_>,
+fn run_timed<'a>(
+    request: ProductRequest<'a>,
+    cancel: &'a Cancel,
+    exec: &'a ItemExec<'a>,
     decided: Option<bool>,
-    tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
-    tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
+    tamper: Option<&'a dyn Fn(&mut ExactProbabilityCertificate)>,
+    tamper_witness: Option<&'a dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let claim = request.claim;
@@ -2028,7 +2028,7 @@ fn run_timed(
             exec,
         ),
         &system,
-        cancel,
+        exec,
     )
 }
 
@@ -2670,14 +2670,14 @@ fn mean_time_reachable_before_target(product: &ProbProduct, targets: &[bool]) ->
 #[implements("FR-201-AC-81", "FR-201-AC-82", "FR-202-AC-3")]
 #[implements("FR-922-AC-15")]
 #[implements("FR-621-AC-37")]
-fn run_timed_mean(
-    request: ProductRequest<'_>,
-    cancel: &Cancel,
-    exec: &ItemExec<'_>,
+fn run_timed_mean<'a>(
+    request: ProductRequest<'a>,
+    cancel: &'a Cancel,
+    exec: &'a ItemExec<'a>,
     decided: Option<bool>,
-    tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
-    tamper_chain: Option<&dyn Fn(&mut fsl_replay::TimedChain)>,
-    tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
+    tamper: Option<&'a dyn Fn(&mut ExactProbabilityCertificate)>,
+    tamper_chain: Option<&'a dyn Fn(&mut fsl_replay::TimedChain)>,
+    tamper_witness: Option<&'a dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let claim = request.claim;
@@ -2992,7 +2992,7 @@ fn run_timed_mean(
                     exec,
                 ),
                 &system,
-                cancel,
+                exec,
             );
         };
         let evidence = Box::new(ExactProbabilityEvidence {
@@ -3019,7 +3019,7 @@ fn run_timed_mean(
                 evidence,
             })),
             &system,
-            cancel,
+            exec,
         );
     }
     // FR-922-AC-6: where the grid does not state the dense value (a region
@@ -3200,7 +3200,7 @@ fn run_timed_mean(
             exec,
         ),
         &system,
-        cancel,
+        exec,
     )
 }
 
@@ -3472,11 +3472,11 @@ fn instancing_stop(request: &ProductRequest<'_>, exec: &ItemExec<'_>) -> Option<
 #[implements("FR-621-AC-37")]
 fn run<'item>(
     request: ProductRequest<'item>,
-    cancel: &Cancel,
+    cancel: &'item Cancel,
     exec: &'item ItemExec<'item>,
-    tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
-    tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
-    tamper_chain: Option<&dyn Fn(&mut fsl_replay::TimedChain)>,
+    tamper: Option<&'item dyn Fn(&mut ExactProbabilityCertificate)>,
+    tamper_witness: Option<&'item dyn Fn(&mut ProbabilisticCounterexample)>,
+    tamper_chain: Option<&'item dyn Fn(&mut fsl_replay::TimedChain)>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     // FSpec FR-420 "Windows on an idle tail": the exact routes do not read a
@@ -3694,12 +3694,12 @@ fn run<'item>(
 #[implements("FR-201-AC-44", "FSpec-FR-412-AC-45")]
 #[implements("FR-1041-AC-1", "FR-1041-AC-3", "FR-1041-AC-8", "FR-1041-AC-9")]
 #[implements("FR-621-AC-37")]
-fn run_product(
-    request: ProductRequest<'_>,
-    cancel: &Cancel,
-    exec: &ItemExec<'_>,
-    tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
-    tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
+fn run_product<'a>(
+    request: ProductRequest<'a>,
+    cancel: &'a Cancel,
+    exec: &'a ItemExec<'a>,
+    tamper: Option<&'a dyn Fn(&mut ExactProbabilityCertificate)>,
+    tamper_witness: Option<&'a dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let simulation = request.subject.simulation.clone();
@@ -4201,15 +4201,15 @@ fn resolve_build(
         }
         (ProbBuild::Undefined(path), monitor) => {
             return stop(undefined::run(
-                simulation.clone(),
-                claim,
+                cx.simulation.clone(),
+                cx.claim,
                 path,
                 monitor,
-                &limits,
-                cancel,
-                subject,
-                tamper_witness,
-                exec,
+                &cx.limits,
+                cx.cancel,
+                cx.subject(),
+                cx.tamper_witness,
+                cx.exec,
                 accounting,
             ));
         }
@@ -4683,13 +4683,28 @@ fn solve_cyclic_interval(
                     precision_bits,
                     sweeps,
                     policy,
-                }) => Ok(crate::exact_probabilistic::UnboundedOutcome::Bounds {
-                    lower: upper.iter().map(complement_dyadic).collect(),
-                    upper: lower.iter().map(complement_dyadic).collect(),
-                    precision_bits,
-                    sweeps,
-                    policy,
-                }),
+                }) => {
+                    let complement = |values: &[crate::exact_probabilistic::Dyadic]| {
+                        values
+                            .iter()
+                            .map(|value| complement_dyadic(value, cx.exec))
+                            .collect::<Result<Vec<_>, _>>()
+                    };
+                    let (lower, upper) = match (complement(&upper), complement(&lower)) {
+                        (Ok(lower), Ok(upper)) => (lower, upper),
+                        (Err(Fail::Stopped(record)), _) | (_, Err(Fail::Stopped(record))) => {
+                            return stop(stopped(&record))
+                        }
+                        _ => return stop(broken()),
+                    };
+                    Ok(crate::exact_probabilistic::UnboundedOutcome::Bounds {
+                        lower,
+                        upper,
+                        precision_bits,
+                        sweeps,
+                        policy,
+                    })
+                }
                 Ok(crate::exact_probabilistic::UnboundedOutcome::Exact(mut solved)) => {
                     for value in &mut solved.values {
                         let ExtRational::Finite(finite) = value else {
@@ -4721,12 +4736,27 @@ fn solve_cyclic_interval(
                 Ok(crate::exact_probabilistic::UnboundedOutcome::PrecisionBudget {
                     lower,
                     upper,
-                }) => Ok(
-                    crate::exact_probabilistic::UnboundedOutcome::PrecisionBudget {
-                        lower: upper.iter().map(complement_dyadic).collect(),
-                        upper: lower.iter().map(complement_dyadic).collect(),
-                    },
-                ),
+                }) => {
+                    let complement = |values: &[crate::exact_probabilistic::Dyadic]| {
+                        values
+                            .iter()
+                            .map(|value| complement_dyadic(value, cx.exec))
+                            .collect::<Result<Vec<_>, _>>()
+                    };
+                    let (lower, upper) = match (complement(&upper), complement(&lower)) {
+                        (Ok(lower), Ok(upper)) => (lower, upper),
+                        (Err(Fail::Stopped(record)), _) | (_, Err(Fail::Stopped(record))) => {
+                            return stop(stopped(&record))
+                        }
+                        _ => return stop(broken()),
+                    };
+                    Ok(
+                        crate::exact_probabilistic::UnboundedOutcome::PrecisionBudget {
+                            lower,
+                            upper,
+                        },
+                    )
+                }
                 result
                 @ (Ok(crate::exact_probabilistic::UnboundedOutcome::Stopped(_)) | Err(_)) => result,
             }
@@ -5280,10 +5310,10 @@ struct Settling<'s, 'a> {
 /// complete product (FR-1041, FR-1042): from the interval's two documents when
 /// the solve ended in one, else from the exact values.
 #[implements("FR-1041-AC-1")]
-fn settle_fair_proved<'exec>(
-    at: &Settling<'_, '_>,
+fn settle_fair_proved<'s, 'exec>(
+    at: &'s Settling<'s, 'exec>,
     interval: Option<&Interval>,
-    candidate_budget: &mut Option<candidate::CandidateBudget<'_, '_>>,
+    candidate_budget: &mut Option<candidate::CandidateBudget<'_, 'exec>>,
     exec: &'exec ItemExec<'exec>,
     accounting: &mut accounting::Capture,
 ) -> Option<EngineReport> {
@@ -5633,12 +5663,12 @@ fn settle_partial_lower<'exec>(
 /// The refutation of a claim whose bound does not hold: the fair witness, the
 /// subsystem lower certificate, or the replayed path set, by the claim's form
 /// and the subject's shape.
-fn refute<'exec>(
-    at: &Settling<'_, '_>,
+fn refute<'item, 'exec>(
+    at: &Settling<'_, 'exec>,
     interval: Option<&Interval>,
     monitor: Option<PropertyMonitor>,
-    candidate_budget: &mut Option<candidate::CandidateBudget<'exec, 'exec>>,
-    exec: &'exec ItemExec<'exec>,
+    candidate_budget: &mut Option<candidate::CandidateBudget<'item, 'exec>>,
+    exec: &'item ItemExec<'exec>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let Settling {
@@ -5771,7 +5801,7 @@ fn refute<'exec>(
 /// (FR-1042): the interval's two documents, with precision raised until the
 /// checker accepts them when the claim has a monitor.
 fn settle_interval_claim<'exec>(
-    at: &Settling<'_, '_>,
+    at: &Settling<'_, 'exec>,
     interval: Interval,
     monitor: Option<PropertyMonitor>,
     exec: &'exec ItemExec<'exec>,
@@ -5864,9 +5894,9 @@ fn settle_interval_claim<'exec>(
 /// The proved settlement of a claim whose bound holds with exact values:
 /// the certificate, its proof document, and the checker's acceptance.
 fn settle_certificate<'exec>(
-    at: &Settling<'_, '_>,
+    at: &Settling<'_, 'exec>,
     monitor: Option<PropertyMonitor>,
-    candidate_budget: &mut Option<candidate::CandidateBudget<'_, '_>>,
+    candidate_budget: &mut Option<candidate::CandidateBudget<'_, 'exec>>,
     exec: &'exec ItemExec<'exec>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
@@ -5975,7 +6005,7 @@ fn settle_certificate<'exec>(
                 exec,
             )?,
             None => {
-                let mut cx = proof_document::Cx::new(document_limits, exec);
+                let mut cx = proof_document::Cx::new(document_limits, cx.exec);
                 proof_document::probability_proof_document_with_infinite_values(
                     system,
                     claim,
@@ -6171,17 +6201,13 @@ fn proof_output(
         Ok(wire) => wire,
         Err(_) => return broken(),
     };
-    let output = match super::reference_output::with_system(
-        system,
-        item.bounds(),
-        item.storage(),
-        |scope| {
+    let output =
+        match super::reference_output::with_system(system, item.bounds(), item.storage(), |scope| {
             scope.retain_output(&wire, fsl_replay::ReferenceOutputKind::ProofBasis)
-        },
-    ) {
-        Ok(output) => output,
-        Err(cause) => return EngineReport::Refused(Refusal::ReferenceOutput(Box::new(cause))),
-    };
+        }) {
+            Ok(output) => output,
+            Err(cause) => return EngineReport::Refused(Refusal::ReferenceOutput(Box::new(cause))),
+        };
     match exact.as_mut() {
         ExactReport::Proved { backend_basis, .. }
         | ExactReport::ProvedBounds { backend_basis, .. }
@@ -6473,9 +6499,7 @@ fn copy_values(
 ) -> Result<Vec<filament_exact::Value>, Fail> {
     values
         .iter()
-        .map(|value| {
-            exec.kernel(value.checked_copy(exec.bounds(), exec.storage()))
-        })
+        .map(|value| exec.kernel(value.checked_copy(exec.bounds(), exec.storage())))
         .collect()
 }
 
@@ -6555,9 +6579,8 @@ fn complement_dyadic(
     let mut scale = filament_exact::Integer::one();
     for _ in 0..value.exponent {
         exec.visit().map_err(Fail::Stopped)?;
-        scale = exec.integer_arithmetic(filament_exact::IntegerArithmetic::Multiply(
-            &scale, &two,
-        ))?;
+        scale =
+            exec.integer_arithmetic(filament_exact::IntegerArithmetic::Multiply(&scale, &two))?;
     }
     let mantissa = exec.integer_arithmetic(filament_exact::IntegerArithmetic::Subtract(
         &scale,
@@ -6647,8 +6670,8 @@ fn raise_until_accepted(
 /// and settle by the claim's side. Each document is checked before it is
 /// reported, and a rejection of either settles `inconclusive`.
 #[implements("FR-621-AC-37")]
-fn settle_interval<'exec>(
-    subject_of: &IntervalSubject<'_>,
+fn settle_interval<'subject, 'item, 'exec>(
+    subject_of: &'subject IntervalSubject<'item>,
     interval: &Interval,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
@@ -6668,7 +6691,7 @@ fn settle_interval<'exec>(
         (SubsystemBoundKind::Upper, &interval.upper),
     ] {
         let mut values = Vec::with_capacity(ends.len());
-        for end in ends.iter() {
+        for end in ends {
             let value = match end.rational(exec) {
                 Ok(value) => value,
                 Err(FhError::Stopped(stop)) => return Ok(stopped(&stop.0)),
@@ -7044,7 +7067,10 @@ fn bounded_product_key(
     keys::formula_state_key(binding, &state.model, &key, io, cancel)
 }
 
-fn copy_witness_values(values: &[filament_exact::Value], exec: &ItemExec<'_>) -> Result<Vec<filament_exact::Value>, Fail> {
+fn copy_witness_values(
+    values: &[filament_exact::Value],
+    exec: &ItemExec<'_>,
+) -> Result<Vec<filament_exact::Value>, Fail> {
     let mut copied = Vec::with_capacity(values.len());
     for value in values {
         copied.push(exec.kernel(value.checked_copy(exec.bounds(), exec.storage()))?);
@@ -7812,7 +7838,9 @@ fn replay_produced_witness<
                             Ok(weight) => distribution.push((action, weight)),
                             Err(failure) => return witness_copy_failure(failure),
                         },
-                        Err(error) => return document_failure_at_claim(error, subject, claim, exec),
+                        Err(error) => {
+                            return document_failure_at_claim(error, subject, claim, exec)
+                        }
                     }
                 }
                 scheduler.push((
@@ -8145,7 +8173,8 @@ fn replay_produced_witness<
     let mut witness = ProbabilisticCounterexample {
         item: item.clone(),
         binding: binding.cloned(),
-        instance: match activation_reference(system, claim, &product.states[initial.index()], exec) {
+        instance: match activation_reference(system, claim, &product.states[initial.index()], exec)
+        {
             Ok(instance) => instance,
             Err(error) => return document_failure(error, subject, exec),
         },
@@ -8263,7 +8292,7 @@ fn refuted_output(
             exec.bounds(),
             exec.storage(),
             |scope| {
-            scope.retain_output(wire, fsl_replay::ReferenceOutputKind::ProbabilisticWitness)
+                scope.retain_output(wire, fsl_replay::ReferenceOutputKind::ProbabilisticWitness)
             },
         ) {
             Ok(output) => output,
@@ -8311,10 +8340,12 @@ fn finish_replay(
             ) {
                 Ok(Some(bound)) => bound,
                 Ok(None) => return not_yet(NOT_YET),
-                Err(stop) => return match exec.fail(stop) {
-                    Fail::Stopped(record) => stopped(&record),
-                    Fail::Kernel(_) => broken(),
-                },
+                Err(stop) => {
+                    return match exec.fail(stop) {
+                        Fail::Stopped(record) => stopped(&record),
+                        Fail::Kernel(_) => broken(),
+                    }
+                }
             };
             let state_key = |state: &fsl_eval::simulation::model::ModelSimState| {
                 system
@@ -8676,10 +8707,14 @@ fn replay_timed_paths(
                     exec,
                 ) {
                     Ok(Some(elapsed)) => {
-                        step.elapsed = match arithmetic::copy(exec, &elapsed) {
+                        step.elapsed = match filament_exact::StorageBox::admitted(
+                            elapsed,
+                            exec.bounds(),
+                            exec.storage(),
+                        ) {
+                            Err(stop) => return witness_copy_failure(exec.fail(stop)),
                             Ok(elapsed) => elapsed,
-                            Err(failure) => return witness_copy_failure(failure),
-                        }
+                        };
                     }
                     Ok(None) => return not_yet(NOT_YET),
                     Err(failure) => return region_walk_failure(failure, subject, claim, exec),
@@ -8758,7 +8793,7 @@ fn replay_timed_paths(
                                                 stop,
                                             )) => {
                                                 return document_failure_at_claim(
-                                                    candidate::stop_error(&exec.ctx(), stop),
+            candidate::stop_error(&exec.ctx(), stop),
                                                     subject,
                                                     claim,
                                                     exec,
@@ -8784,7 +8819,7 @@ fn replay_timed_paths(
                     match found.filter(|_| records && walk.is_none()) {
                         Some((transition, random, post)) => {
                             let resume = post.clone();
-                                (runs, Some(transition), Some(random), post, resume)
+                            (runs, Some(transition), Some(random), post, resume)
                         }
                         None => {
                             // A clock-guarded operation is not enabled at the bare
@@ -9076,18 +9111,21 @@ fn timed_step_for(
     use fsl_eval::simulation::model::{TimedState, TimedSystem};
     let valuation = match threaded {
         Some(threaded) => threaded.clone(),
-        None => match crate::exact_probabilistic::digital_clock_valuation(
-            system, claim, previous, item,
-        ) {
-            Ok(Some(valuation)) => valuation,
-            Ok(None) => return Err(TimedStepFailure::Unbuilt),
-            Err(Fail::Stopped(record)) => {
-                return Err(TimedStepFailure::Key(ProbabilityDocumentError::Stopped(record)))
+        None => {
+            match crate::exact_probabilistic::digital_clock_valuation(system, claim, previous, item)
+            {
+                Ok(Some(valuation)) => valuation,
+                Ok(None) => return Err(TimedStepFailure::Unbuilt),
+                Err(Fail::Stopped(record)) => {
+                    return Err(TimedStepFailure::Key(ProbabilityDocumentError::Stopped(
+                        record,
+                    )))
+                }
+                Err(Fail::Kernel(stop)) => {
+                    return Err(TimedStepFailure::Key(candidate::stop_error(context, *stop)))
+                }
             }
-            Err(Fail::Kernel(stop)) => {
-                return Err(TimedStepFailure::Key(candidate::stop_error(context, *stop)))
-            }
-        },
+        }
     };
     let timed = TimedSystem::for_subject(system, claim.subject(), context)
         .map_err(TimedStepFailure::Subject)?;
@@ -9150,7 +9188,9 @@ fn timed_step_for(
                     }
                 }
                 charge(0)?;
-                let steps = timed.steps(&at, context).map_err(TimedStepFailure::Stopped)?;
+                let steps = timed
+                    .steps(&at, context)
+                    .map_err(TimedStepFailure::Stopped)?;
                 for (step, post) in steps {
                     charge(0)?;
                     if taken.contains(step.transition()) {

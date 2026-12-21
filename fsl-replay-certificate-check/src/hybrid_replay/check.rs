@@ -658,6 +658,7 @@ impl OwnedBounds {
 
 #[cfg(test)]
 mod tests {
+    use fsl_replay_base::test_support::prelude::*;
     use ix_trace_rs::trace;
 
     use super::*;
@@ -668,9 +669,9 @@ mod tests {
         let bounds = HybridReplayBounds::unlimited();
         let check = HybridCheck::replay(&bounds);
         let gcd = check
-            .gcd(&Integer::from(-12_i64), &Integer::from(18_i64))
+            .gcd(&fixture_integer_value(-12), &fixture_integer_value(18))
             .expect("a gcd");
-        assert_eq!(gcd, Integer::from(6_i64));
+        assert_eq!(gcd, fixture_integer_value(6));
         let values = [ratio_of(2, 3), ratio_of(4, 9)];
         let factor = check.primitive_factor(&values).expect("a factor");
         assert_eq!(factor, Some(ratio_of(9, 2)));

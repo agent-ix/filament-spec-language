@@ -68,9 +68,7 @@ impl fsl_semantics::model::reward::RewardEvaluator for NoRewards {
         Result<filament_exact::Value, fsl_semantics::model::reward::RewardEvaluationFailure>,
         filament_exact::Stop,
     > {
-        Ok(Ok(filament_exact::Value::Integer(
-            filament_exact::Integer::from(0_i64),
-        )))
+        Ok(Ok(filament_exact::Value::Integer(fixture_integer_value(0))))
     }
 }
 

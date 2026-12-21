@@ -231,6 +231,8 @@ pub(crate) fn checked_clause_on(
                     package: "example/config-version".to_owned(),
                     node: "ix://example/config-version/ConfigVersion".to_owned(),
                 },
+                fixture_bounds(),
+                fixture_storage(),
             )
             .expect("a model node key"),
             tick_operation_key: None,
@@ -910,7 +912,10 @@ fn admission_refuses_each_component_replaced_alone() {
         ),
     ];
     for (what, candidate) in &candidates {
-        assert_ne!(candidate, &plan, "{what} makes a different plan");
+        assert!(
+            !same_plan_id(candidate.id(), plan.id()),
+            "{what} makes a different plan"
+        );
         assert_eq!(
             admit(
                 &package,
@@ -1373,8 +1378,9 @@ fn position_outcomes(
     truths: &[&[bool]],
 ) -> Vec<Vec<(i128, i128, i64)>> {
     let plan = plan_of(&position_counted(profile, formula));
-    let spec = fsl_analyze::monitor_entries::spec_from_plan(&plan)
-        .expect("the plan is in the generated fragment");
+    let spec =
+        fsl_analyze::monitor_entries::spec_from_plan(&plan, fixture_bounds(), fixture_storage())
+            .expect("the plan is in the generated fragment");
     let inputs: Vec<crate::monitor_entries::Input> = truths
         .iter()
         .enumerate()

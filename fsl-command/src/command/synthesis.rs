@@ -1886,9 +1886,8 @@ mod tests {
         CandidateEvaluator, Direction, Halt, ObjectiveSpec, RecordCause, SearchDisposition,
         SearchLimits, SearchResult, StopCause, SynthesisOutcomeDocument, ValueRun,
     };
-    use filament_exact::{
-        Cancel, CancelCause, Integer, IntegerInterval, Value as ExactValue, ValueType,
-    };
+    use filament_exact::{Cancel, CancelCause, IntegerInterval, Value as ExactValue, ValueType};
+    use fsl_replay_base::test_support::prelude::{fixture_integer_value, FixtureContext};
     use ix_trace_rs::trace;
     use serde_json::Value;
     use std::cell::RefCell;
@@ -1904,7 +1903,8 @@ mod tests {
     }
 
     fn digit_domain() -> IntegerInterval {
-        IntegerInterval::new(Integer::from(0_i64), Integer::from(9_i64)).expect("digit range")
+        IntegerInterval::new(fixture_integer_value(0), fixture_integer_value(9))
+            .expect("digit range")
     }
 
     fn claim_row(scope: &str) -> filament_contract_model::ClaimNameRow {
@@ -1963,12 +1963,12 @@ mod tests {
     #[trace("TC-2104", "FR-754-AC-3")]
     fn visits_values_through_the_first_satisfying_integer() {
         let result = search(SearchLimits::default(), |value| {
-            Ok(matches!(value, ExactValue::Integer(value) if *value == Integer::from(7_i64)))
+            Ok(matches!(value, ExactValue::Integer(value) if *value == fixture_integer_value(7)))
         });
         assert!(matches!(
             result.disposition,
             SearchDisposition::Candidate(ExactValue::Integer(value), None)
-                if value == Integer::from(7_i64)
+                if value == fixture_integer_value(7)
         ));
         assert_eq!(result.visited, 8);
     }
@@ -2083,9 +2083,9 @@ mod tests {
 
         fn objective(&mut self, candidate: &ExactValue) -> Result<ExactValue, Halt> {
             let objective = self.objective;
-            Ok(filament_exact::Value::Integer(Integer::from(objective(
-                number(candidate),
-            ))))
+            Ok(filament_exact::Value::Integer(fixture_integer_value(
+                i128::from(objective(number(candidate))),
+            )))
         }
     }
 
@@ -2105,10 +2105,7 @@ mod tests {
         checker: &mut Fake,
     ) -> (Value, u8) {
         let domain = ValueType::Int(digit_domain());
-        let bounds = fsl_replay_spine::route::route_bounds(
-            fsl_replay_base::limits::default_value_limits(),
-            &Cancel::new(),
-        );
+        let fixture = FixtureContext::new();
         let (document, exit) = run_value_synthesis(
             ValueRun {
                 package: "pkg",
@@ -2118,7 +2115,7 @@ mod tests {
                 types: &Default::default(),
                 enum_members: &Default::default(),
                 record_field_orders: &Default::default,
-                ctx: &RefCell::new(route_ctx(&bounds)),
+                ctx: &RefCell::new(route_ctx(fixture.bounds())),
                 limits,
                 objective: direction.map(|(direction, is_candidate)| ObjectiveSpec {
                     direction,
@@ -2370,11 +2367,8 @@ mod tests {
     #[test]
     #[trace("FSpec-FR-823-AC-2")]
     fn a_kernel_stop_halts_as_a_stop_never_a_refusal() {
-        let bounds = fsl_replay_spine::route::route_bounds(
-            fsl_replay_base::limits::default_value_limits(),
-            &Cancel::new(),
-        );
-        let ctx = route_ctx(&bounds);
+        let fixture = FixtureContext::new();
+        let ctx = route_ctx(fixture.bounds());
         let bound = filament_exact::Stop::ValueLimit {
             limit: filament_exact::LimitKind::IntegerBits,
             bound: 5,

@@ -3,6 +3,7 @@
 
 use crate::fill::CellStarts as _;
 use fsl_package::AnalysisView;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_origin, fixture_storage};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -86,6 +87,8 @@ fn clause_fact_inventory_step_interval() {
     let equality = fsl_package::ReadEqualityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/equality.json"))).expect("equality bytes"),
         &admitted,
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("equality rows");
     let bare = fsl_package::BarePackage::new(&admitted)
@@ -99,11 +102,12 @@ fn clause_fact_inventory_step_interval() {
         .expect("authentic supply");
     let row = bare.claim_name("Claim").expect("actual clause");
     let claim = filament_semantic_value::provenance::OccurrenceKey::new(
-        bare.node_key(&row.declaration)
+        bare.node_key(&row.declaration, fixture_bounds(), fixture_storage())
+            .expect("the structural clause key fits")
             .expect("structural clause key"),
-        filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence.ordinal),
+        fixture_origin("claim", row.occurrence.ordinal),
     );
-    let unmetered = bare.temporal_clause_form(&claim);
+    let unmetered = bare.temporal_clause_form(&claim, fixture_bounds(), fixture_storage());
     let metered = bare.temporal_clause_form_for_use(&claim, &mut budget);
     assert!(
         unmetered.is_ok() && metered.is_ok(),
@@ -111,7 +115,9 @@ fn clause_fact_inventory_step_interval() {
     );
     let public = unmetered.expect("the public form retains intervals");
     let metered = metered.expect("the consuming-use form retains intervals");
-    let run = bare.temporal_clause_run_form(&claim).expect("run form");
+    let run = bare
+        .temporal_clause_run_form(&claim, fixture_bounds(), fixture_storage())
+        .expect("run form");
     let metered_run = bare
         .temporal_clause_run_form_for_use(&claim, &mut budget)
         .expect("consuming-use run form");
@@ -130,31 +136,36 @@ fn clause_fact_inventory_step_interval() {
         filament_semantic_value::bound::TemporalUpper::Finite(3)
     );
 
-    let mut denied = fsl_package::NativeJoinBudget::new(0, 0);
-    let locus = filament_contract_model::NativeJoinLocus {
-        source: filament_contract_model::NativeJoinLocusSource::AdapterRow(7),
-        form: "original-caller",
-    };
-    let first = denied
-        .accounted_charge(
-            filament_contract_model::NativeJoinChargeKind::Work,
-            1,
-            locus,
-        )
-        .expect_err("the caller's explicit zero allowance denies before reader entry");
+    let mut denied = fsl_package::NativeJoinBudget::new(1_000_000, 0);
     let error = bare
         .temporal_clause_form_for_use(&claim, &mut denied)
-        .expect_err("the original denial is retained");
+        .expect_err("the original zero-storage owner refuses the clause read");
     let fsl_package::BareClauseFormRefusal::Use(
         fsl_package::occurrence_source::UseSourceRefusal::Native(error),
     ) = error
     else {
         panic!("the reader retains the original typed native refusal: {error:?}");
     };
-    assert_eq!(error.denied(), Some(first));
-    assert_eq!(error.locus(), Some(locus));
-    assert_eq!(denied.first_unpaid(), Some(first));
-    assert_eq!(denied.first_unpaid_locus(), Some(locus));
+    assert!(matches!(
+        error.stop(),
+        Some(filament_exact::Stop::Physical(
+            filament_exact::PhysicalStop::WorkspaceLimit { bound: 0, .. }
+        ))
+    ));
+    assert_eq!(
+        error.locus().expect("the original reader locus").form,
+        "temporal_use_root"
+    );
+    let repeated = bare
+        .temporal_clause_run_form_for_use(&claim, &mut denied)
+        .expect_err("the same original storage allowance refuses the run form");
+    let fsl_package::BareClauseFormRefusal::Use(
+        fsl_package::occurrence_source::UseSourceRefusal::Native(repeated),
+    ) = repeated
+    else {
+        panic!("the run form retains the original native refusal: {repeated:?}");
+    };
+    assert_eq!(repeated, error);
 }
 
 #[trace("FR-940-AC-39", "FR-940-AC-58")]
@@ -534,6 +545,8 @@ fn assert_package_only_progressed(ws: &Workspace, source: &Run, trace: &Value) {
     let equality = fsl_package::ReadEqualityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/equality.json"))).expect("equality"),
         &admitted,
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("authentic equality rows");
     let bare = fsl_package::BarePackage::new(&admitted)
@@ -547,16 +560,21 @@ fn assert_package_only_progressed(ws: &Workspace, source: &Run, trace: &Value) {
         .expect("original supplied witnesses");
     let row = bare.claim_name("Count").expect("actual clause");
     let claim = filament_semantic_value::provenance::OccurrenceKey::new(
-        bare.node_key(&row.declaration)
+        bare.node_key(&row.declaration, fixture_bounds(), fixture_storage())
+            .expect("the structural clause key fits")
             .expect("structural clause key"),
-        filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence.ordinal),
+        fixture_origin("claim", row.occurrence.ordinal),
     );
-    let world = bare.world().expect("package type environment");
+    let world = bare
+        .world(fixture_bounds(), fixture_storage())
+        .expect("package type environment");
     let (clause, _) = fsl_semantics::source::package_run_clause(
         bare.temporal_clause_run_form_for_use(&claim, &mut budget)
             .expect("admitted aggregate form"),
         world.types(),
         filament_semantic_value::checking::CheckingLimits::default().nodes(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("existing run-form conversion");
     let filament_exact::ValueType::Composite(record) = &clause.over().1 else {
@@ -571,6 +589,8 @@ fn assert_package_only_progressed(ws: &Workspace, source: &Run, trace: &Value) {
                 world.types(),
                 record,
                 &serde_json::to_vec(&position["sample"]).expect("sample bytes"),
+                fixture_bounds(),
+                fixture_storage(),
             )
             .expect("the original record sample")
         })

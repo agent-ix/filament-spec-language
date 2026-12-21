@@ -15,6 +15,7 @@ use fsl_eval::simulation::model::{ModelSystem, TransitionId};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::simulation::{sample_probabilistic, SampledDisagreement};
 use fsl_eval::temporal::UndefinedCause;
+use fsl_replay_base::test_support::fixture_integer_value;
 use fsl_replay::statistical::{
     replay_sampled_witness, sampled_witness_counterexample, SampledParity, SampledWitness,
     SampledWitnessRefusal, SampledWitnessReplay, StatisticalLimits, StatisticalMethod,
@@ -102,7 +103,7 @@ fn a_kept_witness_replays_and_each_alteration_is_caught() {
         .position(|step| step.random.len() == 2)
         .expect("the witness takes an attempt step");
     let mut outside = witness.clone();
-    outside.steps[attempt].random[0] = Value::Integer(Integer::from(2_i64));
+    outside.steps[attempt].random[0] = Value::Integer(fixture_integer_value(i128::from(2_i64)));
     let refusal = replay(&world, "Two", &verdict.provenance, &outside)
         .expect_err("2 ms is outside the support");
     assert_eq!(refusal.catalog_code(), Some(invalid_value()));
@@ -122,7 +123,7 @@ fn a_kept_witness_replays_and_each_alteration_is_caught() {
         .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    let is_one = |value: Option<&Value>| matches!(value, Some(Value::Integer(integer)) if *integer == Integer::from(1_i64));
+    let is_one = |value: Option<&Value>| matches!(value, Some(Value::Integer(integer)) if *integer == fixture_integer_value(i128::from(1_i64)));
     let found = (8_u64..).take(512).find_map(|seed| {
         let mut provenance = verdict.provenance.clone();
         provenance.seed = seed;

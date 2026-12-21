@@ -711,6 +711,7 @@ mod plan_counter_subject;
 #[cfg(test)]
 mod tests {
     use filament_exact::{Cancel, Rational};
+    use fsl_replay_base::test_support::prelude::*;
     use ix_trace_rs::trace;
 
     use super::super::types::{
@@ -844,13 +845,13 @@ mod tests {
         use filament_exact::{CancelCause, Integer};
 
         with_system("", |_, _| {
-            let wide = Integer::from(i128::MAX);
+            let wide = fixture_integer_value(i128::MAX);
 
             let root = Root::new();
             let mut exec = root.ctx();
             let period = crate::certificate::exact_ops::whole(&wide, &exec).unwrap();
             let endpoint_integer = crate::certificate::exact_ops::integer(
-                filament_exact::IntegerArithmetic::Add(&wide, &Integer::from(2_i64)),
+                filament_exact::IntegerArithmetic::Add(&wide, &fixture_integer_value(2)),
                 &exec,
             )
             .unwrap();

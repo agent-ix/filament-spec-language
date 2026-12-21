@@ -1,30 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
 use crate::probability_certificate::ProbabilityBounds;
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 fn fraction(numerator: i64, denominator: u64) -> Rational {
-    let bounds = filament_exact::Bounds::new(crate::exec_fixture::LIMITS, Cancel::new());
-    let storage = filament_exact::StorageBudget::new(
-        filament_exact::StorageClass::Builder,
-        crate::exec_fixture::RETAINED_BYTES,
-    );
+    let fixture = FixtureContext::new();
     Rational::from_parts(
-        &Integer::from(numerator),
-        &Integer::from(denominator),
-        &bounds,
-        &storage,
+        &fixture_integer_value(i128::from(numerator)),
+        &fixture_integer_value(i128::from(denominator)),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .unwrap()
 }
 
 fn valuation(clocks: Vec<Rational>) -> ClockValuation {
-    let bounds = filament_exact::Bounds::new(crate::exec_fixture::LIMITS, Cancel::new());
-    let storage = filament_exact::StorageBudget::new(
-        filament_exact::StorageClass::Builder,
-        crate::exec_fixture::RETAINED_BYTES,
-    );
-    ClockValuation::new(clocks, &bounds, &storage).unwrap()
+    let fixture = FixtureContext::new();
+    ClockValuation::new(clocks, fixture.bounds(), fixture.storage()).unwrap()
 }
 
 fn assert_marginals(cell: &LawCell, fixed: &[(usize, Rational)], budget: &mut Budget<'_, '_>) {
@@ -223,7 +216,7 @@ fn reused_ready_owner_preserves_original_vector_denial_empty_cell_and_cancel() {
         .unwrap();
     let mut empty = cell.fork(&mut budget).unwrap();
     empty
-        .bound(0, 0, &Integer::from(-1_i64), false, &mut budget)
+        .bound(0, 0, &fixture_integer_value(-1), false, &mut budget)
         .unwrap();
     assert!(empty.relation.is_empty());
     let spent = *budget.storage;
@@ -390,7 +383,7 @@ fn native_truth_only_age_intersection_matches_full_partition_without_false_branc
     let region = CheckerRegion::from_places(&[3], &[ClockPlace::Integer(0)]).unwrap();
     let (mut cell, ages) = LawCell::new(&region, &[0], &[3], 1, 1, &mut budget).unwrap();
     cell.minimum(&[0], &mut budget).unwrap();
-    let fixed = Age::Fixed(Integer::from(1_u64));
+    let fixed = Age::Fixed(fixture_integer_value(1));
     let all = cell
         .split_age_equality(&ages[0], &fixed, &mut budget)
         .unwrap();
@@ -431,7 +424,7 @@ fn native_truth_only_age_intersection_matches_full_partition_without_false_branc
         })
     ));
     assert!(
-        cell.constrain_age_equality(&Age::Above(Integer::from(2_u64)), &ages[0], &mut budget)
+        cell.constrain_age_equality(&Age::Above(fixture_integer_value(2)), &ages[0], &mut budget)
             .is_err(),
         "forgotten saturation cannot be promoted to equality"
     );
@@ -488,7 +481,7 @@ fn original_ready_projection_keeps_the_winner_existential_before_minimum() {
     cell.bound(
         0,
         cell.winner,
-        &Integer::from(-i64::try_from(cell.shift).unwrap()),
+        &fixture_integer_value(i128::from(-i64::try_from(cell.shift).unwrap())),
         true,
         &mut budget,
     )
@@ -496,7 +489,7 @@ fn original_ready_projection_keeps_the_winner_existential_before_minimum() {
     cell.bound(
         cell.winner,
         0,
-        &Integer::from(cell.shift + 1),
+        &fixture_integer_value(i128::try_from(cell.shift + 1).unwrap()),
         true,
         &mut budget,
     )
@@ -633,8 +626,14 @@ fn original_ready_fire_membership_checks_joint_strict_origin_and_winner_constrai
     );
     // The fired age of the first clock is strictly below 1. Its source
     // and winning-time intervals separately still admit the boundary.
-    cell.bound(cell.winner, *left, &Integer::from(1_u64), true, &mut budget)
-        .unwrap();
+    cell.bound(
+        cell.winner,
+        *left,
+        &fixture_integer_value(1),
+        true,
+        &mut budget,
+    )
+    .unwrap();
     assert!(cell
         .contains_ready_fire(&valid, &fraction(1, 2), 1, &mut budget)
         .unwrap());
@@ -684,7 +683,7 @@ fn original_ready_fire_membership_retains_nonintegral_source_mapping_and_scale()
     let (mut cell, mut ages) = LawCell::new(&region, &[0, 1], &[4, 4], 2, 2, &mut budget).unwrap();
     cell.minimum(&[0], &mut budget).unwrap();
     ages[0] = Age::Inactive;
-    ages[1] = Age::Fixed(Integer::from(77_u64));
+    ages[1] = Age::Fixed(fixture_integer_value(77));
     let actual = valuation(vec![fraction(1, 2), fraction(5, 4)]);
     assert!(
         cell.contains_ready_fire(&actual, &fraction(1, 8), 2, &mut budget)
@@ -764,7 +763,7 @@ fn original_ready_fire_membership_ignores_absent_slots_and_keeps_strict_saturati
             Age::Inactive,
             Age::Origin(1),
             Age::Inactive,
-            Age::Above(Integer::from(1_u64))
+            Age::Above(fixture_integer_value(1))
         ]
     );
     let actual = valuation(vec![
@@ -835,7 +834,7 @@ fn original_initial_fire_wrapper_matches_the_joint_zero_point_owner() {
     cell.bound(
         0,
         cell.winner,
-        &Integer::from(-i64::try_from(cell.shift).unwrap()),
+        &fixture_integer_value(i128::from(-i64::try_from(cell.shift).unwrap())),
         true,
         &mut budget,
     )
@@ -843,7 +842,7 @@ fn original_initial_fire_wrapper_matches_the_joint_zero_point_owner() {
     cell.bound(
         cell.winner,
         0,
-        &Integer::from(cell.shift + 1),
+        &fixture_integer_value(i128::try_from(cell.shift + 1).unwrap()),
         true,
         &mut budget,
     )
@@ -971,7 +970,7 @@ fn original_fire_membership_preserves_strict_rational_time_and_existential_propo
     cell.bound(
         0,
         cell.winner,
-        &Integer::from(-i64::try_from(cell.shift).unwrap()),
+        &fixture_integer_value(i128::from(-i64::try_from(cell.shift).unwrap())),
         true,
         &mut budget,
     )
@@ -979,7 +978,7 @@ fn original_fire_membership_preserves_strict_rational_time_and_existential_propo
     cell.bound(
         cell.winner,
         0,
-        &Integer::from(cell.shift + 1),
+        &fixture_integer_value(i128::try_from(cell.shift + 1).unwrap()),
         true,
         &mut budget,
     )
@@ -1040,13 +1039,13 @@ fn general_law_cell_bounds_fund_only_the_copy_the_constraint_uses() {
     };
     // Nonnegativity already implies 0-x <= 0; no matrix copy occurs.
     budget.limits.storage_bytes = *budget.storage;
-    cell.bound(0, 1, &Integer::from(0_u64), false, &mut budget)
+    cell.bound(0, 1, &fixture_integer_value(0), false, &mut budget)
         .unwrap();
     assert_eq!(*budget.storage, 23);
     let original = cell.relation.copy(meter).unwrap();
     budget.limits.storage_bytes = *budget.storage + array - 1;
     assert!(matches!(
-        cell.bound(1, 0, &Integer::from(2_u64), false, &mut budget),
+        cell.bound(1, 0, &fixture_integer_value(2), false, &mut budget),
         Err(Error::Limit {
             limit: ProbabilityDocumentLimit::StorageBytes,
             ..
@@ -1055,7 +1054,7 @@ fn general_law_cell_bounds_fund_only_the_copy_the_constraint_uses() {
     assert_eq!(*budget.storage, 23);
     assert_eq!(cell.relation, original);
     budget.limits.storage_bytes += 1;
-    cell.bound(1, 0, &Integer::from(2_u64), false, &mut budget)
+    cell.bound(1, 0, &fixture_integer_value(2), false, &mut budget)
         .unwrap();
     assert_eq!(
         *budget.storage,
@@ -1064,12 +1063,12 @@ fn general_law_cell_bounds_fund_only_the_copy_the_constraint_uses() {
     );
     let closed = cell.relation.copy(meter).unwrap();
     // Repeating the same bound remains a no-copy operation at a spent ceiling.
-    cell.bound(1, 0, &Integer::from(2_u64), false, &mut budget)
+    cell.bound(1, 0, &fixture_integer_value(2), false, &mut budget)
         .unwrap();
     assert_eq!(*budget.storage, 23 + array);
     budget.limits.storage_bytes = *budget.storage;
     budget
-        .constrain(&mut cell.relation, 1, 0, &Integer::from(2_u64), false)
+        .constrain(&mut cell.relation, 1, 0, &fixture_integer_value(2), false)
         .unwrap();
     assert_eq!(
         *budget.storage,
@@ -1085,7 +1084,7 @@ fn general_law_cell_bounds_fund_only_the_copy_the_constraint_uses() {
     assert_eq!(*budget.storage, 23 + array + fork_bytes);
     cancel.cancel(filament_exact::CancelCause::Deadline);
     assert!(matches!(
-        cell.bound(1, 0, &Integer::from(2_u64), false, &mut budget),
+        cell.bound(1, 0, &fixture_integer_value(2), false, &mut budget),
         Err(Error::Cancelled(filament_exact::CancelCause::Deadline))
     ));
     assert_eq!(cell.relation, closed);
@@ -1126,14 +1125,14 @@ fn general_workload_two_proposals_share_original_origins_and_distinguish_open_wi
     };
     let mut a = base.fork(&mut budget).unwrap();
     let q = a.proposals[0];
-    a.bound(q, *left, &Integer::from(1_u64), false, &mut budget)
+    a.bound(q, *left, &fixture_integer_value(1), false, &mut budget)
         .unwrap();
-    a.bound(*left, q, &Integer::from(-1_i64), false, &mut budget)
+    a.bound(*left, q, &fixture_integer_value(-1), false, &mut budget)
         .unwrap();
     let mut b = base.fork(&mut budget).unwrap();
-    b.bound(q, *right, &Integer::from(1_u64), false, &mut budget)
+    b.bound(q, *right, &fixture_integer_value(1), false, &mut budget)
         .unwrap();
-    b.bound(*right, q, &Integer::from(-1_i64), false, &mut budget)
+    b.bound(*right, q, &fixture_integer_value(-1), false, &mut budget)
         .unwrap();
     assert!(
         a.same_unique_proposal(&b, 0, &mut budget).unwrap(),
@@ -1151,7 +1150,7 @@ fn general_workload_two_proposals_share_original_origins_and_distinguish_open_wi
     );
     let mut empty = base.fork(&mut budget).unwrap();
     empty
-        .bound(*left, 0, &Integer::from(0_u64), false, &mut budget)
+        .bound(*left, 0, &fixture_integer_value(0), false, &mut budget)
         .unwrap();
     assert!(
         empty
@@ -1186,7 +1185,7 @@ fn general_law_cell_strict_free_winner_keeps_its_original_law_at_a_rounded_given
     cell.bound(
         0,
         free,
-        &Integer::from(-i64::try_from(cell.shift).unwrap()),
+        &fixture_integer_value(i128::from(-i64::try_from(cell.shift).unwrap())),
         true,
         &mut budget,
     )
@@ -1204,13 +1203,13 @@ fn general_law_cell_strict_free_winner_keeps_its_original_law_at_a_rounded_given
     let closed = cell.close_lawful(&mut budget).unwrap().unwrap();
     assert_eq!(closed.original_tie, vec![1]);
     let mut endpoint = closed.relation;
-    let one = Integer::from(cell.shift + 1);
+    let one = fixture_integer_value(i128::try_from(cell.shift + 1).unwrap());
     endpoint.constrain(free, 0, &one, false, meter).unwrap();
     endpoint
         .constrain(
             0,
             free,
-            &Integer::from(-i64::try_from(cell.shift + 1).unwrap()),
+            &fixture_integer_value(i128::from(-i64::try_from(cell.shift + 1).unwrap())),
             false,
             meter,
         )
@@ -1351,7 +1350,7 @@ fn actual_saturated_source_origins_preserve_values_larger_than_shift() {
         }
         assert_eq!(matches, vec![expected], "old saturated source identities keep their exact native value equality at a later event");
     }
-    let reset = Age::Fixed(Integer::from(0_u64));
+    let reset = Age::Fixed(fixture_integer_value(0));
     let mut legal = 0;
     for (truth, branch) in cell
         .split_age_equality(&ages[0], &reset, &mut budget)
@@ -1392,7 +1391,7 @@ fn symbolic_native_age_equality_partitions_one_joint_source_and_winner() {
     let (mut cell, ages) = LawCell::new(&source, &[0], &[3], 1, 1, &mut budget).unwrap();
     cell.minimum(&[0], &mut budget).unwrap();
     let branches = cell
-        .split_age_equality(&ages[0], &Age::Fixed(Integer::from(1_u64)), &mut budget)
+        .split_age_equality(&ages[0], &Age::Fixed(fixture_integer_value(1)), &mut budget)
         .unwrap();
     assert_eq!(branches.len(), 3);
     let ready = valuation(vec![fraction(0, 1)]);
@@ -1419,7 +1418,7 @@ fn symbolic_native_age_equality_partitions_one_joint_source_and_winner() {
         );
     }
     assert!(
-        cell.split_age_equality(&Age::Above(Integer::from(2_u64)), &ages[0], &mut budget)
+        cell.split_age_equality(&Age::Above(fixture_integer_value(2)), &ages[0], &mut budget)
             .is_err(),
         "a forgotten saturated value cannot acquire an equality witness"
     );
@@ -1484,7 +1483,7 @@ fn general_law_cell_original_equality_atom_has_disjoint_complete_strict_branches
             point
                 .equal_constant(
                     point.winner,
-                    &Integer::from(point.shift + ticks),
+                    &fixture_integer_value(i128::try_from(point.shift + ticks).unwrap()),
                     &mut budget,
                 )
                 .unwrap();
@@ -1759,7 +1758,7 @@ fn joint_proposal_order_restricts_the_same_strict_cell_before_closure() {
             &mut closed.relation,
             left,
             right,
-            &Integer::from(0_u64),
+            &fixture_integer_value(0),
             false,
         )
         .unwrap();
@@ -1768,11 +1767,11 @@ fn joint_proposal_order_restricts_the_same_strict_cell_before_closure() {
             &mut closed.relation,
             right,
             left,
-            &Integer::from(0_u64),
+            &fixture_integer_value(0),
             false,
         )
         .unwrap();
-    let origin = Integer::from(cell.shift);
+    let origin = fixture_integer_value(i128::try_from(cell.shift).unwrap());
     for proposal in [left, right] {
         budget
             .constrain(&mut closed.relation, proposal, 0, &origin, false)
@@ -1782,7 +1781,7 @@ fn joint_proposal_order_restricts_the_same_strict_cell_before_closure() {
                 &mut closed.relation,
                 0,
                 proposal,
-                &Integer::from(-i64::try_from(cell.shift).unwrap()),
+                &fixture_integer_value(i128::from(-i64::try_from(cell.shift).unwrap())),
                 false,
             )
             .unwrap();

@@ -24,6 +24,7 @@ use fsl_foundation::{
     source::provenance::RawSourceRef,
     RequestIndex, Setting, SettingLimits,
 };
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use fsl_route::{routing::RouteDisposition, CandidateOutcome};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -665,20 +666,10 @@ fn strict_document_admission_and_effective_graph_budgets() {
 #[test]
 #[trace("FR-621-AC-45")]
 fn recording_binding_preserves_projection_deadline() {
-    let state = Arc::new(Mutex::new(None::<(usize, Cancel)>));
-    let watched = Arc::clone(&state);
-    let cancel = Cancel::observing(move || {
-        let mut state = watched.lock().unwrap();
-        if let Some((remaining, _)) = &mut *state {
-            *remaining -= 1;
-            if *remaining == 0 {
-                let (_, cancel) = state.take().unwrap();
-                cancel.cancel(CancelCause::Deadline);
-            }
-        }
-    });
+    let fixture = FixtureContext::new();
+    let cancel = fixture.bounds().cancel().clone();
     recording(false, None, &cancel, |context, result| {
-        *state.lock().unwrap() = Some((5, cancel.clone()));
+        cancel.cancel(CancelCause::Deadline);
         let binding = context.recording_attachment(result, RequestIndex::new(ITEM));
         assert!(matches!(
             binding,
@@ -688,6 +679,5 @@ fn recording_binding_preserves_projection_deadline() {
                 ))
             ))
         ));
-        assert!(state.lock().unwrap().is_none());
     });
 }

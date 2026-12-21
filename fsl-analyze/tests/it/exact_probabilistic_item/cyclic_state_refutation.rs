@@ -4,7 +4,7 @@
 //! bound side, and never by a path-set search.
 use super::*;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use fsl_analyze::analyze::{claim_binding, claim_identity};
+use fsl_analyze::analyze::{claim_identity};
 use fsl_analyze::exact_probabilistic::{
     product_construction_counts, reset_product_construction_counts,
 };
@@ -21,7 +21,7 @@ fn limits() -> fsl_replay::ProbabilityDocumentLimits {
         states: 128,
         edges: 1024,
         scalar_bits: 128,
-        accounting: fsl_replay::AccountingLimits::default().0,
+        state_edge_visits: fsl_analyze::exact_probabilistic::ExactProbLimits::default().max_state_edge_visits,
     }
 }
 
@@ -91,8 +91,8 @@ fn refuted(world: &World, name: &str) -> ProbabilisticCounterexample {
         .probabilistic_counterexample
         .as_ref()
         .expect("the replayed counterexample stays in the result")
-        .evidence()
-        .clone();
+        .evidence();
+    let found = crate::state_probabilistic_replay::copy_witness(world, found);
     assert!(found.paths.is_empty());
     found
 }
@@ -220,14 +220,14 @@ fn offered_for(
         .iter()
         .map(|(state, value, _)| fsl_replay::ExactProbabilityValue {
             state: state.clone(),
-            value: value.clone(),
+            value: value.fixture_copy(),
         })
         .collect::<Vec<_>>();
     let ranking = named
         .iter()
         .map(|(state, _, rank)| (state.clone(), *rank))
         .collect::<Vec<_>>();
-    let mut offered = found.clone();
+    let mut offered = crate::state_probabilistic_replay::copy_witness(world, found);
     offered.item = item.clone();
     offered.subsystem = Some(Box::new(
         fsl_replay::subsystem_from_value_bound(
@@ -289,6 +289,7 @@ fn settle_tampered_with_owner(
         RequestIndex::new(0),
         world.request(name, ModelCheckLimits::default()),
         tamper,
+        crate::route::value_limits(),
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
@@ -568,13 +569,13 @@ fn cyclic_always_over_every_scheduler_carries_its_witness_scheduler() {
         vec![(ok.clone(), q(1, 1), 1), (down.clone(), q(1, 1), 0)],
     );
 
-    let mut missing = found.clone();
+    let mut missing = crate::state_probabilistic_replay::copy_witness(&world, &found);
     missing.scheduler.clear();
     assert!(matches!(
         replay(&world, &missing),
         Err(ProbabilityWitnessError::Refused)
     ));
-    let mut randomized = found.clone();
+    let mut randomized = crate::state_probabilistic_replay::copy_witness(&world, &found);
     randomized.scheduler[0].1 = ProbabilisticSchedulerChoice::Randomized(vec![
         (stay.clone(), ratio(1, 2)),
         (leave.clone(), ratio(1, 2)),
@@ -586,7 +587,7 @@ fn cyclic_always_over_every_scheduler_carries_its_witness_scheduler() {
     // Under `stay`, `{ok}` is the induced chain's only component and it
     // accepts, so the rejecting union is empty. AC-36's certificate names the
     // unreached `down` and cannot cover the chain at all.
-    let mut staying = found.clone();
+    let mut staying = crate::state_probabilistic_replay::copy_witness(&world, &found);
     staying.scheduler[0].1 = ProbabilisticSchedulerChoice::Deterministic(stay.clone());
     rejected_member(replay(&world, &staying), "values");
     // Restricted to `ok`, it is checked over that chain: `ok` keeps value 1
@@ -790,7 +791,7 @@ fn initial_decided_cyclic_subjects_are_refuted_not_unsupported() {
         assert!(found.scheduler.is_empty());
         expect_rows(&found, vec![(found.initial_key.clone(), q(1, 1), 0)]);
         // The path-set entry itself admits no cycle and reproduces nothing.
-        let mut paths = found.clone();
+        let mut paths = crate::state_probabilistic_replay::copy_witness(&world, &found);
         paths.subsystem = None;
         let replayed = replay(&world, &paths);
         assert!(
@@ -887,7 +888,7 @@ fn a_fair_minimum_ranking_over_the_repeatable_operation_cycle_is_malformed() {
         &mut crate::route::TestRoot::new().exec(),
     )
     .unwrap();
-    let binding = claim_binding(&system, checked_claim).unwrap().unwrap();
+    let binding = crate::exact_probabilistic::fixture_claim_binding(&system, checked_claim).unwrap();
     let raw = system
         .state_key(
             &system
@@ -923,8 +924,8 @@ fn a_fair_minimum_ranking_over_the_repeatable_operation_cycle_is_malformed() {
         instance: None,
         initial: system
             .try_initial(&mut crate::route::TestRoot::new().exec())
-            .expect("the fixture native initial domain constructs")[0]
-            .clone(),
+            .expect("the fixture native initial domain constructs")
+            .remove(0),
         initial_key: initial,
         scheduler: Vec::new(),
         paths: Vec::new(),

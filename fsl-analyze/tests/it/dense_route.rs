@@ -176,9 +176,10 @@ fn analyzed(
     use fsl_route::reductions::{ObligationReductions, Reductions};
 
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let exec = crate::route::TestRoot::new().exec();
+    let timed = TimedSystem::new(&system, "M", &exec).expect("a timed subject");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("letters");
+    let letters = system.clause_letters(node, &exec).expect("letters");
     let reductions = Reductions::default();
     let item = TimedItem {
         exploration: fsl_eval::simulation::ExplorationLimits::default(),

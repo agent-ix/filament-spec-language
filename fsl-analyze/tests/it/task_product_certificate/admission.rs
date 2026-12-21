@@ -166,7 +166,8 @@ fn same_identity_release_and_mode_aliases_are_bound_before_no_release_closure() 
             format_args!("honest release-free source closure: mode={mode}"),
         );
         let system = world.system();
-        let timed = TimedSystem::new(&system, "M").unwrap();
+        let exec = crate::route::TestRoot::new().exec();
+        let timed = TimedSystem::new(&system, "M", &exec).unwrap();
         let product = TaskProductSystem::new(timed, "SFp").unwrap();
         let plan = product.plan();
         assert_eq!(plan.releases.len(), 1);
@@ -363,7 +364,9 @@ pub(crate) fn wrong_model_producer_world() -> World {
 
 fn check_wrong_model_producer_certificate(world: &World) {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "N").expect("the selected foreign model has dense time");
+    let exec = crate::route::TestRoot::new().exec();
+    let timed = TimedSystem::new(&system, "N", &exec)
+        .expect("the selected foreign model has dense time");
     let product =
         TaskProductSystem::new(timed, "SFp").expect("the producer accepts its selected model");
     let occurrence =

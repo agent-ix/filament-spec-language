@@ -6,10 +6,7 @@ use filament_exact::{Cancel, CancelCause};
 use fsl_analyze::analyze::document::Negotiate;
 use fsl_analyze::analyze::{ClaimItem, DispositionDiagnostic};
 use fsl_route::{routing::RouteDisposition, CandidateOutcome};
-use std::sync::{
-    atomic::{AtomicU64, Ordering},
-    Arc, OnceLock,
-};
+use fsl_replay_base::test_support::prelude::FixtureContext;
 
 #[derive(Default)]
 struct Count(std::cell::Cell<u64>);
@@ -133,12 +130,9 @@ fn whole_plan_signature_cancellation_precedes_missing_bits_and_dispatch() {
     let root = directory.path();
     let count = Count::default();
     let allowance = minimum_signature_budget(root, &count) - 1;
-    let polls = Arc::new(AtomicU64::new(0));
-    let observed = polls.clone();
-    let observer = Cancel::observing(move || {
-        observed.fetch_add(1, Ordering::SeqCst);
-    });
-    let denied = invoke(root, allowance, &observer, &count);
+    let live_fixture = FixtureContext::new();
+    let live_cancel = live_fixture.bounds().cancel().clone();
+    let denied = invoke(root, allowance, &live_cancel, &count);
     assert_eq!(denied.0, 22);
     assert_eq!(denied.1["code"], "stage_limit_exceeded");
     let denied_message = denied.1["message"].as_str().unwrap();
@@ -150,20 +144,8 @@ fn whole_plan_signature_cancellation_precedes_missing_bits_and_dispatch() {
         .split_once(", locus:")
         .unwrap()
         .0;
-    let final_poll = polls.load(Ordering::SeqCst);
-    assert!(final_poll > 1);
-    polls.store(0, Ordering::SeqCst);
-    let slot = Arc::new(OnceLock::<Cancel>::new());
-    let retained = Arc::downgrade(&slot);
-    let observed = polls.clone();
-    let cancel = Cancel::observing(move || {
-        if observed.fetch_add(1, Ordering::SeqCst) + 1 == final_poll {
-            if let Some(handle) = retained.upgrade().and_then(|slot| slot.get().cloned()) {
-                handle.cancel(CancelCause::Deadline);
-            }
-        }
-    });
-    slot.set(cancel.clone()).unwrap();
+    let fixture = FixtureContext::new().with_deadline();
+    let cancel = fixture.bounds().cancel().clone();
     let stopped = invoke(root, allowance, &cancel, &count);
     assert_eq!(stopped.0, 22, "{stopped:?}");
     assert_eq!(stopped.1["code"], "cancelled");

@@ -2,11 +2,12 @@
 use super::*;
 use crate::probability_certificate::document::general_long_run::NativeGeneralLongRunControl;
 use crate::probability_certificate::ProbabilityBounds;
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 fn whole(check: &ProbabilityCheck<'_>, value: u64) -> Rational {
     check
-        .from_integer(&Integer::from(value))
+        .from_integer(&fixture_integer_value(i128::from(value)))
         .expect("fixture integer fits")
 }
 
@@ -209,8 +210,14 @@ fn general_actual_ready_frame_keeps_fraction_order_and_original_physical_clocks(
         budget
             .meter
             .div(
-                &budget.meter.from_integer(&Integer::from(n)).unwrap(),
-                &budget.meter.from_integer(&Integer::from(d)).unwrap(),
+                &budget
+                    .meter
+                    .from_integer(&fixture_integer_value(i128::from(n)))
+                    .unwrap(),
+                &budget
+                    .meter
+                    .from_integer(&fixture_integer_value(i128::from(d)))
+                    .unwrap(),
             )
             .unwrap()
     };
@@ -298,8 +305,8 @@ fn general_actual_ready_frame_retains_original_spent_prefix_and_cancellation() {
             let initial = budget.initial_states(timed).unwrap().remove(0);
             let quarter = meter
                 .div(
-                    &meter.from_integer(&Integer::from(1_u64)).unwrap(),
-                    &meter.from_integer(&Integer::from(4_u64)).unwrap(),
+                    &meter.from_integer(&fixture_integer_value(1)).unwrap(),
+                    &meter.from_integer(&fixture_integer_value(4)).unwrap(),
                 )
                 .unwrap();
             let actual = timed

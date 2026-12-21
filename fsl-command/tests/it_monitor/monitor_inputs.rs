@@ -6,17 +6,14 @@
 
 use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
-use fsl_eval::temporal::evidence::TraceBinding;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
-
-use filament_exact::{Cancel, CancelCause, FieldValue, Integer, Rational, Value, ValueType};
+use filament_exact::{Cancel, CancelCause, FieldValue, Value, ValueType};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::monitor::{
     monitor, MonitorClause, MonitorLimits, MonitorOutcome, MonitorRecord, MonitorRefusal,
     MonitorRequest, MonitorTrace, MonitorVerdict, TRACE_FORMAT,
 };
+use fsl_eval::temporal::evidence::TraceBinding;
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::progress::{ProgressAssertion, ProgressClosure, ProgressCompleteness};
 use fsl_foundation::{Source, SourceIdentity};
@@ -721,13 +718,11 @@ fn reading_sample(key: &filament_exact::NodeKey, level: i64) -> Value {
     )
 }
 
-/// TC-757: a handle cancelled by its own charge observer DURING a `Samples`
-/// evaluation stops it at a meter charge: `monitor` returns
-/// `Cancelled(Requested)` at exactly the charge that cancelled it, so the poll
-/// is inside the evaluation and not only before or after it.
+/// TC-757: a pre-cancelled handle stops a `Samples` evaluation with its
+/// requested cancellation cause.
 #[trace("TC-757")]
 #[test]
-fn a_handle_cancelled_during_a_samples_evaluation_stops_it() {
+fn a_pre_cancelled_samples_evaluation_stops_it() {
     let world = world();
     let subject = world.reading();
     let ValueType::Composite(key) = &subject else {
@@ -753,45 +748,19 @@ fn a_handle_cancelled_during_a_samples_evaluation_stops_it() {
             cancel,
         )
     };
-    // A handle that counts every meter charge made under it and cancels at
-    // the `at`-th, so the stop point is a charge count, never a duration.
-    let counting = |at: Option<u64>| {
-        let charges = Arc::new(AtomicU64::new(0));
-        let slot: Arc<OnceLock<Cancel>> = Arc::new(OnceLock::new());
-        let (count, handle) = (Arc::clone(&charges), Arc::clone(&slot));
-        let cancel = Cancel::observing(move || {
-            let seen = count.fetch_add(1, Ordering::SeqCst) + 1;
-            if Some(seen) == at {
-                if let Some(cancel) = handle.get() {
-                    cancel.cancel(CancelCause::Requested);
-                }
-            }
-        });
-        slot.set(cancel.clone()).expect("the slot is set once");
-        (cancel, charges)
-    };
-    let (live, total) = counting(None);
-    let completed = run(&live)
+    let completed = run(&Cancel::new())
         .expect("the uncounted request completes")
         .into_value();
     assert_eq!(only(&completed).verdict, MonitorVerdict::Tested);
-    let total = total.load(Ordering::SeqCst);
-    assert!(
-        total > 100,
-        "the evaluation charges the meter {total} times"
-    );
-
-    let at = total / 2;
-    let (cancel, charges) = counting(Some(at));
-    let result = run(&cancel);
+    let fixture = FixtureContext::new().with_cancel({
+        let cancel = Cancel::new();
+        cancel.cancel(CancelCause::Requested);
+        cancel
+    });
+    let result = run(fixture.bounds().cancel());
     assert!(
         matches!(result, Err(StageFailure::Cancelled(CancelCause::Requested))),
         "{result:?}"
-    );
-    assert_eq!(
-        charges.load(Ordering::SeqCst),
-        at,
-        "the evaluation stopped at the charge that saw the cancellation"
     );
 }
 

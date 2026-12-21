@@ -11,6 +11,7 @@ use fsl_replay::statistical::{
     Decision, SampledParity, SampledWitnessReplay, StatisticalMethod, UndecidedCause, WitnessValue,
 };
 use fsl_replay::UndefinedLocus;
+use fsl_replay_base::test_support::{FixtureCheckedCopy, FixtureContext};
 use ix_trace_rs::trace;
 
 use crate::prob_world::{self, World};
@@ -135,13 +136,22 @@ fn ue6_statistical_model_origin_witness_replays() {
         UndefinedCause::Kernel(Undefined::DivisionByZero)
     );
 
-    let mut evaluation = evaluation.clone();
+    let fixture = FixtureContext::new();
+    let mut evaluation = evaluation.copy_within(fixture.bounds(), fixture.storage())
+        .expect("the undefined evaluation copies within fixture limits");
     evaluation.cause = UndefinedCause::Family(UndefinedRecord {
         reason: UndefinedReason::PreconditionFalse,
         fields: std::collections::BTreeMap::new(),
     });
-    let mut changed = witness.clone();
-    changed.value = WitnessValue::Undefined(evaluation);
+    let changed = fsl_replay::statistical::SampledWitness {
+        test: witness.test,
+        trace: witness.trace,
+        steps: witness.steps.clone(),
+        end: witness.end.clone(),
+        path_probability: witness.path_probability.fixture_copy(),
+        value: WitnessValue::Undefined(evaluation),
+        wire: witness.wire.clone(),
+    };
     let replayed =
         crate::statistical_witness_support::replay(&world, "Safe", &verdict.provenance, &changed);
     // The replay reads the original value, so the changed cause alone

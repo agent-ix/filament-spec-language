@@ -3687,7 +3687,7 @@ mod tests {
         for unit in [
             filament_exact::UnitId::Declared(node.clone()),
             filament_exact::UnitId::from_compound_terms(
-                vec![(node, Integer::from(-1_i64))],
+                vec![(node, fixture_integer_value(-1))],
                 fsl_replay_base::test_support::fixture_bounds(),
                 fsl_replay_base::test_support::fixture_storage(),
             )

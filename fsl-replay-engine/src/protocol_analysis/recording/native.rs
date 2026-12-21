@@ -304,7 +304,8 @@ pub fn assess_recording_native<'r, 'model, 'input>(
         &RecordingAssessment,
         &AdmittedRecording,
         Option<&filament_exact::NodeKey>,
-        &mut dyn FnMut() -> bool,
+        &mut fsl_eval::context::EvalContext<'_>,
+        &mut dyn FnMut(&mut fsl_eval::context::EvalContext<'_>) -> bool,
     ) -> Result<
         Arc<fsl_replay_base::outcome::recording_vocabulary::RecordingConformanceOutput>,
         RecordingRefusal,
@@ -341,7 +342,8 @@ fn execute<M: fsl_eval::simulation::protocol::MemoryModel + 'static>(
         &RecordingAssessment,
         &AdmittedRecording,
         Option<&filament_exact::NodeKey>,
-        &mut dyn FnMut() -> bool,
+        &mut fsl_eval::context::EvalContext<'_>,
+        &mut dyn FnMut(&mut fsl_eval::context::EvalContext<'_>) -> bool,
     ) -> Result<
         Arc<fsl_replay_base::outcome::recording_vocabulary::RecordingConformanceOutput>,
         RecordingRefusal,
@@ -392,7 +394,7 @@ fn execute<M: fsl_eval::simulation::protocol::MemoryModel + 'static>(
         first = false;
         let required = full && assessment.global().label == "refuted";
         let mut checked = None;
-        let mut check = || {
+        let mut check = |context: &mut fsl_eval::context::EvalContext<'_>| {
             if !required {
                 return true;
             }
@@ -405,7 +407,7 @@ fn execute<M: fsl_eval::simulation::protocol::MemoryModel + 'static>(
                         root,
                         selection,
                         native,
-                        ctx,
+                        context,
                     ),
                     None => Err(RecordingRefusal::fault(
                         "recording-original-root",
@@ -420,10 +422,10 @@ fn execute<M: fsl_eval::simulation::protocol::MemoryModel + 'static>(
                 false
             }
         };
-        let published = before_prefix(assessment, admitted, deciding, &mut check);
+        let published = before_prefix(assessment, admitted, deciding, ctx, &mut check);
         if published.is_ok() {
             // A hook cannot bypass the mandatory check by simply returning output.
-            let _continue_publication = check();
+            let _continue_publication = check(ctx);
         }
         drop(check);
         match checked {

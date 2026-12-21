@@ -544,12 +544,16 @@ impl ModelLetters for UndefinedAt<'_> {
         self.inner.captures(instance, state, ctx)
     }
 
-    fn reads(&self, atom: filament_checked::model::temporal::FormulaNodeId) -> crate::units::Reads {
-        self.inner.reads(atom)
+    fn reads(
+        &self,
+        atom: filament_checked::model::temporal::FormulaNodeId,
+        ctx: &EvalContext<'_>,
+    ) -> crate::units::Reads {
+        self.inner.reads(atom, ctx)
     }
 
-    fn activation_reads(&self) -> crate::units::Reads {
-        self.inner.activation_reads()
+    fn activation_reads(&self, ctx: &EvalContext<'_>) -> crate::units::Reads {
+        self.inner.activation_reads(ctx)
     }
 }
 
