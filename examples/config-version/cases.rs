@@ -149,7 +149,19 @@ cases! {
         ..PARENT_CASE
     },
     MissingModel => CaseSpec { id: "missing-model", include_model: false, ..PARENT_CASE },
-    ValueLimit => CaseSpec { id: "value-limit-stop", integer_bits: Some(1), ..PARENT_CASE },
+    ValueLimit => CaseSpec {
+        id: "value-limit-stop",
+        clause: ADVANCES,
+        input: Input::Update {
+            pre: &[ROOT, Row { version: 1, ..CHILD }],
+            post: &[ROOT, Row { version: 1, ..CHILD }],
+            result: true,
+        },
+        // The one-bit operands fit. Evaluating the postcondition's `1 + 1`
+        // produces 2, which exceeds the value limit during evaluation.
+        integer_bits: Some(1),
+        ..PARENT_CASE
+    },
     Unchanged => CaseSpec {
         id: "unchanged-version", clause: ADVANCES,
         input: Input::Update { pre: HEALTHY, post: HEALTHY, result: false },
