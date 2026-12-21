@@ -327,9 +327,11 @@ fn architecture_fixture_binds_references_through_spine_i2() {
     // key itself has no carrier on the current CheckedPackageV2 role layout.
     let read =
         crate::package_inputs_helpers::read_back(emitted.package().bytes(), &[bytes.as_slice()]);
-    let in_process = fsl_package::protocol_occurrence_schemas(checked.package())
+    let bounds = fsl_replay_base::test_support::fixture_bounds();
+    let storage = fsl_replay_base::test_support::fixture_storage();
+    let in_process = fsl_package::protocol_occurrence_schemas(checked.package(), &bounds, &storage)
         .expect("in-process occurrence schema");
-    let read_back = fsl_package::protocol_occurrence_schemas_from_read(&read)
+    let read_back = fsl_package::protocol_occurrence_schemas_from_read(&read, &bounds, &storage)
         .expect("read-back occurrence schema");
     assert_eq!(in_process, read_back, "in-process/read-back parity");
     let role_model = |name: &str| {

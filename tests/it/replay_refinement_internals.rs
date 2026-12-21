@@ -108,12 +108,12 @@ fn request(with_dependency: bool) -> ReplayRequestWire {
     };
     let source = fsl_foundation::SourceIdentity::new("test", "root");
     let selection = QualifiedName::new(vec![fsl_replay_base::test_support::fixture_identifier("entry")]).unwrap();
-    let call_site_fixture = FixtureContext::new();
-    let call_site_exec = call_site_fixture.exec();
+    let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let packages = fsl_model_intake::package_input(
         documents.iter().map(Vec::as_slice),
-        call_site_fixture.bounds(),
-        call_site_fixture.storage(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("fixture model packages admit");
     let located = fsl_replay::call_site(
@@ -126,11 +126,9 @@ fn request(with_dependency: bool) -> ReplayRequestWire {
             clocks: &fsl_replay::RequestClocks::default(),
         },
         &selection,
-        &call_site_exec,
+        &fixture.exec(),
     )
     .expect("actual source compilation issues the function site");
-    let cancel = Cancel::new();
-    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let limits = SpineLimits::default();
     let parse_request = ParseRequest {
         source: &source,

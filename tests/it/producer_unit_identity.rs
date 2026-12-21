@@ -179,7 +179,11 @@ fn admitted_declared_root_and_its_one_term_compound_keep_distinct_arms() {
     let mut scope = UnitScope::new(context.unit_table());
     let fixture = FixtureContext::new();
     scope
-        .form(formed, fixture.bounds(), fixture.storage())
+        .form(
+            formed,
+            fixture.bounds(),
+            fixture.storage(),
+        )
         .expect("the formed unit stays within fixture bounds");
     let resolved = scope.resolve(&compound).expect("the compound arm resolves");
     assert!(matches!(resolved.unit(), QuantityUnit::Compound(_)));
@@ -219,7 +223,11 @@ fn conversion_handoff(compiled: &EmittedUnit<AdmittedContext>, oversized: bool) 
         .collect();
     let target = QuantityUnit::Compound(
         graph
-            .compound_unit(&terms, fixture.bounds(), fixture.storage())
+            .compound_unit(
+                &terms,
+                fixture.bounds(),
+                fixture.storage(),
+            )
             .expect("the admitted roots form a target"),
     );
     assert!(
@@ -228,18 +236,25 @@ fn conversion_handoff(compiled: &EmittedUnit<AdmittedContext>, oversized: bool) 
     );
     let source_unit = QuantityUnit::Compound(
         graph
-            .compound_unit(&[], fixture.bounds(), fixture.storage())
+            .compound_unit(
+                &[],
+                fixture.bounds(),
+                fixture.storage(),
+            )
             .expect("dimensionless source"),
     );
     let source_id = source_unit
         .id(
-            filament_canonical::Limits::new(u64::MAX),
+            filament_semantic_value::semantic_node::IDENTITY_LIMITS,
             fixture.bounds(),
             fixture.storage(),
         )
-        .expect("the source identity stays within fixture bounds")
+        .expect("bounded source unit identity")
         .expect("the empty compound identity fits");
-    let mut table = context.unit_table().clone();
+    let mut table = context
+        .unit_table()
+        .checked_copy(fixture.bounds(), fixture.storage())
+        .expect("the admitted unit table copies within fixture bounds");
     table
         .insert(source_unit, fixture.bounds(), fixture.storage())
         .expect("dimensionless source retained");
@@ -258,8 +273,12 @@ fn conversion_handoff(compiled: &EmittedUnit<AdmittedContext>, oversized: bool) 
         panic!("the exact conversion completes before handoff")
     };
     let result = converted
-        .identified_quantity(fixture.bounds(), fixture.storage())
-        .expect("the identified quantity stays within fixture bounds");
+        .identified_quantity(
+            filament_semantic_value::semantic_node::IDENTITY_LIMITS,
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("bounded quantity handoff");
     if oversized {
         let Err(HandoffRefusal::Identity(IdentityRefusal::InputBytes { bound, required })) = result
         else {
@@ -278,8 +297,12 @@ fn conversion_handoff(compiled: &EmittedUnit<AdmittedContext>, oversized: bool) 
         assert_eq!(quantity.unit(), &identified.id());
         assert_eq!(
             scope
-                .form(identified, fixture.bounds(), fixture.storage())
-                .expect("the identified unit stays within fixture bounds"),
+                .form(
+                    identified,
+                    fixture.bounds(),
+                    fixture.storage(),
+                )
+                .expect("retain the identified unit"),
             *quantity.unit()
         );
         assert_eq!(
