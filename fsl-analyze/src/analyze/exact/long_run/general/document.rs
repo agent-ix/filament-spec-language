@@ -36,7 +36,9 @@ fn bounded_subtract(
     right: &Rational,
     exec: &ItemExec<'_>,
 ) -> Result<Rational, ProbabilityDocumentError> {
-    crate::analyze::exact::arithmetic::sub(exec, left, right).map_err(arithmetic_error)
+    let value = crate::analyze::exact::arithmetic::sub(exec, left, right)
+        .map_err(arithmetic_error)?;
+    crate::analyze::exact::arithmetic::owned_copy(exec, &value).map_err(arithmetic_error)
 }
 
 fn bounded_compare(

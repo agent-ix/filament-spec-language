@@ -5030,8 +5030,20 @@ fn verdict(
     if fair_eventual && !holds && lower_product.is_none() {
         if let Some(interval) = interval.as_ref() {
             let exact_holds = match (values.get(start.index()), bound) {
-                (Some(ExtRational::Finite(value)), Bound::AtLeast(threshold)) => value >= threshold,
-                (Some(ExtRational::Finite(value)), Bound::AtMost(threshold)) => value <= threshold,
+                (Some(ExtRational::Finite(value)), Bound::AtLeast(threshold)) => {
+                    match arithmetic::compare(cx.exec, value, threshold) {
+                        Ok(ordering) => ordering != std::cmp::Ordering::Less,
+                        Err(Fail::Stopped(record)) => return stop(stopped(&record)),
+                        Err(Fail::Kernel(_)) => return stop(broken()),
+                    }
+                }
+                (Some(ExtRational::Finite(value)), Bound::AtMost(threshold)) => {
+                    match arithmetic::compare(cx.exec, value, threshold) {
+                        Ok(ordering) => ordering != std::cmp::Ordering::Greater,
+                        Err(Fail::Stopped(record)) => return stop(stopped(&record)),
+                        Err(Fail::Kernel(_)) => return stop(broken()),
+                    }
+                }
                 _ => return stop(broken()),
             };
             if exact_holds {
@@ -5051,6 +5063,26 @@ fn verdict(
                     Ok(value) => value,
                     Err(error) => {
                         return stop(bounded_solve_failure(error, &limits, subject, cx.exec))
+                    }
+                };
+                let lower = match arithmetic::copy_boxed(cx.exec, &lower) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        return stop(document_failure(
+                            candidate::arithmetic_error(error),
+                            subject,
+                            cx.exec,
+                        ))
+                    }
+                };
+                let upper = match arithmetic::copy_boxed(cx.exec, &upper) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        return stop(document_failure(
+                            candidate::arithmetic_error(error),
+                            subject,
+                            cx.exec,
+                        ))
                     }
                 };
                 return stop(precision_budget(lower, upper, subject, cx.exec));
@@ -8253,6 +8285,11 @@ fn finish_replay(
         Err(ProbabilityWitnessError::Limit { limit, value }) => {
             settled(ExactProbBuildIssue::Limit { limit, value }, subject, exec)
         }
+        Err(ProbabilityWitnessError::Stopped(record)) => stopped(&record),
+        Err(ProbabilityWitnessError::Kernel(stop)) => match exec.fail(*stop) {
+            Fail::Stopped(record) => stopped(&record),
+            Fail::Kernel(_) => broken(),
+        },
         Err(ProbabilityWitnessError::Graph(error)) => {
             graph_failure_at_claim(error, limits, subject, Some(claim), exec)
         }
@@ -8559,9 +8596,7 @@ fn replay_timed_paths(
                     exec,
                 ) {
                     Ok(Some(elapsed)) => {
-                        step.elapsed = match exec.kernel(
-                            elapsed.checked_copy(exec.bounds(), exec.storage()),
-                        ) {
+                        step.elapsed = match arithmetic::copy_boxed(exec, &elapsed) {
                             Ok(elapsed) => elapsed,
                             Err(failure) => return witness_copy_failure(failure),
                         }
@@ -8613,7 +8648,7 @@ fn replay_timed_paths(
                             };
                             let draws = actions
                                 .into_iter()
-                                .filter(|action| &action.identity == ran)
+                                .filter(|action| action.identity.eq(ran))
                                 .flat_map(|action| action.draws)
                                 .filter(|draw| {
                                     step.draw.as_ref().is_none_or(|expected| {
@@ -8719,6 +8754,19 @@ fn replay_timed_paths(
                 }
             }
             let next_key = post_key.clone();
+            let action = match action
+                .map(|identity| {
+                    exec.kernel(fsl_replay_base::product_action::copy_identity(
+                        identity,
+                        exec.bounds(),
+                        exec.storage(),
+                    ))
+                })
+                .transpose()
+            {
+                Ok(action) => action,
+                Err(failure) => return witness_copy_failure(failure),
+            };
             steps.push(ProbabilityWitnessStep {
                 choice,
                 action,
@@ -8845,7 +8893,7 @@ fn region_walk_failure(
             exec,
         ),
         region_walk::WalkFailure::Arithmetic(Fail::Kernel(stop)) => {
-            document_failure(candidate::stop_error(&exec.ctx(), stop), subject, exec)
+            document_failure(candidate::stop_error(&exec.ctx(), *stop), subject, exec)
         }
     }
 }
@@ -8889,7 +8937,7 @@ fn step_runs<'a>(
     from: crate::exact_probabilistic::ProbStateId,
     step: &crate::exact_probabilistic::ProducedStep,
 ) -> Option<&'a fsl_eval::simulation::model::ScheduledIdentity> {
-    product.outgoing(from).get(step.edge)?.action.as_ref()
+    product.outgoing(from).get(step.edge)?.action.as_deref()
 }
 
 /// The discrete model-state component of a timed product-state key.
@@ -8963,6 +9011,9 @@ fn timed_step_for(
     };
     let timed = TimedSystem::for_subject(system, claim.subject(), context)
         .map_err(TimedStepFailure::Subject)?;
+    let delayed = valuation
+        .delayed(elapsed, item.bounds(), item.storage())
+        .map_err(|stop| TimedStepFailure::Key(candidate::stop_error(context, stop)))?;
     type First = Option<(
         filament_semantic_value::model_transition::ModelTransition,
         fsl_eval::simulation::model::ModelSimState,
@@ -9084,9 +9135,6 @@ fn timed_step_for(
         Ok(Err(left))
     };
     let mut open = false;
-    let delayed = valuation
-        .delayed(elapsed, item.bounds(), item.storage())
-        .map_err(|stop| TimedStepFailure::Key(candidate::stop_error(context, stop)))?;
     for clocks in [delayed, valuation] {
         match reaches(TimedState::new(state.clone(), clocks))? {
             Ok(found) => return Ok(found),

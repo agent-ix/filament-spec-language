@@ -426,7 +426,7 @@ fn finish_undefined(
                 &[],
             );
             match wire {
-                Ok(wire) => super::refuted_output(token, Ok(wire), system, cancel),
+                Ok(wire) => super::refuted_output(token, Ok(wire), system, cancel, exec),
                 Err(_) => broken(),
             }
         }
