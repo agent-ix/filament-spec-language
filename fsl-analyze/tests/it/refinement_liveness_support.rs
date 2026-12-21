@@ -71,7 +71,7 @@ pub(crate) fn run_with_spill(
         },
         &mut ctx,
     )
-    .expect("the refinement is checked")
+    .unwrap_or_else(std::panic::panic_any)
 }
 
 pub(crate) fn holds(outcome: &RefinementOutcome) {
@@ -113,7 +113,7 @@ pub(crate) fn replayed(
                     &world.concrete_request(),
                     Vec::new(),
                 )
-                .expect("the native concrete subject"),
+                .unwrap_or_else(std::panic::panic_any),
                 refinement: fsl_replay::RefinementRead::name(&world.refinement()).to_owned(),
                 abstract_initial: world.abstract_initials().into(),
             },
@@ -123,7 +123,7 @@ pub(crate) fn replayed(
         payload,
         &mut ctx,
     )
-    .expect("the trace replays")
+    .unwrap_or_else(std::panic::panic_any)
 }
 
 /// Replay reproduces exactly the failure `payload` records.
