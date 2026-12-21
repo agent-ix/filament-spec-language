@@ -89,7 +89,7 @@ pub(crate) fn run(
     _output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> StateGraphRun {
     check_state_graph(request, &mut crate::route::TestRoot::new().exec())
-    .expect("the subject is checked")
+        .expect("the subject is checked")
 }
 
 pub(crate) fn assert_end_fields(
@@ -780,6 +780,23 @@ fn keyed_model_walks_observe_cancellation() {
     .expect("keyed walk");
     assert_sample_trace_fields(&system, &keyed, &ordinary);
     assert_eq!(keyed.steps.len(), 12);
+
+    // A zero-byte cache cannot retain an ordered expansion. The keyed walk
+    // must still use the freshly computed expansion and match ordinary
+    // expansion for the same seeded trace.
+    let fallback_memo = WalkMemo::with_bound(0);
+    let fallback = sample_model_walk_keyed(
+        &system,
+        0,
+        settings(),
+        &fallback_memo,
+        |_, _| false,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("a full memo falls back to ordinary expansion");
+    assert_sample_trace_fields(&system, &fallback, &ordinary);
+    assert_eq!(fallback.steps.len(), 12);
+
     cancel.cancel(CancelCause::Requested);
     let fixture = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel);
     let mut ctx = fsl_replay_spine::route::route_ctx(fixture.bounds(), crate::route::storage());
@@ -2099,11 +2116,8 @@ fn duplicate_graph_roots_count_each_input_and_keep_the_first_witness() {
             bits: FingerprintBits::Bits64,
             seed: FingerprintSeed::from_hex(&"ac".repeat(32)).unwrap(),
         });
-        check_state_graph(
-            request,
-            &mut crate::route::TestRoot::new().exec(),
-        )
-        .expect("the checked config graph admits duplicate declarations")
+        check_state_graph(request, &mut crate::route::TestRoot::new().exec())
+            .expect("the checked config graph admits duplicate declarations")
     };
     let minimum = Resident::minimum();
     let denied = check(Some(minimum - 1), None);
@@ -2177,11 +2191,8 @@ fn spilling_frontier_and_seen_set_preserves_state_graph_results() {
         request.deadlock_freedom = true;
         request.spill_memory_ceiling_bytes = spill_memory_ceiling_bytes;
         request.fingerprint = fingerprint;
-        check_state_graph(
-            request,
-            &mut crate::route::TestRoot::new().exec(),
-        )
-        .expect("the state graph is explored")
+        check_state_graph(request, &mut crate::route::TestRoot::new().exec())
+            .expect("the state graph is explored")
     };
     let exact_memory = run(None, None, &mut graph_output_owner);
     let exact_spill = run(Some(1024), None, &mut graph_output_owner);
@@ -2316,11 +2327,8 @@ fn state_graph_spill_scratch_is_lazy_and_cleaned_up() {
         let mut request = counter.request(&["c"], Vec::new(), no_samples());
         request.deadlock_freedom = true;
         request.spill_memory_ceiling_bytes = spill_memory_ceiling_bytes;
-        check_state_graph(
-            request,
-            &mut crate::route::TestRoot::new().exec(),
-        )
-        .expect("the state graph is explored")
+        check_state_graph(request, &mut crate::route::TestRoot::new().exec())
+            .expect("the state graph is explored")
     };
 
     let before = scratch_paths();
@@ -2373,11 +2381,8 @@ fn spill_storage_operation_failures_are_typed_refusals() {
         let mut request = counter.request(&["c"], Vec::new(), no_samples());
         request.deadlock_freedom = true;
         request.spill_memory_ceiling_bytes = Some(1024);
-        let refusal = check_state_graph(
-            request,
-            &mut crate::route::TestRoot::new().exec(),
-        )
-        .expect_err("an injected scratch failure refuses the check");
+        let refusal = check_state_graph(request, &mut crate::route::TestRoot::new().exec())
+            .expect_err("an injected scratch failure refuses the check");
         let ModelCheckRefusal::SpillStorage(error) = refusal else {
             panic!("typed spill storage refusal: {refusal:?}");
         };
@@ -4244,10 +4249,7 @@ fn a_state_graph_request_naming_no_constraint_is_refused() {
     for name in ["Absent", "Bounded", "Advance"] {
         let mut request = world.request(&["a"], vec![world.item("ReachesTwo")], no_samples());
         request.reductions.constraint = Some(name.to_owned());
-        let refused = check_state_graph(
-            request,
-            &mut crate::route::TestRoot::new().exec(),
-        );
+        let refused = check_state_graph(request, &mut crate::route::TestRoot::new().exec());
         assert!(
             matches!(
                 &refused,
