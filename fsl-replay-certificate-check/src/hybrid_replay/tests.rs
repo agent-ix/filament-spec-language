@@ -1856,7 +1856,7 @@ mod settlement {
         };
         let answer = read(&proved(rational_json(10))).expect("the object form is read");
         assert_eq!(
-            solved_horizon(&answer).unwrap_or_else(std::panic::panic_any),
+            solved_horizon(&answer).unwrap_or_else(|stop| std::panic::panic_any(stop)),
             Some(fsl_eval::simulation::test_route::with_ctx(|ctx| {
                 SolverHorizon::new(n(10), ctx.bounds(), ctx.builder()).expect("non-negative")
             }))

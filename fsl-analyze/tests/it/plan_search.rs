@@ -2523,7 +2523,18 @@ fn finite_reference_arguments_drain_two_servers_and_survive_replay() {
     let mut inconsistent = copy_plan(&plan);
     inconsistent.steps[0] = PlanStep::new(forged, plan.steps[0].outcome_ordinal(), &TestRoot::new().exec()).unwrap();
     rules.begin_replay();
-    assert!(replay::replay(&system, &mut TestRoot::new().exec(), &NativePlanOperations, &mut rules, &inconsistent, PlanLengths::new(0, 2).unwrap(), ObjectiveKind::StepSum).is_err(),
+    assert!(matches!(
+        replay::replay(
+            &system,
+            &mut TestRoot::new().exec(),
+            &NativePlanOperations,
+            &mut rules,
+            &inconsistent,
+            PlanLengths::new(0, 2).unwrap(),
+            ObjectiveKind::StepSum,
+        ),
+        Err(fsl_engine_plan::plan_search::PlanSearchError::ReplayRejected(_))
+    ),
         "another server argument violates drain's receiver-equality contract and the recorded transition");
 }
 
