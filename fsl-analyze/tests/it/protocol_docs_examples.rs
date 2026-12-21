@@ -11,17 +11,26 @@ use crate::analyze_cli_support::{analyze, label, litmus_request, Workspace};
 fn root() -> Value {
     let universe = crate::fixture_ids::universe_id("u");
     let effective = crate::fixture_ids::effective_id("e");
-    let universe = fsl_foundation::node_wire::node_key_to_text(universe.root_type())
-        .expect("universe identity encodes");
+    let route = crate::route::TestRoot::new();
+    let exec = route.exec();
+    let universe = fsl_foundation::node_wire::node_key_to_text(
+        &universe.root_type(),
+        exec.bounds(),
+        exec.builder(),
+    )
+    .expect("universe identity encodes");
     let effective = Value::Array(
         effective
             .owner_chain()
             .iter()
-            .map(|original| json!({"package": original.package(), "node": original.node()}))
+            .map(|original| {
+                let node = original.node().to_owned();
+                json!({"package": original.package(), "node": node.as_str()})
+            })
             .collect(),
     );
     json!({"observation": {"authority": "test", "identity": "protocol-claim"},
-        "subject": {"tag": "object", "universe": universe, "type": effective.to_string(), "object_identity": "flow-1"}})
+        "subject": {"tag": "object", "universe": universe.as_str(), "type": effective.to_string(), "object_identity": "flow-1"}})
 }
 
 /// One `Buyer`-to-`Seller` protocol whose channel is `channel` and whose

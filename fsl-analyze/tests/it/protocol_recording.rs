@@ -13,10 +13,7 @@ use crate::analyze_cli_support::order_protocol;
 
 pub(crate) mod package;
 
-fn assert_json_parity(
-    left: &serde_json::Value,
-    right: &serde_json::Value,
-) {
+fn assert_json_parity(left: &serde_json::Value, right: &serde_json::Value) {
     assert_eq!(left, right, "recording JSON fields differ");
 }
 
@@ -233,7 +230,14 @@ fn origin_recording_requires_selection_and_inherits_the_exact_header_key() {
     for observation in run["observations"].as_array_mut().unwrap() {
         observation.as_object_mut().unwrap().remove("instance");
     }
-    let missing = assess_recording(&package, run.to_string().as_bytes(), None, None, &mut crate::route::TestRoot::new().exec()).unwrap_err();
+    let missing = assess_recording(
+        &package,
+        run.to_string().as_bytes(),
+        None,
+        None,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap_err();
     assert!(missing.is_selection());
     assert_eq!(missing.pointer(), Some("/execution_instance"));
     let assessment = assess_recording(
@@ -280,7 +284,14 @@ fn origin_empty_recording_still_requires_selection_and_closure_omits_instance() 
     let package = protocol();
     let mut run = recording(json!([]), json!({}), "closed");
     run["correlations"] = json!([]);
-    let refusal = assess_recording(&package, run.to_string().as_bytes(), None, None, &mut crate::route::TestRoot::new().exec()).unwrap_err();
+    let refusal = assess_recording(
+        &package,
+        run.to_string().as_bytes(),
+        None,
+        None,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap_err();
     assert!(refusal.is_selection());
     assert_eq!(refusal.pointer(), Some("/execution_instance"));
     run["closure"]["premises"][0]["instance"] = json!(workflow_key());
@@ -347,11 +358,8 @@ fn incremental_workflow_selection_keeps_original_indices_and_awaits_future_obser
     let cancel = filament_exact::Cancel::new();
     let root = crate::route::TestRoot::with_cancel(&cancel);
     let mut exec = root.exec();
-    let model = ModelSystem::new(
-        subject.model.simulation.clone(),
-        &mut exec,
-    )
-    .expect("genuine selected model");
+    let model = ModelSystem::new(subject.model.simulation.clone(), &mut exec)
+        .expect("genuine selected model");
     let system = ProtocolSystem::new(model, &subject, Sc, &mut exec)
         .expect("genuine on-each protocol")
         .with_identity_limits(budget.1);
@@ -419,6 +427,8 @@ fn incremental_workflow_selection_keeps_original_indices_and_awaits_future_obser
     }))
     .unwrap();
     let assess = |run: &Value, bindings: &RecordingWorkflowBindings| {
+        let root = crate::route::TestRoot::with_cancel(&cancel);
+        let mut exec = root.exec();
         recording_assessment_native_prefixes(
             &system,
             run.to_string().as_bytes(),
@@ -432,7 +442,7 @@ fn incremental_workflow_selection_keeps_original_indices_and_awaits_future_obser
                 workflow_bindings: Some(bindings),
             },
             &budget,
-            &cancel,
+            &mut exec,
             filament_contract_model::NativeJoinLocus {
                 source: filament_contract_model::NativeJoinLocusSource::PreparationOutput(0),
                 form: "incremental-workflow-selection",
@@ -497,8 +507,14 @@ fn empty_on_each_selection_binds_no_instance_and_supplies_no_lifecycle_authority
     }))
     .unwrap();
     for bindings in [None, Some(&empty)] {
-        let assessment =
-            assess_recording(&package, run.to_string().as_bytes(), None, bindings, &mut crate::route::TestRoot::new().exec()).unwrap();
+        let assessment = assess_recording(
+            &package,
+            run.to_string().as_bytes(),
+            None,
+            bindings,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .unwrap();
         assert_eq!(assessment.global().label, "inconclusive");
         assert_eq!(
             assessment.global().cause.as_deref(),
@@ -845,8 +861,14 @@ fn a_false_control_guard_on_a_second_instance_refutes() {
             {"kind":"branch", "node":"Flow::Main::Decide::yes", "instance":second_workflow_key()}
         ]}
     });
-    let assessed =
-        assess_recording(&package, run.to_string().as_bytes(), None, None, &mut crate::route::TestRoot::new().exec()).expect("readable run");
+    let assessed = assess_recording(
+        &package,
+        run.to_string().as_bytes(),
+        None,
+        None,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("readable run");
     assert_eq!(
         assessed.global().label,
         "refuted",
@@ -2146,8 +2168,14 @@ fn compensation_windows_are_assessed_for_each_instance() {
     second["clocks"] = json!({"c": 130});
     let mut run = paid_recording(json!([first, second]));
     run.as_object_mut().unwrap().remove("execution_instance");
-    let assessed =
-        assess_recording(&package, run.to_string().as_bytes(), None, None, &mut crate::route::TestRoot::new().exec()).expect("readable run");
+    let assessed = assess_recording(
+        &package,
+        run.to_string().as_bytes(),
+        None,
+        None,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("readable run");
     let windows = assessed
         .obligations()
         .iter()
@@ -2799,8 +2827,14 @@ fn channel_delivery_minimum_and_capacity_are_assessed() {
     let zero_capacity = base.replace("capacity 4", "capacity 0");
     let package = crate::litmus::package_called("analysis-unit", &zero_capacity);
     let open = send_only.clone().to_string().replace("closed", "open");
-    let assessed = assess_recording(&package, open.as_bytes(), Some(&workflow_key()), None, &mut crate::route::TestRoot::new().exec())
-        .expect("readable run");
+    let assessed = assess_recording(
+        &package,
+        open.as_bytes(),
+        Some(&workflow_key()),
+        None,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("readable run");
     assert!(
         assessed.obligations().iter().any(|entry| {
             entry.obligation.kind == "channel-premise"

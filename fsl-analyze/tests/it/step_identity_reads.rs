@@ -112,7 +112,11 @@ struct Plain;
 impl ModelLetters for Plain {
     crate::units::unguarded!();
 
-    fn reads(&self, _atom: FormulaNodeId) -> crate::units::Reads {
+    fn reads(
+        &self,
+        _atom: FormulaNodeId,
+        _ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> crate::units::Reads {
         crate::units::unread()
     }
 
@@ -133,7 +137,11 @@ struct Reading(ClauseStepReads);
 impl ModelLetters for Reading {
     crate::units::unguarded!();
 
-    fn reads(&self, _atom: FormulaNodeId) -> crate::units::Reads {
+    fn reads(
+        &self,
+        _atom: FormulaNodeId,
+        _ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> crate::units::Reads {
         crate::units::unread()
     }
 
@@ -220,7 +228,11 @@ impl Recorder {
 impl ModelLetters for Recorder {
     crate::units::unguarded!();
 
-    fn reads(&self, _atom: FormulaNodeId) -> crate::units::Reads {
+    fn reads(
+        &self,
+        _atom: FormulaNodeId,
+        _ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> crate::units::Reads {
         crate::units::unread()
     }
 
