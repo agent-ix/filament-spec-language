@@ -400,20 +400,18 @@ fn undefined_subject_evidence_replays_from_its_expression_locus() {
                 .clone(),
             key: "a".to_owned(),
         };
-        let replay =
-            |stem: &ModelPath,
-             undefined: &fsl_replay::GraphUndefined| {
-                world.replay_evidence(
-                    claim,
-                    GraphEvidence::Undefined {
-                        stem: copy_path(stem),
-                        undefined: undefined.clone(),
-                        over: vec![over.clone()],
-                    },
-                    keys,
-                    ReplayLimits::default(),
-                )
-            };
+        let replay = |stem: &ModelPath, undefined: &fsl_replay::GraphUndefined| {
+            world.replay_evidence(
+                claim,
+                GraphEvidence::Undefined {
+                    stem: copy_path(stem),
+                    undefined: undefined.clone(),
+                    over: vec![over.clone()],
+                },
+                keys,
+                ReplayLimits::default(),
+            )
+        };
         let mut request = world.request(
             keys,
             vec![StateGraphItem::for_binding(claim, over.clone())],
@@ -545,8 +543,7 @@ fn a_package_subject_reports_each_undefined_expression_at_its_locus() {
         assert_eq!(stem.steps.len(), 2, "{extra}");
         let root = crate::route::TestRoot::new();
         let mut exec = root.exec();
-        let system = ModelSystem::new(subject().simulation, &mut exec)
-        .expect("the package admits");
+        let system = ModelSystem::new(subject().simulation, &mut exec).expect("the package admits");
         let expected = if let Some(name) = constraint {
             system
                 .state_clause_locus(name, &exec)
@@ -563,9 +560,7 @@ fn a_package_subject_reports_each_undefined_expression_at_its_locus() {
                         .expect("the fixture native initial domain constructs")[0],
                     &mut exec,
                 )
-                .and_then(|first| {
-                    system.successors(&first.successors[0].1, &mut exec)
-                })
+                .and_then(|first| system.successors(&first.successors[0].1, &mut exec))
                 .expect("expands")
                 .successors
                 .remove(0)
