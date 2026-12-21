@@ -497,7 +497,10 @@ fn configured_with_starts<'s, 'a, 'c, 'borrow, 'ctx, N: ProbabilityOperations>(
     decided: Option<bool>,
     seed: StartSeed,
     operations: N,
-) -> Result<Builder<'s, 'a, 'c, 'borrow, 'borrow, 'borrow, 'ctx, N>, ProductRefusal> {
+) -> Result<Builder<'s, 'a, 'c, 'borrow, 'borrow, 'borrow, 'ctx, N>, ProductRefusal>
+where
+    N: 'borrow,
+{
     configured_with_owner(
         system,
         timed,
