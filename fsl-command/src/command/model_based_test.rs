@@ -716,6 +716,8 @@ pub(super) fn result_record(
         Cases, Checks, Count, ModelBasedTestDiagnostic, ModelBasedTestRequestLimits, Profile,
         Provenance, SizeBounded, Skipped, UnsignedDecimal, ValueBoundCuts, WireNodeId,
     };
+    let bounds = exec.bounds();
+    let storage = exec.builder();
     let clause = result.clause_node.as_ref().ok_or_else(|| {
         invalid(
             "model_based_test",
