@@ -16,8 +16,8 @@ use fsl_eval::simulation::model::{
     ModelBasedTestDiscardReason, ModelBasedTestEvidence, ModelBoundaryKind,
     ModelOperationCoverageEntry,
 };
-use fsl_foundation::node_wire::{node_key_from_json, node_key_to_json};
 pub use fsl_foundation::node_wire::WireNodeId;
+use fsl_foundation::node_wire::{node_key_from_json, node_key_to_json};
 use fsl_foundation::serde_object::{omitted_not_null, required_nullable as nullable};
 use fsl_foundation::wire_format::WireFormat;
 use fsl_replay::contract_check::{ContractCounterexampleDocument, DocumentLocus};
@@ -193,6 +193,7 @@ fn counterexample_json(
         Counterexample::Contract(document) => {
             contract_counterexample_json(document, bounds, storage)
         }
+        Counterexample::ContractWire(value) => Ok(value.clone()),
     }
 }
 

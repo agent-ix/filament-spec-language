@@ -692,7 +692,7 @@ fn prepare_clause(
         observations.insert(key.clone(), observation);
     }
     let bounds = route_bounds(
-        overrides.accounting_over(super::call_accounting(&clause.accounting)),
+        overrides.value_limits_over(fsl_replay_base::limits::default_value_limits()),
         cancel,
     );
     let exec = fsl_replay_spine::route::route_exec(&bounds);
@@ -1862,11 +1862,12 @@ fn execute_inner(
         models,
         sources,
     } = prepared;
-    let bounds = route_bounds(fsl_replay_base::limits::default_value_limits(), execution_cancel);
-    let mut route_ctx = fsl_replay_spine::route::route_ctx(
-        &bounds,
-        filament_eval::StorageLimits::default(),
+    let bounds = route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        execution_cancel,
     );
+    let mut route_ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let identities = selected_identities(
         &package,
         &packages,
@@ -2042,11 +2043,7 @@ fn execute_inner(
                 observation_limits,
                 cancel: execution_cancel,
             };
-            let lowered = super::tl::lower_over_package(
-                &bare,
-                &lowering,
-                &mut package_run,
-            )?;
+            let lowered = super::tl::lower_over_package(&bare, &lowering, &mut package_run)?;
             drop(package_run);
             let mut result = match lowered {
                 super::tl::PackageLowered::Record(record) => RunResult {
@@ -2086,10 +2083,8 @@ fn execute_inner(
         }
     };
     let output_bounds = route_bounds(call.accounting, execution_cancel);
-    let route_ctx = fsl_replay_spine::route::route_ctx(
-        &output_bounds,
-        filament_eval::StorageLimits::default(),
-    );
+    let route_ctx =
+        fsl_replay_spine::route::route_ctx(&output_bounds, filament_eval::StorageLimits::default());
     let output_exec = fsl_replay_spine::route::route_exec(&output_bounds);
     let (objects, snapshot_views, admission_usage) = if let Some(snapshot) = &call.snapshot {
         let provision = std::collections::BTreeMap::from([(
@@ -2244,7 +2239,7 @@ fn execute_inner(
                     &call.function,
                     outcome,
                     Some(output_owner(emit_output_bytes)),
-                    &route,
+                    &route_ctx,
                 )?;
                 result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
                 return Ok(result);
@@ -2290,24 +2285,27 @@ fn execute_inner(
                 "prepared requirement settlement needs the run registry",
             )
         })?;
-        Some(settle_value_call(ValueCall {
-            bare: &bare,
-            bytes: &package_bytes,
-            dependencies: &dependencies,
-            identities: &identities,
-            packages: &packages,
-            function: &call.function,
-            requirements,
-            settle,
-            certification,
-            limits: item_limits,
-            budget,
-            read_limits,
-            definition_catalog: &definition_catalog,
-             bounds: route_ctx.bounds(),
-             storage: route_ctx.builder(),
-            cancel: execution_cancel,
-         }, &route_ctx)?)
+        Some(settle_value_call(
+            ValueCall {
+                bare: &bare,
+                bytes: &package_bytes,
+                dependencies: &dependencies,
+                identities: &identities,
+                packages: &packages,
+                function: &call.function,
+                requirements,
+                settle,
+                certification,
+                limits: item_limits,
+                budget,
+                read_limits,
+                definition_catalog: &definition_catalog,
+                bounds: route_ctx.bounds(),
+                storage: route_ctx.builder(),
+                cancel: execution_cancel,
+            },
+            &route_ctx,
+        )?)
     } else {
         None
     };
@@ -2318,7 +2316,7 @@ fn execute_inner(
         outcome,
         settled,
         Some(output_owner(emit_output_bytes)),
-        &route,
+        &route_ctx,
     )?;
     result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
     Ok(result)
@@ -2604,7 +2602,7 @@ pub(super) fn execute_value_invariants(
         request,
         emit_output_bytes,
     } = prepared;
-    let bounds = route_bounds(&request.cancel);
+    let bounds = route_bounds(request.accounting, &request.cancel);
     let route_ctx =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let identities = selected_identities(
