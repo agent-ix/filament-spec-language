@@ -64,7 +64,7 @@ fn refute_symbolic(
     solution: &crate::exact_probabilistic::elapsed_region::Solution,
     region: bool,
     scale: u64,
-    exec: &ItemExec<'_>,
+    exec: &mut ItemExec<'_>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     if solution.initial != request.start {

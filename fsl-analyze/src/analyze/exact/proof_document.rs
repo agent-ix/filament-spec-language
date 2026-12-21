@@ -26,6 +26,7 @@ use filament_checked::model::probabilistic::ReachTarget;
 use filament_checked::model::task::Workload;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, ObjectReference, Rational};
+use fsl_eval::context::EvalContext;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, PredicateReading};
 use fsl_package::ObligationIdentity;
@@ -51,14 +52,14 @@ pub(super) const MAX_RANK: u64 = 9_007_199_254_740_991;
 pub(super) struct Cx<'a> {
     pub(super) limits: ProbabilityDocumentLimits,
     pub(super) identity: IdentityLimits,
-    pub(super) exec: &'a mut ItemExec<'a>,
+    pub(super) exec: &'a mut ItemExec<'_>,
     pub(super) storage: u64,
 }
 
 impl<'a> Cx<'a> {
     /// Spend the item's execution context (FR-203-AC-29).
     #[implements("FR-203-AC-29")]
-    pub(super) fn new(limits: ProbabilityDocumentLimits, exec: &'a mut ItemExec<'a>) -> Self {
+    pub(super) fn new(limits: ProbabilityDocumentLimits, exec: &'a mut ItemExec<'_>) -> Self {
         Self {
             limits,
             identity: IdentityLimits::default(),
@@ -69,7 +70,7 @@ impl<'a> Cx<'a> {
 
     pub(super) fn with_scope<T>(
         &mut self,
-        operation: impl FnOnce(&mut Scope<'_, 'a>) -> T,
+        operation: impl FnOnce(&mut Scope<'_, '_>) -> T,
     ) -> T {
         let mut scope = Scope {
             item: self.exec,
@@ -115,14 +116,17 @@ test_support_public!(pub(super),
 /// the key owner's, stop or expansion refusal; an undefined or
 /// refused predicate; or the cancellation cause.
 #[implements("FR-203-AC-29")]
-fn probability_proof_document<'a>(
+fn probability_proof_document<'borrow, 'ctx>(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     item: &ObligationIdentity,
     certificate: &ExactProbabilityCertificate,
     limits: ProbabilityDocumentLimits,
-    exec: &'a mut ItemExec<'a>,
-) -> Result<ProbabilityProofDocument, ProbabilityDocumentError> {
+    exec: &'borrow mut ItemExec<'ctx>,
+) -> Result<ProbabilityProofDocument, ProbabilityDocumentError>
+where
+    'ctx: 'borrow,
+{
     let mut cx = Cx::new(limits, exec);
     probability_proof_document_with_infinite_values(system, claim, item, certificate, &[], &mut cx)
 }
@@ -158,14 +162,17 @@ test_support_public!(pub(super),
 /// `Unsupported` for another form, and as [`probability_proof_document`].
 #[implements("FR-201-AC-39", "FR-201-AC-42")]
 #[cfg_attr(not(feature = "test-support"), allow(dead_code))]
-fn cyclic_mdp_proof_document<'a>(
+fn cyclic_mdp_proof_document<'borrow, 'ctx>(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     item: &ObligationIdentity,
     certificate: &ExactProbabilityCertificate,
     limits: ProbabilityDocumentLimits,
-    exec: &'a mut ItemExec<'a>,
-) -> Result<ProbabilityProofDocument, ProbabilityDocumentError> {
+    exec: &'borrow mut ItemExec<'ctx>,
+) -> Result<ProbabilityProofDocument, ProbabilityDocumentError>
+where
+    'ctx: 'borrow,
+{
     poll(exec.cancel())?;
     if !matches!(
         claim.form(),
@@ -1556,7 +1563,7 @@ fn retain_bounded_state(
 /// records' refusal; or the cancellation cause.
 #[implements("FR-201-AC-48", "FR-203-AC-38", "FR-203-AC-39")]
 #[allow(clippy::too_many_arguments)]
-pub(super) fn bounded_proof_document<'a>(
+pub(super) fn bounded_proof_document<'borrow, 'ctx>(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     item: &ObligationIdentity,
@@ -1565,8 +1572,11 @@ pub(super) fn bounded_proof_document<'a>(
     binding: Option<&ObjectReference>,
     certificate: &ExactProbabilityCertificate,
     limits: ProbabilityDocumentLimits,
-    exec: &'a mut ItemExec<'a>,
-) -> Result<ProbabilityProofDocument, ProbabilityDocumentError> {
+    exec: &'borrow mut ItemExec<'ctx>,
+) -> Result<ProbabilityProofDocument, ProbabilityDocumentError>
+where
+    'ctx: 'borrow,
+{
     use crate::exact_probabilistic::{FormulaState, MonitorState, MonitorVerdict};
     let mut cx = Cx::new(limits, exec);
     let ProbForm::Probability { bound, .. } = &claim.form() else {
@@ -1588,7 +1598,7 @@ pub(super) fn bounded_proof_document<'a>(
         // Each product state is taken up once for the document (one unit,
         // FR-203-AC-38, in `retain_bounded_state`); building the product was
         // charged by its owner.
-        poll(exec.cancel())?;
+        poll(cx.exec.cancel())?;
         let (rank, accepted) = match state.monitor {
             Some(MonitorState::Formula(FormulaState::Running(running))) => (
                 monitor
@@ -1604,7 +1614,7 @@ pub(super) fn bounded_proof_document<'a>(
         if rank > MAX_RANK {
             return Err(rank_limit(rank));
         }
-        let label = super::bounded_product_key(state, binding, monitor, io, exec.cancel())?;
+        let label = super::bounded_product_key(state, binding, monitor, io, cx.exec.cancel())?;
         retain_bounded_state(&mut cx, label, rank, accepted, &mut targets, &mut ranking)?;
     }
     targets.sort();

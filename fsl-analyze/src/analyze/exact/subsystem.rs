@@ -50,7 +50,6 @@ pub(super) fn refute(
     cancel: &Cancel,
     subject: SubjectLimits<'_>,
     budget: &mut CandidateBudget<'_, '_>,
-    exec: &ItemExec<'_>,
     tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
@@ -161,12 +160,12 @@ pub(super) fn refute(
     // (FR-200), and another value-preserving action may be unfair.
     let region = |extreme: i64| -> Result<Vec<bool>, Fail> {
         let extreme =
-            super::arithmetic::from_integer(exec, &filament_exact::Integer::from(extreme))?;
+            super::arithmetic::from_integer(budget.item_mut(), &filament_exact::Integer::from(extreme))?;
         values
             .iter()
             .map(|value| match value {
                 ExtRational::Finite(value) => {
-                    Ok(super::arithmetic::compare(exec, value, &extreme)?
+                    Ok(super::arithmetic::compare(budget.item_mut(), value, &extreme)?
                         != std::cmp::Ordering::Equal)
                 }
                 ExtRational::PlusInfinity => Ok(true),
@@ -174,8 +173,8 @@ pub(super) fn refute(
             .collect()
     };
     let solver_failure = |stop: Stop| match stop {
-        Stop::Solver(error) => unbounded_failure(error, limits, subject, exec),
-        Stop::Document(error) => document_failure(error, subject, exec),
+        Stop::Solver(error) => unbounded_failure(error, limits, subject, budget.item()),
+        Stop::Document(error) => document_failure(error, subject, budget.item()),
         Stop::Kernel => broken(),
     };
     let selected = match &role {
@@ -189,10 +188,10 @@ pub(super) fn refute(
                 Err(Fail::Stopped(record)) => return stopped(&record),
                 Err(Fail::Kernel(_)) => return broken(),
             };
-            avoiding_policy(product, &region, policy, false, exec).map_err(Stop::from)
+            avoiding_policy(product, &region, policy, false, budget.item_mut()).map_err(Stop::from)
         }
         Role::RewardLower if every => {
-            avoiding_policy(product, &target, policy, true, exec).map_err(Stop::from)
+            avoiding_policy(product, &target, policy, true, budget.item_mut()).map_err(Stop::from)
         }
         _ => Ok(policy.to_vec()),
     };
@@ -203,11 +202,11 @@ pub(super) fn refute(
     let chain = induced_chain(product, &selected);
     let reached = match reached(&chain, start, &stop, budget) {
         Ok(reached) => reached,
-        Err(error) => return document_failure(error, subject, exec),
+        Err(error) => return document_failure(error, subject, budget.item()),
     };
     let evidence = match &role {
         Role::Avoidance(boundary) => avoidance(
-            &chain, start, boundary, &reached, threshold, limits, cancel, exec, budget,
+            &chain, start, boundary, &reached, threshold, limits, cancel, budget,
         ),
         Role::RewardLower | Role::RewardUpper => {
             let ProbForm::ExpectedReward { reward, .. } = &claim.form() else {
@@ -223,7 +222,6 @@ pub(super) fn refute(
                 matches!(role, Role::RewardUpper),
                 limits,
                 cancel,
-                exec,
                 budget,
             )
         }
@@ -261,21 +259,21 @@ pub(super) fn refute(
             continue;
         }
         if let Err(error) = budget.reserve(rational_bytes(value)) {
-            return document_failure(error, subject, exec);
+            return document_failure(error, subject, budget.item());
         }
-        let value = match super::arithmetic::owned_copy(exec, value) {
+        let value = match super::arithmetic::owned_copy(budget.item_mut(), value) {
             Ok(value) => value,
             Err(error) => {
-                return document_failure(candidate::arithmetic_error(error), subject, exec)
+                return document_failure(candidate::arithmetic_error(error), subject, budget.item())
             }
         };
         match key(budget, *state) {
             Ok(state) => values.push(ExactProbabilityValue { state, value }),
-            Err(error) => return document_failure(error, subject, exec),
+            Err(error) => return document_failure(error, subject, budget.item()),
         }
     }
     if let Err(error) = sort(&mut values, |row| &row.state, cancel) {
-        return document_failure(error, subject, exec);
+        return document_failure(error, subject, budget.item());
     }
     let ranking = match &evidence.ranks {
         None => None,
@@ -287,11 +285,11 @@ pub(super) fn refute(
                 }
                 match key(budget, *state) {
                     Ok(state) => rows.push((state, *rank)),
-                    Err(error) => return document_failure(error, subject, exec),
+                    Err(error) => return document_failure(error, subject, budget.item()),
                 }
             }
             if let Err(error) = sort(&mut rows, |row| &row.0, cancel) {
-                return document_failure(error, subject, exec);
+                return document_failure(error, subject, budget.item());
             }
             Some(rows)
         }
@@ -303,13 +301,13 @@ pub(super) fn refute(
             if !reached[state.index()] || stop[state.index()] {
                 continue;
             }
-            let action = match policy_action(product, state, &selected, exec) {
+            let action = match policy_action(product, state, &selected, budget.item_mut()) {
                 Ok(action) => action,
                 Err(crate::exact_probabilistic::WitnessError::Stopped(stop)) => {
                     return stopped(&stop.0)
                 }
                 Err(crate::exact_probabilistic::WitnessError::Limit { limit, value }) => {
-                    return settled(ExactProbBuildIssue::Limit { limit, value }, subject, exec)
+                    return settled(ExactProbBuildIssue::Limit { limit, value }, subject, budget.item())
                 }
                 Err(_) => return broken(),
             };
@@ -329,19 +327,19 @@ pub(super) fn refute(
             };
             let state_key = match key(budget, state.index()) {
                 Ok(state_key) => state_key,
-                Err(error) => return document_failure(error, subject, exec),
+                Err(error) => return document_failure(error, subject, budget.item()),
             };
             let owned_identity = match system.clone_scheduled_identity_with_budget(
                 identity,
                 system.identity_limits(),
-                &exec.ctx(),
+                &budget.item().ctx(),
             ) {
                 Ok(identity) => identity,
                 Err(_) => return broken(),
             };
             let schedule = match fsl_replay::Schedule::of(system, &owned_identity) {
                 Ok(schedule) => schedule,
-                Err(error) => return document_failure(schedule_failure(error), subject, exec),
+                Err(error) => return document_failure(schedule_failure(error), subject, budget.item()),
             };
             spelled.push((
                 fsl_eval::simulation::StateKey::from_canonical_bytes(state_key.as_bytes().to_vec()),
@@ -358,7 +356,7 @@ pub(super) fn refute(
     }
     let item = match crate::engine_kernel::claim_identity::claim_identity(claim) {
         Ok(item) => item,
-        Err(error) => return graph_failure_at_claim(error, limits, subject, Some(claim), exec),
+        Err(error) => return graph_failure_at_claim(error, limits, subject, Some(claim), budget.item()),
     };
     let document_limits = ProbabilityDocumentLimits::for_exact(limits);
     let base = match subsystem_base(
@@ -372,11 +370,10 @@ pub(super) fn refute(
         &stutters,
         document_limits,
         budget,
-        exec,
         &mut |budget, state| key(budget, state),
     ) {
         Ok(base) => base,
-        Err(error) => return document_failure(error, subject, exec),
+        Err(error) => return document_failure(error, subject, budget.item()),
     };
     let subsystem = match subsystem_from_value_bound(
         &base,
@@ -392,13 +389,13 @@ pub(super) fn refute(
         None,
     ) {
         Ok(subsystem) => subsystem,
-        Err(error) => return document_failure(error, subject, exec),
+        Err(error) => return document_failure(error, subject, budget.item()),
     };
     let initial_key = match key(budget, start.index()) {
         Ok(initial_key) => initial_key,
-        Err(error) => return document_failure(error, subject, exec),
+        Err(error) => return document_failure(error, subject, budget.item()),
     };
-    let initial_state = match super::model_initial_state(system, product, start, exec) {
+    let initial_state = match super::model_initial_state(system, product, start, budget.item_mut()) {
         Ok(Some(initial)) => initial,
         Ok(None) => return broken(),
         Err(stop) => {
@@ -434,7 +431,7 @@ pub(super) fn refute(
         limits,
         subject,
         cancel,
-        exec,
+        budget.item(),
     )
 }
 
@@ -500,7 +497,6 @@ fn subsystem_base(
     stutters: &dyn Fn(ProbStateId) -> bool,
     limits: ProbabilityDocumentLimits,
     budget: &mut CandidateBudget<'_, '_>,
-    exec: &ItemExec<'_>,
     key: &mut dyn FnMut(
         &mut CandidateBudget<'_, '_>,
         usize,
@@ -546,9 +542,9 @@ fn subsystem_base(
             failures.push(key(budget, index)?);
         }
     }
-    sort(&mut targets, |key| key, exec.cancel())?;
+    sort(&mut targets, |key| key, budget.item().cancel())?;
     targets.dedup();
-    sort(&mut failures, |key| key, exec.cancel())?;
+    sort(&mut failures, |key| key, budget.item().cancel())?;
     failures.dedup();
     let reward = match &claim.form() {
         ProbForm::ExpectedReward { reward, .. } => {
@@ -558,8 +554,8 @@ fn subsystem_base(
                 claim,
                 reward,
                 limits,
-                exec.cancel(),
-                exec,
+                budget.item().cancel(),
+                budget.item(),
                 &mut storage,
             )?;
             Some(objective)

@@ -26,14 +26,17 @@ use document::document;
 #[implements("FR-480-AC-22", "FR-940-AC-61")]
 #[implements("FR-621-AC-37")]
 #[implements("FR-940-AC-39")]
-pub(super) fn run<'i>(
+pub(super) fn run<'borrow, 'ctx>(
     request: ProductRequest<'_>,
     cancel: &Cancel,
-    exec: &'i mut ItemExec<'i>,
+    exec: &'borrow mut ItemExec<'ctx>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
-) -> EngineReport {
+) -> EngineReport
+where
+    'ctx: 'borrow,
+{
     let claim = request.claim;
     let ProbForm::LongRunFraction {
         predicate, bound, ..
@@ -199,7 +202,7 @@ pub(super) fn run<'i>(
             &source,
             &held,
             instance.clone(),
-            &mut |state, stage| {
+            &mut |state, stage, funding| {
                 product_key(
                     &system,
                     &timed,
@@ -207,12 +210,11 @@ pub(super) fn run<'i>(
                     reference.as_ref(),
                     state,
                     stage,
-                    &mut candidate,
-                    exec,
+                    funding,
                 )
             },
             &limits,
-            exec,
+            &mut candidate,
         );
         let expanded = match expanded {
             Ok(expanded) => expanded,
@@ -450,15 +452,18 @@ pub(super) fn bindings(
 #[implements("FR-204-AC-45", "FSpec-FR-411-AC-12")]
 #[implements("FR-921-AC-33")]
 #[implements("FR-621-AC-37")]
-pub(super) fn outside_stage<'i>(
+pub(super) fn outside_stage<'borrow, 'ctx>(
     request: ProductRequest<'_>,
     cancel: &Cancel,
-    exec: &'i ItemExec<'i>,
+    exec: &'borrow mut ItemExec<'ctx>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     subject: SubjectLimits<'_>,
     accounting: &mut accounting::Capture,
-) -> EngineReport {
+) -> EngineReport
+where
+    'ctx: 'borrow,
+{
     let claim = request.claim;
     let simulation = request.subject.simulation.clone();
     let limits = request.limits;
@@ -606,7 +611,6 @@ fn product_key(
     state: usize,
     stage: Stage<'_>,
     candidate: &mut CandidateBudget<'_, '_>,
-    exec: &mut ItemExec<'_>,
 ) -> Result<ProbabilityProductKey, BuildError> {
     let root = &source.states[state];
     let mut pending = None;
@@ -642,10 +646,10 @@ fn product_key(
                     &choice.scheduled,
                     &draw.random,
                     candidate.identity,
-                    exec.ctx_mut(),
+                    candidate.item_mut().ctx_mut(),
                 );
                 let bytes =
-                    pending_key.map_err(|error| candidate::key_refusal(&exec.ctx(), error))?;
+                    pending_key.map_err(|error| candidate::key_refusal(&candidate.item().ctx(), error))?;
                 candidate.reserve(bytes.len())?;
                 pending = Some(
                     serde_json::from_slice(&bytes)
@@ -668,9 +672,9 @@ fn product_key(
                 ),
             };
             let interval = ResetLongRunInterval {
-                lower: ticks(&choice.interval.lower, source.scale, exec)?,
+                lower: ticks(&choice.interval.lower, source.scale, candidate.item())?,
                 lower_closed: choice.interval.lower_closed,
-                upper: ticks(&choice.interval.upper, source.scale, exec)?,
+                upper: ticks(&choice.interval.upper, source.scale, candidate.item())?,
                 upper_closed: choice.interval.upper_closed,
             };
             (
@@ -687,7 +691,7 @@ fn product_key(
         }
     };
     let point = match time {
-        Some(time) => ticks(time, source.scale, exec)?,
+        Some(time) => ticks(time, source.scale, candidate.item())?,
         None => 0,
     };
     let mut clocks = Vec::new();
@@ -713,13 +717,17 @@ fn product_key(
             "model",
             "object_type",
             owner.node(),
-            exec.bounds(),
-            exec.storage(),
+            candidate.item().bounds(),
+            candidate.item().storage(),
         )
-        .map_err(|stop| candidate::stop_error(&exec.ctx(), stop))?;
+        .map_err(|stop| candidate::stop_error(&candidate.item().ctx(), stop))?;
         let declaring =
-            fsl_foundation::node_wire::node_key_to_json(&declaring, exec.bounds(), exec.storage())
-                .map_err(|stop| candidate::stop_error(&exec.ctx(), stop))?;
+            fsl_foundation::node_wire::node_key_to_json(
+                &declaring,
+                candidate.item().bounds(),
+                candidate.item().storage(),
+            )
+            .map_err(|stop| candidate::stop_error(&candidate.item().ctx(), stop))?;
         let receiver = fsl_eval::simulation::model::reference_canonical_text(place.object())
             .map_err(|_| ProbabilityDocumentError::Malformed)?;
         let receiver: JsonValue =
@@ -736,7 +744,7 @@ fn product_key(
         }
         let cap = source.caps[index];
         let live = timed
-            .live(place, &root.model, &exec.ctx())
+            .live(place, &root.model, &candidate.item().ctx())
             .map_err(|error| BuildError::Refused(ProductRefusal::Expansion(error)))?;
         let (position, corner) = if !live {
             (fsl_replay::ClockPlace::Integer(0), 0)
@@ -785,10 +793,10 @@ fn product_key(
             "declared",
             fsl_foundation::node_wire::node_key_to_json(
                 timed.source().unit_node(),
-                exec.bounds(),
-                exec.storage(),
+                candidate.item().bounds(),
+                candidate.item().storage(),
             )
-            .map_err(|stop| candidate::stop_error(&exec.ctx(), stop))?
+            .map_err(|stop| candidate::stop_error(&candidate.item().ctx(), stop))?
         ]),
         scale: source.scale,
         clocks,

@@ -8,16 +8,19 @@ use super::*;
     reason = "Borrow existing source, claim and original candidate owners."
 )]
 #[implements("FR-204-AC-44", "FR-204-AC-45", "FR-924-AC-10", "FSpec-FR-725-AC-15")]
-pub(super) fn original(
+pub(super) fn original<'item, 'ctx>(
     source: &mut kernel::Source,
     timed: &TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
     grid: &kernel::Grid,
     limits: &ExactProbLimits,
-    candidate: &mut CandidateBudget<'_, '_>,
+    candidate: &mut CandidateBudget<'item, 'ctx>,
     objective: UnboundedObjective,
     accounting: &mut accounting::Capture,
-) -> Result<LongRunResult, Failure> {
+) -> Result<LongRunResult, Failure>
+where
+    'ctx: 'item,
+{
     if !source.dead.is_empty() {
         candidate.reserve(source.product.states.len())?;
         let mut needed = vec![false; source.product.states.len()];
@@ -50,8 +53,8 @@ pub(super) fn original(
     for (state, _) in &source.product.decided {
         target[state.index()] = true;
     }
-    let mut domain = Graph::new(&source.product, candidate.item_mut())?
-        .almost_sure_reach(&target, candidate.item_mut())?;
+    let graph = Graph::new(&source.product, candidate.item_mut())?;
+    let mut domain = graph.almost_sure_reach(&target, candidate.item_mut())?;
     if domain.iter().any(|covered| !*covered) {
         for covered in &mut domain {
             *covered = !*covered;
@@ -63,7 +66,8 @@ pub(super) fn original(
         for (state, _) in &source.product.decided {
             target[state.index()] = true;
         }
-        if Graph::new(&source.product, candidate.item_mut())?
+        let graph = Graph::new(&source.product, candidate.item_mut())?;
+        if graph
             .almost_sure_reach(&target, candidate.item_mut())?
             .iter()
             .any(|covered| !*covered)

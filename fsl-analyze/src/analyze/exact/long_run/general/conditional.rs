@@ -66,39 +66,51 @@ struct ConditionalPart {
 }
 
 #[implements("FR-204-AC-45")]
-fn scalar_buffer<'item: 'exec, 'exec, T>(
+fn scalar_buffer<'item, 'exec, T>(
     count: usize,
     candidate: &mut CandidateBudget<'item, 'exec>,
-) -> Result<Vec<T>, ProbabilityDocumentError> {
+) -> Result<Vec<T>, ProbabilityDocumentError>
+where
+    'exec: 'item,
+{
     let mut values = Vec::new();
     kernel::reserve_source_capacity(candidate.admission(), &mut values, count)?;
     Ok(values)
 }
 
 #[implements("FR-204-AC-45")]
-fn reserve_scalar_append<'item: 'exec, 'exec, T>(
+fn reserve_scalar_append<'item, 'exec, T>(
     values: &mut Vec<T>,
     candidate: &mut CandidateBudget<'item, 'exec>,
-) -> Result<(), ProbabilityDocumentError> {
+) -> Result<(), ProbabilityDocumentError>
+where
+    'exec: 'item,
+{
     kernel::reserve_source_capacity(candidate.admission(), values, 1)
 }
 
 #[implements("FR-204-AC-45")]
-fn filled_mask<'item: 'exec, 'exec>(
+fn filled_mask<'item, 'exec>(
     count: usize,
     value: bool,
     candidate: &mut CandidateBudget<'item, 'exec>,
-) -> Result<Vec<bool>, ProbabilityDocumentError> {
+) -> Result<Vec<bool>, ProbabilityDocumentError>
+where
+    'exec: 'item,
+{
     let mut values = scalar_buffer(count, candidate)?;
     values.resize(count, value);
     Ok(values)
 }
 
 #[implements("FR-204-AC-45")]
-fn phase_mask<'item: 'exec, 'exec>(
+fn phase_mask<'item, 'exec>(
     source: &kernel::Source,
     candidate: &mut CandidateBudget<'item, 'exec>,
-) -> Result<Vec<bool>, ProbabilityDocumentError> {
+) -> Result<Vec<bool>, ProbabilityDocumentError>
+where
+    'exec: 'item,
+{
     let mut values = scalar_buffer(source.product.states.len(), candidate)?;
     for state in source.product.ids() {
         values.push(source.active(state));
@@ -107,12 +119,15 @@ fn phase_mask<'item: 'exec, 'exec>(
 }
 
 #[implements("FR-204-AC-45")]
-fn accepting_indices<'item: 'exec, 'exec>(
+fn accepting_indices<'item, 'exec>(
     components: &[Vec<usize>],
     mask: &[bool],
     mapped: &[Option<usize>],
     candidate: &mut CandidateBudget<'item, 'exec>,
-) -> Result<Vec<Vec<usize>>, ProbabilityDocumentError> {
+) -> Result<Vec<Vec<usize>>, ProbabilityDocumentError>
+where
+    'exec: 'item,
+{
     let mut accepting = Vec::new();
     for component in components {
         let mut active = true;
@@ -148,11 +163,14 @@ type Projection = (ProbProduct, Vec<usize>, Vec<Option<usize>>);
 /// A value-free native graph view. Complete source keys and actions retain
 /// their original history; only state indices change for the numerical owner.
 #[implements("FR-196-AC-15", "FR-204-AC-46", "FSpec-FR-725-AC-15")]
-fn project<'item: 'exec, 'exec>(
+fn project<'item, 'exec>(
     source: &ProbProduct,
     retained: &[bool],
     candidate: &mut CandidateBudget<'item, 'exec>,
-) -> Result<Projection, ProbabilityDocumentError> {
+) -> Result<Projection, ProbabilityDocumentError>
+where
+    'exec: 'item,
+{
     candidate.reserve(
         source
             .states
@@ -210,11 +228,14 @@ fn project<'item: 'exec, 'exec>(
 }
 
 #[implements("FR-196-AC-16", "FSpec-FR-725-AC-15")]
-fn predecessors<'item: 'exec, 'exec>(
+fn predecessors<'item, 'exec>(
     product: &ProbProduct,
     reached: Vec<bool>,
     candidate: &mut CandidateBudget<'item, 'exec>,
-) -> Result<Vec<bool>, ProbabilityDocumentError> {
+) -> Result<Vec<bool>, ProbabilityDocumentError>
+where
+    'exec: 'item,
+{
     kernel::support_predecessors(product, reached, |_| true, candidate.admission())
 }
 
@@ -225,17 +246,19 @@ fn predecessors<'item: 'exec, 'exec>(
     "FSpec-FR-421-AC-19"
 )]
 #[implements("FR-204-AC-45")]
-fn reset(
+fn reset<'item, 'exec>(
     system: &ModelSystem<'_>,
     part: &ConditionalPart,
     root: ProbStateId,
     (ordinal, root_count): (u32, usize),
-    candidate: &mut CandidateBudget<'_, '_>,
+    candidate: &mut CandidateBudget<'item, 'exec>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
     output: &mut GeneralLongRunDocument,
-) -> Result<Rational, Failure> {
-    let mut exec = candidate.item_mut().ctx_mut();
+) -> Result<Rational, Failure>
+where
+    'exec: 'item,
+{
     let (can_activate, resettable) = (&part.can_activate, &part.resettable);
     let product = &part.source.product;
     let post = part
@@ -247,18 +270,14 @@ fn reset(
     loop {
         let mut changed = false;
         for edge in &product.edges {
-            drop(exec);
             candidate.poll()?;
-            exec = candidate.item_mut().ctx_mut();
             if reachable[edge.from.index()] && !part.source.active(edge.from) {
-                drop(exec);
                 let zero = super::super::arithmetic::from_integer(
                     candidate.item_mut(),
                     &filament_exact::Integer::from(0_u64),
                 )?;
                 let positive = super::super::arithmetic::compare(candidate.item_mut(), &edge.probability, &zero)?
                     == std::cmp::Ordering::Greater;
-                exec = candidate.item_mut().ctx_mut();
                 if positive && !reachable[edge.to.index()] {
                     reachable[edge.to.index()] = true;
                     changed = true;
@@ -272,29 +291,23 @@ fn reset(
     let (mut process, original, mapped) = project(product, &reachable, candidate)?;
     process.decided.clear();
     let initial = mapped[root.index()].ok_or(ProbabilityDocumentError::Malformed)?;
-    drop(exec);
     candidate.reserve(
         process
             .states
             .len()
             .saturating_mul(std::mem::size_of::<Option<Rational>>()),
     )?;
-    exec = candidate.item_mut().ctx_mut();
     let mut terminal: Vec<Option<crate::exact_probabilistic::Q>> = vec![None; process.states.len()];
     let mut waiting = filled_mask(process.states.len(), false, candidate)?;
     for (state, source) in original.iter().copied().enumerate() {
-        drop(exec);
         candidate.poll()?;
-        exec = candidate.item_mut().ctx_mut();
         if part.source.active(self::state(product, source)?) {
             let at = part.mapped[source].ok_or(ProbabilityDocumentError::Malformed)?;
             let ExtRational::Finite(value) = &post.values[at] else {
                 return Err(ProbabilityDocumentError::Malformed.into());
             };
-            drop(exec);
             let copy = super::super::arithmetic::copy_boxed(candidate.item_mut(), value)?;
             terminal[state] = Some(candidate.item_mut().boxed(copy)?);
-            exec = candidate.item_mut().ctx_mut();
         } else {
             waiting[state] = true;
             let key = product.states[source]
@@ -306,38 +319,30 @@ fn reset(
                 ordinal,
                 root_count,
                 candidate.identity,
-                &*exec,
+                candidate.item(),
             )
-            .map_err(|error| candidate::key_refusal(&*exec, error))?;
+            .map_err(|error| candidate::key_refusal(candidate.item(), error))?;
             // The reset key is retained in the process graph.
-            drop(exec);
             candidate.reserve(reset_key.as_bytes().len())?;
-            exec = candidate.item_mut().ctx_mut();
             process.states[state].certificate_state = Some(reset_key);
         }
     }
     // Native product rows are contiguous by their source. Keep that owner
     // invariant while adding the reset choice beside each original row.
-    drop(exec);
     candidate.reserve(
         process
             .edges
             .len()
             .saturating_mul(std::mem::size_of::<ProbEdge>()),
     )?;
-    exec = candidate.item_mut().ctx_mut();
     let mut ordinary = std::mem::take(&mut process.edges).into_iter().peekable();
     for (state, source) in original.iter().copied().enumerate() {
-        drop(exec);
         candidate.poll()?;
-        exec = candidate.item_mut().ctx_mut();
         while ordinary
             .peek()
             .is_some_and(|edge| edge.from.index() == state)
         {
-            drop(exec);
             candidate.poll()?;
-            exec = candidate.item_mut().ctx_mut();
             let edge = ordinary.next().ok_or(ProbabilityDocumentError::Malformed)?;
             if waiting[state] && can_activate[source] {
                 process.edges.push(edge);
@@ -346,7 +351,6 @@ fn reset(
         if !waiting[state] || (can_activate[source] && !resettable[source]) {
             continue;
         }
-        drop(exec);
         candidate.reserve(std::mem::size_of::<ProbEdge>())?;
         if process.edges.len() >= limits.model.limits.max_transitions {
             return Err(ProbabilityDocumentError::Limit {
@@ -372,7 +376,6 @@ fn reset(
             elapsed,
             rewards: candidate.item_mut().boxed(Vec::new())?,
         });
-        exec = candidate.item_mut().ctx_mut();
     }
     let objective = match part.post.kind {
         crate::exact_probabilistic::ProductKind::Mdp => match output.certificate.optimization {
@@ -386,28 +389,22 @@ fn reset(
         },
         _ => return Err(ProbabilityDocumentError::OptimizationMismatch.into()),
     };
-    drop(exec);
     let solution = crate::exact_probabilistic::decide_proper_terminal(
         &process, &terminal, objective, limits, candidate.item_mut(),
     )?;
-    exec = candidate.item_mut().ctx_mut();
     let mut committed = scalar_buffer(terminal.len(), candidate)?;
     for value in &terminal {
         committed.push(value.is_some());
     }
-    drop(exec);
     candidate.reserve(
         process.states.len().saturating_mul(96) + process.edges.len().saturating_mul(16),
     )?;
     let ranking = ranks(&process, &solution.policy, &committed, candidate)?;
-    exec = candidate.item_mut().ctx_mut();
     for (state, source) in original.iter().copied().enumerate() {
         if !waiting[state] {
             continue;
         }
-        drop(exec);
         candidate.poll()?;
-        exec = candidate.item_mut().ctx_mut();
         let key = process.states[state]
             .certificate_state
             .as_ref()
@@ -415,10 +412,8 @@ fn reset(
         let ExtRational::Finite(value) = &solution.values[state] else {
             return Err(ProbabilityDocumentError::Malformed.into());
         };
-        drop(exec);
         candidate.reserve(3 * key.as_bytes().len() + 256)?;
         let value_copy = super::super::arithmetic::owned_copy(candidate.item_mut(), value)?;
-        exec = candidate.item_mut().ctx_mut();
         output.certificate.values.push(ExactProbabilityValue {
             state: key.clone(),
             value: value_copy,
@@ -427,7 +422,6 @@ fn reset(
             key.clone(),
             ranking[state].ok_or(ProbabilityDocumentError::Malformed)?,
         ));
-        drop(exec);
         let selected = match policy_action(
             &process,
             self::state(&process, state)?,
@@ -441,7 +435,6 @@ fn reset(
             }
             Err(_) => return Err(ProbabilityDocumentError::Malformed.into()),
         };
-        exec = candidate.item_mut().ctx_mut();
         let choice = match selected {
             ProductAction::Reset => {
                 LongRunPolicyChoice::Deterministic(fsl_replay::ProductAction::Reset)
@@ -462,7 +455,6 @@ fn reset(
     let ExtRational::Finite(value) = &solution.values[initial] else {
         return Err(ProbabilityDocumentError::Malformed.into());
     };
-    drop(exec);
     Ok(super::super::arithmetic::owned_copy(candidate.item_mut(), value)?)
 }
 
@@ -476,7 +468,7 @@ fn reset(
     "FSpec-FR-725-AC-15"
 )]
 #[implements("FSpec-FR-421-AC-19")]
-fn prepare<'item: 'exec, 'exec>(
+fn prepare<'item, 'exec>(
     (system, timed): (&ModelSystem<'_>, &TimedSystem<'_, '_>),
     claim: fsl_replay::ClaimRef<'_>,
     grid: &kernel::Grid,
@@ -485,7 +477,10 @@ fn prepare<'item: 'exec, 'exec>(
     document_limits: ProbabilityDocumentLimits,
     candidate: &mut CandidateBudget<'item, 'exec>,
     accounting: &mut accounting::Capture,
-) -> Result<(Vec<ConditionalPart>, GeneralLongRunDocument), Failure> {
+) -> Result<(Vec<ConditionalPart>, GeneralLongRunDocument), Failure>
+where
+    'exec: 'item,
+{
     let mut exec = candidate.item_mut().ctx_mut();
     let Some(value_type) = claim.activation().value_type() else {
         return Err(Failure::Unavailable);
@@ -868,7 +863,7 @@ fn prepare<'item: 'exec, 'exec>(
     sort(
         &mut outer.certificate.predicate_states,
         |key| key,
-        candidate.item(),
+        candidate.item().cancel(),
     )?;
     if parts.iter().all(|part| part.solution.is_none()) {
         outer.conditional = Some(ProbabilityConditional::Vacuous);
@@ -965,26 +960,26 @@ fn prepare<'item: 'exec, 'exec>(
     sort(
         &mut reset_document.certificate.values,
         |row| &row.state,
-        candidate.item(),
+        candidate.item().cancel(),
     )?;
     sort(
         &mut reset_document.ranking,
         |(key, _)| key,
-        candidate.item(),
+        candidate.item().cancel(),
     )?;
     sort(
         &mut reset_document.policy,
         |row| &row.state,
-        candidate.item(),
+        candidate.item().cancel(),
     )?;
     sort(
         &mut outer.certificate.values,
         |row| &row.state,
-        candidate.item(),
+        candidate.item().cancel(),
     )?;
-    sort(&mut reset_document.ranking, |(key, _)| key, candidate.item())?;
-    sort(&mut reset_document.policy, |row| &row.state, candidate.item())?;
-    sort(&mut outer.certificate.values, |row| &row.state, candidate.item())?;
+    sort(&mut reset_document.ranking, |(key, _)| key, candidate.item().cancel())?;
+    sort(&mut reset_document.policy, |row| &row.state, candidate.item().cancel())?;
+    sort(&mut outer.certificate.values, |row| &row.state, candidate.item().cancel())?;
     let post_bytes =
         write_general_long_run_probability_certificate(&post, document_limits, cancel)?;
     let reset_bytes = fsl_replay::write_general_long_run_reset_probability_certificate(
@@ -1002,14 +997,17 @@ fn prepare<'item: 'exec, 'exec>(
 
 #[implements("FR-204-AC-46", "FR-196-AC-16", "FR-920-AC-11", "FSpec-FR-725-AC-15")]
 #[implements("FR-940-AC-39")]
-pub(super) fn run<'item: 'exec, 'exec>(
+pub(super) fn run<'item, 'exec>(
     request: ProductRequest<'_>,
     cancel: &Cancel,
     route: &'item mut ItemExec<'exec>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
-) -> EngineReport {
+) -> EngineReport
+where
+    'exec: 'item,
+{
     let claim = request.claim;
     let simulation = request.subject.simulation.clone();
     let subject = SubjectLimits {

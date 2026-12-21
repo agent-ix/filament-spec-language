@@ -128,7 +128,7 @@ pub(super) fn document(
             .policy
             .as_ref()
             .ok_or(ProbabilityDocumentError::Malformed)?;
-        let ranks = ranks(product, selected, &committed, candidate, exec)?;
+        let ranks = ranks(product, selected, &committed, candidate)?;
         for state in product.ids() {
             if committed[state.index()]
                 || product

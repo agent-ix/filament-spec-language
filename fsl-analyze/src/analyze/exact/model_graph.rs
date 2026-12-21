@@ -174,7 +174,7 @@ pub(super) fn distributions(
         let steps = system
             .weighted_steps_with_budget(state, workload, identity, scope.item.ctx_mut())
             .map_err(|error| super::candidate::expansion_refusal(scope.item.ctx(), error))?
-            .map_err(|stop| unsteppable(system, stop, scope.item.bounds(), scope.item.builder()))?;
+            .map_err(|stop| unsteppable(system, stop, scope.item.bounds(), scope.item.storage()))?;
         let single_step = steps.len() == 1;
         let mut stutter = false;
         let mut row = Vec::with_capacity(steps.len());

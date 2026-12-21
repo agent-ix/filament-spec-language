@@ -38,14 +38,17 @@ type LongRunSolution = (
 #[implements("FR-621-AC-37")]
 #[implements("FR-203-AC-33")]
 #[implements("FR-940-AC-39")]
-pub(super) fn run<'item: 'exec, 'exec>(
+pub(super) fn run<'item, 'exec>(
     mut request: ProductRequest<'_>,
     cancel: &Cancel,
     exec: &'item mut ItemExec<'exec>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
-) -> EngineReport {
+) -> EngineReport
+where
+    'exec: 'item,
+{
     let claim = request.claim;
     let ProbForm::LongRunFraction { bound, weight, .. } = &claim.form() else {
         return not_yet(NOT_YET);

@@ -197,7 +197,7 @@ fn untimed(
     )
 }
 
-struct Subject<'s, 'm, 'e> {
+struct Subject<'s, 'm> {
     system: &'s ModelSystem<'m>,
     claim: fsl_replay::ClaimRef<'s>,
     reward: &'s Identifier,
@@ -207,7 +207,7 @@ struct Subject<'s, 'm, 'e> {
     cancel: &'s Cancel,
 }
 
-impl Subject<'_, '_, '_> {
+impl Subject<'_, '_> {
     /// The acyclic or cyclic-DTMC reading, under the claim's own scheduler.
     fn markov(
         &self,
@@ -637,7 +637,7 @@ impl Reading for Costs<'_, '_> {
     }
 }
 
-impl Costs<'_, '_, '_, '_> {
+impl Costs<'_, '_> {
     /// Every positive draw's cost at `state`; the values are checked and not
     /// kept, since admission computes no expected value.
     fn step_costs(

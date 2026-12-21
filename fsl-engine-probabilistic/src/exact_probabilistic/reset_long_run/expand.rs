@@ -103,13 +103,17 @@ pub fn expanded_shape(source: &Source) -> Option<(usize, usize)> {
 /// independently derived places/control; it never reconstructs the graph.
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-196-AC-25", "FR-204-AC-41", "FR-204-AC-44")]
-pub fn expand<'ctx>(
+pub fn expand<'ctx, Funding: crate::exact_probabilistic::route::ProbabilityFundingCore<'ctx>>(
     source: &Source,
     held: &[bool],
     binding: Option<ModelInstance>,
-    make_key: &mut dyn FnMut(usize, Stage<'_>) -> BuildResult<ProbabilityProductKey>,
+    make_key: &mut dyn FnMut(
+        usize,
+        Stage<'_>,
+        &mut Funding,
+    ) -> BuildResult<ProbabilityProductKey>,
     limits: &ExactProbLimits,
-    funding: &mut impl crate::exact_probabilistic::route::ProbabilityFundingCore<'ctx>,
+    funding: &mut Funding,
 ) -> BuildResult<Expanded> {
     if held.len() != source.states.len() {
         // every actual position needs one held truth.
@@ -139,6 +143,7 @@ pub fn expand<'ctx>(
             Stage::Reset {
                 held: held[source_id],
             },
+            budget.funding,
         )?;
         let id = admit(
             &mut product,
@@ -193,6 +198,7 @@ pub fn expand<'ctx>(
                         choice,
                         side,
                     },
+                    budget.funding,
                 )?;
                 let boundary = admit(
                     &mut product,
@@ -242,6 +248,7 @@ pub fn expand<'ctx>(
                             side,
                             draw,
                         },
+                        budget.funding,
                     )?;
                     let pending = admit(
                         &mut product,
@@ -299,6 +306,7 @@ pub fn expand<'ctx>(
                     source: &root_key,
                     delay,
                 },
+                budget.funding,
             )?;
             let lock = admit(
                 &mut product,

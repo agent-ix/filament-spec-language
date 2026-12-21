@@ -553,6 +553,53 @@ impl<'item, 'exec> CandidateBudget<'item, 'exec> {
     }
 }
 
+impl<'item, 'exec> crate::exact_probabilistic::route::ProbabilityFundingCore<'exec>
+    for CandidateBudget<'item, 'exec>
+where
+    'exec: 'item,
+{
+    fn item(&self) -> &ItemExec<'exec> {
+        CandidateBudget::item(self)
+    }
+
+    fn item_mut(&mut self) -> &mut ItemExec<'exec> {
+        CandidateBudget::item_mut(self)
+    }
+
+    fn cancel(&self) -> &'exec Cancel {
+        self.item().cancel()
+    }
+
+    fn visit(&mut self) -> Result<(), FundingDenied> {
+        crate::exact_probabilistic::route::ProbabilityFundingCore::visit(&mut self.admission)
+    }
+
+    fn poll(&mut self) -> Result<(), FundingDenied> {
+        crate::exact_probabilistic::route::ProbabilityFundingCore::poll(&mut self.admission)
+    }
+
+    fn denied(&mut self) -> ProbabilityDocumentError {
+        self.admission.denied()
+    }
+
+    fn refusal(&mut self, error: ModelKeyError) -> ProbabilityDocumentError {
+        crate::exact_probabilistic::route::ProbabilityFundingCore::refusal(
+            &mut self.admission,
+            error,
+        )
+    }
+
+    fn expansion_refusal(
+        &mut self,
+        error: ModelKeyExpansionError,
+    ) -> ProbabilityDocumentError {
+        crate::exact_probabilistic::route::ProbabilityFundingCore::expansion_refusal(
+            &mut self.admission,
+            error,
+        )
+    }
+}
+
 #[implements("FR-203-AC-29", "FR-201-AC-44", "FSpec-FR-412-AC-45")]
 pub(super) fn values(
     product: &ProbProduct,

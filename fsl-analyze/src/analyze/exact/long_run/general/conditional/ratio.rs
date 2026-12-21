@@ -101,9 +101,9 @@ fn denominator(
         ));
         values.push(row);
     }
-    sort(&mut targets, |key| key, candidate.item())?;
-    sort(&mut values, |row| &row.state, candidate.item())?;
-    sort(&mut ranking, |(key, _)| key, candidate.item())?;
+    sort(&mut targets, |key| key, candidate.item().cancel())?;
+    sort(&mut values, |row| &row.state, candidate.item().cancel())?;
+    sort(&mut ranking, |(key, _)| key, candidate.item().cancel())?;
     Ok(ProbabilityCertificateDocument {
         cyclic_dtmc: true,
         identity,
@@ -166,7 +166,6 @@ pub(super) fn prepare(
             grid,
             limits,
             candidate,
-            candidate.item(),
             objective,
             accounting,
         )?;
@@ -197,7 +196,6 @@ pub(super) fn prepare(
             grid,
             limits,
             candidate,
-            candidate.item(),
         )?;
         for (_, _, root) in &part.source.product.initial {
             candidate.poll()?;
@@ -285,12 +283,12 @@ pub(super) fn prepare(
     sort(
         &mut outer.certificate.predicate_states,
         |key| key,
-        candidate.item(),
+        candidate.item().cancel(),
     )?;
     sort(
         &mut outer.certificate.values,
         |row| &row.state,
-        candidate.item(),
+        candidate.item().cancel(),
     )?;
     if parts.iter().all(|part| part.roots.is_empty()) {
         outer.conditional = Some(ProbabilityConditional::Vacuous);
@@ -322,9 +320,9 @@ pub(super) fn prepare(
         },
     )?;
     let mut denominator = denominator_document.ok_or(ProbabilityDocumentError::Malformed)?;
-    sort(&mut denominator.targets, |key| key, candidate.item())?;
-    sort(&mut denominator.values, |row| &row.state, candidate.item())?;
-    sort(&mut denominator.ranking, |(key, _)| key, candidate.item())?;
+    sort(&mut denominator.targets, |key| key, candidate.item().cancel())?;
+    sort(&mut denominator.values, |row| &row.state, candidate.item().cancel())?;
+    sort(&mut denominator.ranking, |(key, _)| key, candidate.item().cancel())?;
     outer.conditional = Some(ProbabilityConditional::Ratio {
         numerator: write_general_long_run_probability_certificate(
             &numerator,

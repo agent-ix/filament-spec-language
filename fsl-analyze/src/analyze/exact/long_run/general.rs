@@ -35,15 +35,18 @@ struct Part {
 }
 
 #[implements("FR-204-AC-44", "FR-204-AC-45")]
-fn refine_source_locks<'item: 'exec, 'exec>(
+fn refine_source_locks<'borrow, 'ctx>(
     source: &mut kernel::Source,
     timed: &TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
     grid: &kernel::Grid,
     needed: &[bool],
     limits: &ExactProbLimits,
-    route: &'item mut ItemExec<'exec>,
-) -> Result<bool, kernel::SourceError> {
+    route: &'borrow mut ItemExec<'ctx>,
+) -> Result<bool, kernel::SourceError>
+where
+    'ctx: 'borrow,
+{
     source.mark_ready_source_locks(
         timed,
         claim,
@@ -64,15 +67,18 @@ fn refine_source_locks<'item: 'exec, 'exec>(
     reason = "Borrow the existing original source, cover and candidate owners."
 )]
 #[implements("FR-204-AC-44", "FR-204-AC-45", "FR-921-AC-33")]
-fn complete_source_locks(
+fn complete_source_locks<'item, 'ctx>(
     source: &mut kernel::Source,
     accepting: &[Vec<usize>],
     timed: &TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
     grid: &kernel::Grid,
     limits: &ExactProbLimits,
-    candidate: &mut CandidateBudget<'_, '_>,
-) -> Result<(), Failure> {
+    candidate: &mut CandidateBudget<'item, 'ctx>,
+) -> Result<(), Failure>
+where
+    'ctx: 'item,
+{
     let count = source.product.states.len();
     let mut observed = Vec::new();
     kernel::reserve_source_capacity(candidate.admission(), &mut observed, count)?;
@@ -107,14 +113,17 @@ fn complete_source_locks(
 )]
 #[implements("FR-204-AC-49")]
 #[implements("FR-940-AC-39")]
-pub(in crate::analyze::exact) fn run<'item: 'exec, 'exec>(
+pub(in crate::analyze::exact) fn run<'item, 'exec>(
     request: ProductRequest<'_>,
     cancel: &Cancel,
     route: &'item mut ItemExec<'exec>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
-) -> EngineReport {
+) -> EngineReport
+where
+    'exec: 'item,
+{
     if request.claim.activation().is_each() {
         return conditional::run(request, cancel, route, tamper, tamper_witness, accounting);
     }
