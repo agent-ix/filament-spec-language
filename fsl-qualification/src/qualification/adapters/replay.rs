@@ -7,7 +7,7 @@ use std::path::{Component, Path};
 
 use fsl_foundation::identity_text::WireLimits;
 use fsl_foundation::unique_json::{self, Deep};
-use fsl_foundation::Setting;
+use fsl_foundation::{Setting, SettingLimits};
 use fsl_replay::settle::replay_result_function_json;
 use fsl_replay::{CauseCodecError, OutcomeDiagnostic, OutcomeLocus, ReplayRefusal};
 use fsl_replay_base::limits::ValueLimitsExt;
@@ -74,10 +74,8 @@ pub(super) fn execute(
         let setting = Setting::from_name(name);
         let bound = setting.and_then(|setting| {
             limits
-                .value
                 .bounds()
                 .into_iter()
-                .chain(limits.spine.bounds())
                 .find(|(candidate, _)| *candidate == setting)
                 .map(|(_, bound)| bound)
         });
@@ -168,7 +166,11 @@ pub(super) fn execute(
         }
         Err(ReplayRefusal::Stopped(record)) => {
             return Err(
-                match Failure::stopped(*record, &output_bounds, output_exec.builder()) {
+                match Failure::stopped(
+                    record.as_ref().clone(),
+                    &output_bounds,
+                    output_exec.builder(),
+                ) {
                     Ok(failure) => failure,
                     Err(stop) => Failure::unclassified_kernel_stop(stop),
                 },
