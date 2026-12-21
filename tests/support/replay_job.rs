@@ -3,6 +3,7 @@
 
 use fsl_replay_base::bounds::ReplayLimits;
 use fsl_replay_base::result::ReplayResult;
+use fsl_replay_base::test_support::prelude::*;
 use fsl_replay_certificate_check::execute::refusal::ReplayRefusal;
 use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
 
@@ -23,16 +24,19 @@ fn replay_source_fixture(
     let mut owner = test_output_owner(&wire);
     let request = fsl_replay_certificate_check::request::decoder::decode(wire, limits)
         .map_err(ReplayRefusal::Request)?;
-    let bounds = fsl_replay_spine::route::route_bounds(request.value_limits(), cancel);
-    let mut ctx =
-        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
-    let storage = ctx.builder().clone();
+    let fixture = FixtureContext::new()
+        .with_limits(request.value_limits())
+        .with_cancel(cancel.clone());
+    let mut ctx = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
     fsl_replay_engine::execute::replay(fsl_replay_engine::execute::ReplayJob {
         route: fsl_replay_engine::execute::ReplayRoute::Source {
             temporal_selections: selections,
         },
         ..fsl_replay_engine::execute::ReplayJob::new(
-            Ok(request), &packages, limits, &mut ctx, &mut owner, &storage,
+            Ok(request), &packages, limits, &mut ctx, &mut owner, fixture.storage(),
         )
     })
 }
