@@ -1303,7 +1303,7 @@ fn timed_refinement_backend_output_uses_original_runtime_and_caller_policy() {
         .expect("native replayed trace")
         .fixture_copy();
     let budget = std::sync::Arc::new(std::sync::Mutex::new(
-        fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     ));
     let (record, _output_admission) =
         analyzed_with_reference_budget(&world, Some((budget, IdentityLimits::default())));
@@ -1329,7 +1329,7 @@ fn timed_refinement_backend_output_uses_original_runtime_and_caller_policy() {
         "{wire}"
     );
     let budget = std::sync::Arc::new(std::sync::Mutex::new(
-        fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     ));
     let (limited, _output_admission) =
         analyzed_with_reference_budget(&world, Some((budget, IdentityLimits { input_bytes: 1 })));

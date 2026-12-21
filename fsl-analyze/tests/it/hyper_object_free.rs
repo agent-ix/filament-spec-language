@@ -28,7 +28,7 @@ fn emitted(package: &fsl_package::CheckedPackage) -> (Vec<u8>, Value) {
     let mut wire = serde_json::from_slice(&bytes).expect("wire JSON");
     let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new();
     let native = fsl_package::V2ReadLimits::fixture()
-        .native_join_budget()
+        .native_join_budget(fsl_replay_base::test_support::fixture_bounds())
         .with_execution(fixture.bounds(), fixture.storage());
     fsl_package::wire_id::resolve_operand_slots(
         &mut wire,
