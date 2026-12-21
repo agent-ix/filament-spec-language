@@ -14,9 +14,6 @@ use fsl_replay::plan_certificate::{PlanStep, RetainedPlanSemanticIncomplete, Rul
 
 use filament_exact::{Cancel, CancelCause, Stop};
 use fsl_analyze::analyze::document::{DocumentSelection, SubjectSelection};
-use fsl_eval::context::EvalContext;
-use fsl_foundation::stop_record::{StopCause, StopRecord};
-use fsl_replay_base::limits::ValueLimitsExt as _;
 use fsl_analyze::plan_adapter::{
     PlanAdapterError, PlanExecutionError, PlanObjective, PlanRenderFailure,
 };
@@ -24,13 +21,16 @@ use fsl_analyze::plan_search::{
     PlanLengths, PlanResult, PlanSearchError, PlanStatus, PlanStopCause,
 };
 use fsl_eval::automaton::PolicyStateError;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     declaration_identity_text, typed_value_json, ExpansionLimits, ModelCheckInput, ModelSimState,
     ModelSimulationRequest, ModelSystem,
 };
+use fsl_foundation::stop_record::{StopCause, StopRecord};
 use fsl_foundation::Code;
 use fsl_package::CheckedPackage;
 use fsl_replay::plan_certificate::{CheckedPlanReader, PlanReaderError};
+use fsl_replay_base::limits::ValueLimitsExt as _;
 use fsl_semantics::check::CheckedSynthesis;
 use fsl_semantics::model::observation::DocumentProvision;
 use ix_trace_rs::implements;
@@ -103,9 +103,24 @@ fn request_refusal(refusal: PlanRequestRefusal) -> RunCause {
     }
 }
 
+fn request_failure(
+    error: super::plan_request::PlanRequestError,
+    ctx: &EvalContext<'_>,
+) -> RunCause {
+    match error {
+        super::plan_request::PlanRequestError::Refusal(refusal) => request_refusal(refusal),
+        super::plan_request::PlanRequestError::Stopped(stop) => super::ctx_stop(ctx, stop),
+    }
+}
+
 #[implements("FR-1012-AC-12")]
-fn read_request(member: &Json, checked: &CheckedSynthesis) -> Result<PlanRequest, RunCause> {
-    let request = PlanRequest::read(member, NATIVE_RUN_POINTER).map_err(request_refusal)?;
+fn read_request(
+    member: &Json,
+    checked: &CheckedSynthesis,
+    ctx: &EvalContext<'_>,
+) -> Result<PlanRequest, RunCause> {
+    let request = PlanRequest::read(member, NATIVE_RUN_POINTER, ctx)
+        .map_err(|error| request_failure(error, ctx))?;
     request
         .check_grammar(checked.is_hybrid_plan(), NATIVE_RUN_POINTER)
         .map_err(request_refusal)?;
@@ -189,7 +204,14 @@ pub(super) fn run(
         packages,
         intake,
     } = plan;
-    let request = read_request(member, checked).map_err(super::synthesis::after_package_read)?;
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        cancel,
+    );
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let request =
+        read_request(member, checked, &ctx).map_err(super::synthesis::after_package_read)?;
     if checked.is_hybrid_plan() {
         let output_bytes = match stated_emit(overrides) {
             Some(bound) => bound,
@@ -219,6 +241,7 @@ pub(super) fn run(
             &request,
             deadline,
             &mut output_owner,
+            &mut ctx,
         );
     }
     let lengths = lengths(checked).map_err(super::synthesis::after_package_read)?;
@@ -299,9 +322,6 @@ pub(super) fn run(
     };
     // The plan search is its own route root: the request's value limits over
     // the run's cancellation handle, which the route deadline trips.
-    let bounds = fsl_replay_spine::route::route_bounds(limits, cancel);
-    let mut ctx =
-        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let (mut result, rendered) = fsl_analyze::plan_adapter::execute_plan_with(
         fsl_analyze::plan_adapter::PlanExecutionInput::new(
             package,
@@ -442,8 +462,7 @@ fn rule_stop_cause(
     stop: &RuleStop,
 ) -> Option<PlanStopCause<RuleStop, RetainedPlanSemanticIncomplete>> {
     match stop {
-        RuleStop::Cancelled(cause)
-        | RuleStop::NativePolicy(PolicyStateError::Cancelled(cause)) => {
+        RuleStop::Cancelled(cause) | RuleStop::NativePolicy(PolicyStateError::Cancelled(cause)) => {
             Some(PlanStopCause::Cancelled(*cause))
         }
         RuleStop::Stopped(record) => Some(record_cause(record)),
@@ -509,6 +528,7 @@ pub(super) fn run_package(
     intake: &mut Intake<'_>,
     overrides: &super::RequestOverrides<'_>,
     cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
     #[cfg(feature = "test-support")] plan_fault: Option<&fsl_analyze::plan_search::PlanFault>,
 ) -> super::Result<(u8, Json)> {
     use fsl_analyze::plan_adapter::{
@@ -516,8 +536,8 @@ pub(super) fn run_package(
         PlanExecutionError, PlanModelError, PlanRenderFailure,
     };
     use fsl_eval::simulation::model::PackageModelInput;
-    let request = PlanRequest::read(member, NATIVE_RUN_POINTER)
-        .map_err(request_refusal)
+    let request = PlanRequest::read(member, NATIVE_RUN_POINTER, ctx)
+        .map_err(|error| request_failure(error, ctx))
         .map_err(super::synthesis::after_package_read)?;
     request
         .check_grammar(false, NATIVE_RUN_POINTER)
@@ -584,9 +604,6 @@ pub(super) fn run_package(
     let pending = |original| super::analyze::package_input_refusal(original, package);
     // The package plan search is its own route root: the request's value
     // limits over the run's cancellation handle.
-    let bounds = fsl_replay_spine::route::route_bounds(limits, cancel);
-    let mut ctx =
-        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let (mut result, rendered, objective) = {
         let owner = PackageModelInput::of_with_native_budget(
             bare,
