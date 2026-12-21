@@ -4873,9 +4873,12 @@ fn package_window_adapter_controls(
         fixture.storage(),
     )
     .expect("the bounded temporal view does not stop");
-    let key = view.declaration_key().unwrap();
+    let key = view
+        .declaration_key(fixture.bounds(), fixture.storage())
+        .expect("the bounded declaration key does not stop")
+        .expect("the temporal declaration has a node key");
     let claim = OccurrenceKey::new(
-        key.clone(),
+        key,
         fsl_replay_base::test_support::fixture_origin("claim", row.occurrence),
     );
     let (source_clause, clause) = model

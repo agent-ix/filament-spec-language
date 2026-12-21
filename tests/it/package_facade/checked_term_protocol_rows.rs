@@ -660,10 +660,12 @@ fn related_ends_keep_only_final_record_positions_in_checked_and_wire_locations()
             &format!("{first} {second} {{ true }}"),
         );
         let package = checked(&source, Some(&domain));
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
         let provisional =
             package
                 .checker_record()
-                .occurrences()
+                .occurrences(fixture.bounds(), fixture.storage())
+                .expect("checked protocol occurrences fit fixture bounds")
                 .filter_map(|(_, _, location)| match &location.origin {
                     filament_semantic_value::location::ExpressionOwner::TypeDeclaration {
                         name,

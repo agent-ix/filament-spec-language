@@ -143,8 +143,8 @@ fn request(with_dependency: bool) -> ReplayRequestWire {
     let admitted = spine::admit_parsed_unit_list(vec![parsed], &dependencies).unwrap();
     let packages = fsl_model_intake::package_input(
         documents.iter().map(Vec::as_slice),
-        fsl_replay_base::test_support::fixture_bounds(),
-        fsl_replay_base::test_support::fixture_storage(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .unwrap();
     let models = spine::select_units(

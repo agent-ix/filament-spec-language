@@ -19,9 +19,13 @@ use fsl_replay::spine::{
     self, CheckedUnit, DependencyInput, ParseRequest, SpineLimits, SuppliedLibrary,
 };
 use fsl_replay::WitnessValue;
-use fsl_replay::{compile_package, CompileUnit, ReplayLimits, SourceIdentity, StageLimits};
+use fsl_replay::{
+    compile_package, CompileUnit, ReplayLimits, ReplayRefusal, SourceIdentity, StageLimits,
+};
 use fsl_replay_base::limits::ValueLimitsExt;
-use fsl_replay_base::test_support::prelude::{fixture_integer_value, FixtureCheckedCopy};
+use fsl_replay_base::test_support::prelude::{
+    fixture_integer_value, FixtureCheckedCopy, FixtureContext,
+};
 
 /// The manifest name every corpus unit compiles under.
 const PACKAGE_NAME: &str = "evaluator-corpus";
@@ -68,6 +72,24 @@ pub(crate) struct Compiled {
     pub(crate) package_id: PackageId,
 }
 
+/// The compile adapter keeps bounded Stops distinct until the corpus boundary.
+pub(crate) enum CompileFailure {
+    /// The dependency list could not be admitted.
+    DependencyInput(String),
+    /// A source compile refused with a catalog code.
+    Refused(String),
+    /// A successful compile produced an unreadable artifact.
+    Artifact(String),
+    /// The bounded route stopped before it could produce a compile result.
+    Stopped(Box<ReplayRefusal>),
+}
+
+impl From<String> for CompileFailure {
+    fn from(error: String) -> Self {
+        Self::Artifact(error)
+    }
+}
+
 fn source_identity(source: &Source) -> SourceIdentity {
     SourceIdentity::new(
         source.identity.authority.clone(),
@@ -87,21 +109,31 @@ fn dependency_input(dependencies: &[Dependency]) -> Result<DependencyInput, Stri
 
 /// The compile `compile_package` makes of `source` with `dependencies`, as
 /// the `package_id` it declares, or the catalog code of its refusal.
-pub(crate) fn compile(source: &Source, dependencies: &[Dependency]) -> Result<Compiled, String> {
-    let input = dependency_input(dependencies)?;
-    let compiled = compile_package(fsl_replay::CompileRequest::new(
-        CompileUnit {
-            source: source_identity(source),
-            package_name: PACKAGE_NAME.to_owned(),
-            path: &source.path,
-            bytes: source.text.as_bytes(),
-        },
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &input,
-        StageLimits::default(),
-        ReplayLimits::default(),
-    ))
-    .map_err(|refusal| refusal.code().as_str().to_owned())?;
+pub(crate) fn compile(
+    source: &Source,
+    dependencies: &[Dependency],
+) -> Result<Compiled, CompileFailure> {
+    let input = dependency_input(dependencies).map_err(CompileFailure::DependencyInput)?;
+    let fixture = FixtureContext::new();
+    let compiled = compile_package(
+        fsl_replay::CompileRequest::new(
+            CompileUnit {
+                source: source_identity(source),
+                package_name: PACKAGE_NAME.to_owned(),
+                path: &source.path,
+                bytes: source.text.as_bytes(),
+            },
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
+            &input,
+            StageLimits::default(),
+            ReplayLimits::default(),
+        ),
+        &fixture.exec(),
+    )
+    .map_err(|refusal| match refusal.as_ref() {
+        ReplayRefusal::Stopped(_) => CompileFailure::Stopped(refusal),
+        _ => CompileFailure::Refused(refusal.code().as_str().to_owned()),
+    })?;
     let document: serde_json::Value = serde_json::from_slice(compiled.package().bytes())
         .map_err(|error| format!("emitted package is not JSON: {error}"))?;
     let identity = document["name"]
@@ -248,15 +280,25 @@ impl CaseAdmission for StdAdmission {
 
     fn admit(&self, bundle: &str, case: &CaseRecord) -> Result<Admitted, AdmissionRefusal> {
         let members = case.members();
-        let compiled = compile(&members.source, &members.dependencies).map_err(|code| {
-            refusal(
-                bundle,
-                case,
-                AdmissionCode::CompileRefused,
-                "/source".to_owned(),
-                Some(code),
-            )
-        })?;
+        let compiled = match compile(&members.source, &members.dependencies) {
+            Ok(compiled) => compiled,
+            Err(CompileFailure::Stopped(stop)) => {
+                panic!("bounded compile stopped before admission: {stop:?}")
+            }
+            Err(
+                CompileFailure::Refused(code)
+                | CompileFailure::DependencyInput(code)
+                | CompileFailure::Artifact(code),
+            ) => {
+                return Err(refusal(
+                    bundle,
+                    case,
+                    AdmissionCode::CompileRefused,
+                    "/source".to_owned(),
+                    Some(code),
+                ));
+            }
+        };
         if compiled.package_id != members.package_id {
             return Err(refusal(
                 bundle,

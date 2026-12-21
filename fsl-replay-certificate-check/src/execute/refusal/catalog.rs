@@ -117,8 +117,24 @@ fn native_clause_catalog(
         Pending::Use(Form::Allocation(_) | Form::NativeAllocation { .. }) => {
             fsl_foundation::diagnostic::ALLOCATION_FAILED
         }
-        Pending::BudgetUnavailable => {
-            CatalogCode::new("runtime_invariant", "invocation-ledger-unavailable")
+        Pending::ReferenceExecutionUnavailable => {
+            CatalogCode::new("runtime_invariant", "reference-execution-unavailable")
+        }
+        Pending::Read(fsl_package_read::BareClauseRefusal::Stopped(stop))
+        | Pending::Build(Build::Stopped(stop))
+        | Pending::Build(Build::Domains(fsl_semantics::family::ClassifyFailure::Stopped(stop))) => {
+            let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop);
+            CatalogCode::new(code.as_str(), cause)
+        }
+        Pending::Read(fsl_package_read::BareClauseRefusal::Selection(selection)) => {
+            match selection.stop() {
+                Some(stop) => {
+                    let (code, cause) =
+                        fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop);
+                    CatalogCode::new(code.as_str(), cause)
+                }
+                None => CatalogCode::new(Code::InvalidPackage.as_str(), "invalid-value"),
+            }
         }
         Pending::Build(
             Build::Horizon(limit)
