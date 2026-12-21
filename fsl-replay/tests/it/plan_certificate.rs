@@ -125,14 +125,24 @@ fn check_initial_only(goal: &str, min_length: u64, max_length: u64, identity_bou
         storage,
     )
     .expect("the synthesis package assembles");
-    let graph = declarations
-        .check(
+    let mut source_owner = fsl_package::UseEmissionBudget::for_execution(
+        fsl_package::EmitLimits::fixture(),
+        &bounds,
+        storage,
+    );
+    let graph = source_owner
+        .check_source_with_execution(
+            declarations,
             CheckMode::Linked,
             CheckingLimits::default(),
             &fsl_eval::value::S6aRewardEvaluator,
+            &bounds,
+            storage,
+            false,
         )
         .expect("the false synthesis is well typed");
-    let package = fsl_package::CheckedPackage::link(graph);
+    let package = fsl_package::link_prepared(graph, source_owner)
+        .expect("the checked synthesis retains its original source owner");
     let synthesis = package
         .checker_record()
         .syntheses()

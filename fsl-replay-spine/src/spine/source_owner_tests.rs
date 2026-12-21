@@ -87,6 +87,10 @@ impl<const A: bool, const B: bool, const C: bool> super::writer::private::Writer
         fsl_package::checked_occurrence(origin)
     }
 
+    fn source_use_owner(&self) -> fsl_package_base::SourceUseOwnerIdentity {
+        self.0.owner_identity()
+    }
+
     fn begin_for_e4(limits: EmitLimits, cancel: &Cancel) -> Option<Self> {
         Some(Self(UseEmissionBudget::new(limits, cancel)))
     }

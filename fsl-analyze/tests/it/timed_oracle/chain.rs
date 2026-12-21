@@ -1531,9 +1531,28 @@ fn refuting_witness(world: &World, claim: &str) -> fsl_replay::ProbabilisticCoun
             assert!(witness.paths.is_empty(), "a subsystem witness has no paths");
             let system = world.system();
             let copy_reference = |reference: &filament_exact::ObjectReference| {
-                reference
-                    .checked_copy(fixture_bounds(), fixture_storage())
-                    .expect("fixture binding fits")
+                let bounds = fixture_bounds();
+                let storage = fixture_storage();
+                let universe = filament_exact::UniverseId::construct(
+                    reference.universe().root_type().clone(),
+                    bounds,
+                    storage,
+                )
+                .expect("fixture universe fits");
+                let object_type = reference
+                    .object_type()
+                    .checked_copy(bounds, storage)
+                    .expect("fixture object type fits");
+                let object = filament_exact::ObjectId::construct(
+                    reference.object().as_str().to_owned(),
+                    bounds,
+                    storage,
+                )
+                .expect("fixture object identity fits");
+                filament_exact::ObjectReference::construct(
+                    universe, object_type, object, bounds, storage,
+                )
+                .expect("fixture binding fits")
             };
             let scheduler = witness
                 .scheduler

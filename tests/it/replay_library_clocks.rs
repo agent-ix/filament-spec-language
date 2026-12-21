@@ -107,9 +107,11 @@ fn request(package: &Value, program: &str) -> ReplayRequestWire {
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new(AUTHORITY, PROGRAM_ID),
         fsl_replay::CallSiteUnit::new(name, "unit.native", PROGRAM.as_bytes()),
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &dependencies,
-        &fsl_replay::RequestClocks::default(),
+        fsl_replay::CallSiteInputs {
+            packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+            dependencies: &dependencies,
+            clocks: &fsl_replay::RequestClocks::default(),
+        },
         &selected,
         &exec,
     )
@@ -146,7 +148,7 @@ fn request(package: &Value, program: &str) -> ReplayRequestWire {
             refinement_internals: None,
         }],
         replay_target: RequestTargetWire::function(selected, located.site.declaration.clone()),
-        source: ReplaySource::Input(Vec::new()),
+        source: std::sync::Arc::new(ReplaySource::Input(Vec::new())),
         invocation: Some(invocation.clone()),
         observation: Some(observation),
         source_invocation: Some(invocation),

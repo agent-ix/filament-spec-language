@@ -456,7 +456,9 @@ fn position_inputs_with_models<'a>(
     dependencies: &DependencyInput,
     model_packages: &ModelPackageInput,
 ) -> Positions<'a> {
-    let fixture = FixtureContext::new().with_cancel((*cancel).clone());
+    let bounds = filament_exact::Bounds::new(default_value_limits(), cancel.clone());
+    let storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 32);
     let limits =
         CallerLimits::for_request(&limits, default_value_limits(), ReplayLimits::default());
     let source = fsl_cst::diagnostic::read_source(
@@ -481,8 +483,8 @@ fn position_inputs_with_models<'a>(
             &parsed,
             model_packages,
             limits.spine.model,
-            fixture.bounds(),
-            fixture.storage(),
+            &bounds,
+            &storage,
         )?;
         Ok((parsed, models.into_value()))
     });
@@ -497,8 +499,8 @@ fn position_inputs_with_models<'a>(
                 output_limits: OutputAdmissionLimits {
                     projected_nodes: limits.spine.package.projected_nodes,
                 },
-                bounds: fixture.bounds().clone(),
-                storage: fixture.storage().clone(),
+                bounds,
+                storage,
                 integer_division: None,
                 execution_points: None,
                 temporal_selections: Vec::new(),

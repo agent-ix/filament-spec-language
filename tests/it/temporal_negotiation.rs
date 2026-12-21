@@ -124,10 +124,33 @@ fn an_infinite_trace_item_is_unbounded_and_refuses_a_bounded_request() {
         .next()
         .expect("the clause's requirement record");
     let requirements = record.requirements();
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let copy_occurrence = || {
+        let role = filament_exact::Role::construct(
+            occurrence.origin().role().as_str().to_owned(),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the requirement role copies within fixture bounds");
+        let origin = filament_exact::Origin::construct(
+            role,
+            occurrence.origin().ordinal(),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the requirement origin copies within fixture bounds");
+        filament_semantic_value::provenance::OccurrenceKey::new(
+            occurrence
+                .node()
+                .checked_copy(fixture.bounds(), fixture.storage())
+                .expect("the requirement occurrence copies within fixture bounds"),
+            origin,
+        )
+    };
     assert_eq!(requirements.kind(), Capability::TemporalSatisfaction);
 
     let mut writer = RequestWriter::new();
-    writer.item(occurrence.clone(), requirements);
+    writer.item(copy_occurrence(), requirements);
     let [item] = writer.items() else {
         panic!("one item");
     };
@@ -147,9 +170,10 @@ fn an_infinite_trace_item_is_unbounded_and_refuses_a_bounded_request() {
     let before = writer.items().len();
     let refusal = writer
         .bounded_item(
-            occurrence.clone(),
+            copy_occurrence(),
             requirements,
             BTreeMap::from([(formula.clone(), FiniteBound::cardinality(8))]),
+            (fixture.bounds(), fixture.storage()),
         )
         .expect_err("no finite bound stands for an infinite-trace formula");
     assert!(
