@@ -85,6 +85,7 @@ pub fn task_queue_bounds_from_evaluator_task_set(
         })
     })?;
     for task in task_set.tasks() {
+        bounds.poll()?;
         let (arrival, interarrival) = match task.arrival() {
             filament_checked::model::task::Arrival::Periodic { period } => {
                 (TaskArrivalKind::Periodic, copy(period)?)
