@@ -77,8 +77,8 @@ fn check_add(result: &RunResult) -> Vec<u8> {
         arithmetic(),
         vec![(
             filament_checked::node::Arithmetic::Add,
-            fsl_replay_base::test_support::fixture_integer_value(1),
-            fsl_replay_base::test_support::fixture_integer_value(2)
+            "1".to_owned(),
+            "2".to_owned(),
         )]
     );
     completion(result, "jit", json!({"type":"integer","value":"3"}))
@@ -735,7 +735,12 @@ fn kernel_jit_preserves_undefined_and_refused_evaluations_and_bytes() {
                         session: Default::default(),
                     },
                     ctx,
-                    &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone()).unwrap(),
+                    &mut SuppliedRun::new(
+                        SuppliedLimits::default(),
+                        ctx.bounds().clone(),
+                        ctx.builder().clone(),
+                    )
+                    .unwrap(),
                     &cancel,
                 )
             })

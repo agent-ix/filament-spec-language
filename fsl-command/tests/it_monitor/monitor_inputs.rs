@@ -32,7 +32,6 @@ use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef, Observati
 use ix_trace_rs::trace;
 use serde_json::json;
 use crate::{monitor, run_package_temporal, run_package_temporal_with_cancel};
-use crate::run_package_temporal_with_cancel;
 
 use crate::counter::document;
 
@@ -296,14 +295,15 @@ impl World {
         let samples: Vec<Value> = levels
             .iter()
             .map(|level| {
-                filament_exact::from_admitted_slots(
-                    key.checked_copy(fixture.bounds(), fixture.storage())
-                        .expect("the fixture node key copies within bounds"),
+                crate::expect_completed(filament_exact::from_admitted_slots(
+                    key.clone(),
                     vec![FieldValue::Present(Value::Integer(
                         fsl_replay_base::test_support::fixture_integer_value(i128::from(*level)),
                     ))]
                     .into_boxed_slice(),
-                )
+                    fixture.bounds(),
+                    fixture.storage(),
+                ))
             })
             .collect();
         self.run(
@@ -715,14 +715,15 @@ fn a_handle_cancelled_before_the_call_returns_cancelled() {
 }
 
 fn reading_sample(key: &filament_exact::NodeKey, level: i64, fixture: &FixtureContext) -> Value {
-    filament_exact::from_admitted_slots(
-        key.checked_copy(fixture.bounds(), fixture.storage())
-            .expect("the fixture node key copies within bounds"),
+    crate::expect_completed(filament_exact::from_admitted_slots(
+        key.clone(),
         vec![FieldValue::Present(Value::Integer(
             fsl_replay_base::test_support::fixture_integer_value(i128::from(level)),
         ))]
         .into_boxed_slice(),
-    )
+        fixture.bounds(),
+        fixture.storage(),
+    ))
 }
 
 /// TC-757: a pre-cancelled handle stops a `Samples` evaluation with its
@@ -911,18 +912,18 @@ fn timed_trace_uses_its_authenticated_clock_and_through_boundary() {
     assert_eq!(only(&outcome).verdict, MonitorVerdict::Pending);
 
     let wrong_binding = TraceInput::Timed {
-        prefix: match &pending {
-            TraceInput::Timed { prefix, .. } => prefix.clone(),
-            _ => unreachable!(),
-        },
+        prefix: vec![spine::TimedObservation {
+            document: sample(1),
+            stamp: integer(0_i64),
+        }],
         repeat: Vec::new(),
         period: None,
         through: None,
-        binding: Some(TraceBinding {
+        binding: Some(Box::new(TraceBinding {
             profile: "filament.temporal.timed/v1".into(),
             clock_name: "plant".into(),
             parameters: ClockConfiguration::Timed { unit: "s".into() },
-        }),
+        })),
     };
     assert!(matches!(
         world.run(
@@ -1303,8 +1304,14 @@ fn domain_packages_the_strict_read_refuses_are_request_refusals() {
         .expect("identity is unique");
     let mut another = fsl_semantics::model::intake::ModelPackageInput::new();
     let other_bytes = crate::litmus::document();
+    let fixture = FixtureContext::new();
     let other_document =
-        fsl_model_intake::parse_document(&other_bytes, fsl_model_intake::IntakeLimits::default())
+        fsl_model_intake::parse_document(
+            &other_bytes,
+            fsl_model_intake::IntakeLimits::default(),
+            fixture.bounds(),
+            fixture.storage(),
+        )
             .expect("the other model is a valid domain document");
     assert_ne!(other_document.tree()["package"]["identity"], identity);
     another
