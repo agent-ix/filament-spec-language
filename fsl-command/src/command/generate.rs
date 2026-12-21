@@ -3406,8 +3406,8 @@ fn generate_admitted<E: GenerateExecutor>(
     let mut items = Vec::with_capacity(request.items.len());
     let mut output_files = Vec::new();
     let mut used_bytes = 0_u64;
+    let mut incomplete_item = stopped_after_preparation.is_some();
     let mut stopped: Option<GenerateSettlement> = stopped_after_preparation;
-    let mut incomplete_item = false;
     'items: for (index, (item, selection)) in request.items.iter().zip(selections).enumerate() {
         if stopped.is_none() {
             stopped = match bounds.poll() {
