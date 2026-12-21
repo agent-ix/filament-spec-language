@@ -2331,7 +2331,8 @@ pub fn routed_item<'d>(
     index: RequestIndex,
     claim: &OccurrenceKey,
     named: Option<&BackendId>,
-    ctx: &mut EvalContext<'_>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<Option<RequirementItem>, filament_exact::Stop> {
     let mut registry = Registry::new();
     for descriptor in registrations {
@@ -2348,10 +2349,12 @@ pub fn routed_item<'d>(
     .find(|item| item.occurrence() == claim && item.kind() == Capability::ValueValidity);
     if let Some(record) = record {
         return record
-            .at_index(index, ctx.bounds(), ctx.builder())
+            .at_index(index, bounds, storage)
             .map(Some);
     }
-    let Some(extent) = crate::analyze::document::boolean_value_clause_extent(package, claim, ctx)?
+    let Some(extent) = crate::analyze::document::boolean_value_clause_extent(
+        package, claim, bounds, storage,
+    )?
     else {
         return Ok(None);
     };
@@ -2365,13 +2368,15 @@ pub fn routed_item<'d>(
     let Some(result_bound) = node.semantic_type() else {
         return Ok(None);
     };
-    Ok(Some(RequirementItem::value_clause(
+    RequirementItem::value_clause(
         index,
         claim.clone(),
         &extent,
-        result_bound,
+        result_bound.clone(),
         registry.candidates(Capability::ValueValidity, named),
-    )))
+    )
+    .checked_copy(bounds, storage)
+    .map(Some)
 }
 
 /// The FR-331 request item of the Boolean value clause at `claim` over a
@@ -2385,18 +2390,23 @@ pub(crate) fn routed_package_clause_item<'d>(
     claim: &OccurrenceKey,
     (extent, result_bound): (&fsl_semantics::family::ClaimExtent, NodeKey),
     named: Option<&BackendId>,
-) -> Option<RequirementItem> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Option<RequirementItem>, filament_exact::Stop> {
     let mut registry = Registry::new();
     for descriptor in registrations {
-        registry.register(descriptor.clone()).ok()?;
+        if registry.register(descriptor.clone()).is_err() {
+            return Ok(None);
+        }
     }
-    Some(RequirementItem::value_clause(
+    let item = RequirementItem::value_clause(
         index,
         claim.clone(),
         extent,
         result_bound,
         registry.candidates(Capability::ValueValidity, named),
-    ))
+    );
+    item.checked_copy(bounds, storage).map(Some)
 }
 
 /// The FR-331 request item for an operation-contract claim, with candidates
@@ -2407,7 +2417,8 @@ pub(crate) fn routed_contract_item<'d>(
     index: RequestIndex,
     claim: &OccurrenceKey,
     named: Option<&BackendId>,
-    ctx: &mut EvalContext<'_>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<Option<RequirementItem>, filament_exact::Stop> {
     let mut registry = Registry::new();
     for descriptor in registrations {
@@ -2424,10 +2435,12 @@ pub(crate) fn routed_contract_item<'d>(
     .find(|item| item.occurrence() == claim && item.kind() == Capability::OperationContract);
     if let Some(record) = record {
         return record
-            .at_index(index, ctx.bounds(), ctx.builder())
+            .at_index(index, bounds, storage)
             .map(Some);
     }
-    let Some(extent) = crate::analyze::document::boolean_value_clause_extent(package, claim, ctx)?
+    let Some(extent) = crate::analyze::document::boolean_value_clause_extent(
+        package, claim, bounds, storage,
+    )?
     else {
         return Ok(None);
     };
@@ -2441,14 +2454,15 @@ pub(crate) fn routed_contract_item<'d>(
     let Some(result_bound) = node.semantic_type() else {
         return Ok(None);
     };
-    let result_bound = result_bound.clone();
-    Ok(Some(RequirementItem::operation_contract_clause(
+    RequirementItem::operation_contract_clause(
         index,
         claim.clone(),
         &extent,
-        result_bound,
+        result_bound.clone(),
         registry.candidates(Capability::OperationContract, named),
-    )))
+    )
+    .checked_copy(bounds, storage)
+    .map(Some)
 }
 
 /// What a provider item is settled from: the members its request is built
@@ -2744,16 +2758,22 @@ pub(crate) fn routed_composition_item<'d>(
     index: RequestIndex,
     claim: &OccurrenceKey,
     named: Option<&BackendId>,
-) -> Option<RequirementItem> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Option<RequirementItem>, filament_exact::Stop> {
     let mut registry = Registry::new();
     for descriptor in registrations {
-        registry.register(descriptor.clone()).ok()?;
+        if registry.register(descriptor.clone()).is_err() {
+            return Ok(None);
+        }
     }
-    Some(RequirementItem::composition_clause(
+    RequirementItem::composition_clause(
         index,
         claim.clone(),
         registry.candidates(Capability::Composition, named),
-    ))
+    )
+    .checked_copy(bounds, storage)
+    .map(Some)
 }
 
 /// Each provider item's verdict, or the refusal it settles with when no

@@ -692,7 +692,7 @@ pub(super) fn run<'item>(
                 evidence,
             })),
             &system,
-            cancel,
+            exec,
         );
     }
     let checked = (|| {
@@ -1542,7 +1542,7 @@ fn refute_mean<'item>(
                 },
                 &spelled,
             );
-            super::refuted_output(token, wire, system, cancel)
+            super::refuted_output(token, wire, system, cancel, exec)
         }
         Ok(ProbabilityWitnessReplay::Parity) => {
             EngineReport::Exact(Box::new(ExactReport::ReplayParity))

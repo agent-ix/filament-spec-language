@@ -1879,7 +1879,8 @@ fn work<'a>(
                     item.request_index,
                     &item.claim,
                     item.backend.as_ref(),
-                    &mut exec,
+                    exec.bounds(),
+                    exec.builder(),
                 ) {
                     Ok(routed) => routed
                         .map(|routed| routed.with_options(item.options.backend_options.clone())),
@@ -1988,7 +1989,8 @@ fn work<'a>(
                 item.request_index,
                 &item.claim,
                 item.backend.as_ref(),
-                &mut exec,
+                exec.bounds(),
+                exec.builder(),
             ) {
                 Ok(routed) => routed
                     .map(|routed| routed.with_options(item.options.backend_options.clone())),
@@ -2120,13 +2122,18 @@ fn work<'a>(
             });
             match provider {
                 Some(backend) => {
-                    let routed = crate::provider::routed_composition_item(
+                    let routed = match crate::provider::routed_composition_item(
                         engines.registrations(),
                         item.request_index,
                         &item.claim,
                         item.backend.as_ref(),
-                    )
-                    .map(|routed| routed.with_options(item.options.backend_options.clone()));
+                        exec.bounds(),
+                        exec.builder(),
+                    ) {
+                        Ok(routed) => routed
+                            .map(|routed| routed.with_options(item.options.backend_options.clone())),
+                        Err(stop) => return stopped(stop, backend.id().as_str()),
+                    };
                     crate::provider::composition_provider_item_over(
                         item.request_index,
                         backend.id(),
