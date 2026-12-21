@@ -104,15 +104,18 @@ pub struct ExactProbabilityControls<'limits, 'borrow, 'ctx> {
 /// timed view so the activation-prefix traversal and each inner window product
 /// share the same package admission and model expansion.
 #[doc(hidden)]
-pub fn build_digital_from_timed_roots<N: route::ProbabilityOperations>(
+pub fn build_digital_from_timed_roots<'borrow, 'ctx, N: route::ProbabilityOperations>(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     timed: fsl_eval::simulation::model::TimedSystem<'_, '_>,
     claim: fsl_semantics::source::ClaimRef<'_>,
-    controls: ExactProbabilityControls<'_, '_, '_>,
+    controls: ExactProbabilityControls<'_, 'borrow, 'ctx>,
     decided: Option<bool>,
     roots: TimedRoots,
     operations: N,
-) -> Result<ProbBuild, ProductRefusal> {
+) -> Result<ProbBuild, ProductRefusal>
+where
+    N: 'borrow,
+{
     digital::build_with_starts(
         system,
         timed,
@@ -131,15 +134,18 @@ pub fn build_digital_from_timed_roots<N: route::ProbabilityOperations>(
 /// Explore a workload product only until each on-each activation, retaining
 /// the exact timed state and product key of every first activation root.
 #[doc(hidden)]
-pub fn build_activation_frontier<N: route::ProbabilityOperations>(
+pub fn build_activation_frontier<'borrow, 'ctx, N: route::ProbabilityOperations>(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     timed: fsl_eval::simulation::model::TimedSystem<'_, '_>,
     claim: fsl_semantics::source::ClaimRef<'_>,
-    controls: ExactProbabilityControls<'_, '_, '_>,
+    controls: ExactProbabilityControls<'_, 'borrow, 'ctx>,
     starts: Vec<fsl_eval::simulation::model::TimedState>,
     binding: (ModelInstance, filament_exact::ObjectReference),
     operations: N,
-) -> Result<ProbBuild, ProductRefusal> {
+) -> Result<ProbBuild, ProductRefusal>
+where
+    N: 'borrow,
+{
     digital::build_with_starts(
         system,
         timed,

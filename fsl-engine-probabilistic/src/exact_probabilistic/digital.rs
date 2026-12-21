@@ -118,7 +118,10 @@ pub(super) fn build<'s, 'a, 'borrow, 'ctx, N: ProbabilityOperations>(
     item: &'borrow mut ItemExec<'ctx>,
     decided: Option<bool>,
     operations: N,
-) -> Result<ProbBuild, ProductRefusal> {
+) -> Result<ProbBuild, ProductRefusal>
+where
+    N: 'borrow,
+{
     let built = build_with_starts(
         system,
         timed,
@@ -284,7 +287,10 @@ pub(super) fn lattice_undefined<'borrow, 'ctx, N: ProbabilityOperations>(
     item: &'borrow mut ItemExec<'ctx>,
     decided: Option<bool>,
     operations: N,
-) -> Result<Option<ProbBuild>, ProductRefusal> {
+) -> Result<Option<ProbBuild>, ProductRefusal>
+where
+    N: 'borrow,
+{
     let timed = match TimedSystem::for_subject(system, claim.subject(), &item.ctx()) {
         Ok(timed) => timed,
         Err(TimedSubjectRefusal::Cancelled(source)) => {
@@ -335,7 +341,10 @@ pub(super) fn build_with_starts<'s, 'a, 'borrow, 'ctx, N: ProbabilityOperations>
     decided: Option<bool>,
     seed: StartSeed,
     operations: N,
-) -> Result<ProbBuild, ProductRefusal> {
+) -> Result<ProbBuild, ProductRefusal>
+where
+    N: 'borrow,
+{
     let super::ExactProbabilityControls { limits, item } = controls;
     let activation_frontier = seed.activation_frontier;
     let builder = configured_with_starts(
@@ -406,7 +415,10 @@ pub(super) fn probe_window_keys<'s, 'a, 'borrow, 'ctx, N: ProbabilityOperations>
     item: &'borrow mut ItemExec<'ctx>,
     options: WindowKeyProbeOptions,
     operations: N,
-) -> Result<WindowKeyProbe, ProductRefusal> {
+) -> Result<WindowKeyProbe, ProductRefusal>
+where
+    N: 'borrow,
+{
     let WindowKeyProbeOptions { depth, sorted } = options;
     let builder = configured(system, timed, claim, limits, item, None, operations)?;
     let into_refusal = |halt: Halt| match halt {
@@ -467,7 +479,10 @@ fn configured<'s, 'a, 'c, 'borrow, 'ctx, N: ProbabilityOperations>(
     item: &'borrow mut ItemExec<'ctx>,
     decided: Option<bool>,
     operations: N,
-) -> Result<Builder<'s, 'a, 'c, 'borrow, 'borrow, 'borrow, 'ctx, N>, ProductRefusal> {
+) -> Result<Builder<'s, 'a, 'c, 'borrow, 'borrow, 'borrow, 'ctx, N>, ProductRefusal>
+where
+    N: 'borrow,
+{
     configured_with_starts(
         system,
         timed,
