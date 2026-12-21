@@ -1349,7 +1349,7 @@ fn admit_core_cached<'d>(
             )?
             .with_cancel(cancel);
             intake.remaining = core.remaining;
-            let budget = run_join_budget(&stage.imports, cancel);
+            let budget = run_join_budget(&stage.imports, intake.bounds());
             (core, budget, intake)
         }
         None => {
@@ -1592,7 +1592,7 @@ fn admit_core<'d>(
             .map_err(package_refusal)?;
             super::handoff::supply_extension_definitions(&mut evidence, &definition_catalog)
                 .map_err(super::handoff::AdmissionFailure::for_run)?;
-            let mut budget = run_join_budget(&limits, cancel);
+            let mut budget = run_join_budget(&limits, intake.bounds());
             let admitted = fsl_package::admit_checked_package_with_catalog(
                 &bytes,
                 &evidence,
@@ -2825,10 +2825,9 @@ fn prepare_claim(
 /// standalone run's read holds; the read keeps no storage live after it.
 fn run_join_budget(
     limits: &fsl_package_base::V2ReadLimits,
-    cancel: &filament_exact::Cancel,
+    bounds: &filament_exact::Bounds,
 ) -> filament_contract_model::NativeJoinBudget {
-    let bounds = filament_exact::Bounds::new(limits.value_limits(), cancel.clone());
-    limits.native_join_budget(&bounds)
+    limits.native_join_budget(bounds)
 }
 
 #[cfg(test)]
@@ -2842,7 +2841,8 @@ mod run_join_budget_tests {
     fn a_selection_budget_holds_the_read_limits_and_the_run_cancel() {
         let stage = fsl_replay::spine::SpineLimits::default();
         let cancel = filament_exact::Cancel::new();
-        let budget = run_join_budget(&stage.imports, &cancel);
+        let bounds = filament_exact::Bounds::new(stage.imports.value_limits(), cancel.clone());
+        let budget = run_join_budget(&stage.imports, &bounds);
         let fresh = stage.imports.native_join_budget(budget.bounds());
         assert_eq!(budget.visit_limit(), fresh.visit_limit());
         assert_eq!(budget.storage().bound(), fresh.storage().bound());
