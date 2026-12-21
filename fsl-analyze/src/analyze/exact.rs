@@ -1342,13 +1342,13 @@ fn settled(
 #[implements("FR-940-AC-39")]
 #[implements("FR-621-AC-37")]
 #[implements("FR-197-AC-4", "FR-203-AC-23")]
-fn run_timed(
-    request: ProductRequest<'_>,
-    cancel: &Cancel,
-    exec: &ItemExec<'_>,
+fn run_timed<'a>(
+    request: ProductRequest<'a>,
+    cancel: &'a Cancel,
+    exec: &'a ItemExec<'a>,
     decided: Option<bool>,
-    tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
-    tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
+    tamper: Option<&'a dyn Fn(&mut ExactProbabilityCertificate)>,
+    tamper_witness: Option<&'a dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let claim = request.claim;
@@ -2670,14 +2670,14 @@ fn mean_time_reachable_before_target(product: &ProbProduct, targets: &[bool]) ->
 #[implements("FR-201-AC-81", "FR-201-AC-82", "FR-202-AC-3")]
 #[implements("FR-922-AC-15")]
 #[implements("FR-621-AC-37")]
-fn run_timed_mean(
-    request: ProductRequest<'_>,
-    cancel: &Cancel,
-    exec: &ItemExec<'_>,
+fn run_timed_mean<'a>(
+    request: ProductRequest<'a>,
+    cancel: &'a Cancel,
+    exec: &'a ItemExec<'a>,
     decided: Option<bool>,
-    tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
-    tamper_chain: Option<&dyn Fn(&mut fsl_replay::TimedChain)>,
-    tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
+    tamper: Option<&'a dyn Fn(&mut ExactProbabilityCertificate)>,
+    tamper_chain: Option<&'a dyn Fn(&mut fsl_replay::TimedChain)>,
+    tamper_witness: Option<&'a dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let claim = request.claim;
@@ -3472,11 +3472,11 @@ fn instancing_stop(request: &ProductRequest<'_>, exec: &ItemExec<'_>) -> Option<
 #[implements("FR-621-AC-37")]
 fn run<'item>(
     request: ProductRequest<'item>,
-    cancel: &Cancel,
+    cancel: &'item Cancel,
     exec: &'item ItemExec<'item>,
-    tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
-    tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
-    tamper_chain: Option<&dyn Fn(&mut fsl_replay::TimedChain)>,
+    tamper: Option<&'item dyn Fn(&mut ExactProbabilityCertificate)>,
+    tamper_witness: Option<&'item dyn Fn(&mut ProbabilisticCounterexample)>,
+    tamper_chain: Option<&'item dyn Fn(&mut fsl_replay::TimedChain)>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     // FSpec FR-420 "Windows on an idle tail": the exact routes do not read a
@@ -3694,12 +3694,12 @@ fn run<'item>(
 #[implements("FR-201-AC-44", "FSpec-FR-412-AC-45")]
 #[implements("FR-1041-AC-1", "FR-1041-AC-3", "FR-1041-AC-8", "FR-1041-AC-9")]
 #[implements("FR-621-AC-37")]
-fn run_product(
-    request: ProductRequest<'_>,
-    cancel: &Cancel,
-    exec: &ItemExec<'_>,
-    tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
-    tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
+fn run_product<'a>(
+    request: ProductRequest<'a>,
+    cancel: &'a Cancel,
+    exec: &'a ItemExec<'a>,
+    tamper: Option<&'a dyn Fn(&mut ExactProbabilityCertificate)>,
+    tamper_witness: Option<&'a dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let simulation = request.subject.simulation.clone();
@@ -5323,7 +5323,6 @@ fn settle_fair_proved(
                     item,
                     &certificate,
                     accounting::document(accounting, document_limits),
-                    cancel,
                     exec,
                 )?;
                 let bytes = fsl_replay::write_value_bounds_proof_document(
@@ -5384,7 +5383,6 @@ fn settle_fair_proved(
             item,
             &certificate,
             accounting::document(accounting, document_limits),
-            cancel,
             exec,
         )
         .and_then(|document| {
@@ -5483,7 +5481,6 @@ fn settle_partial_lower(
                 item,
                 &certificate,
                 accounting::document(accounting, document_limits),
-                cancel,
                 exec,
             )?;
             certificate.values = copy_exact_probability_values(exec, &document.document().values)?;
@@ -5663,7 +5660,7 @@ fn refute<'s>(
     }
     let mut own_budget =
         candidate::CandidateBudget::new(accounting::candidate(accounting, document_limits), exec);
-    let subsystem_refutation = || {
+    let mut subsystem_refutation = || {
         let budget = match candidate_budget.as_mut() {
             Some(budget) => budget,
             None => &mut own_budget,
@@ -5929,7 +5926,6 @@ fn settle_certificate(
                 reference,
                 &certificate,
                 accounting::document(accounting, document_limits),
-                cancel,
                 exec,
             )?,
             None => {
@@ -5949,7 +5945,6 @@ fn settle_certificate(
         let bytes = write_probability_proof_document(
             &document,
             accounting::document(accounting, document_limits),
-            cancel,
         )?;
         checker.check_document_as(
             claims,
@@ -7852,7 +7847,7 @@ fn replay_produced_witness<
                 };
                 let mut candidates = Vec::new();
                 for action in actions {
-                    if &action.identity != identity {
+                    if &action.identity != identity.as_ref() {
                         continue;
                     }
                     for draw in action.draws {
@@ -7867,12 +7862,12 @@ fn replay_produced_witness<
                             let post_model = match system.state_key(
                                 &post,
                                 filament_semantic_value::identity_limits::IdentityLimits::default(),
-                                exec,
+                                &exec.ctx(),
                             ) {
                                 Ok(key) => Some(key.0),
                                 Err(fsl_eval::simulation::StateKeyError::Stopped(stop)) => {
                                     return document_failure_at_claim(
-                                        candidate::stop_error(exec, stop),
+                                        candidate::stop_error(&exec.ctx(), stop),
                                         subject,
                                         claim,
                                         exec,
@@ -8601,7 +8596,7 @@ fn replay_timed_paths(
                                                 stop,
                                             )) => {
                                                 return document_failure_at_claim(
-                                                    candidate::stop_error(&exec.ctx(), stop),
+            candidate::stop_error(&exec.ctx(), stop),
                                                     subject,
                                                     claim,
                                                 );

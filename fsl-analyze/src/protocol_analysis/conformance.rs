@@ -1298,12 +1298,8 @@ fn recording_incremental_native_report<M: fsl_eval::simulation::protocol::Memory
                             "prefix rows share the actual callback owner",
                         ));
                     }
-                    let record = recording_prefix_observation(
-                        index,
-                        prefix_owner,
-                        diagnostic,
-                        document,
-                    );
+                    let record =
+                        recording_prefix_observation(index, prefix_owner, diagnostic, document);
                     let summaries = prefix_owner
                         .native_facts()
                         .and_then(|facts| facts.instance_recovery_handle())
@@ -1924,7 +1920,6 @@ pub(crate) fn package_global_behavior_item<'a>(
     protocol: String,
     form: crate::analyze::TemporalItem,
 ) -> crate::analyze::AnalyzeItem<'a> {
-    let temporal = form.clone();
     crate::analyze::AnalyzeItem::new_with_output_admission(
         index,
         filament_checked::model::capability::Capability::GlobalConformance,
@@ -1937,6 +1932,14 @@ pub(crate) fn package_global_behavior_item<'a>(
             let exec = &mut exec;
             let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
             let report = (|| {
+                let temporal = match form.checked_copy(exec.bounds(), exec.builder()) {
+                    Ok(temporal) => temporal,
+                    Err(stop) => {
+                        return Ok(crate::analyze::EngineReport::Refused(
+                            crate::analyze::items::kernel_stop_refusal(stop),
+                        ))
+                    }
+                };
                 let Some(package_form) = input.evaluator.package_protocol(&protocol) else {
                     return Ok(internal_fault());
                 };
@@ -2048,7 +2051,14 @@ pub(crate) fn package_global_behavior_item<'a>(
                     instances
                 };
                 let mut reports = Vec::with_capacity(instances.len());
-                let mut remaining = temporal.clone();
+                let mut remaining = match temporal.checked_copy(exec.bounds(), exec.builder()) {
+                    Ok(remaining) => remaining,
+                    Err(stop) => {
+                        return Ok(crate::analyze::EngineReport::Refused(
+                            crate::analyze::items::kernel_stop_refusal(stop),
+                        ))
+                    }
+                };
                 for over in instances {
                     let subject = package_subject(PackageSubjectParts {
                         input: &input,
