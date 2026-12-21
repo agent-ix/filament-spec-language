@@ -394,7 +394,7 @@ mod tests {
         NativeSubject, RecordingSelection,
     };
     use crate::counter::CounterStarts as _;
-    use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
+    use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
     use filament_exact::{Cancel, CancelCause, PhysicalStop, Stop, StorageBudget, StorageClass};
     use filament_semantic_value::identity_limits::IdentityLimits;
     use fsl_eval::context::EvalContext;
@@ -402,7 +402,7 @@ mod tests {
     use fsl_eval::simulation::protocol::{ProtocolSystem, Sc};
     use fsl_replay::NativeProtocolPrefixRefusal;
     use ix_trace_rs::trace;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     /// Run `run` over the counter protocol under a route observing `cancel`,
     /// whose model owns an original native-join budget bound to the route's
@@ -441,9 +441,9 @@ mod tests {
         let mut exec = root.exec();
         let route_storage = StorageBudget::new(StorageClass::Workspace, storage);
         let original: ReferenceBudget = (
-            Arc::new(Mutex::new(
-                NativeJoinBudget::new(u64::MAX, storage)
-                    .with_execution(exec.bounds(), &route_storage),
+            Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+                exec.bounds(),
+                &route_storage,
             )),
             IdentityLimits {
                 input_bytes: 8_000_000,

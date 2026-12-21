@@ -197,7 +197,9 @@ fn assert_exploration_parity(
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(bytes, compiled.packages(), limits)
         .expect("actual producer bytes admit through the strict reader");
-    let (witness_bounds, witness_storage) = limits.execution_resources(fixture_bounds().cancel());
+    let (witness_bounds, witness_storage) = limits.execution_resources(
+        fsl_replay_base::test_support::fixture_bounds().cancel(),
+    );
     let identities = ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).expect("identities"),
         &admitted,

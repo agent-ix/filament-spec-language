@@ -10,13 +10,29 @@ use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest, PopulationUniverse};
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{check_hyper_clauses, CheckedHyper};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, ObservationLimits};
 use serde_json::Value as Json;
+use std::ops::Deref;
+use std::sync::Arc;
 
 use crate::hyper_world::{self, Vault};
+
+/// A relation descriptor borrowed from the exact checked graph owned by its
+/// package. Holding the graph's `Arc` keeps the relation borrow stable.
+pub(crate) struct PackageOwnedRelation(Arc<filament_checked::CheckedGraph>);
+
+impl Deref for PackageOwnedRelation {
+    type Target = CheckedModelRelation;
+
+    fn deref(&self) -> &Self::Target {
+        self.0
+            .step_relations()
+            .first()
+            .expect("the fixture package has one relation")
+    }
+}
 
 pub(crate) const DETERMINISTIC: &str =
     "relation Det using v over (x: V::Vault::step, y: V::Vault::step) \
@@ -27,7 +43,7 @@ pub(crate) fn package_and_relation(
     text: &str,
 ) -> (
     CheckedPackage,
-    (CheckedModelRelation, fsl_semantics::source::RelationFacts),
+    (PackageOwnedRelation, fsl_semantics::source::RelationFacts),
     Vec<u8>,
 ) {
     let document = hyper_world::document(false, false);
@@ -40,7 +56,7 @@ pub(crate) fn package_and_relation_with_document(
     text: &str,
 ) -> (
     CheckedPackage,
-    (CheckedModelRelation, fsl_semantics::source::RelationFacts),
+    (PackageOwnedRelation, fsl_semantics::source::RelationFacts),
     Vec<u8>,
 ) {
     let documents = [document.as_slice()];
@@ -53,13 +69,15 @@ pub(crate) fn package_and_relation_with_document(
         )
         .expect("the relation unit checks");
     let package = CheckedPackage::link(graph);
-    let declarations = hyper_world::declarations(&documents, &unit);
-    let mut checked = check_hyper_clauses(&declarations);
-    let Some(Ok(CheckedHyper::Relation(relation))) = checked.pop() else {
-        panic!("the relation is checked: {checked:?}");
-    };
-    assert!(checked.is_empty(), "one checked relation");
-    (package, *relation, document)
+    assert_eq!(package.checked().step_relations().len(), 1, "one relation");
+    let facts = package
+        .checker_record()
+        .step_relation_facts()
+        .first()
+        .expect("one relation's source facts")
+        .clone();
+    let checked = Arc::clone(package.checked());
+    (package, (PackageOwnedRelation(checked), facts), document)
 }
 
 pub(crate) fn subjects<'a>(

@@ -657,10 +657,21 @@ mod tests {
     fn pending_delivery_storage_precedes_a_witness_and_primary_spill_stops_skip_search() {
         use fsl_replay::{IncompleteCause, ModelCheckOutcome};
         use fsl_replay_base::model_check::spill::inject_failure_once;
+        use fsl_replay_base::proof_result::RetainedOutput;
         let reached = Some(fsl_replay::ReachedLimit {
             limit: fsl_replay::ModelCheckLimit::SpillMemoryBytes,
             value: 1,
         });
+        let root = crate::test_context::TestRoot::new();
+        let exec = root.exec();
+        let shared_cause = match RetainedOutput::admit(
+            IncompleteCause::ResourceExhausted,
+            exec.bounds(),
+            exec.builder(),
+        ) {
+            Ok(cause) => cause,
+            Err((_, stop)) => std::panic::panic_any(stop),
+        };
         for stopped in [
             ModelCheckOutcome::Stopped {
                 cause: IncompleteCause::ResourceExhausted,
@@ -668,7 +679,7 @@ mod tests {
                 stats: Default::default(),
             },
             ModelCheckOutcome::StoppedShared {
-                cause: std::sync::Arc::new(IncompleteCause::ResourceExhausted),
+                cause: shared_cause.clone(),
                 limit: reached,
                 stats: Default::default(),
             },
@@ -736,12 +747,13 @@ mod tests {
         let search_under = |cancel: &filament_exact::Cancel,
                             limits: fsl_replay::ModelCheckLimits| {
             let root = crate::test_context::TestRoot::with_cancel(cancel);
+            let mut exec = root.exec();
             pending_finish_counterexample(
                 &subject,
                 limits,
                 None,
                 None,
-                &mut root.exec(),
+                &mut exec,
                 ModelCheckSearchOptions::default(),
                 &mut capture(),
             )
@@ -754,12 +766,18 @@ mod tests {
         };
         assert!(matches!(search(), Ok(PendingFinish::Absent)));
         let check = || {
-            crate::model_check::check_protocol(
+            let root = crate::test_context::TestRoot::new();
+            let mut exec = root.exec();
+            let subject = match clone_protocol_subject(&subject, &exec) {
+                Ok(subject) => subject,
+                Err(stop) => std::panic::panic_any(stop),
+            };
+            match crate::model_check::check_protocol(
                 crate::model_check::ProtocolCheckRequest {
                     fingerprint: None,
                     spill_memory_ceiling_bytes: None,
                     workers: 1,
-                    subject: clone_protocol_subject(&subject),
+                    subject,
                     temporal_clock_selections: &[],
                     item: fsl_replay::ModelCheckItem::DeadlockFreedom,
                     constraint: None,
@@ -770,16 +788,19 @@ mod tests {
                     max_live_instances: None,
                     limits: fsl_replay::ModelCheckLimits::default(),
                 },
-                &filament_exact::Cancel::new(),
-            )
-            .expect("the protocol checks")
+                &mut exec,
+            ) {
+                Ok(outcome) => outcome,
+                Err(stop) => std::panic::panic_any(stop),
+            }
         };
         let holds = check();
         assert!(matches!(holds, fsl_replay::ModelCheckOutcome::Holds { .. }));
         let stats = holds.stats();
 
         let stop = ExpansionStop::allocation(64);
-        let _scripted = Scripted::install(move |_| Some(Script::Stop(stop)));
+        let scripted_stop = ExpansionStop::allocation(64);
+        let _scripted = Scripted::install(move |_| Some(Script::Stop(scripted_stop)));
         assert!(matches!(
             search(),
             Err(PendingFinishError::Expansion(found)) if found == stop
