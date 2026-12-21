@@ -19,13 +19,18 @@ use ix_trace_rs::implements;
 pub(crate) struct NativeProbabilityOperations;
 
 impl ProbabilityOperations for NativeProbabilityOperations {
-    type Admission<'borrow, 'ctx> = NativeProbabilityAdmission<'borrow, 'ctx>;
+    type Admission<'borrow, 'ctx> = NativeProbabilityAdmission<'borrow, 'ctx>
+    where
+        'ctx: 'borrow;
 
     #[implements("FR-204-AC-45")]
     fn admission<'borrow, 'ctx>(
         &self,
         item: &'borrow mut ItemExec<'ctx>,
-    ) -> Self::Admission<'borrow, 'ctx> {
+    ) -> Self::Admission<'borrow, 'ctx>
+    where
+        'ctx: 'borrow,
+    {
         NativeProbabilityAdmission {
             item,
             leases: Vec::new(),
@@ -40,7 +45,7 @@ pub(crate) struct NativeProbabilityAdmission<'borrow, 'ctx> {
     stopped: Option<ProbabilityDocumentError>,
 }
 
-impl NativeProbabilityAdmission<'_> {
+impl<'borrow, 'ctx> NativeProbabilityAdmission<'borrow, 'ctx> {
     fn deny(&mut self, error: ProbabilityDocumentError) -> FundingDenied {
         self.stopped.get_or_insert(error);
         FundingDenied
@@ -154,7 +159,7 @@ impl<'borrow, 'ctx> ProbabilityFunding<'ctx> for NativeProbabilityAdmission<'bor
         self.item
     }
 
-    fn cancel(&self) -> &'a Cancel {
+    fn cancel(&self) -> &'ctx Cancel {
         self.item.cancel()
     }
 
