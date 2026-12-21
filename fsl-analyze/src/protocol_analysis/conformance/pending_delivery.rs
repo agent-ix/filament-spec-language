@@ -70,21 +70,22 @@ impl PendingFinishError {
     /// The item's refusal, with the codes the model check gives the same
     /// failure.
     #[implements("FR-896-AC-13")]
-    fn into_refusal(self) -> crate::analyze::Refusal {
+    fn into_refusal(self, exec: &EvalContext<'_>) -> crate::analyze::Refusal {
         use crate::model_check::refusal::ModelCheckRefusal;
         match self {
             Self::Invariant => crate::analyze::items::model_refusal(
                 fsl_engine_kernel::model_check::refusal::fault("pending-delivery-search-state"),
+                exec,
             ),
             Self::Expansion(stop) => crate::analyze::items::native_construction(stop),
             Self::Initial(refusal) => {
-                crate::analyze::items::model_refusal(ModelCheckRefusal::Protocol(*refusal))
+                crate::analyze::items::model_refusal(ModelCheckRefusal::Protocol(*refusal), exec)
             }
             Self::Key(refusal) => {
-                crate::analyze::items::model_refusal(ModelCheckRefusal::Encoding(refusal))
+                crate::analyze::items::model_refusal(ModelCheckRefusal::Encoding(refusal), exec)
             }
             Self::Storage(error) => {
-                crate::analyze::items::model_refusal(ModelCheckRefusal::SpillStorage(error))
+                crate::analyze::items::model_refusal(ModelCheckRefusal::SpillStorage(error), exec)
             }
             Self::Stopped(stop) => crate::analyze::items::kernel_stop_refusal(stop),
         }
@@ -478,6 +479,7 @@ pub(super) fn can_scan_after(outcome: &fsl_replay::ModelCheckOutcome<ProtocolTra
 pub(super) fn with_pending_finish(
     outcome: fsl_replay::ModelCheckOutcome<ProtocolTransition>,
     search: Result<PendingFinish, PendingFinishError>,
+    exec: &EvalContext<'_>,
 ) -> Result<fsl_replay::ModelCheckOutcome<ProtocolTransition>, Box<crate::analyze::Refusal>> {
     use fsl_replay::ModelCheckOutcome as Outcome;
     let stats = outcome.stats();
@@ -506,9 +508,9 @@ pub(super) fn with_pending_finish(
             stats,
         }),
         Err(error @ (PendingFinishError::Storage(_) | PendingFinishError::Invariant)) => {
-            Err(Box::new(error.into_refusal()))
+            Err(Box::new(error.into_refusal(exec)))
         }
-        Err(error) if holding => Err(Box::new(error.into_refusal())),
+        Err(error) if holding => Err(Box::new(error.into_refusal(exec))),
         Ok(PendingFinish::Cut { .. } | PendingFinish::Absent) | Err(_) => Ok(outcome),
     }
 }
@@ -516,6 +518,15 @@ pub(super) fn with_pending_finish(
 #[cfg(test)]
 mod tests {
     use ix_trace_rs::trace;
+
+    fn join_pending_finish(
+        outcome: fsl_replay::ModelCheckOutcome<ProtocolTransition>,
+        search: Result<PendingFinish, PendingFinishError>,
+    ) -> Result<fsl_replay::ModelCheckOutcome<ProtocolTransition>, Box<crate::analyze::Refusal>> {
+        let root = crate::test_context::TestRoot::new();
+        let exec = root.exec();
+        with_pending_finish(outcome, search, &exec)
+    }
 
     use super::super::clone_protocol_subject;
     use super::*;
@@ -697,7 +708,7 @@ mod tests {
                     stats: Default::default(),
                 };
                 assert!(can_scan_after(&violated));
-                let refusal = with_pending_finish(violated, failed)
+                let refusal = join_pending_finish(violated, failed)
                     .expect_err("no verdict after a storage error");
                 let crate::analyze::Refusal::SpillStorage(error) = *refusal else {
                     panic!("expected storage refusal for {operation}");
@@ -773,7 +784,7 @@ mod tests {
             Err(PendingFinishError::Expansion(found)) if found == stop
         ));
         let refused = |outcome, search| {
-            let refusal = with_pending_finish(outcome, search).expect_err("no holding verdict");
+            let refusal = join_pending_finish(outcome, search).expect_err("no holding verdict");
             assert!(matches!(
                 *refusal,
                 crate::analyze::Refusal::Allocation { requested: 64, .. }
@@ -799,7 +810,7 @@ mod tests {
             stats,
         };
         assert!(matches!(
-            with_pending_finish(violated, search()),
+            join_pending_finish(violated, search()),
             Ok(fsl_replay::ModelCheckOutcome::Violated { .. })
         ));
         let stopped = fsl_replay::ModelCheckOutcome::Stopped {
@@ -808,7 +819,7 @@ mod tests {
             stats,
         };
         assert!(matches!(
-            with_pending_finish(stopped, search()),
+            join_pending_finish(stopped, search()),
             Ok(fsl_replay::ModelCheckOutcome::Stopped { .. })
         ));
 
@@ -829,7 +840,7 @@ mod tests {
         ] {
             let cut = search_under(&filament_exact::Cancel::new(), limits);
             assert!(matches!(
-                with_pending_finish(check(), cut),
+                join_pending_finish(check(), cut),
                 Ok(fsl_replay::ModelCheckOutcome::Stopped {
                     limit: Some(reached),
                     ..
@@ -853,7 +864,7 @@ mod tests {
             "{cut:?}"
         );
         assert!(!matches!(
-            with_pending_finish(bounded(), cut),
+            join_pending_finish(bounded(), cut),
             Ok(fsl_replay::ModelCheckOutcome::BoundReached { .. })
                 | Ok(fsl_replay::ModelCheckOutcome::Holds { .. })
         ));
