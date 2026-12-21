@@ -22,7 +22,7 @@ use fsl_eval::simulation::model::{
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 
 use super::item::ItemExec;
-use super::route::{ProbabilityFunding, ProbabilityFundingCore, ProbabilityOperations};
+use super::route::{ProbabilityFunding, ProbabilityOperations};
 use super::{ExactProbLimits, ProductRefusal, ProductStop};
 
 mod expand;
@@ -130,9 +130,9 @@ pub struct Source {
     pub retained_bytes: u64,
 }
 
-struct Admission<'borrow, 'ctx> {
-    limits: &'borrow ExactProbLimits,
-    funding: &'borrow mut dyn ProbabilityFundingCore<'ctx>,
+struct Admission<'a, 'i> {
+    limits: &'a ExactProbLimits,
+    item: &'i super::item::ItemExec<'i>,
     retained: u64,
 }
 
@@ -141,26 +141,14 @@ fn stopped(record: Box<fsl_foundation::stop_record::StopRecord>) -> BuildError {
 }
 
 impl Admission<'_, '_> {
-    fn item(&self) -> &ItemExec<'_> {
-        self.funding.item()
-    }
-
-    fn item_mut(&mut self) -> &mut ItemExec<'_> {
-        self.funding.item_mut()
-    }
-
     /// One state or edge visit of the item-wide count.
     fn step(&mut self) -> BuildResult<()> {
-        self.funding
-            .visit()
-            .map_err(|_| BuildError::Document(self.funding.denied()))
+        self.item.visit().map_err(stopped)
     }
 
     /// Cancellation and deadline only; no visit is taken.
     fn poll(&mut self) -> BuildResult<()> {
-        self.funding
-            .poll()
-            .map_err(|_| BuildError::Document(self.funding.denied()))
+        self.item.poll().map_err(stopped)
     }
 
     fn reserve(&mut self, bytes: usize) -> BuildResult<()> {
@@ -211,16 +199,14 @@ fn key<N: ProbabilityOperations>(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
     budget: &mut Admission<'_, '_>,
-    _operations: N,
+    operations: N,
 ) -> BuildResult<Vec<u8>> {
-    let read = {
-        let item = &*budget.item();
-        system.state_key_bytes_with_budget(state, IdentityLimits::default(), &item.ctx())
-    };
-    match read {
-        Ok(key) => Ok(key),
-        Err(error) => Err(BuildError::Document(budget.funding.refusal(error))),
-    }
+    let read =
+        system.state_key_bytes_with_budget(state, IdentityLimits::default(), &budget.item.ctx());
+    read.map_err(|error| {
+        let mut admission = operations.admission(budget.item);
+        BuildError::Document(admission.refusal(error))
+    })
 }
 
 pub fn timed_error(error: TimedStop, item: &ItemExec<'_>) -> BuildError {
@@ -278,17 +264,15 @@ fn insert_point(points: &mut Vec<Q>, value: Q, item: &ItemExec<'_>) -> Result<()
 #[implements("FR-204-AC-42", "FR-204-AC-43", "FR-204-AC-44", "FR-204-AC-45")]
 #[implements("FR-480-AC-22")]
 #[implements("FR-204-AC-48")]
-pub fn source<'borrow, 'ctx, N: ProbabilityOperations>(
+pub fn source<'i, N: ProbabilityOperations>(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
     subject: &filament_checked::model::probabilistic::ModelSubjectRef,
     limits: &ExactProbLimits,
-    budget_owner: &'borrow mut N::Admission<'borrow, 'ctx>,
+    cancel: &Cancel,
+    item: &'i super::item::ItemExec<'i>,
     operations: N,
-) -> BuildResult<Source>
-where
-    'ctx: 'borrow,
-{
+) -> BuildResult<Source> {
     if timed.timed_model().is_none() {
         // a declared timed model is required.
         return Err(BuildError::OutsideStage);
@@ -312,7 +296,7 @@ where
     }
     let mut budget = Admission {
         limits,
-        funding: budget_owner,
+        item,
         retained: 0,
     };
     let (scale, caps) = scale_and_caps(timed, &mut budget)?;
@@ -336,26 +320,23 @@ where
         &mut budget,
         operations,
     )?;
-    let zero = budget.item().zero()?;
-    let one = budget.item().one()?;
+    let zero = item.zero()?;
+    let one = item.one()?;
     for at in 0.. {
         if at == result.states.len() {
             break;
         }
         budget.step()?;
         let model = result.states[at].model.clone();
-        let reset = TimedState::new(
-            model.clone(),
-            uniform(&*budget.item(), &zero, timed.places().len())?,
-        );
-        let expanded = timed.guarded_expansion(&model, budget.item_mut().ctx_mut());
-        let expansion = expanded.map_err(|error| timed_error(error, &*budget.item()))?;
+        let reset = TimedState::new(model.clone(), uniform(item, &zero, timed.places().len())?);
+        let expanded = timed.guarded_expansion(&model, &mut item.ctx_mut());
+        let expansion = expanded.map_err(|error| timed_error(error, item))?;
         if let Some(finding) = expansion.undefined {
-            let stop = timed.undefined_stop(finding, &budget.item().ctx());
-            return Err(timed_error(stop, &*budget.item()));
+            let stop = timed.undefined_stop(finding, &item.ctx());
+            return Err(timed_error(stop, item));
         }
         if let Some(finding) = expansion.refused {
-            if let Some(cause) = budget.funding.cancel().tripped() {
+            if let Some(cause) = cancel.tripped() {
                 return Err(ProductRefusal::Stopped(ProductStop::Cancelled(cause)).into());
             }
             let evaluation = finding.retained_refused_evaluation().ok_or_else(|| {
@@ -367,15 +348,14 @@ where
             return Err(ProductRefusal::PredicateShared(evaluation).into());
         }
         let read =
-            timed.actions_with_budget(&model, IdentityLimits::default(), budget.item_mut().ctx_mut());
+            timed.actions_with_budget(&model, IdentityLimits::default(), &mut item.ctx_mut());
         let actions = match read {
             Ok(actions) => {
                 actions.map_err(|error| ProductRefusal::UndecidedSuccessor(Box::new(error)))?
             }
             Err(error) => {
-                return Err(BuildError::Document(
-                    budget.funding.expansion_refusal(error),
-                ));
+                let mut admission = operations.admission(budget.item);
+                return Err(BuildError::Document(admission.expansion_refusal(error)));
             }
         };
         // Materialize the declaration scan explicitly. A scan restricted to
@@ -407,10 +387,10 @@ where
             // an operation has no authored identity.
             return Err(BuildError::OutsideStage);
         }
-        let read = timed.invariants(&model, budget.item_mut().ctx_mut());
-        let invariants = read.map_err(|error| timed_error(error, &*budget.item()))?;
-        let read = timed.is_urgent(&model, budget.item_mut().ctx_mut());
-        let urgent = read.map_err(|error| timed_error(error, &*budget.item()))?;
+        let read = timed.invariants(&model, &mut item.ctx_mut());
+        let invariants = read.map_err(|error| timed_error(error, item))?;
+        let read = timed.is_urgent(&model, &mut item.ctx_mut());
+        let urgent = read.map_err(|error| timed_error(error, item))?;
         let mut points = vec![zero.clone()];
         for constraint in invariants.iter().chain(
             expansion
@@ -418,29 +398,21 @@ where
                 .iter()
                 .flat_map(|step| step.parts().iter().flatten()),
         ) {
-            if budget.item().ge(constraint.bound(), &zero)? {
+            if item.ge(constraint.bound(), &zero)? {
                 budget.reserve(std::mem::size_of::<Q>())?;
-                insert_point(
-                    &mut points,
-                    budget.item().copy(constraint.bound())?,
-                    &*budget.item(),
-                )?;
+                insert_point(&mut points, item.copy(constraint.bound())?, item)?;
             }
         }
         // Post invariants can make an otherwise data-enabled post feasible
         // on only part of a source delay interval. Keep their boundaries in
         // the partition before deciding whether its clock effect is reset.
         for step in &expansion.steps {
-            let read = timed.invariants(step.post(), budget.item_mut().ctx_mut());
-            for constraint in read.map_err(|error| timed_error(error, &*budget.item()))? {
-                if budget.item().ge(constraint.bound(), &zero)? {
+            let read = timed.invariants(step.post(), &mut item.ctx_mut());
+            for constraint in read.map_err(|error| timed_error(error, item))? {
+                if item.ge(constraint.bound(), &zero)? {
                     budget.scalar(constraint.bound())?;
                     budget.reserve(std::mem::size_of::<Q>())?;
-                    insert_point(
-                        &mut points,
-                        budget.item().copy(constraint.bound())?,
-                        &*budget.item(),
-                    )?;
+                    insert_point(&mut points, item.copy(constraint.bound())?, item)?;
                 }
             }
         }
@@ -454,7 +426,7 @@ where
                     upper: next.clone(),
                     upper_closed: false,
                 };
-                let interior = interval.interior(&*budget.item())?;
+                let interior = interval.interior(item)?;
                 budget.scalar(&interior)?;
                 cells.push((interval, interior));
             }
@@ -469,13 +441,7 @@ where
                 let mut pieces: Vec<MacroChoice> = Vec::new();
                 for (interval, probe) in &cells {
                     budget.step()?;
-                    if !admissible(
-                        probe,
-                        urgent,
-                        &invariants,
-                        timed.places().len(),
-                        &*budget.item(),
-                    )? {
+                    if !admissible(probe, urgent, &invariants, timed.places().len(), item)? {
                         continue;
                     }
                     if let Some(draws) = law_at(
@@ -491,7 +457,7 @@ where
                         &mut budget,
                         operations,
                     )? {
-                        if budget.item().le(&interval.lower, &zero)? {
+                        if item.le(&interval.lower, &zero)? {
                             return Err(BuildError::OutsideStage);
                         }
                         if let Some(previous) = pieces.last_mut() {
@@ -517,9 +483,8 @@ where
                         let retained = match &identity {
                             Some(retained) => retained.clone(),
                             None => {
-                                let copy =
-                                    super::build::copy_identity(&*budget.item(), &action.identity)?;
-                                let retained = budget.item().boxed(copy)?;
+                                let copy = super::build::copy_identity(item, &action.identity)?;
+                                let retained = item.boxed(copy)?;
                                 identity = Some(retained.clone());
                                 retained
                             }
@@ -534,14 +499,8 @@ where
                 }
                 // The last unbounded atom is part of the premise scan too.
                 let last = points.last().cloned().unwrap_or_else(|| zero.clone());
-                let tail = budget.item().add(&last, &one)?;
-                if admissible(
-                    &tail,
-                    urgent,
-                    &invariants,
-                    timed.places().len(),
-                    &*budget.item(),
-                )?
+                let tail = item.add(&last, &one)?;
+                if admissible(&tail, urgent, &invariants, timed.places().len(), item)?
                     && law_at(
                         system,
                         timed,
@@ -565,19 +524,19 @@ where
         }
         for choice in &choices {
             result.tau = Some(match result.tau.as_ref() {
-                Some(tau) => budget.item().min(tau, &choice.interval.lower)?,
+                Some(tau) => item.min(tau, &choice.interval.lower)?,
                 None => choice.interval.lower.clone(),
             });
         }
-        let read = timed.terminal_class(&reset, budget.item_mut().ctx_mut());
-        let terminal = read.map_err(|error| timed_error(error, &*budget.item()))?;
+        let read = timed.terminal_class(&reset, &mut item.ctx_mut());
+        let terminal = read.map_err(|error| timed_error(error, item))?;
         let terminal = match terminal {
             TimedTerminalClass::TimeLock => Some(false),
             TimedTerminalClass::Quiescent(_) => Some(true),
             TimedTerminalClass::NotTerminal => None,
         };
-        let read = timed.admissible_delays(&reset, budget.item_mut().ctx_mut());
-        let admissible_delays = read.map_err(|error| timed_error(error, &*budget.item()))?;
+        let read = timed.admissible_delays(&reset, &mut item.ctx_mut());
+        let admissible_delays = read.map_err(|error| timed_error(error, item))?;
         if choices.is_empty() && admissible_delays.upper().is_some_and(|(_, closed)| !closed) {
             // Converging to an excluded invariant boundary reaches no lock.
             // Without a positive operation there is no staged realization.
@@ -588,12 +547,12 @@ where
         }
         let lock = match admissible_delays.upper() {
             Some((end, true)) if terminal.is_none() => {
-                let read = timed.delay(&reset, end, budget.item_mut().ctx_mut());
-                match read.map_err(|error| timed_error(error, &*budget.item()))? {
+                let read = timed.delay(&reset, end, &mut item.ctx_mut());
+                match read.map_err(|error| timed_error(error, item))? {
                     Some(reached) => {
-                        let read = timed.terminal_class(&reached, budget.item_mut().ctx_mut());
-                        match read.map_err(|error| timed_error(error, &*budget.item()))? {
-                            TimedTerminalClass::TimeLock => Some(budget.item().copy(end)?),
+                        let read = timed.terminal_class(&reached, &mut item.ctx_mut());
+                        match read.map_err(|error| timed_error(error, item))? {
+                            TimedTerminalClass::TimeLock => Some(item.copy(end)?),
                             _ => None,
                         }
                     }
@@ -630,20 +589,15 @@ fn initial_states<N: ProbabilityOperations>(
     budget: &mut Admission<'_, '_>,
     operations: N,
 ) -> BuildResult<()> {
-    let initial = {
-        let item = &*budget.item();
-        timed
-            .initial(&item.ctx())
-            .map_err(|stop| BuildError::Refused(ProductRefusal::Expansion(stop)))?
-    };
+    let item = budget.item;
+    let initial = timed
+        .initial(&item.ctx())
+        .map_err(|stop| BuildError::Refused(ProductRefusal::Expansion(stop)))?;
     for state in initial {
         for (at, place) in timed.places().iter().enumerate() {
-            let live = {
-                let item = &*budget.item();
-                timed
-                    .live(place, state.discrete(), &item.ctx())
-                    .map_err(|stop| BuildError::Refused(ProductRefusal::Expansion(stop)))?
-            };
+            let live = timed
+                .live(place, state.discrete(), &item.ctx())
+                .map_err(|stop| BuildError::Refused(ProductRefusal::Expansion(stop)))?;
             if live && state.clocks().get(at).is_none_or(|value| !value.is_zero()) {
                 // initial live ages must be zero.
                 return Err(BuildError::OutsideStage);
@@ -707,17 +661,13 @@ fn observed_fields(
     }
     // The evaluator owns declared collection-write provenance and its
     // backwards least fixed point; do not invent a second carry kernel.
-    let raised = {
-        let item = &*budget.item();
-        timed.raise_by_carries_with_budget(
-            &mut retained,
-            |left, right| Ok(*left && !*right),
-            &item.ctx(),
-        )
-    };
-    if let Err(error) = raised {
-        return Err(key_error(&*budget.item(), error));
-    }
+    let item = budget.item;
+    let raised = timed.raise_by_carries_with_budget(
+        &mut retained,
+        |left, right| Ok(*left && !*right),
+        &item.ctx(),
+    );
+    raised.map_err(|error| key_error(item, error))?;
     Ok(retained)
 }
 
@@ -829,8 +779,9 @@ fn law_at<N: ProbabilityOperations>(
     budget: &mut Admission<'_, '_>,
     operations: N,
 ) -> BuildResult<Option<Vec<Draw>>> {
-    let clocks = uniform(&*budget.item(), delay, timed.places().len())?;
-    let zero = budget.item().zero()?;
+    let item = budget.item;
+    let clocks = uniform(item, delay, timed.places().len())?;
+    let zero = item.zero()?;
     let mut result = Vec::new();
     let mut blocked = None;
     let mut mass = zero.clone();
@@ -839,11 +790,11 @@ fn law_at<N: ProbabilityOperations>(
         if draw.probability.is_zero() {
             continue;
         }
-        if budget.item().lt(&draw.probability, &zero)? {
+        if item.lt(&draw.probability, &zero)? {
             // a current draw has negative probability.
             return Err(BuildError::OutsideStage);
         }
-        mass = budget.item().add(&mass, &draw.probability)?;
+        mass = item.add(&mass, &draw.probability)?;
         budget.scalar(&draw.probability)?;
         let mut posts = Vec::new();
         for (transition, post) in &draw.successors {
@@ -862,12 +813,8 @@ fn law_at<N: ProbabilityOperations>(
                 for part in step.parts() {
                     let mut holds = true;
                     for constraint in part {
-                        let read = constraint.holds(
-                            &clocks,
-                            budget.item().bounds(),
-                            budget.item().storage(),
-                        );
-                        if !budget.item().kernel(read)? {
+                        let read = constraint.holds(&clocks, item.bounds(), item.storage());
+                        if !item.kernel(read)? {
                             holds = false;
                             break;
                         }
@@ -880,20 +827,12 @@ fn law_at<N: ProbabilityOperations>(
                 if !enabled {
                     continue;
                 }
-                let reset = budget.item().kernel(step.reset(
-                    &clocks,
-                    budget.item().bounds(),
-                    budget.item().storage(),
-                ))?;
-                let read = timed.invariants(step.post(), budget.item_mut().ctx_mut());
+                let reset = item.kernel(step.reset(&clocks, item.bounds(), item.storage()))?;
+                let read = timed.invariants(step.post(), &mut item.ctx_mut());
                 let mut invariant_holds = true;
-                for bound in read.map_err(|error| timed_error(error, &*budget.item()))? {
-                    let read = bound.holds(
-                        &reset,
-                        budget.item().bounds(),
-                        budget.item().storage(),
-                    );
-                    if !budget.item().kernel(read)? {
+                for bound in read.map_err(|error| timed_error(error, item))? {
+                    let read = bound.holds(&reset, item.bounds(), item.storage());
+                    if !item.kernel(read)? {
                         invariant_holds = false;
                         break;
                     }
@@ -902,7 +841,7 @@ fn law_at<N: ProbabilityOperations>(
                     continue;
                 }
                 source.full_resets &=
-                    check_live_resets(timed, step, &source.retained_fields, &*budget.item())?;
+                    check_live_resets(timed, step, &source.retained_fields, item)?;
                 budget.step()?;
                 let target = intern(system, post.clone(), source, known, budget, operations)?;
                 budget.reserve(std::mem::size_of::<usize>())?;
@@ -915,19 +854,17 @@ fn law_at<N: ProbabilityOperations>(
             blocked = Some(draw);
         }
         budget.reserve(std::mem::size_of::<Draw>())?;
-        let random = budget
-            .item
-            .boxed(copy_values(&*budget.item(), &draw.random)?)?;
+        let random = item.boxed(copy_values(item, &draw.random)?)?;
         result.push(Draw {
             random,
-            probability: budget.item().copy(&draw.probability)?,
+            probability: item.copy(&draw.probability)?,
             posts,
         });
     }
     if result.iter().all(|draw| draw.posts.is_empty()) {
         return Ok(None);
     }
-    if *mass != *budget.item().one()? {
+    if *mass != *item.one()? {
         // the current draw law is not complete.
         return Err(BuildError::OutsideStage);
     }
@@ -936,9 +873,9 @@ fn law_at<N: ProbabilityOperations>(
         return Err(
             ProductRefusal::NotMarkov(Box::new(fsl_eval::simulation::model::NotMarkov {
                 state: fsl_eval::simulation::StateKey::from_canonical_bytes(state),
-                transition: super::build::copy_identity(&*budget.item(), &action.identity)?,
+                transition: super::build::copy_identity(item, &action.identity)?,
                 drawn_transition: selected_draw(system, &draw.transition, selected)?,
-                random: copy_values(&*budget.item(), &draw.random)?,
+                random: copy_values(item, &draw.random)?,
                 post_states: 0,
                 post_state_examples: Vec::new(),
             }))
@@ -962,14 +899,15 @@ fn scheduled_identities(
     steps: &[GuardedStep],
     budget: &mut Admission<'_, '_>,
 ) -> BuildResult<Vec<ModelTransition>> {
-    let zero = budget.item().zero()?;
+    let item = budget.item;
+    let zero = item.zero()?;
     let mut identities = BTreeSet::new();
     for step in steps {
         budget.step()?;
         let mut drawn = false;
         for draw in &action.draws {
             if data_prefix(step.transition(), &draw.transition)
-                && budget.item().gt(&draw.probability, &zero)?
+                && item.gt(&draw.probability, &zero)?
             {
                 drawn = true;
                 break;
@@ -1037,6 +975,7 @@ fn scale_and_caps(
     timed: &TimedSystem<'_, '_>,
     budget: &mut Admission<'_, '_>,
 ) -> BuildResult<(u64, Vec<u64>)> {
+    let item = budget.item;
     let constants = super::model_constraints::model_constraints(timed);
     let mut scale = 1_u64;
     let reset_values = source_reset_values_with_budget(timed, |bytes, work| {
@@ -1066,11 +1005,11 @@ fn scale_and_caps(
                 )
             })?;
     }
-    let scale_rational = budget.item().from_integer(&Integer::from(scale))?;
+    let scale_rational = item.from_integer(&Integer::from(scale))?;
     let one = Integer::from(1_u64);
     let mut largest = vec![0_u64; timed.model().clocks().len()];
     for constant in constants {
-        let scaled = budget.item().mul(constant.bound(), &scale_rational)?;
+        let scaled = item.mul(constant.bound(), &scale_rational)?;
         let value = scaled
             .numerator()
             .to_u64()
@@ -1093,11 +1032,8 @@ fn scale_and_caps(
             budget.limits.max_clocks,
         ));
     }
-    let raised = {
-        let item = budget.item();
-        timed.raise_clock_caps_with_budget(&mut largest, &item.ctx())
-    };
-    raised.map_err(|error| key_error(budget.item(), error))?;
+    let raised = timed.raise_clock_caps_with_budget(&mut largest, &item.ctx());
+    raised.map_err(|error| key_error(item, error))?;
     let caps = timed
         .places()
         .iter()

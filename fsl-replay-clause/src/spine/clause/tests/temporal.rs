@@ -4554,7 +4554,7 @@ fn a_model_closure_without_initial_states_refuses_before_instances() {
         &DependencyInput::default(),
         SpineLimits::default(),
     )
-    .unwrap_or_else(|failure| std::panic::panic_any(failure));
+    .expect("the genuine model clause checks with its intrinsic clock");
     let package = unit.package.as_ref();
     let [node] = package.checked().temporal_clauses() else {
         panic!("one model clause");

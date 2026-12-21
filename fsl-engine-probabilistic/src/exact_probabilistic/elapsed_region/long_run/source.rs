@@ -74,10 +74,9 @@ fn admitted_invariants<'fund>(
     state: &ModelSimState,
     admission: &mut impl ProbabilityFunding<'fund>,
 ) -> Result<Vec<fsl_eval::simulation::model::PlaceConstraint>, Error> {
-    let result = {
-        let item = admission.item_mut();
-        timed.invariants_with_budget(state, IdentityLimits::default(), item.ctx_mut())
-    };
+    let item = admission.item();
+    let result =
+        timed.invariants_with_budget(state, IdentityLimits::default(), &mut item.ctx_mut());
     Ok(result.map_err(|error| Error::Document(admission.refusal(error)))??)
 }
 
@@ -87,10 +86,8 @@ fn admitted_urgent<'fund>(
     state: &ModelSimState,
     admission: &mut impl ProbabilityFunding<'fund>,
 ) -> Result<bool, Error> {
-    let result = {
-        let item = admission.item_mut();
-        timed.is_urgent_with_budget(state, IdentityLimits::default(), item.ctx_mut())
-    };
+    let item = admission.item();
+    let result = timed.is_urgent_with_budget(state, IdentityLimits::default(), &mut item.ctx_mut());
     Ok(result.map_err(|error| Error::Document(admission.refusal(error)))??)
 }
 
@@ -100,10 +97,9 @@ fn admitted_quiescent<'fund>(
     state: &ModelSimState,
     admission: &mut impl ProbabilityFunding<'fund>,
 ) -> Result<bool, Error> {
-    let result = {
-        let item = admission.item_mut();
-        timed.is_quiescent_with_budget(state, IdentityLimits::default(), item.ctx_mut())
-    };
+    let item = admission.item();
+    let result =
+        timed.is_quiescent_with_budget(state, IdentityLimits::default(), &mut item.ctx_mut());
     Ok(result.map_err(|error| Error::Document(admission.refusal(error)))??)
 }
 
@@ -552,12 +548,8 @@ where
     }
 
     /// The item every exact operation of this builder runs under.
-    fn item(&self) -> &ItemExec<'a> {
+    fn item(&self) -> &'a ItemExec<'a> {
         self.admission.item()
-    }
-
-    fn item_mut(&mut self) -> &mut ItemExec<'a> {
-        self.admission.item_mut()
     }
 
     /// Run a key-owner operation under the item's context; the funded view
@@ -578,10 +570,8 @@ where
 
     /// Whether the physical state breaks an invariant.
     fn broken_invariant(&mut self, state: &TimedState) -> Result<bool, Error> {
-        let result = {
-            let item = self.admission.item_mut();
-            self.timed.broken_invariant(state, item.ctx_mut())
-        };
+        let item = self.item();
+        let result = self.timed.broken_invariant(state, &mut item.ctx_mut());
         Ok(result?.is_some())
     }
 
@@ -908,14 +898,12 @@ where
                 Some(guard) => {
                     self.poll()?;
                     let guard_arguments = self.observe_arguments(phase)?;
-                    let readings = {
-                        let item = self.admission.item_mut();
-                        self.system.state_predicates_bound(
-                            state.discrete(),
-                            &[(guard, self.binding, guard_arguments)],
-                            item.ctx_mut(),
-                        )
-                    };
+                    let item = self.item();
+                    let readings = self.system.state_predicates_bound(
+                        state.discrete(),
+                        &[(guard, self.binding, guard_arguments)],
+                        &mut item.ctx_mut(),
+                    );
                     let mut readings = readings?;
                     match readings
                         .pop()
@@ -940,16 +928,13 @@ where
             }
             next = Some(ActivationPhase::Active);
         }
-        let readings = {
-            let item = self.admission.item_mut();
-            self.timed.claim_readings_bound(
-                state,
-                &[(self.predicate, self.binding, arguments)],
-                item.ctx_mut(),
-            )
-        };
-        let readings = readings?;
         let item = self.item();
+        let readings = self.timed.claim_readings_bound(
+            state,
+            &[(self.predicate, self.binding, arguments)],
+            &mut item.ctx_mut(),
+        );
+        let readings = readings?;
         let reading = match readings.first() {
             Some(reading) => reading.at(state.clocks(), &item.ctx()),
             None => {
@@ -1681,18 +1666,15 @@ where
     ) -> Result<R, Error> {
         self.poll()?;
         let physical = self.representative_of(model, geometry)?;
-        let expansion = {
-            let item = self.admission.item_mut();
-            self.timed.guarded_expansion_with_budget(
-                physical.discrete(),
-                IdentityLimits::default(),
-                item.ctx_mut(),
-            )
-        };
+        let item = self.item();
+        let expansion = self.timed.guarded_expansion_with_budget(
+            physical.discrete(),
+            IdentityLimits::default(),
+            &mut item.ctx_mut(),
+        );
         let expansion =
             expansion.map_err(|error| Error::Document(self.admission.refusal(error)))??;
         if let Some(finding) = expansion.undefined {
-            let item = self.item();
             let stop = self.timed.undefined_stop(finding, &item.ctx());
             return Err(Error::Timed(stop));
         }
@@ -1712,14 +1694,11 @@ where
                 outcome,
             ))));
         }
-        let actions = {
-            let item = self.admission.item_mut();
-            self.timed.actions_with_budget(
-                physical.discrete(),
-                IdentityLimits::default(),
-                item.ctx_mut(),
-            )
-        };
+        let actions = self.timed.actions_with_budget(
+            physical.discrete(),
+            IdentityLimits::default(),
+            &mut item.ctx_mut(),
+        );
         let actions = actions
             .map_err(|error| Error::Document(self.admission.expansion_refusal(error)))?
             .map_err(|error| {
@@ -2212,9 +2191,9 @@ where
             })
             .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
         self.reserve(bytes)?;
+        let item = self.item();
         let mut values = Vec::with_capacity(count);
         for _ in 0..count {
-            let item = self.item();
             values.push(item.kernel(self.zero.checked_copy(item.bounds(), item.storage()))?);
         }
         for (slot, (numerator, denominator)) in
@@ -2234,10 +2213,10 @@ where
                 return Err(ProbabilityDocumentError::MalformedMember("clocks").into());
             }
             // (n / d) / scale = n / (d * scale), the one reduction.
-            let divisor = self.item().integer_arithmetic(
-                filament_exact::IntegerArithmetic::Multiply(&denominator, &scale),
-            )?;
-            let item = self.item();
+            let divisor = item.integer_arithmetic(filament_exact::IntegerArithmetic::Multiply(
+                &denominator,
+                &scale,
+            ))?;
             let value = item.kernel(Rational::from_parts(
                 &numerator,
                 &divisor,
@@ -2252,7 +2231,6 @@ where
         let system = self.system;
         let model = self
             .keyed(|ctx| system.clone_state_with_budget(model, IdentityLimits::default(), ctx))?;
-        let item = self.item();
         let valuation = item.kernel(ClockValuation::new(values, item.bounds(), item.storage()))?;
         Ok(TimedState::new(model, valuation))
     }
@@ -2395,10 +2373,10 @@ where
         let geometry = self.cloned_geometry(ready)?;
         let model = Rc::clone(&self.source.positions[ready].model);
         let original = self.representative_of(&model, &geometry)?;
-        let locked = {
-            let item = self.admission.item_mut();
-            self.timed.time_lock_attained(&original, item.ctx_mut())
-        };
+        let item = self.item();
+        let locked = self
+            .timed
+            .time_lock_attained(&original, &mut item.ctx_mut());
         if locked? != Some(true) {
             return Ok(false);
         }
@@ -2502,10 +2480,10 @@ where
         physical_locks: Vec::new(),
         continuation: None,
     };
-    let (one, zero, no_rewards) = {
-        let item = admission.item();
-        (item.one()?, item.zero()?, item.boxed(Vec::new())?)
-    };
+    let item = admission.item();
+    let one = item.one()?;
+    let zero = item.zero()?;
+    let no_rewards = item.boxed(Vec::new())?;
     let mut builder = Builder {
         system,
         timed,
@@ -2528,10 +2506,7 @@ where
         pending: VecDeque::new(),
         windows: Vec::new(),
     };
-    let initial_states = {
-        let item = builder.admission.item();
-        timed.initial_with_budget(IdentityLimits::default(), &item.ctx())
-    };
+    let initial_states = timed.initial_with_budget(IdentityLimits::default(), &item.ctx());
     let initial_states = initial_states
         .map_err(|error| Error::Document(builder.admission.expansion_refusal(error)))?;
     for (ordinal, initial) in initial_states.into_iter().enumerate() {

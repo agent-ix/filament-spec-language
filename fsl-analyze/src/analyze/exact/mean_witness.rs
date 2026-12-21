@@ -14,7 +14,7 @@ pub(super) fn refute<'exec>(
     targets: &[bool],
     request: &chain_search::Refutation<'_, '_, '_>,
     tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
-    exec: &'exec mut ItemExec<'exec>,
+    exec: &'exec ItemExec<'exec>,
 ) -> Option<EngineReport> {
     let ProbForm::MeanTime {
         bound: Bound::AtMost(threshold),
@@ -355,7 +355,7 @@ pub(super) fn refute<'exec>(
         Ok(subsystem) => subsystem,
         Err(error) => return Some(document_failure(error, request.subject, exec)),
     };
-    let initials = match request.system.try_initial(exec.ctx_mut()) {
+    let initials = match request.system.try_initial(&mut exec.ctx_mut()) {
         Ok(initials) => initials,
         Err(stop) => {
             return Some(EngineReport::Refused(

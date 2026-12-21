@@ -44,7 +44,7 @@ fn private_pre_call_source_keeps_format_identity() {
         &DependencyInput::default(),
         SpineLimits::default(),
     )
-    .unwrap_or_else(|failure| std::panic::panic_any(failure));
+    .expect("the original ParentPresent program emits");
 }
 
 /// What the post snapshot's digest finds in the snapshot provision.

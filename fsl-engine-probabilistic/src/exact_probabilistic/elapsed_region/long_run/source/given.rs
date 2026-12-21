@@ -48,11 +48,9 @@ where
         self.poll()?;
         let model = std::rc::Rc::clone(&self.source.positions[at].model);
         let physical = self.representative_of(&model, geometry)?;
-        let duration = self.item().ratio(&Integer::from(ticks), &Integer::from(self.scale))?;
-        let delayed = {
-            let item = self.admission.item_mut();
-            self.timed.delay(&physical, &duration, item.ctx_mut())
-        };
+        let item = self.item();
+        let duration = item.ratio(&Integer::from(ticks), &Integer::from(self.scale))?;
+        let delayed = self.timed.delay(&physical, &duration, &mut item.ctx_mut());
         if delayed?.is_none() {
             return Ok(None);
         }

@@ -6743,10 +6743,10 @@ mod time_window_exact {
             },
         );
         let request = request(&world);
-        let mut item = ItemExec::new(ctx, request.limits.max_state_edge_visits);
+        let item = ItemExec::new(ctx, request.limits.max_state_edge_visits);
         let result = build_product(
             request,
-            &mut item,
+            &item,
             &Cancel::new(),
             crate::prob_world::native_operations::NativeProbabilityOperations,
         );
@@ -7314,13 +7314,13 @@ mod time_window_exact {
     fn product_of(world: &crate::timed_world::World) -> ProbProduct {
         let request = request(world);
         let root = TestRoot::new();
-        let mut item = fsl_analyze::exact_probabilistic::ItemExec::new(
+        let item = fsl_analyze::exact_probabilistic::ItemExec::new(
             root.exec(),
             request.limits.max_state_edge_visits,
         );
         match fsl_analyze::exact_probabilistic::build_product(
             request,
-            &mut item,
+            &item,
             &Cancel::new(),
             crate::prob_world::native_operations::NativeProbabilityOperations,
         ) {

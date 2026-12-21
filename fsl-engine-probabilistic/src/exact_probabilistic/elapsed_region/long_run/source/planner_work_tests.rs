@@ -10,7 +10,7 @@ use fsl_foundation::stop_record::StopCause;
 use fsl_replay_base::probability_certificate::region_key::types::ClockPlace;
 use ix_trace_rs::trace;
 
-type Admission<'a, O> = <O as ProbabilityOperations>::Admission<'a, 'static>;
+type Admission<'a, O> = <O as ProbabilityOperations>::Admission<'a>;
 type NativeKey<O> = for<'a> fn(
     &Position,
     &mut Admission<'a, O>,

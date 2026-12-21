@@ -16,5 +16,5 @@ pub(crate) fn compiled() -> ComposedUnit {
         &DependencyInput::default(),
         SpineLimits::default(),
     )
-    .unwrap_or_else(|failure| std::panic::panic_any(failure))
+    .unwrap_or_else(|refusal| panic!("compile refused: {refusal:?}"))
 }

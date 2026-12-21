@@ -52,17 +52,14 @@ impl Source {
                     bad[at] = true;
                     continue;
                 }
-                let expansion = {
-                    let item = admission.item_mut();
-                    timed.guarded_expansion_with_budget(
-                        &position.model,
-                        IdentityLimits::default(),
-                        item.ctx_mut(),
-                    )
-                };
+                let item = admission.item();
+                let expansion = timed.guarded_expansion_with_budget(
+                    &position.model,
+                    IdentityLimits::default(),
+                    &mut item.ctx_mut(),
+                );
                 let expansion =
                     expansion.map_err(|error| Error::Document(admission.refusal(error)))??;
-                let item = admission.item();
                 if let Some(finding) = expansion.undefined {
                     let stop = timed.undefined_stop(finding, &item.ctx());
                     return Err(Error::Timed(stop));

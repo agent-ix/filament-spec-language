@@ -71,7 +71,7 @@ pub(super) fn unit_for(unit: String, domain_document: Vec<u8>) -> Unit {
         &DependencyInput::default(),
         SpineLimits::default(),
     )
-    .unwrap_or_else(|failure| std::panic::panic_any(failure));
+    .expect("the ConfigVersion unit compiles");
     Unit {
         bytes: unit.into_bytes(),
         domain_document,
@@ -97,7 +97,7 @@ pub(super) fn unit_for_with_function_modes(
             function_modes,
         },
     )
-    .unwrap_or_else(|failure| std::panic::panic_any(failure));
+    .expect("the ConfigVersion unit compiles with its requested function modes");
     Unit {
         bytes: unit.into_bytes(),
         domain_document,

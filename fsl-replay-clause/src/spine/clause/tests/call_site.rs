@@ -350,7 +350,7 @@ fn call_site_locates_a_state_clause_by_name() {
         &DependencyInput::default(),
         SpineLimits::default(),
     )
-    .unwrap_or_else(|failure| std::panic::panic_any(failure));
+    .expect("the two-operation unit compiles");
     let graph = compiled.package.checker_record();
     let clause = |name: &str| -> CallSite<ClauseSite> {
         locate(&unit, &document, &ClauseName(identifier(name)))
@@ -466,7 +466,7 @@ fn function_site_names_its_function_node_and_declaration_occurrence() {
         &DependencyInput::default(),
         SpineLimits::default(),
     )
-    .unwrap_or_else(|failure| std::panic::panic_any(failure));
+    .expect("the unit compiles");
     let graph = compiled.package.checker_record();
 
     let p = site(PQ, "p");

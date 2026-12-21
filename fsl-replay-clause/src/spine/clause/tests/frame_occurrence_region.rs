@@ -16,7 +16,7 @@ fn compile(unit: &str, packages: &fsl_semantics::model::intake::ModelPackageInpu
         &DependencyInput::default(),
         SpineLimits::default(),
     )
-    .unwrap_or_else(|failure| std::panic::panic_any(failure))
+    .unwrap_or_else(|refusal| panic!("compile refused: {refusal:?}"))
 }
 
 /// The ConfigVersion unit with `earlier` inserted before `VersionUnchanged`.

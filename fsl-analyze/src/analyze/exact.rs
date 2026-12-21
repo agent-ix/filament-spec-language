@@ -718,7 +718,7 @@ struct EarlyBoundedRefutation<'a, 'p, 'e> {
     cancel: &'a Cancel,
     subject: SubjectLimits<'a>,
     tamper: Option<&'a dyn Fn(&mut ProbabilisticCounterexample)>,
-    exec: &'a mut ItemExec<'e>,
+    exec: &'a ItemExec<'e>,
 }
 
 /// Settle a bounded-always refutation from only represented rejecting paths
@@ -745,7 +745,7 @@ fn try_early_bounded_always_refutation(
         cancel,
         subject,
         tamper,
-        owner: Some(ProductOwner::Plain(exec)),
+        exec,
     } = request;
     let ProbForm::Probability {
         bound: Bound::AtLeast(threshold),
@@ -756,7 +756,7 @@ fn try_early_bounded_always_refutation(
     };
     let monitor = monitor?;
 
-    let system = match ModelSystem::new(simulation.clone(), exec.ctx_mut()) {
+    let system = match ModelSystem::new(simulation.clone(), &mut exec.ctx_mut()) {
         Ok(system) => system,
         Err(failure) => {
             return Some(build_refusal(
@@ -1350,7 +1350,7 @@ fn settled(
 fn run_timed<'a>(
     request: ProductRequest<'a>,
     cancel: &'a Cancel,
-    exec: &'a mut ItemExec<'a>,
+    exec: &'a ItemExec<'a>,
     decided: Option<bool>,
     tamper: Option<&'a dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&'a dyn Fn(&mut ProbabilisticCounterexample)>,
@@ -1398,7 +1398,7 @@ fn run_timed<'a>(
     };
     let document_limits = ProbabilityDocumentLimits::for_exact(&limits);
     let interval_limits = ProbabilityDocumentLimits::for_interval(&limits);
-    let admitted = ModelSystem::new(simulation.clone(), exec.ctx_mut());
+    let admitted = ModelSystem::new(simulation.clone(), &mut exec.ctx_mut());
     let checker = check_subject(&simulation, exec);
     if let Some(cause) = cancel.tripped() {
         return settled(ExactProbBuildIssue::Cancelled(cause), subject, exec);
@@ -2678,7 +2678,7 @@ fn mean_time_reachable_before_target(product: &ProbProduct, targets: &[bool]) ->
 fn run_timed_mean<'a>(
     request: ProductRequest<'a>,
     cancel: &'a Cancel,
-    exec: &'a mut ItemExec<'a>,
+    exec: &'a ItemExec<'a>,
     decided: Option<bool>,
     tamper: Option<&'a dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_chain: Option<&'a dyn Fn(&mut fsl_replay::TimedChain)>,
@@ -2709,7 +2709,7 @@ fn run_timed_mean<'a>(
         meter: exec.ctx().bounds().limits(),
     };
     let document_limits = ProbabilityDocumentLimits::for_exact(&limits);
-    let system = match ModelSystem::new(simulation.clone(), exec.ctx_mut()) {
+    let system = match ModelSystem::new(simulation.clone(), &mut exec.ctx_mut()) {
         Ok(system) => system,
         Err(failure) => return build_refusal(ProductRefusal::Admission(failure), subject, exec),
     };
@@ -3268,7 +3268,7 @@ fn timed_mean_configuration(
 fn region_not_built<'i>(
     request: &ProductRequest<'_>,
     cancel: &Cancel,
-    exec: &'i mut ItemExec<'i>,
+    exec: &'i ItemExec<'i>,
     _accounting: &mut accounting::Capture,
 ) -> Result<Option<bool>, Box<EngineReport>> {
     // Long-run fractions own their source-specific routing. In particular,
@@ -3290,7 +3290,7 @@ fn region_not_built<'i>(
         expansion: simulation.limits.expansion,
         meter: exec.ctx().bounds().limits(),
     };
-    let Ok(system) = ModelSystem::new(simulation, exec.ctx_mut()) else {
+    let Ok(system) = ModelSystem::new(simulation, &mut exec.ctx_mut()) else {
         return Ok(None);
     };
     let Ok(timed) = TimedSystem::for_subject(&system, request.claim.subject(), &exec.ctx()) else {
@@ -3409,11 +3409,11 @@ fn run_accounted(
     );
     let bounds = fsl_replay_spine::route::route_bounds(value, cancel);
     let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
-    let mut exec = ItemExec::new(ctx, request.limits.max_state_edge_visits);
+    let exec = ItemExec::new(ctx, request.limits.max_state_edge_visits);
     let report = run(
         request,
         cancel,
-        &mut exec,
+        &exec,
         tamper,
         tamper_witness,
         tamper_chain,
@@ -3435,8 +3435,8 @@ fn run_accounted(
 /// item outcome (`instance_stop`); `None` when the claim has what it needs or
 /// the subject does not admit (the route's own admission then reports it).
 #[implements("FR-203-AC-20", "FR-203-AC-34", "FR-203-AC-37")]
-fn instancing_stop(request: &ProductRequest<'_>, exec: &mut ItemExec<'_>) -> Option<EngineReport> {
-    let system = ModelSystem::new(request.subject.simulation.clone(), exec.ctx_mut()).ok()?;
+fn instancing_stop(request: &ProductRequest<'_>, exec: &ItemExec<'_>) -> Option<EngineReport> {
+    let system = ModelSystem::new(request.subject.simulation.clone(), &mut exec.ctx_mut()).ok()?;
     let parameters =
         crate::engine_kernel::on_each_instancing::claim_parameters(&system, request.claim.claim());
     let failure =
@@ -3478,7 +3478,7 @@ fn instancing_stop(request: &ProductRequest<'_>, exec: &mut ItemExec<'_>) -> Opt
 fn run<'item>(
     request: ProductRequest<'item>,
     cancel: &'item Cancel,
-    exec: &'item mut ItemExec<'item>,
+    exec: &'item ItemExec<'item>,
     tamper: Option<&'item dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&'item dyn Fn(&mut ProbabilisticCounterexample)>,
     tamper_chain: Option<&'item dyn Fn(&mut fsl_replay::TimedChain)>,
@@ -3702,7 +3702,7 @@ fn run<'item>(
 fn run_product<'a>(
     request: ProductRequest<'a>,
     cancel: &'a Cancel,
-    exec: &'a mut ItemExec<'a>,
+    exec: &'a ItemExec<'a>,
     tamper: Option<&'a dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&'a dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
@@ -3712,14 +3712,14 @@ fn run_product<'a>(
         return broken();
     };
     let policy_budget = Budget::from_settings(&request.limits, cancel);
-    let mut cx = ProductCx {
+    let cx = ProductCx {
         claim: request.claim,
         claims: source_probabilistic.claims(),
         limits: request.limits,
         simulation,
         policy_budget,
         cancel,
-        owner: Some(ProductOwner::Plain(exec)),
+        exec,
         tamper,
         tamper_witness,
     };
@@ -3727,18 +3727,18 @@ fn run_product<'a>(
         Ok(shape) => shape,
         Err(report) => return *report,
     };
-    let admitted = match admit_subjects(&mut cx, &shape) {
+    let admitted = match admit_subjects(&cx, &shape, exec) {
         Ok(admitted) => admitted,
         Err(report) => return *report,
     };
-    if let Some(limits) = shape.candidate_limits {
-        cx.fund_candidate(accounting::candidate(accounting, limits));
-    }
-    let built = match build_product(&mut cx, request, accounting) {
+    let mut candidate_budget = shape.candidate_limits.map(|limits| {
+        candidate::CandidateBudget::new(accounting::candidate(accounting, limits), exec)
+    });
+    let built = match build_product(&cx, request, candidate_budget.as_mut(), exec, accounting) {
         Ok(built) => built,
         Err(report) => return *report,
     };
-    let built = match resolve_build(&mut cx, &shape, admitted.stopped, built, accounting) {
+    let built = match resolve_build(&cx, &shape, admitted.stopped, built, exec, accounting) {
         Ok(built) => built,
         Err(report) => return *report,
     };
@@ -3746,7 +3746,7 @@ fn run_product<'a>(
         Ok(prepared) => prepared,
         Err(report) => return *report,
     };
-    let solution = match solve(&mut cx, &shape, &prep, accounting) {
+    let solution = match solve(&cx, &shape, &prep, exec, accounting) {
         Ok(solution) => solution,
         Err(report) => return *report,
     };
@@ -3754,7 +3754,7 @@ fn run_product<'a>(
         Ok(verdict) => verdict,
         Err(report) => return *report,
     };
-    let sys = match ClaimSystem::admit(&mut cx, admitted.system) {
+    let sys = match ClaimSystem::admit(&cx, admitted.system, exec) {
         Ok(sys) => sys,
         Err(report) => return *report,
     };
@@ -3778,12 +3778,13 @@ fn run_product<'a>(
     if let Some(report) = settle_fair_proved(
         &at,
         interval.as_ref(),
-        &mut cx,
+        &mut candidate_budget,
+        exec,
         accounting,
     ) {
         return report;
     }
-    if let Some(report) = settle_partial_lower(&at, interval.as_ref(), accounting) {
+    if let Some(report) = settle_partial_lower(&at, interval.as_ref(), exec, accounting) {
         return report;
     }
     if shape.fair_eventual && interval.is_none() && holds {
@@ -3794,14 +3795,15 @@ fn run_product<'a>(
             &at,
             interval.as_ref(),
             monitor,
-            &mut cx,
+            &mut candidate_budget,
+            exec,
             accounting,
         );
     }
     if let Some(interval) = interval {
-        return settle_interval_claim(&at, interval, monitor, &mut cx, accounting);
+        return settle_interval_claim(&at, interval, monitor, exec, accounting);
     }
-    settle_certificate(&at, monitor, &mut cx, accounting)
+    settle_certificate(&at, monitor, &mut candidate_budget, exec, accounting)
 }
 
 /// An early settlement: the report that ends the item before the route's
@@ -3825,50 +3827,16 @@ struct ProductCx<'a> {
     simulation: ModelSimulationRequest<'a>,
     policy_budget: Budget,
     cancel: &'a Cancel,
-    owner: Option<ProductOwner<'a>>,
+    exec: &'a ItemExec<'a>,
     tamper: Option<&'a dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&'a dyn Fn(&mut ProbabilisticCounterexample)>,
 }
 
-enum ProductOwner<'a> {
-    Plain(&'a mut ItemExec<'a>),
-    Funded(candidate::CandidateBudget<'a, 'a>),
-}
-
 impl ProductCx<'_> {
-    fn item(&self) -> &ItemExec<'_> {
-        match self.owner.as_ref().expect("product owner is present") {
-            ProductOwner::Plain(item) => item,
-            ProductOwner::Funded(candidate) => candidate.item(),
-        }
-    }
-
-    fn item_mut(&mut self) -> &mut ItemExec<'_> {
-        match self.owner.as_mut().expect("product owner is present") {
-            ProductOwner::Plain(item) => item,
-            ProductOwner::Funded(candidate) => candidate.item_mut(),
-        }
-    }
-
-    fn candidate_mut(&mut self) -> Option<&mut candidate::CandidateBudget<'_, '_>> {
-        match self.owner.as_mut().expect("product owner is present") {
-            ProductOwner::Plain(_) => None,
-            ProductOwner::Funded(candidate) => Some(candidate),
-        }
-    }
-
-    fn fund_candidate(&mut self, limits: ProbabilityDocumentLimits) {
-        let owner = self.owner.take().expect("product owner is present");
-        self.owner = Some(match owner {
-            ProductOwner::Plain(item) => ProductOwner::Funded(candidate::CandidateBudget::new(limits, item)),
-            ProductOwner::Funded(candidate) => ProductOwner::Funded(candidate),
-        });
-    }
-
     fn subject(&self) -> SubjectLimits<'_> {
         SubjectLimits {
             expansion: self.simulation.limits.expansion,
-            meter: self.item().ctx().bounds().limits(),
+            meter: self.exec.ctx().bounds().limits(),
         }
     }
 }
@@ -4029,8 +3997,9 @@ fn temporal_profile_of(
 /// refuse a bounded formula the qualified monitor does not observe.
 #[implements("FR-201-AC-62", "FR-203-AC-23")]
 fn admit_subjects<'a>(
-    cx: &mut ProductCx<'a>,
+    cx: &ProductCx<'a>,
     shape: &Shape<'_>,
+    exec: &ItemExec<'_>,
 ) -> Step<Admitted<'a>> {
     let claim = cx.claim;
     let limits = cx.limits;
@@ -4049,15 +4018,15 @@ fn admit_subjects<'a>(
                 &limits,
                 subject,
                 Some(claim),
-                cx.item(),
+                exec,
             ));
         }
-        let admitted = ModelSystem::new(simulation.clone(), cx.item_mut().ctx_mut());
+        let admitted = ModelSystem::new(simulation.clone(), &mut exec.ctx_mut());
         if let Some(cause) = cancel.tripped() {
             return stop(settled(
                 ExactProbBuildIssue::Cancelled(cause),
                 subject,
-                cx.item(),
+                exec,
             ));
         }
         let system = match admitted {
@@ -4066,7 +4035,7 @@ fn admit_subjects<'a>(
                 return stop(build_refusal(
                     ProductRefusal::Admission(error),
                     subject,
-                    cx.item(),
+                    exec,
                 ))
             }
         };
@@ -4075,7 +4044,7 @@ fn admit_subjects<'a>(
             claim,
             document_limits,
             cancel,
-            cx.item_mut(),
+            exec,
         ) {
             match error {
                 error @ ProbabilityDocumentError::UndefinedPredicate(_) => {
@@ -4091,7 +4060,7 @@ fn admit_subjects<'a>(
                     limit: fsl_replay::ProbabilityDocumentLimit::States,
                     ..
                 } => reward_subject_stopped = Some(error),
-                error => return stop(document_failure_at_claim(error, subject, claim, cx.item())),
+                error => return stop(document_failure_at_claim(error, subject, claim, exec)),
             }
         }
         Some(system)
@@ -4099,13 +4068,13 @@ fn admit_subjects<'a>(
         None
     };
     let state_subject_system = if state_predicate {
-        let system = match ModelSystem::new(simulation.clone(), cx.item_mut().ctx_mut()) {
+        let system = match ModelSystem::new(simulation.clone(), &mut exec.ctx_mut()) {
             Ok(system) => system,
             Err(error) => {
                 return stop(build_refusal(
                     ProductRefusal::Admission(error),
                     subject,
-                    cx.item(),
+                    exec,
                 ))
             }
         };
@@ -4113,24 +4082,24 @@ fn admit_subjects<'a>(
             return stop(settled(
                 ExactProbBuildIssue::Cancelled(cause),
                 subject,
-                cx.item(),
+                exec,
             ));
         }
-        if let Err(expansion) = system.try_initial(cx.item_mut().ctx_mut()) {
+        if let Err(expansion) = system.try_initial(&mut exec.ctx_mut()) {
             return stop(settled(
                 ExactProbBuildIssue::Expansion(expansion),
                 subject,
-                cx.item(),
+                exec,
             ));
         }
-        let bindings = match claim_subject::claim_bindings(&system, claim, cx.item()) {
+        let bindings = match claim_subject::claim_bindings(&system, claim, exec) {
             Ok(bindings) => bindings,
             Err(error) => {
                 return stop(document_failure_at_claim(
                     reward_admission::claim_subject_error(error),
                     subject,
                     claim,
-                    cx.item(),
+                    exec,
                 ))
             }
         };
@@ -4172,10 +4141,11 @@ struct Built {
 /// frontier, an undefined read, or a partial product no refutation covers.
 #[implements("FR-1042-AC-11", "FSpec-FR-411-AC-8")]
 fn resolve_build(
-    cx: &mut ProductCx<'_>,
+    cx: &ProductCx<'_>,
     shape: &Shape<'_>,
     admitted_stopped: Option<ProbabilityDocumentError>,
     built: (ProbBuild, Option<PropertyMonitor>),
+    exec: &ItemExec<'_>,
     accounting: &mut accounting::Capture,
 ) -> Step<Built> {
     let claim = cx.claim;
@@ -4189,7 +4159,7 @@ fn resolve_build(
     accounting::built(accounting, &built.0);
     if let Some(error) = reward_subject_stopped {
         if !matches!(built.0, ProbBuild::Partial { .. }) {
-            return stop(document_failure_at_claim(error, subject, claim, cx.item()));
+            return stop(document_failure_at_claim(error, subject, claim, exec));
         }
     }
     let (product, lower_product, monitor) = match built {
@@ -4223,14 +4193,14 @@ fn resolve_build(
                             cancel,
                             subject,
                             tamper: tamper_witness,
-                            cx.item(),
+                            exec,
                         },
                         accounting,
                     ) {
                         return stop(report);
                     }
                 }
-                return stop(max_states_limit(&limits, subject, cx.item()));
+                return stop(max_states_limit(&limits, subject, exec));
             }
             (product, Some(lower_product), monitor)
         }
@@ -4244,7 +4214,7 @@ fn resolve_build(
                 cx.cancel,
                 cx.subject(),
                 cx.tamper_witness,
-                cx.item_mut(),
+                cx.exec,
                 accounting,
             ));
         }
@@ -4292,7 +4262,7 @@ fn prepare(
     } = built;
     let solve_product = lower_product.as_ref().unwrap_or(&product);
     if let Some(error) = undefined {
-        return stop(document_failure_at_claim(error, subject, claim, cx.item()));
+        return stop(document_failure_at_claim(error, subject, claim, cx.exec));
     }
     if let Some(formula) = bounded_formula {
         let profile = temporal_profile_of(claim)?;
@@ -4353,17 +4323,18 @@ struct Solution {
 /// Solve the claim's objective over the prepared product by its form: the fair
 /// minimum, the bounded formula, or the unbounded reachability family.
 fn solve(
-    cx: &mut ProductCx<'_>,
+    cx: &ProductCx<'_>,
     shape: &Shape<'_>,
     prep: &Prepared,
+    exec: &ItemExec<'_>,
     accounting: &mut accounting::Capture,
 ) -> Step<Solution> {
     let mut solution = if shape.fair_eventual {
-        solve_fair(cx, shape, prep, accounting)?
+        solve_fair(cx, shape, prep, exec, accounting)?
     } else if shape.bounded_formula.is_some() {
         solve_bounded(cx, shape, prep, accounting)?
     } else {
-        solve_unbounded(cx, shape, prep, accounting)?
+        solve_unbounded(cx, shape, prep, exec, accounting)?
     };
     let states = prep.product.states.len();
     solution.values.truncate(states);
@@ -4374,9 +4345,10 @@ fn solve(
 /// The fair-minimum solve of an unbounded eventual claim (FR-200, FR-1041).
 #[implements("FR-1041-AC-1", "FR-1041-AC-3", "FR-1041-AC-8", "FR-1041-AC-9")]
 fn solve_fair(
-    cx: &mut ProductCx<'_>,
+    cx: &ProductCx<'_>,
     shape: &Shape<'_>,
     prep: &Prepared,
+    exec: &ItemExec<'_>,
     accounting: &mut accounting::Capture,
 ) -> Step<Solution> {
     let limits = cx.limits;
@@ -4400,11 +4372,11 @@ fn solve_fair(
         target,
         objective,
         accounting::solver(accounting, &solve_limits),
-        cx.item_mut(),
+        exec,
     ) {
         Ok(fair) => fair,
         Err(crate::exact_probabilistic::FairProductError::Product(error)) => {
-            return stop(unbounded_failure(error, &limits, subject, cx.item()));
+            return stop(unbounded_failure(error, &limits, subject, exec));
         }
         Err(_) => return stop(broken()),
     };
@@ -4419,12 +4391,12 @@ fn solve_fair(
                 return stop(broken());
             };
             let Ok(down) =
-                crate::exact_probabilistic::round_probability(value, precision, false, cx.item_mut())
+                crate::exact_probabilistic::round_probability(value, precision, false, exec)
             else {
                 return stop(broken());
             };
             let Ok(up) =
-                crate::exact_probabilistic::round_probability(value, precision, true, cx.item_mut())
+                crate::exact_probabilistic::round_probability(value, precision, true, exec)
             else {
                 return stop(broken());
             };
@@ -4452,7 +4424,7 @@ fn solve_fair(
 /// The finite-horizon solve of a bounded-formula claim (FR-1042).
 #[implements("FR-197-AC-4", "FR-203-AC-23")]
 fn solve_bounded(
-    cx: &mut ProductCx<'_>,
+    cx: &ProductCx<'_>,
     shape: &Shape<'_>,
     prep: &Prepared,
     accounting: &mut accounting::Capture,
@@ -4469,7 +4441,7 @@ fn solve_bounded(
             product,
             bound,
             accounting::bounded_solver(accounting, &limits),
-            cx.item_mut(),
+            cx.exec,
         )
         .map(|result| result.outcome)
     } else {
@@ -4477,7 +4449,7 @@ fn solve_bounded(
             product,
             bound,
             accounting::bounded_solver(accounting, &limits),
-            cx.item_mut(),
+            cx.exec,
         )
     };
     let (values, policy) = match outcome {
@@ -4493,11 +4465,11 @@ fn solve_bounded(
         }) if !bounded_fair => {
             let values = match lower
                 .iter()
-                .map(|end| end.rational(cx.item_mut()).map(ExtRational::Finite))
+                .map(|end| end.rational(cx.exec).map(ExtRational::Finite))
                 .collect::<Result<Vec<_>, _>>()
             {
                 Ok(values) => values,
-                Err(error) => return stop(bounded_solve_failure(error, &limits, subject, cx.item())),
+                Err(error) => return stop(bounded_solve_failure(error, &limits, subject, cx.exec)),
             };
             interval = Some(Interval {
                 lower,
@@ -4507,7 +4479,7 @@ fn solve_bounded(
             });
             (values, policy)
         }
-        Ok(FhResult::Bounds { .. }) => return stop(rational_bits_limit(&limits, subject, cx.item())),
+        Ok(FhResult::Bounds { .. }) => return stop(rational_bits_limit(&limits, subject, cx.exec)),
         Ok(FhResult::PrecisionBudget { lower, upper }) => {
             return stop(finite_horizon_budget(
                 bound,
@@ -4516,10 +4488,10 @@ fn solve_bounded(
                 &upper,
                 &limits,
                 subject,
-                cx.item_mut(),
+                cx.exec,
             ));
         }
-        Err(error) => return stop(bounded_solve_failure(error, &limits, subject, cx.item())),
+        Err(error) => return stop(bounded_solve_failure(error, &limits, subject, cx.exec)),
     };
     Ok(Solution {
         values,
@@ -4532,9 +4504,10 @@ fn solve_bounded(
 /// The unbounded reachability, until, always and expected-reward solve; a
 /// solve that outgrows the rational budget falls back to interval iteration.
 fn solve_unbounded(
-    cx: &mut ProductCx<'_>,
+    cx: &ProductCx<'_>,
     shape: &Shape<'_>,
     prep: &Prepared,
+    exec: &ItemExec<'_>,
     accounting: &mut accounting::Capture,
 ) -> Step<Solution> {
     let claim = cx.claim;
@@ -4561,7 +4534,7 @@ fn solve_unbounded(
                 &until,
                 objective,
                 accounting::solver(accounting, &limits),
-                cx.item_mut(),
+                exec,
             )
         }
         ProbForm::Reach {
@@ -4572,7 +4545,7 @@ fn solve_unbounded(
             target,
             objective,
             accounting::solver(accounting, &limits),
-            cx.item_mut(),
+            exec,
         ),
         ProbForm::ExpectedReward { reward, .. } => decide_expected_reward(
             solve_product,
@@ -4580,14 +4553,14 @@ fn solve_unbounded(
             reward.as_str(),
             objective,
             accounting::solver(accounting, &limits),
-            cx.item_mut(),
+            exec,
         ),
         _ => decide_reachability(
             solve_product,
             target,
             objective,
             accounting::solver(accounting, &limits),
-            cx.item_mut(),
+            exec,
         ),
     };
     let result = result.and_then(|solved| {
@@ -4605,7 +4578,7 @@ fn solve_unbounded(
         Err(UnboundedError::MaxRationalBits) if shape.bounded_formula.is_none() => {
             solve_cyclic_interval(cx, shape, prep, &mut interval, accounting)?
         }
-        Err(error) => return stop(unbounded_failure(error, &limits, subject, cx.item())),
+        Err(error) => return stop(unbounded_failure(error, &limits, subject, cx.exec)),
     };
     Ok(Solution {
         values: solved.values,
@@ -4619,7 +4592,7 @@ fn solve_unbounded(
 /// threshold by interval iteration (FR-1042) where the subject allows one.
 #[implements("FR-198-AC-8", "FR-198-AC-10", "FR-203-AC-23", "FR-203-AC-24")]
 fn solve_cyclic_interval(
-    cx: &mut ProductCx<'_>,
+    cx: &ProductCx<'_>,
     shape: &Shape<'_>,
     prep: &Prepared,
     interval: &mut Option<Interval>,
@@ -4649,13 +4622,13 @@ fn solve_cyclic_interval(
         shape_limits.max_rational_bits = u64::MAX;
         match acyclic_subject(
             cx.simulation.clone(),
-            cx.item(),
+            cx.exec,
             &shape_limits,
             cancel,
             subject,
         ) {
             Ok(true) => {}
-            Ok(false) => return stop(rational_bits_limit(&limits, subject, cx.item())),
+            Ok(false) => return stop(rational_bits_limit(&limits, subject, cx.exec)),
             Err(report) => return stop(*report),
         }
     }
@@ -4679,7 +4652,7 @@ fn solve_cyclic_interval(
                 objective,
                 threshold,
                 accounting::interval_solver(accounting, &limits),
-                cx.item_mut(),
+                cx.exec,
             )
         }
         ProbForm::Reach {
@@ -4687,12 +4660,12 @@ fn solve_cyclic_interval(
             ..
         } => {
             let complement_target = target.iter().map(|value| !value).collect::<Vec<_>>();
-            let one = match cx.item_mut().one() {
+            let one = match cx.exec.one() {
                 Ok(one) => one,
                 Err(Fail::Stopped(record)) => return stop(stopped(&record)),
                 Err(Fail::Kernel(_)) => return stop(broken()),
             };
-            let complement_threshold = match arithmetic::sub(cx.item_mut(), &one, threshold) {
+            let complement_threshold = match arithmetic::sub(cx.exec, &one, threshold) {
                 Ok(value) => value,
                 Err(Fail::Stopped(record)) => return stop(stopped(&record)),
                 Err(Fail::Kernel(_)) => return stop(broken()),
@@ -4707,7 +4680,7 @@ fn solve_cyclic_interval(
                 complement_objective,
                 &complement_threshold,
                 accounting::interval_solver(accounting, &limits),
-                cx.item_mut(),
+                cx.exec,
             ) {
                 Ok(crate::exact_probabilistic::UnboundedOutcome::Bounds {
                     lower,
@@ -4716,15 +4689,13 @@ fn solve_cyclic_interval(
                     sweeps,
                     policy,
                 }) => {
-                    let mut complement = |values: &[crate::exact_probabilistic::Dyadic]| {
+                    let complement = |values: &[crate::exact_probabilistic::Dyadic]| {
                         values
                             .iter()
-                            .map(|value| complement_dyadic(value, cx.item_mut()))
+                            .map(|value| complement_dyadic(value, cx.exec))
                             .collect::<Result<Vec<_>, _>>()
                     };
-                    let complemented = (complement(&upper), complement(&lower));
-                    drop(complement);
-                    let (lower, upper) = match complemented {
+                    let (lower, upper) = match (complement(&upper), complement(&lower)) {
                         (Ok(lower), Ok(upper)) => (lower, upper),
                         (Err(Fail::Stopped(record)), _) | (_, Err(Fail::Stopped(record))) => {
                             return stop(stopped(&record))
@@ -4746,20 +4717,20 @@ fn solve_cyclic_interval(
                                 UnboundedError::InvalidState,
                                 &limits,
                                 subject,
-                                cx.item(),
+                                cx.exec,
                             ));
                         };
-                        let one = match cx.item_mut().one() {
+                        let one = match cx.exec.one() {
                             Ok(one) => one,
                             Err(Fail::Stopped(record)) => return stop(stopped(&record)),
                             Err(Fail::Kernel(_)) => return stop(broken()),
                         };
-                        let complement = match arithmetic::sub(cx.item_mut(), &one, finite) {
+                        let complement = match arithmetic::sub(cx.exec, &one, finite) {
                             Ok(value) => value,
                             Err(Fail::Stopped(record)) => return stop(stopped(&record)),
                             Err(Fail::Kernel(_)) => return stop(broken()),
                         };
-                        *finite = match arithmetic::copy(cx.item_mut(), &complement) {
+                        *finite = match arithmetic::copy(cx.exec, &complement) {
                             Ok(value) => value,
                             Err(Fail::Stopped(record)) => return stop(stopped(&record)),
                             Err(Fail::Kernel(_)) => return stop(broken()),
@@ -4771,15 +4742,13 @@ fn solve_cyclic_interval(
                     lower,
                     upper,
                 }) => {
-                    let mut complement = |values: &[crate::exact_probabilistic::Dyadic]| {
+                    let complement = |values: &[crate::exact_probabilistic::Dyadic]| {
                         values
                             .iter()
-                            .map(|value| complement_dyadic(value, cx.item_mut()))
+                            .map(|value| complement_dyadic(value, cx.exec))
                             .collect::<Result<Vec<_>, _>>()
                     };
-                    let complemented = (complement(&upper), complement(&lower));
-                    drop(complement);
-                    let (lower, upper) = match complemented {
+                    let (lower, upper) = match (complement(&upper), complement(&lower)) {
                         (Ok(lower), Ok(upper)) => (lower, upper),
                         (Err(Fail::Stopped(record)), _) | (_, Err(Fail::Stopped(record))) => {
                             return stop(stopped(&record))
@@ -4805,7 +4774,7 @@ fn solve_cyclic_interval(
                 objective,
                 threshold,
                 accounting::interval_solver(accounting, &limits),
-                cx.item_mut(),
+                cx.exec,
             ) {
                 Ok(crate::exact_probabilistic::ExpectedRewardOutcome::Bounds {
                     lower,
@@ -4837,7 +4806,7 @@ fn solve_cyclic_interval(
             objective,
             threshold,
             accounting::interval_solver(accounting, &limits),
-            cx.item_mut(),
+            cx.exec,
         ),
     };
     let solved = match interval_result {
@@ -4851,11 +4820,11 @@ fn solve_cyclic_interval(
         }) => {
             let values = match lower
                 .iter()
-                .map(|end| end.rational(cx.item_mut()).map(ExtRational::Finite))
+                .map(|end| end.rational(cx.exec).map(ExtRational::Finite))
                 .collect::<Result<Vec<_>, _>>()
             {
                 Ok(values) => values,
-                Err(error) => return stop(bounded_solve_failure(error, &limits, subject, cx.item())),
+                Err(error) => return stop(bounded_solve_failure(error, &limits, subject, cx.exec)),
             };
             *interval = Some(Interval {
                 lower,
@@ -4873,18 +4842,18 @@ fn solve_cyclic_interval(
             }
         }
         Ok(crate::exact_probabilistic::UnboundedOutcome::PrecisionBudget { lower, upper }) => {
-            let (lower, upper) = match claim_ends(bound, &prep.starts, &lower, &upper, cx.item_mut()) {
+            let (lower, upper) = match claim_ends(bound, &prep.starts, &lower, &upper, cx.exec) {
                 Ok(Some(ends)) => ends,
                 Ok(None) => return stop(broken()),
                 Err(ClaimEndsFailure::Interval(error)) => {
-                    return stop(bounded_solve_failure(error, &limits, subject, cx.item()))
+                    return stop(bounded_solve_failure(error, &limits, subject, cx.exec))
                 }
                 Err(ClaimEndsFailure::Arithmetic(Fail::Stopped(record))) => {
                     return stop(stopped(&record))
                 }
                 Err(ClaimEndsFailure::Arithmetic(Fail::Kernel(_))) => return stop(broken()),
             };
-            return stop(precision_budget(lower, upper, subject, cx.item()));
+            return stop(precision_budget(lower, upper, subject, cx.exec));
         }
         Ok(crate::exact_probabilistic::UnboundedOutcome::Stopped(limit)) => {
             let (limit, value) = match limit {
@@ -4905,17 +4874,17 @@ fn solve_cyclic_interval(
                         UnboundedError::MaxRationalBits,
                         &limits,
                         subject,
-                        cx.item(),
+                        cx.exec,
                     ));
                 }
             };
             return stop(settled(
                 ExactProbBuildIssue::Limit { limit, value },
                 subject,
-                cx.item(),
+                cx.exec,
             ));
         }
-        Err(error) => return stop(unbounded_failure(error, &limits, subject, cx.item())),
+        Err(error) => return stop(unbounded_failure(error, &limits, subject, cx.exec)),
     };
     Ok(solved)
 }
@@ -5003,7 +4972,7 @@ fn claim_ends(
 #[implements("FR-203-AC-23", "FR-203-AC-24")]
 #[implements("FR-203-AC-23", "FR-203-AC-24")]
 fn verdict(
-    cx: &mut ProductCx<'_>,
+    cx: &ProductCx<'_>,
     shape: &Shape<'_>,
     prep: &Prepared,
     solution: &Solution,
@@ -5028,7 +4997,7 @@ fn verdict(
         let replace = match selected {
             None => true,
             Some((_, previous)) => {
-                let ordering = match compare_ext_rational(value, previous, cx.item_mut()) {
+                let ordering = match compare_ext_rational(value, previous, cx.exec) {
                     Ok(ordering) => ordering,
                     Err(Fail::Stopped(record)) => return stop(stopped(&record)),
                     Err(Fail::Kernel(_)) => return stop(broken()),
@@ -5050,12 +5019,12 @@ fn verdict(
     let holds = match (aggregate, bound) {
         _ if interval.is_some() => {
             let (lower, upper) = match interval.as_ref().map(|interval| {
-                claim_ends(bound, starts, &interval.lower, &interval.upper, cx.item_mut())
+                claim_ends(bound, starts, &interval.lower, &interval.upper, cx.exec)
             }) {
                 Some(Ok(Some(ends))) => ends,
                 Some(Ok(None)) | None => return stop(broken()),
                 Some(Err(ClaimEndsFailure::Interval(error))) => {
-                    return stop(bounded_solve_failure(error, &limits, subject, cx.item()))
+                    return stop(bounded_solve_failure(error, &limits, subject, cx.exec))
                 }
                 Some(Err(ClaimEndsFailure::Arithmetic(Fail::Stopped(record)))) => {
                     return stop(stopped(&record))
@@ -5064,13 +5033,13 @@ fn verdict(
             };
             match bound {
                 Bound::AtLeast(threshold) => {
-                    match arithmetic::compare(cx.item_mut(), &lower, threshold) {
+                    match arithmetic::compare(cx.exec, &lower, threshold) {
                         Ok(ordering) => ordering != std::cmp::Ordering::Less,
                         Err(Fail::Stopped(record)) => return stop(stopped(&record)),
                         Err(Fail::Kernel(_)) => return stop(broken()),
                     }
                 }
-                Bound::AtMost(threshold) => match arithmetic::compare(cx.item_mut(), &upper, threshold) {
+                Bound::AtMost(threshold) => match arithmetic::compare(cx.exec, &upper, threshold) {
                     Ok(ordering) => ordering != std::cmp::Ordering::Greater,
                     Err(Fail::Stopped(record)) => return stop(stopped(&record)),
                     Err(Fail::Kernel(_)) => return stop(broken()),
@@ -5078,14 +5047,14 @@ fn verdict(
             }
         }
         (ExtRational::Finite(value), Bound::AtLeast(threshold)) => {
-            match arithmetic::compare(cx.item_mut(), value, threshold) {
+            match arithmetic::compare(cx.exec, value, threshold) {
                 Ok(ordering) => ordering != std::cmp::Ordering::Less,
                 Err(Fail::Stopped(record)) => return stop(stopped(&record)),
                 Err(Fail::Kernel(_)) => return stop(broken()),
             }
         }
         (ExtRational::Finite(value), Bound::AtMost(threshold)) => {
-            match arithmetic::compare(cx.item_mut(), value, threshold) {
+            match arithmetic::compare(cx.exec, value, threshold) {
                 Ok(ordering) => ordering != std::cmp::Ordering::Greater,
                 Err(Fail::Stopped(record)) => return stop(stopped(&record)),
                 Err(Fail::Kernel(_)) => return stop(broken()),
@@ -5096,7 +5065,7 @@ fn verdict(
             return stop(document_failure(
                 ProbabilityDocumentError::MixedInfiniteCoverage,
                 subject,
-                cx.item_mut(),
+                cx.exec,
             ));
         }
         _ => return stop(broken()),
@@ -5111,14 +5080,14 @@ fn verdict(
         if let Some(interval) = interval.as_ref() {
             let exact_holds = match (values.get(start.index()), bound) {
                 (Some(ExtRational::Finite(value)), Bound::AtLeast(threshold)) => {
-                    match arithmetic::compare(cx.item_mut(), value, threshold) {
+                    match arithmetic::compare(cx.exec, value, threshold) {
                         Ok(ordering) => ordering != std::cmp::Ordering::Less,
                         Err(Fail::Stopped(record)) => return stop(stopped(&record)),
                         Err(Fail::Kernel(_)) => return stop(broken()),
                     }
                 }
                 (Some(ExtRational::Finite(value)), Bound::AtMost(threshold)) => {
-                    match arithmetic::compare(cx.item_mut(), value, threshold) {
+                    match arithmetic::compare(cx.exec, value, threshold) {
                         Ok(ordering) => ordering != std::cmp::Ordering::Greater,
                         Err(Fail::Stopped(record)) => return stop(stopped(&record)),
                         Err(Fail::Kernel(_)) => return stop(broken()),
@@ -5133,39 +5102,39 @@ fn verdict(
                 ) else {
                     return stop(broken());
                 };
-                let lower = match lower.rational(cx.item_mut()) {
+                let lower = match lower.rational(cx.exec) {
                     Ok(value) => value,
                     Err(error) => {
-                        return stop(bounded_solve_failure(error, &limits, subject, cx.item()))
+                        return stop(bounded_solve_failure(error, &limits, subject, cx.exec))
                     }
                 };
-                let upper = match upper.rational(cx.item_mut()) {
+                let upper = match upper.rational(cx.exec) {
                     Ok(value) => value,
                     Err(error) => {
-                        return stop(bounded_solve_failure(error, &limits, subject, cx.item()))
+                        return stop(bounded_solve_failure(error, &limits, subject, cx.exec))
                     }
                 };
-                let lower = match arithmetic::copy_boxed(cx.item_mut(), &lower) {
-                    Ok(value) => value,
-                    Err(error) => {
-                        return stop(document_failure(
-                            candidate::arithmetic_error(error),
-                            subject,
-                            cx.item(),
-                        ))
-                    }
-                };
-                let upper = match arithmetic::copy_boxed(cx.item_mut(), &upper) {
+                let lower = match arithmetic::copy_boxed(cx.exec, &lower) {
                     Ok(value) => value,
                     Err(error) => {
                         return stop(document_failure(
                             candidate::arithmetic_error(error),
                             subject,
-                            cx.item(),
+                            cx.exec,
                         ))
                     }
                 };
-                return stop(precision_budget(lower, upper, subject, cx.item()));
+                let upper = match arithmetic::copy_boxed(cx.exec, &upper) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        return stop(document_failure(
+                            candidate::arithmetic_error(error),
+                            subject,
+                            cx.exec,
+                        ))
+                    }
+                };
+                return stop(precision_budget(lower, upper, subject, cx.exec));
             }
         }
     }
@@ -5190,7 +5159,7 @@ fn qualified_monitor(
                 &cx.limits,
                 subject,
                 Some(claim),
-                cx.item_mut(),
+                cx.exec,
             ))
         }
     };
@@ -5201,7 +5170,7 @@ fn qualified_monitor(
         cx.limits.model.max_automaton_states,
     ) {
         Ok(monitor) => Ok(monitor),
-        Err(error) => stop(bounded_monitor_failure(error, subject, claim, cx.item())),
+        Err(error) => stop(bounded_monitor_failure(error, subject, claim, cx.exec)),
     }
 }
 
@@ -5237,8 +5206,9 @@ impl<'a> ClaimSystem<'a> {
     /// Admit the claim's item identity, system, checker and bindings, reusing
     /// the system the form already admitted.
     fn admit(
-        cx: &mut ProductCx<'a>,
+        cx: &ProductCx<'a>,
         system: Option<ModelSystem<'a>>,
+        exec: &ItemExec<'_>,
     ) -> Step<Self> {
         let claim = cx.claim;
         let limits = cx.limits;
@@ -5253,20 +5223,20 @@ impl<'a> ClaimSystem<'a> {
                     &limits,
                     subject,
                     Some(claim),
-                    cx.item(),
+                    exec,
                 ))
             }
         };
         let admitted = match system {
             Some(system) => Ok(system),
-            None => ModelSystem::new(simulation.clone(), cx.item_mut().ctx_mut()),
+            None => ModelSystem::new(simulation.clone(), &mut *exec.ctx_mut()),
         };
-        let checker = check_subject(simulation, cx.item());
+        let checker = check_subject(simulation, exec);
         if let Some(cause) = cancel.tripped() {
             return stop(settled(
                 ExactProbBuildIssue::Cancelled(cause),
                 subject,
-                cx.item(),
+                exec,
             ));
         }
         let Ok(system) = admitted else {
@@ -5275,14 +5245,14 @@ impl<'a> ClaimSystem<'a> {
         let Some(Ok(checker)) = checker else {
             return stop(broken());
         };
-        let bindings = match claim_subject::claim_bindings(&system, claim, cx.item()) {
+        let bindings = match claim_subject::claim_bindings(&system, claim, exec) {
             Ok(bindings) => bindings,
             Err(error) => {
                 return stop(document_failure_at_claim(
                     reward_admission::claim_subject_error(error),
                     subject,
                     claim,
-                    cx.item(),
+                    exec,
                 ))
             }
         };
@@ -5401,7 +5371,7 @@ fn settle_fair_proved<'s, 'exec>(
                     values.push(ExtRational::Finite(value));
                 }
                 let certificate =
-                    candidate::values(product, bindings, &values, candidate_budget)?;
+                    candidate::values(product, bindings, &values, candidate_budget, exec)?;
                 let document = proof_document::probability_proof_document(
                     system,
                     claim,
@@ -5457,7 +5427,7 @@ fn settle_fair_proved<'s, 'exec>(
         let Some(candidate_budget) = candidate_budget.as_mut() else {
             return Some(broken());
         };
-        let certificate = match candidate::values(product, bindings, values, candidate_budget)
+        let certificate = match candidate::values(product, bindings, values, candidate_budget, exec)
         {
             Ok(certificate) => certificate,
             Err(error) => return Some(document_failure_at_claim(error, subject, claim, exec)),
@@ -5987,7 +5957,7 @@ fn settle_certificate<'exec>(
             budget,
             exec,
         ),
-        (None, _, Some(budget)) => candidate::values(product, bindings, values, budget),
+        (None, _, Some(budget)) => candidate::values(product, bindings, values, budget, exec),
         (None, _, None) => certificate_of(
             product,
             reference,
@@ -6019,7 +5989,7 @@ fn settle_certificate<'exec>(
         let Some(budget) = candidate_budget.as_mut() else {
             return broken();
         };
-        match candidate::positive_infinity_values(product, bindings, values, budget) {
+        match candidate::positive_infinity_values(product, bindings, values, budget, exec) {
             Ok(values) => values,
             Err(error) => return document_failure_at_claim(error, subject, claim, exec),
         }
@@ -6103,7 +6073,7 @@ pub(super) fn model_initial_state(
     system: &ModelSystem<'_>,
     product: &ProbProduct,
     start: crate::exact_probabilistic::ProbStateId,
-    exec: &mut ItemExec<'_>,
+    exec: &ItemExec<'_>,
 ) -> Result<Option<fsl_eval::simulation::model::ModelSimState>, fsl_eval::simulation::ExpansionStop>
 {
     let Some((index, _, _)) = product
@@ -6116,7 +6086,7 @@ pub(super) fn model_initial_state(
     let Ok(index) = usize::try_from(*index) else {
         return Ok(None);
     };
-    let initials = system.try_initial(exec.ctx_mut())?;
+    let initials = system.try_initial(&mut *exec.ctx_mut())?;
     Ok(initials.get(index).cloned())
 }
 
@@ -8017,7 +7987,7 @@ fn replay_produced_witness<
                     next.push((state, extended));
                     continue;
                 };
-                let result = system.actions(&state, exec.ctx_mut());
+                let result = system.actions(&state, &mut *exec.ctx_mut());
                 if let Some(cause) = cancel.tripped() {
                     return settled(ExactProbBuildIssue::Cancelled(cause), subject, exec);
                 }
@@ -8045,7 +8015,7 @@ fn replay_produced_witness<
                             let post_model = match system.state_key(
                                 &post,
                                 filament_semantic_value::identity_limits::IdentityLimits::default(),
-                                exec.ctx_mut(),
+                                &mut *exec.ctx_mut(),
                             ) {
                                 Ok(key) => Some(key.0),
                                 Err(fsl_eval::simulation::StateKeyError::Stopped(stop)) => {
@@ -8286,7 +8256,7 @@ fn single_initial<T>(initials: &[T]) -> Option<&T> {
 /// does, and the caller settles its failure as it settles that admission's.
 pub(super) fn check_subject<'p>(
     simulation: &ModelSimulationRequest<'p>,
-    exec: &mut ItemExec<'_>,
+    exec: &ItemExec<'_>,
 ) -> Option<Result<ProbabilityCheckSubject<'p>, AdmissionFailure>> {
     let input = ProbabilitySubjectInput {
         packages: simulation.packages,
@@ -8568,7 +8538,7 @@ fn replay_timed_refutation(
     cancel: &Cancel,
     subject: SubjectLimits<'_>,
     tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
-    exec: &mut ItemExec<'_>,
+    exec: &ItemExec<'_>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     use crate::exact_probabilistic::{produce_witness_stopping, MonitorVerdict, WitnessScope};
@@ -8660,7 +8630,7 @@ fn replay_timed_paths(
     cancel: &Cancel,
     subject: SubjectLimits<'_>,
     tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
-    exec: &mut ItemExec<'_>,
+    exec: &ItemExec<'_>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     use crate::exact_probabilistic::ProductAction;
@@ -8777,7 +8747,7 @@ fn replay_timed_paths(
                     let own = match &runs {
                         None => None,
                         Some(ran) => {
-                            let result = system.actions(&state, exec.ctx_mut());
+                            let result = system.actions(&state, &mut *exec.ctx_mut());
                             if let Some(cause) = cancel.tripped() {
                                 return settled(
                                     ExactProbBuildIssue::Cancelled(cause),
@@ -8817,7 +8787,7 @@ fn replay_timed_paths(
                                         && match system.state_key(
                                             &post,
                                             filament_semantic_value::identity_limits::IdentityLimits::default(),
-                                            exec.ctx_mut(),
+                                            &mut *exec.ctx_mut(),
                                         ) {
                                             Ok(key) => serde_json::from_slice(&key.0)
                                                 .ok()
@@ -8871,7 +8841,7 @@ fn replay_timed_paths(
                                 wanted.as_ref(),
                                 &mut charge,
                                 exec,
-                                exec.ctx_mut(),
+                                &mut *exec.ctx_mut(),
                             ) {
                                 Ok(found) => found,
                                 Err(failure) => {

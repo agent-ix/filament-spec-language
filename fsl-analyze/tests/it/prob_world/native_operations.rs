@@ -22,32 +22,24 @@ pub(crate) struct NativeProbabilityOperations;
 impl fsl_analyze::exact_probabilistic::route::ProbabilityOperations
     for NativeProbabilityOperations
 {
-    type Admission<'borrow, 'ctx> = NativeProbabilityAdmission<'borrow, 'ctx>
-    where
-        'ctx: 'borrow;
+    type Admission<'a> = NativeProbabilityAdmission<'a>;
 
     #[implements("FR-204-AC-45")]
-    fn admission<'borrow, 'ctx>(
-        &self,
-        item: &'borrow mut ItemExec<'ctx>,
-    ) -> Self::Admission<'borrow, 'ctx>
-    where
-        'ctx: 'borrow,
-    {
+    fn admission<'a>(&self, item: &'a ItemExec<'a>) -> Self::Admission<'a> {
         NativeProbabilityAdmission::new(item)
     }
 }
 
 /// Native operations holding live storage reservations against the original item.
-pub(crate) struct NativeProbabilityAdmission<'borrow, 'ctx> {
-    item: &'borrow mut ItemExec<'ctx>,
+pub(crate) struct NativeProbabilityAdmission<'a> {
+    item: &'a ItemExec<'a>,
     leases: Vec<StorageLease>,
     stopped: Option<ProbabilityDocumentError>,
 }
 
-impl<'borrow, 'ctx> NativeProbabilityAdmission<'borrow, 'ctx> {
+impl<'a> NativeProbabilityAdmission<'a> {
     #[implements("FR-204-AC-45")]
-    pub(crate) fn new(item: &'borrow mut ItemExec<'ctx>) -> Self {
+    pub(crate) fn new(item: &'a ItemExec<'a>) -> Self {
         Self {
             item,
             leases: Vec::new(),
@@ -114,7 +106,7 @@ impl<'borrow, 'ctx> NativeProbabilityAdmission<'borrow, 'ctx> {
     }
 }
 
-impl filament_canonical::Reservation for NativeProbabilityAdmission<'_, '_> {
+impl filament_canonical::Reservation for NativeProbabilityAdmission<'_> {
     #[implements("FR-204-AC-45")]
     fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
         fsl_analyze::exact_probabilistic::route::ProbabilityFunding::reserve(self, bytes)
@@ -122,16 +114,10 @@ impl filament_canonical::Reservation for NativeProbabilityAdmission<'_, '_> {
     }
 }
 
-impl<'borrow, 'ctx> fsl_analyze::exact_probabilistic::route::ProbabilityFunding<'ctx>
-    for NativeProbabilityAdmission<'borrow, 'ctx>
-where
-    'ctx: 'borrow,
+impl<'a> fsl_analyze::exact_probabilistic::route::ProbabilityFunding<'a>
+    for NativeProbabilityAdmission<'a>
 {
-    fn item(&self) -> &ItemExec<'ctx> {
-        self.item
-    }
-
-    fn item_mut(&mut self) -> &mut ItemExec<'ctx> {
+    fn item(&self) -> &'a ItemExec<'a> {
         self.item
     }
 
@@ -277,10 +263,8 @@ where
     }
 }
 
-impl<'borrow, 'ctx> fsl_analyze::exact_probabilistic::route::FundedProbability<'ctx>
-    for NativeProbabilityAdmission<'borrow, 'ctx>
-where
-    'ctx: 'borrow,
+impl<'a> fsl_analyze::exact_probabilistic::route::FundedProbability<'a>
+    for NativeProbabilityAdmission<'a>
 {
     #[implements("FR-204-AC-45")]
     fn encode_identity(
