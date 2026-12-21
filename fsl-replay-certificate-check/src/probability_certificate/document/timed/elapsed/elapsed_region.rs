@@ -1156,14 +1156,18 @@ impl<'a, 'm, 's, 'c> Context<'a, 'm, 's, 'c> {
                     )
                     .map_err(|stop| timed_stop_error(self.meter, stop))?
                     .is_some();
-            if !source
-                && (self
+            let should_admit_tail = if !source {
+                let quiescent = self
                     .timed
                     .is_quiescent(&current.state, &mut self.meter.ctx_mut())
-                    .map_err(|stop| timed_stop_error(self.meter, stop))?
+                    .map_err(|stop| timed_stop_error(self.meter, stop))?;
+                quiescent
                     || unbounded_wait
-                    || locks.contains(&self.model_projection(&current)?))
-            {
+                    || locks.contains(&self.model_projection(&current)?)
+            } else {
+                false
+            };
+            if should_admit_tail {
                 let target = self.admit(
                     &mut graph,
                     &mut indices,
