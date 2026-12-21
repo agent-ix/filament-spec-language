@@ -23,7 +23,7 @@ pub(crate) fn written_cause(
     let terminal =
         TerminalRecord::from_nonrefuting_value(RequestIndex::new(0), BackendId::new("en-1"), value)
             .expect("an inconclusive rejection needs no refutation evidence");
-    let root = crate::test_context::TestRoot::new();
+    let root = crate::route::TestRoot::new();
     let context = root.exec();
     let wire = WireLimits::new(context.bounds(), context.builder());
     let mut entry = match OutcomeItem::wire_from_terminal_using(&terminal, output_owner, &wire) {

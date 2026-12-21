@@ -358,7 +358,7 @@ impl StepMatch for ExhaustedExistential<'_> {
 /// is the engine half of the criterion.
 #[trace("TC-602", "FR-177-AC-6")]
 #[test]
-fn an_incomplete_existential_match_leaves_the_item_undecided() {
+fn a_cancelled_existential_match_propagates_its_stop() {
     let world = secure();
     let seams = world.seams();
     let outcome = world
@@ -1338,7 +1338,7 @@ fn a_witness_set_run_that_completes_inside_its_horizon_holds() {
 /// without the refusal does empty `X` at position 1.
 #[trace("TC-602", "FR-177-AC-8")]
 #[test]
-fn a_late_undefined_universal_match_and_a_refused_existential_one_rank_against_the_empty_set() {
+fn a_late_undefined_match_refutes_but_a_cancelled_existential_stop_propagates() {
     let world = World::new(
         Vault::Leaky,
         false,
@@ -1373,7 +1373,7 @@ fn a_late_undefined_universal_match_and_a_refused_existential_one_rank_against_t
     );
     assert_eq!(counterexample.trace_position, 1);
 
-    // The empty `X` the refused `μ_E` would otherwise leave at position 1.
+    // The empty `X` the cancelled `μ_E` would otherwise leave at position 1.
     let leaky = leaky();
     let empty = refuted(run(&leaky, ModelCheckLimits::default()));
     assert!(matches!(

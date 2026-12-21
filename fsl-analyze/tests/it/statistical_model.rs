@@ -3318,7 +3318,10 @@ fn two_symmetric_servers_run_one_test() {
         refusal,
         StatisticalRefusal::Symmetry(SymmetryRefusal::NotSymmetric { declaration: 0, .. })
     ));
-    assert!(settle_statistical_refusal(refusal, TestRoot::new().exec().route()).is_err());
+    assert!(matches!(
+        settle_statistical_refusal(refusal, TestRoot::new().exec().route()),
+        Err(fsl_replay::settle::UnsettledRefusal::Symmetry)
+    ));
 }
 
 /// Checks FR-189-AC-3's symmetry clause under each workload: workload

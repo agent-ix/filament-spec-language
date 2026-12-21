@@ -41,7 +41,7 @@ fn compile(directory: &Path, unit: &str, members: Value) {
     let mut request = json!({"models": [], "program": {"source": source("unit.native")},
         "output": {"package": "package.json"},
         "handoff": {"directory": "handoff", "package_name": "w60-unit",
-            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}});
+            "native_join": {"storage": 1_u64 << 24}}});
     for (key, value) in members.as_object().into_iter().flatten() {
         request[key] = value.clone();
     }

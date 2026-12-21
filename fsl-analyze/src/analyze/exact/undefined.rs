@@ -1127,6 +1127,8 @@ mod receipt_tests {
         let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
         let cancel = Cancel::new();
         let limits = crate::exact_probabilistic::ExactProbLimits::default();
+        let root = crate::test_context::TestRoot::with_cancel(&cancel);
+        let exec = ItemExec::new(root.exec(), u64::MAX);
         let ProbBuild::Undefined(path) = crate::exact_probabilistic::build_product(
             ProductRequest {
                 subject: fsl_eval::model_subject::ModelSubject {
@@ -1136,6 +1138,7 @@ mod receipt_tests {
                 claim,
                 limits: limits.clone(),
             },
+            &exec,
             &cancel,
             candidate::NativeProbabilityOperations,
         )
@@ -1143,8 +1146,6 @@ mod receipt_tests {
             panic!("first actual undefined post");
         };
         let system = world.system();
-        let root = crate::test_context::TestRoot::with_cancel(&cancel);
-        let exec = ItemExec::new(root.exec(), u64::MAX);
         let (witness, spelled) =
             materialize_inner(&system, claim, &path, None, &limits, &cancel, &exec)
                 .expect("original materialization");
@@ -1195,6 +1196,7 @@ mod receipt_tests {
                 claim: every_claim,
                 limits: limits.clone(),
             },
+            &exec,
             &cancel,
             candidate::NativeProbabilityOperations,
         )

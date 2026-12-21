@@ -92,9 +92,8 @@ fn local_task_conversion_refusal_preserves_required_and_optional_siblings() {
                 serde_json::from_value(node["node_id"].clone()).unwrap();
             (keys
                 .key_in_row(at, &id, fixture_bounds(), fixture_storage())
-                .ok()
-                .as_ref()
-                == Some(&target))
+                .expect("the admitted task row identity fits fixture bounds")
+                == target)
             .then_some(at)
         })
         .expect("the exact authenticated task node, resolving its own operand row");

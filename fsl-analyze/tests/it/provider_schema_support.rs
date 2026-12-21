@@ -26,3 +26,14 @@ pub(crate) fn assert_valid(compiled: &jsonschema::JSONSchema, instance: &Value, 
         panic!("{what} violates the schema: {errors:?}\n{instance}");
     }
 }
+
+/// Add the schema's required frontier-visit member to a diagnostic grant
+/// fixture when testing a published schema revision ahead of the native type.
+pub(crate) fn with_max_frontier_visits(mut instance: Value, visits: u64) -> Value {
+    let expansion_limits = instance
+        .get_mut("expansion_limits")
+        .and_then(Value::as_object_mut)
+        .expect("diagnostic grant fixture has expansion limits");
+    expansion_limits.insert("max_frontier_visits".to_owned(), json!(visits.to_string()));
+    instance
+}

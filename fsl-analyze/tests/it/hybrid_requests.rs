@@ -484,7 +484,7 @@ fn package_hybrid_preserves_original_preparation_denial_and_cancellation() {
     let (engine, seen) = answering("hybrid-fixture", |_| panic!("preparation must stop"));
     let mut engines = Engines::fsl().unwrap();
     engines.with(engine).unwrap();
-    let run = |budget, cancel: &Cancel| {
+    let run = |cancel: &Cancel| {
         let result = settle_package_run(
             PackageRun {
                 package: &bare,
@@ -507,7 +507,6 @@ fn package_hybrid_preserves_original_preparation_denial_and_cancellation() {
                 items: Some(&selections),
                 engines: &engines,
                 limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),
-                budget,
                 certification: Default::default(),
                 invocation: None,
                 source_observation: None,
@@ -559,7 +558,7 @@ fn package_hybrid_preserves_original_preparation_denial_and_cancellation() {
     cancelled.cancel(CancelCause::Requested);
     let fixture = FixtureContext::new().with_cancel(cancelled);
     assert!(matches!(
-        run(fsl_package_base::V2ReadLimits::fixture().native_join_budget(fixture.bounds()), fixture.bounds().cancel()),
+        run(fixture.bounds().cancel()),
         InputPreparationStop::Cancelled { cause: CancelCause::Requested }
     ));
 }
@@ -832,10 +831,10 @@ fn package_hybrid_process_transport_projects_only_the_request_item() {
 fn package_hybrid_process_validation_preserves_its_original_stops() {
     use crate::analyze_cli_support::{package_selection_named, Fr290, HANDOFF};
     use filament_contract_model::{
-        read_checked_package_with_budget, CheckedPackageBudgetedDispatchResult,
-        CheckedPackageEvidence, CheckedPackageReadLimits,
+        read_checked_package_bounded, CheckedPackageDispatchResult, CheckedPackageEvidence,
+        CheckedPackageReadLimits,
     };
-    use filament_exact::{Cancel, CancelCause, Stop, StorageBudget, StorageClass};
+    use filament_exact::{Cancel, CancelCause, PhysicalStop, Stop, StorageBudget, StorageClass};
     use fsl_analyze::analyze::document::{
         settle_package_run, AnalyzeDocumentError, PackageRun, PackageRunError,
     };
@@ -844,8 +843,8 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
         HybridProcessExchange, SubjectBinding,
     };
     use fsl_package::{
-        AdmittedDependencyPackage, BarePackage, DependencyArtifact, PackageAdmissionReaderFailure,
-        ReadEqualityRows, ReadIdentityRows,
+        AdmittedDependencyPackage, BarePackage, DependencyArtifact,
+        PackageAdmissionReaderFailure, ReadEqualityRows, ReadIdentityRows,
     };
     const BACKEND: &str = "hybrid-transport-stop";
     #[derive(Debug, Default)]
@@ -951,10 +950,8 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
         }
         let fixture = FixtureContext::new().with_cancel(cancel);
         let cancel = fixture.bounds().cancel();
-        let storage = StorageBudget::new(StorageClass::Builder, storage_bytes);
-        let budget = fsl_package_base::V2ReadLimits::fixture()
-            .native_join_budget(fixture.bounds())
-            .with_execution(fixture.bounds(), &storage);
+        let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        limits.read.storage = storage_bytes;
         let descriptor = descriptor_of(&json!({
             "backend": BACKEND, "dynamics": ["hybrid"],
             "advertises": [
@@ -996,8 +993,7 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
                 },
                 items: Some(&selections),
                 engines: &engines,
-                limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),
-                budget,
+                limits,
                 certification: Default::default(),
                 invocation: None,
                 source_observation: None,
@@ -1017,18 +1013,20 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
     );
     let fixture = FixtureContext::new();
     let storage = StorageBudget::new(StorageClass::Builder, 0);
-    let mut expected_budget = fsl_package_base::V2ReadLimits::fixture()
-        .native_join_budget(fixture.bounds())
-        .with_execution(fixture.bounds(), &storage);
-    let expected = match read_checked_package_with_budget(
+    let expected = match read_checked_package_bounded(
         &dependencies[0].bytes,
         CheckedPackageReadLimits::bounded(),
         &evidence,
-        &mut expected_budget,
+        fixture.bounds(),
+        &storage,
     ) {
-        CheckedPackageBudgetedDispatchResult::Stopped(original) => original,
+        CheckedPackageDispatchResult::Stopped(original) => original,
         other => panic!("expected the dependency's live-storage stop: {other:?}"),
     };
+    assert!(matches!(
+        &expected,
+        Stop::Physical(PhysicalStop::WorkspaceLimit { bound: 0, .. })
+    ));
     let (limited, exchange) = run(0, false);
     assert_eq!(exchange, 0);
     let refusal = match limited {
