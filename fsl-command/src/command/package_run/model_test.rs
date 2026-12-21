@@ -42,8 +42,11 @@ pub(super) fn prepare(
         ));
     }
     let stage = overrides.spine_limits();
-    let bounds = super::route_bounds(
-        overrides.accounting_over(fsl_replay_base::limits::default_value_limits()),
+    let bounds = fsl_replay_spine::route::route_bounds(
+        super::super::overrides::effective_value_limits(
+            fsl_replay_base::limits::default_value_limits(),
+            overrides,
+        ),
         cancel,
     );
     let route =
@@ -86,7 +89,9 @@ pub(super) fn prepare(
         packages: admitted.packages,
         model_limits: stage.model,
         read_limits: stage.imports,
-        emit_output_bytes: stage.emit.output_bytes,
+        emit_output_bytes: super::super::overrides::stated_emit(overrides).unwrap_or_else(|| {
+            fsl_replay::spine::PackageEmissionLimits::default().output_bytes
+        }),
         work: super::Work::ModelTest(Box::new(Work {
             selection,
             directory: directory.to_owned(),

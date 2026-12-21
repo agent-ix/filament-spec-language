@@ -872,10 +872,7 @@ pub(super) fn prepare(
     );
     let effective = super::overrides::effective_limits(
         super::overrides::RunRoute::ModelBasedTest,
-        super::overrides::RequestLimits {
-            accounting: published.value,
-            observation: None,
-        },
+        super::overrides::RequestLimits::default(),
         overrides,
     )?;
     let limits = effective.spine;

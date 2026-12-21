@@ -154,7 +154,7 @@ impl RunCause {
             Self::NativeStop(stop) => fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).0,
             Self::ModelBasedPlan(error) => {
                 use filament_semantic_value::catalog::CatalogCoded;
-                Code::from_code(CatalogCoded::catalog_code(error).code())
+                Code::from_code(CatalogCoded::catalog_code(&**error).code())
                     .unwrap_or(Code::RuntimeInvariant)
             }
             Self::PlanTimedPredicate(_) => self

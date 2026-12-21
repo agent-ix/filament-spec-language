@@ -10,7 +10,7 @@ use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply};
 use fsl_foundation::{Setting, SettingLimits, VALUE_SETTINGS};
 use fsl_replay::spine::{RequestClocks, SpineLimits};
 use fsl_replay::CallerLimits;
-use fsl_replay_base::limits::default_value_limits;
+use fsl_replay_base::limits::{default_value_limits, ValueLimitsExt};
 use fsl_semantics::model::observation::ObservationLimits;
 use fsl_semantics::model::population::PopulationAdmissionLimits;
 use ix_trace_rs::implements;
@@ -406,12 +406,7 @@ pub(super) fn refuse_request_clocks(route: RunRoute, clocks: &RequestClocks) -> 
 #[implements("FR-255-AC-59")]
 pub(super) fn admit(route: RunRoute, overrides: &RequestOverrides<'_>) -> Result<()> {
     // Every override member is named, so a new one is decided here.
-    let RequestOverrides {
-        value_limits,
-        clocks,
-        output,
-        limits,
-    } = *overrides;
+    let RequestOverrides { clocks, output, limits } = *overrides;
     let reads = route.reads();
     if output.is_some() && !reads.output {
         return Err(unapplied(route, "output"));
@@ -419,16 +414,7 @@ pub(super) fn admit(route: RunRoute, overrides: &RequestOverrides<'_>) -> Result
     if clocks.is_some() && !reads.clocks {
         return Err(unapplied(route, "clocks"));
     }
-    let named = value_limits
-        .into_iter()
-        .flatten()
-        .map(|(name, _)| *name)
-        .chain(
-            limits
-                .into_iter()
-                .flatten()
-                .map(|(name, _)| *name),
-        );
+    let named = limits.into_iter().flatten().map(|(name, _)| *name);
     for name in named {
         if !reads.accepts(name) {
             return Err(unapplied(route, name.name()));
@@ -463,6 +449,22 @@ pub(super) fn item_limits(overrides: &RequestOverrides<'_>) -> AnalyzeLimits {
     )
 }
 
+/// Apply the caller's named value settings to the request's value limits.
+pub(super) fn effective_value_limits(
+    base: filament_exact::ValueLimits,
+    overrides: &RequestOverrides<'_>,
+) -> filament_exact::ValueLimits {
+    ValueLimitsExt::with_entries(
+        base,
+        overrides
+            .limits
+            .into_iter()
+            .flatten()
+            .filter(|(setting, _)| VALUE_SETTINGS.contains(setting))
+            .map(|(setting, bound)| (*setting, *bound)),
+    )
+}
+
 /// `base`, the limits requirement items and plan steps settle under, with each
 /// value the caller names.
 #[implements("FR-255-AC-32")]
@@ -470,7 +472,7 @@ pub(super) fn analyze_limits(
     mut base: AnalyzeLimits,
     overrides: &RequestOverrides<'_>,
 ) -> AnalyzeLimits {
-    base.value = overrides.value_limits_over(base.value);
+    base.value = effective_value_limits(base.value, overrides);
     for (setting, bound) in overrides.limits.into_iter().flatten() {
         base.subject.observation.set_bound(*setting, *bound);
         base.subject.normalization.set_bound(*setting, *bound);
@@ -512,7 +514,7 @@ pub(super) fn effective_limits(
     Ok(CallerLimits {
         spine: overrides.spine_limits(),
         observation: observation.or(request.observation).unwrap_or_default(),
-        value: overrides.value_limits_over(request.value_limits),
+        value: effective_value_limits(request.value_limits, overrides),
         ..CallerLimits::default()
     })
 }
@@ -531,10 +533,6 @@ pub(super) fn command_limits(
 ) -> Result<CommandLimits> {
     admit(route, overrides)?;
     for (setting, bound) in overrides.limits.into_iter().flatten() {
-        base.set(*setting, *bound)
-            .map_err(|_| unapplied(route, setting.name()))?;
-    }
-    for (setting, bound) in overrides.accounting.into_iter().flatten() {
         base.set(*setting, *bound)
             .map_err(|_| unapplied(route, setting.name()))?;
     }

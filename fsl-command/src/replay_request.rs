@@ -13,7 +13,6 @@
 
 use std::collections::BTreeMap;
 
-use fsl_foundation::node_wire::{node_key_to_json, node_key_to_text};
 use fsl_replay::{
     DeclaredDomain, DomainKey, DomainKind, FiniteBound, Integer, ProofBound, ReplayRequestWire,
     ReplaySource, RequestTargetWire, WitnessValue,
@@ -23,7 +22,6 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use fsl_foundation::unique_json::Deep;
-use fsl_foundation::node_wire::node_key_to_json;
 
 #[cfg(test)]
 #[path = "replay_leaf_tests.rs"]

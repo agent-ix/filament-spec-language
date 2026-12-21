@@ -1062,9 +1062,7 @@ fn route_ctx(bounds: &filament_exact::Bounds) -> EvalContext<'_> {
 
 /// The value limits a value synthesis states for itself.
 fn value_limits(selection: &Selection) -> RequestLimits {
-    RequestLimits {
-        observation: None,
-    }
+    RequestLimits::default()
 }
 
 /// Run the native-run/1 synthesis selection when present.
@@ -1095,7 +1093,10 @@ pub(super) fn run_bytes(
         return Ok(None);
     };
     let request_bounds = fsl_replay_spine::route::route_bounds(
-        overrides.accounting_over(fsl_replay_base::limits::default_value_limits()),
+        super::overrides::effective_value_limits(
+            fsl_replay_base::limits::default_value_limits(),
+            overrides,
+        ),
         settle.cancel,
     );
     let request_context = route_ctx(&request_bounds);

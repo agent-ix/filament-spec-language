@@ -26,7 +26,7 @@ pub(super) fn execute(
     else {
         unreachable!("the frame adapter is selected only for a frame")
     };
-    let bounds = super::route_bounds(work.accounting, cancel);
+    let bounds = fsl_replay_spine::route::route_bounds(value_limits, cancel);
     let ctx =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     fsl_replay::spine::run_package_frame(

@@ -692,7 +692,10 @@ fn prepare_clause(
         observations.insert(key.clone(), observation);
     }
     let bounds = route_bounds(
-        overrides.accounting_over(super::call_accounting(&clause.accounting)),
+        super::overrides::effective_value_limits(
+            fsl_replay_base::limits::default_value_limits(),
+            overrides,
+        ),
         cancel,
     );
     let exec = fsl_replay_spine::route::route_exec(&bounds);
@@ -2240,7 +2243,7 @@ fn execute_inner(
                     &call.function,
                     outcome,
                     Some(output_owner(emit_output_bytes)),
-                    &route,
+                    &route_ctx,
                 )?;
                 result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
                 return Ok(result);
@@ -2314,7 +2317,7 @@ fn execute_inner(
         outcome,
         settled,
         Some(output_owner(emit_output_bytes)),
-        &route,
+        &route_ctx,
     )?;
     result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
     Ok(result)

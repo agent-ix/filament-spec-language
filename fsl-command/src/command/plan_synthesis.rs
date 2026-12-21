@@ -148,17 +148,18 @@ fn objective(
     checked: &CheckedSynthesis,
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
-    stop: impl FnOnce(Stop) -> RunCause,
+    stop_cause: impl FnOnce(Stop) -> RunCause,
 ) -> Result<PlanObjective, RunCause> {
     fsl_analyze::plan_adapter::objective(package, package_name, checked, bounds, storage)
-        .map_err(|error| objective_failure(error, stop))
+        .map_err(|error| objective_failure(error, stop_cause))
 }
 
 fn objective_failure(
     error: fsl_analyze::plan_adapter::PlanObjectiveError,
-    stop: impl FnOnce(Stop) -> RunCause,
+    stop_cause: impl FnOnce(Stop) -> RunCause,
 ) -> RunCause {
     match error {
+        fsl_analyze::plan_adapter::PlanObjectiveError::Stopped(stop) => stop_cause(stop),
         fsl_analyze::plan_adapter::PlanObjectiveError::MissingTimeSource => refusal(
             "/request/synthesis/declaration/objective",
             "invalid-value",
@@ -282,7 +283,7 @@ pub(super) fn run(
         })?;
     let effective = effective_limits(
         RunRoute::PlanSynthesis,
-        RequestLimits { observation: None },
+        RequestLimits::default(),
         overrides,
     )?;
     let limits = effective.value;
@@ -601,7 +602,7 @@ pub(super) fn run_package(
     };
     let effective = effective_limits(
         RunRoute::PackagePlanSynthesis,
-        RequestLimits { observation: None },
+        RequestLimits::default(),
         overrides,
     )?;
     let limits = effective.value;
@@ -634,11 +635,19 @@ pub(super) fn run_package(
             effective.spine.model,
             &mut budget,
         )
-        .map_err(|original| super::analyze::package_input_refusal(original, package, ctx))?
+        .map_err(|original| {
+            super::analyze::package_input_refusal(original, package, |stop| {
+                super::ctx_stop(&ctx, stop)
+            })
+        })?
         .with_reference_budget(std::sync::Arc::new(std::sync::Mutex::new(budget)), identity);
         let projected = owner
-            .project_plan(bare, &claim.declaration, ctx)
-            .map_err(|original| super::analyze::package_input_refusal(original, package, ctx))?;
+            .project_plan(bare, &claim.declaration, &mut ctx)
+            .map_err(|original| {
+                super::analyze::package_input_refusal(original, package, |stop| {
+                    super::ctx_stop(&ctx, stop)
+                })
+            })?;
         let objective = package_objective(
             bare,
             owner.refinement_world(),
@@ -690,7 +699,7 @@ pub(super) fn run_package(
                 #[cfg(not(feature = "test-support"))]
                 fault: None,
             },
-            ctx,
+            &mut ctx,
             |system, rules, result, render_ctx| {
                 render(
                     None,
@@ -731,7 +740,7 @@ pub(super) fn run_package(
                     super::analyze::package_input_refusal(
                         fsl_eval::simulation::model::PendingPackageForm::Model(original),
                         package,
-                        ctx,
+                        |stop| super::ctx_stop(&ctx, stop),
                     )
                 }
                 PlanExecutionError::Model(PlanModelError::PopulationOutOfBound {
@@ -747,10 +756,12 @@ pub(super) fn run_package(
                 ))
                 | PlanExecutionError::Search(PlanAdapterError::Search(
                     PlanSearchError::PackageInput(original),
-                )) => super::analyze::package_input_refusal(*original, package, ctx),
+                )) => super::analyze::package_input_refusal(*original, package, |stop| {
+                    super::ctx_stop(&ctx, stop)
+                }),
                 PlanExecutionError::Search(PlanAdapterError::Search(
                     PlanSearchError::PackagePolicy(original),
-                )) => super::package_run::clause_form_not_read(ctx, *original),
+                )) => super::package_run::clause_form_not_read(&ctx, *original),
                 PlanExecutionError::Search(PlanAdapterError::Source(
                     PlanReaderError::PackageUnsupported(reason),
                 )) => RunCause::SynthesisRequest {
@@ -978,12 +989,11 @@ fn source_failure(
                 None => method_failure("ordinary native reservation unexpectedly denied"),
             };
         }
-        PlanReaderError::Stopped(stop) => return RunCause::NativeStop(stop),
         PlanReaderError::Policy(fsl_eval::automaton::PolicyStateError::Stopped(stop)) => {
-            return RunCause::NativeStop(stop);
+            return RunCause::NativeStop(stop.clone());
         }
         PlanReaderError::Policy(fsl_eval::automaton::PolicyStateError::Cancelled(cause)) => {
-            return RunCause::NativeStop(filament_exact::Stop::Cancelled { cause });
+            return RunCause::NativeStop(filament_exact::Stop::Cancelled { cause: *cause });
         }
         PlanReaderError::Policy(error) => return method_failure(&error.to_string()),
         PlanReaderError::UnsupportedForm { location, .. } => location,
