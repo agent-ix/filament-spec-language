@@ -63,6 +63,8 @@ pub struct ProviderResults {
     pub diagnostics: Vec<(RequestIndex, fsl_replay::OutcomeDiagnostic)>,
     /// One request-scoped output owner shared by repeated document projections.
     output_admission: std::cell::RefCell<fsl_foundation::budget::OutputAdmission>,
+    /// The caller-bounded context used by later item and document projection.
+    route_root: crate::analyze::RouteRoot,
 }
 
 #[cfg(test)]
@@ -127,7 +129,14 @@ impl ProviderResults {
             return Ok(None);
         };
         let mut output_admission = self.output_admission.borrow_mut();
-        crate::analyze::analyze_item(record, &self.counterexamples, &mut output_admission).map(Some)
+        let exec = self.route_root.exec();
+        crate::analyze::analyze_item(
+            record,
+            &self.counterexamples,
+            &exec,
+            &mut output_admission,
+        )
+        .map(Some)
     }
 
     /// The FR-286 document of these results: the one [`crate::analyze::analyze_document`]
@@ -140,9 +149,11 @@ impl ProviderResults {
         &mut self,
     ) -> Result<fsl_replay::OutcomeDocument, fsl_replay::OutcomeItemError> {
         let mut output_admission = self.output_admission.borrow_mut();
+        let exec = self.route_root.exec();
         crate::analyze::analyze_document(
             &mut self.records,
             &self.counterexamples,
+            &exec,
             &mut output_admission,
         )
         .map(|document| {
@@ -196,6 +207,7 @@ pub fn run(
     cancel: &Cancel,
     certification: CertificationPolicy,
 ) -> ProviderResults {
+    let route_root = limits.route_root(cancel);
     let run = crate::analyze::RunInput::source(package);
     match analyze_bound(
         run,
@@ -229,6 +241,7 @@ pub fn run(
                         },
                     ),
                 ),
+                route_root,
             }
         }
         Err(failure) => {
@@ -304,6 +317,7 @@ pub fn run(
                         },
                     ),
                 ),
+                route_root,
             }
         }
     }
@@ -2906,7 +2920,7 @@ pub(crate) fn settle_items(
     engines: &Engines,
     items: &[AnalyzeItem<'_>],
     cancel: &Cancel,
-    exec: &mut EvalContext<'_>,
+    exec: &EvalContext<'_>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<Settled, fsl_foundation::budget::OutputAdmissionFailure> {
     let mut settled = Settled::new();
@@ -3851,6 +3865,8 @@ mod item_projection_tests {
     #[test]
     #[trace("FR-286-AC-14")]
     fn provider_item_spends_one_request_owner_and_preserves_denial() {
+        let cancel = Cancel::new();
+        let limits = AnalyzeLimits::default();
         let results = |bytes| ProviderResults {
             records: vec![TerminalRecord::proved(
                 RequestIndex::new(0),
@@ -3865,6 +3881,7 @@ mod item_projection_tests {
                     output_bytes: bytes,
                 },
             )),
+            route_root: limits.route_root(&cancel),
         };
         let mut probe = results(100_000);
         let item = probe.item(RequestIndex::new(0)).unwrap().unwrap();

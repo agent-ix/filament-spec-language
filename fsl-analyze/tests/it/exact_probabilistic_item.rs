@@ -1666,13 +1666,15 @@ fn assert_same_horizon_zero_witness(
         system
             .state_key(
                 &reproduced.initial,
-                filament_semantic_value::identity_limits::IdentityLimits::default()
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &crate::route::TestRoot::new().exec(),
             )
             .unwrap(),
         system
             .state_key(
                 &expected.initial,
-                filament_semantic_value::identity_limits::IdentityLimits::default()
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &crate::route::TestRoot::new().exec(),
             )
             .unwrap()
     );

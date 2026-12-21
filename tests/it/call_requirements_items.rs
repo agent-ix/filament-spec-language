@@ -18,9 +18,9 @@ use fsl_replay::{
     call_requirements_for, run_with_requirements, Call, CallArgument, DependencyInput,
     ObjectEnvironment, OccurrenceKey, Value,
 };
+use fsl_replay_base::test_support::prelude::*;
 use fsl_route::request::items_from_requirements;
 use fsl_route::Registry;
-use fsl_replay_base::test_support::prelude::*;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::trace;
@@ -94,6 +94,8 @@ fn check(
         &unit.selections().models,
         packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the model is admitted");
     PackageDeclarations::assemble(raw, "fixture".to_string(), unit, models, Vec::new())
@@ -122,6 +124,7 @@ fn checked_unit(text: &str) -> fsl_replay::spine::CheckedUnit {
     )
     .expect("the unit parses")
     .into_value();
+    let fixture = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
     let models = fsl_replay::spine::select(
         &parsed,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
@@ -1015,14 +1018,17 @@ fn empty_collection_queries_return_their_defined_identity_on_the_spine() {
         crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes(),
     ])
     .expect("ConfigVersion domain package");
+    let value_fixture = FixtureContext::new();
     let sequence_type = filament_exact::CollectionType::new(
         filament_exact::CollectionKind::Sequence,
         filament_exact::ValueType::Int(
-            filament_exact::IntegerInterval::new(
+            filament_exact::IntegerInterval::construct(
                 fixture_integer_value(0),
                 fixture_integer_value(9),
+                value_fixture.bounds(),
+                value_fixture.storage(),
             )
-            .unwrap(),
+            .expect("fixture integer interval admits"),
         ),
         Some(filament_exact::CardinalityBound::new(0, 3).unwrap()),
     );
@@ -1053,9 +1059,9 @@ fn empty_collection_queries_return_their_defined_identity_on_the_spine() {
         fixture.bounds(),
         fixture.storage(),
     )
-        .map_err(failure)
-        .expect("the model selects")
-        .into_value();
+    .map_err(failure)
+    .expect("the model selects")
+    .into_value();
     let checked = fsl_replay::spine::check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -1169,7 +1175,11 @@ fn empty_collection_queries_return_their_defined_identity_on_the_spine() {
                 assert_eq!(actual, expected, "{function}");
             }
             (filament_exact::Value::Integer(actual), ExpectedValue::Integer(expected)) => {
-                assert_eq!(actual.fixture_to_string(), expected.to_string(), "{function}");
+                assert_eq!(
+                    actual.fixture_to_string(),
+                    expected.to_string(),
+                    "{function}"
+                );
             }
             (filament_exact::Value::Collection(actual), ExpectedValue::EmptySequence) => {
                 assert!(actual.elements().is_empty(), "{function}: {actual:?}")
@@ -1186,7 +1196,7 @@ fn empty_collection_queries_return_their_defined_identity_on_the_spine() {
 #[test]
 fn nested_predicate_query_preserves_nested_output_on_the_spine() {
     use filament_exact::{
-        CollectionKind, CollectionType, Integer, IntegerInterval, Value, ValueType,
+        CollectionKind, CollectionType, IntegerInterval, Value, ValueType,
     };
     use fsl_eval::value::CheckedPackageEvaluation;
     use fsl_foundation::QualifiedName;
@@ -1224,9 +1234,9 @@ fn nested_predicate_query_preserves_nested_output_on_the_spine() {
         fixture.bounds(),
         fixture.storage(),
     )
-        .map_err(failure)
-        .expect("no models are selected")
-        .into_value();
+    .map_err(failure)
+    .expect("no models are selected")
+    .into_value();
     let checked = fsl_replay::spine::check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -1242,34 +1252,49 @@ fn nested_predicate_query_preserves_nested_output_on_the_spine() {
     .expect("nested query checks")
     .into_value();
 
+    let fixture = FixtureContext::new();
     let inner_type = CollectionType::new(
         CollectionKind::Sequence,
         ValueType::Int(
-            IntegerInterval::new(fixture_integer_value(0), fixture_integer_value(9)).unwrap(),
+            IntegerInterval::construct(
+                fixture_integer_value(0),
+                fixture_integer_value(9),
+                fixture.bounds(),
+                fixture.storage(),
+            )
+            .expect("fixture integer interval admits"),
         ),
         Some(filament_exact::CardinalityBound::new(0, 3).unwrap()),
     );
     let outer_type = CollectionType::new(
         CollectionKind::Sequence,
-        ValueType::collection(inner_type.clone()),
+        ValueType::collection(
+            inner_type
+                .checked_copy(fixture.bounds(), fixture.storage())
+                .expect("fixture collection type copies within bounds"),
+        ),
         Some(filament_exact::CardinalityBound::new(0, 3).unwrap()),
     );
     let input = filament_exact::from_admitted(
         outer_type,
         vec![
             filament_exact::from_admitted(
-                inner_type.clone(),
+                inner_type
+                    .checked_copy(fixture.bounds(), fixture.storage())
+                    .expect("fixture collection type copies within bounds"),
                 vec![
                     Value::Integer(fixture_integer_value(1)),
                     Value::Integer(fixture_integer_value(0)),
                     Value::Integer(fixture_integer_value(2)),
                 ],
             ),
-            filament_exact::from_admitted(inner_type, vec![Value::Integer(fixture_integer_value(3))]),
+            filament_exact::from_admitted(
+                inner_type,
+                vec![Value::Integer(fixture_integer_value(3))],
+            ),
         ],
     );
     let original_input = format!("{input:?}");
-    let fixture = FixtureContext::new();
     let evaluate = || {
         fsl_eval::simulation::test_route::with_ctx(|ctx| {
             checked.package().call(
@@ -1305,7 +1330,7 @@ fn nested_predicate_query_preserves_nested_output_on_the_spine() {
 #[test]
 fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
     use filament_exact::{
-        CollectionKind, CollectionType, Integer, IntegerInterval, Value, ValueType,
+        CollectionKind, CollectionType, IntegerInterval, Value, ValueType,
     };
     use fsl_eval::value::CheckedPackageEvaluation;
     use fsl_foundation::QualifiedName;
@@ -1344,9 +1369,9 @@ fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
         fixture.bounds(),
         fixture.storage(),
     )
-        .map_err(failure)
-        .expect("no models are selected")
-        .into_value();
+    .map_err(failure)
+    .expect("no models are selected")
+    .into_value();
     let checked = fsl_replay::spine::check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -1363,7 +1388,13 @@ fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
     .into_value();
 
     let int_type = ValueType::Int(
-        IntegerInterval::new(fixture_integer_value(0), fixture_integer_value(9)).unwrap(),
+        IntegerInterval::construct(
+            fixture_integer_value(0),
+            fixture_integer_value(9),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("fixture integer interval admits"),
     );
     let sequence_type = CollectionType::new(
         CollectionKind::Sequence,
@@ -1371,7 +1402,9 @@ fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
         Some(filament_exact::CardinalityBound::new(0, 3).unwrap()),
     );
     let input = filament_exact::from_admitted(
-        sequence_type.clone(),
+        sequence_type
+            .checked_copy(fixture.bounds(), fixture.storage())
+            .expect("fixture collection type copies within bounds"),
         [1_i64, 1, 2]
             .into_iter()
             .map(|value| Value::Integer(fixture_integer_value(i128::from(value))))
@@ -1427,7 +1460,13 @@ fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
     let wider_sequence_type = CollectionType::new(
         CollectionKind::Sequence,
         ValueType::Int(
-            IntegerInterval::new(fixture_integer_value(0), fixture_integer_value(10)).unwrap(),
+            IntegerInterval::construct(
+                fixture_integer_value(0),
+                fixture_integer_value(10),
+                fixture.bounds(),
+                fixture.storage(),
+            )
+            .expect("fixture integer interval admits"),
         ),
         Some(filament_exact::CardinalityBound::new(0, 3).unwrap()),
     );
@@ -1459,20 +1498,29 @@ fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
     );
     let outer_type = CollectionType::new(
         CollectionKind::Sequence,
-        ValueType::collection(inner_type.clone()),
+        ValueType::collection(
+            inner_type
+                .checked_copy(fixture.bounds(), fixture.storage())
+                .expect("fixture collection type copies within bounds"),
+        ),
         Some(filament_exact::CardinalityBound::new(0, 3).unwrap()),
     );
     let nested_input = filament_exact::from_admitted(
         outer_type,
         vec![
             filament_exact::from_admitted(
-                inner_type.clone(),
+                inner_type
+                    .checked_copy(fixture.bounds(), fixture.storage())
+                    .expect("fixture collection type copies within bounds"),
                 vec![
                     Value::Integer(fixture_integer_value(1)),
                     Value::Integer(fixture_integer_value(1)),
                 ],
             ),
-            filament_exact::from_admitted(inner_type, vec![Value::Integer(fixture_integer_value(2))]),
+            filament_exact::from_admitted(
+                inner_type,
+                vec![Value::Integer(fixture_integer_value(2))],
+            ),
         ],
     );
     let outcome = evaluate("preserveNested", nested_input).expect("nested input admits");

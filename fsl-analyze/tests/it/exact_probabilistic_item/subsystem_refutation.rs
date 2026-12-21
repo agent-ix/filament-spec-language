@@ -157,10 +157,13 @@ fn call_named(world: &World, name: &str) -> ProductAction {
     .unwrap();
     let mut states = system
         .try_initial(&mut crate::route::TestRoot::new().exec())
-        .expect("the fixture native initial domain constructs")
-        .to_vec();
-    for state in states.clone() {
-        if let Ok(actions) = system.actions(&state, &mut crate::route::TestRoot::new().exec()).unwrap() {
+        .expect("the fixture native initial domain constructs");
+    let initial_count = states.len();
+    for initial_index in 0..initial_count {
+        if let Ok(actions) = system
+            .actions(&states[initial_index], &mut crate::route::TestRoot::new().exec())
+            .unwrap()
+        {
             for action in actions {
                 for draw in action.draws {
                     states.extend(draw.successors.into_iter().map(|(_, post)| post));
@@ -197,7 +200,10 @@ fn call_named(world: &World, name: &str) -> ProductAction {
                 .0
     });
     for state in states {
-        if let Ok(actions) = system.actions(&state, &mut crate::route::TestRoot::new().exec()).unwrap() {
+        if let Ok(actions) = system
+            .actions(&state, &mut crate::route::TestRoot::new().exec())
+            .unwrap()
+        {
             if let Some(action) = actions
                 .into_iter()
                 .find(|action| action.identity.operation.contains(name))
@@ -980,6 +986,7 @@ fn event_avoidance_derives_the_event_free_bottom_component_itself() {
             &system
                 .try_initial(&mut crate::route::TestRoot::new().exec())
                 .expect("the fixture native initial domain constructs")[0],
+            &mut crate::route::TestRoot::new().exec(),
         )
         .unwrap()
         .unwrap()

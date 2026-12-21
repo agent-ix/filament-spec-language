@@ -765,7 +765,7 @@ pub(crate) fn reachable(
     let mut seen = BTreeMap::new();
     let mut edges = 0;
     let mut queue: VecDeque<ModelSimState> = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .into();
     while let Some(state) = queue.pop_front() {
@@ -773,13 +773,16 @@ pub(crate) fn reachable(
             .state_key(
                 &state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &crate::route::TestRoot::new().exec(),
             )
             .expect("encodes");
         let state_key = StateKey::from_canonical_bytes(bytes);
         if seen.contains_key(&state_key) {
             continue;
         }
-        let expansion = system.successors(&state).expect("expands");
+        let expansion = system
+            .successors(&state, &mut crate::route::TestRoot::new().exec())
+            .expect("expands");
         edges += expansion.successors.len();
         queue.extend(expansion.successors.into_iter().map(|(_, next)| next));
         seen.insert(state_key, state);
@@ -992,8 +995,9 @@ fn possible_under_por_returns_holds_reduced_with_witnesses() {
         system
             .successors(
                 &system
-                    .try_initial()
-                    .expect("the fixture native initial domain constructs")[0]
+                    .try_initial(&mut crate::route::TestRoot::new().exec())
+                    .expect("the fixture native initial domain constructs")[0],
+                &mut crate::route::TestRoot::new().exec(),
             )
             .unwrap()
             .successors
@@ -1059,8 +1063,9 @@ fn possible_reachestwo_for_one_binding_uses_the_por_ample_set() {
         subject_system
             .successors(
                 &subject_system
-                    .try_initial()
-                    .expect("the fixture native initial domain constructs")[0]
+                    .try_initial(&mut crate::route::TestRoot::new().exec())
+                    .expect("the fixture native initial domain constructs")[0],
+                &mut crate::route::TestRoot::new().exec(),
             )
             .unwrap()
             .successors
@@ -1445,13 +1450,13 @@ fn positions(world: &World, keys: &[&str], path: &ModelPath) -> Vec<ModelSimStat
     let system = system(world, keys);
     let index = usize::try_from(path.initial).expect("fits");
     let mut current = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[index]
         .clone();
     let mut states = vec![current.clone()];
     for step in &path.steps {
         current = system
-            .successors(&current)
+            .successors(&current, &mut crate::route::TestRoot::new().exec())
             .expect("expands")
             .successors
             .into_iter()
@@ -1461,6 +1466,7 @@ fn positions(world: &World, keys: &[&str], path: &ModelPath) -> Vec<ModelSimStat
                         .state_key(
                             state,
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            &crate::route::TestRoot::new().exec(),
                         )
                         .expect("encodes")
                         .0
@@ -1635,13 +1641,13 @@ fn expected_steps(
 ) -> Vec<ModelStep> {
     let system = system(world, keys);
     let mut current = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[start]
         .clone();
     let mut steps = Vec::new();
     for (name, key) in ops {
         let (transition, next) = system
-            .successors(&current)
+            .successors(&current, &mut crate::route::TestRoot::new().exec())
             .expect("expands")
             .successors
             .into_iter()
@@ -1652,6 +1658,7 @@ fn expected_steps(
                         .state_key(
                             &current,
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            &crate::route::TestRoot::new().exec(),
                         )
                         .expect("encodes")
                         .0
@@ -1667,6 +1674,7 @@ fn expected_steps(
                 .state_key(
                     &next,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &crate::route::TestRoot::new().exec(),
                 )
                 .expect("encodes")
                 .0

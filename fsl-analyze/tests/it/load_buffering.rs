@@ -1267,16 +1267,19 @@ fn a_no_write_rmw_load_can_change_a_local_field_without_writing_shared_memory() 
     let system = case
         .system(&selection(Ra), RaMemory::default())
         .expect("RA system");
-    let initial = system.try_initial().expect("initial states").remove(0);
+    let initial = system
+        .try_initial(&mut crate::route::TestRoot::new().exec())
+        .expect("initial states")
+        .remove(0);
     let forked = system
-        .successors(&initial)
+        .successors(&initial, &mut crate::route::TestRoot::new().exec())
         .expect("fork expansion")
         .successors
         .into_iter()
         .find_map(|(step, next)| (step.kind() == StepKind::Fork).then_some(next))
         .expect("the outer fork");
     let (step, after) = system
-        .successors(&forked)
+        .successors(&forked, &mut crate::route::TestRoot::new().exec())
         .expect("application expansion")
         .successors
         .into_iter()
@@ -1330,9 +1333,12 @@ fn load_buffering_does_not_promote_disabled_writer_backing_to_sharing() {
     let system = case
         .system(&selected, RaMemory::default())
         .expect("potential backing builds");
-    let initial = system.try_initial().expect("initial states").remove(0);
+    let initial = system
+        .try_initial(&mut crate::route::TestRoot::new().exec())
+        .expect("initial states")
+        .remove(0);
     let forked = system
-        .successors(&initial)
+        .successors(&initial, &mut crate::route::TestRoot::new().exec())
         .expect("fork expansion")
         .successors
         .into_iter()

@@ -299,7 +299,10 @@ impl World {
             .map(|level| {
                 filament_exact::from_admitted_slots(
                     key.clone(),
-                    vec![FieldValue::Present(Value::Integer((*level).into()))].into_boxed_slice(),
+                    vec![FieldValue::Present(Value::Integer(
+                        fsl_replay_base::test_support::fixture_integer_value(i128::from(*level)),
+                    ))]
+                    .into_boxed_slice(),
                 )
             })
             .collect();
@@ -618,9 +621,8 @@ fn a_trace_document_is_bounded_and_its_identity_object_is_closed() {
 }
 
 /// FR-276-AC-1: `monitor` over a handle already cancelled with `Requested`
-/// returns `StageFailure::Cancelled(Requested)` and no output, on every trace
-/// shape; and the evaluation meter denies a charge once the handle is
-/// cancelled (TC-757).
+/// returns `StageFailure::Cancelled(Requested)` and no output on every trace
+/// shape.
 #[trace("TC-757", "FR-276-AC-1")]
 #[test]
 fn a_handle_cancelled_before_the_call_returns_cancelled() {
@@ -659,8 +661,10 @@ fn a_handle_cancelled_before_the_call_returns_cancelled() {
     else {
         panic!("a denied charge, got {:?}", stopped.disposition);
     };
-    assert_eq!(incomplete.limit_kind.as_str(), "work_units");
-
+    assert_eq!(
+        incomplete.cause,
+        fsl_foundation::stop_record::StopCause::Cancelled
+    );
     let bytes = world.document_trace("k2", &[0, 1, 0]);
     let request = MonitorRequest {
         clauses: vec![model_clause("Small")],
@@ -710,7 +714,10 @@ fn a_handle_cancelled_before_the_call_returns_cancelled() {
 fn reading_sample(key: &filament_exact::NodeKey, level: i64) -> Value {
     filament_exact::from_admitted_slots(
         key.clone(),
-        vec![FieldValue::Present(Value::Integer(level.into()))].into_boxed_slice(),
+        vec![FieldValue::Present(Value::Integer(
+            fsl_replay_base::test_support::fixture_integer_value(i128::from(level)),
+        ))]
+        .into_boxed_slice(),
     )
 }
 
