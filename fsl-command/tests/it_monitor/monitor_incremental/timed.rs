@@ -28,7 +28,7 @@ temporal Fraction using t over (r: Reading) clock "plant" on origin {
 "#;
 
 fn stamp(n: i64, d: i64) -> ExactRational {
-    ExactRational::new(n, d).unwrap()
+    fixture_rational(n, d)
 }
 
 #[test]

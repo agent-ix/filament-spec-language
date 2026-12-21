@@ -23,6 +23,7 @@ use fsl_replay::spine::{
 use fsl_replay::{CallerLimits, CompileRequest, CompileUnit, ReplayLimits, StageLimits};
 use fsl_replay_base::limits::{default_value_limits, CallerLimitsExt};
 use fsl_replay_base::test_support::prelude::*;
+use fsl_replay_base::test_support::prelude::*;
 use fsl_semantics::check::{builtin_boolean_type_key, builtin_integer_type_key};
 use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::trace;
@@ -455,6 +456,7 @@ fn position_inputs_with_models<'a>(
     dependencies: &DependencyInput,
     model_packages: &ModelPackageInput,
 ) -> Positions<'a> {
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let limits =
         CallerLimits::for_request(&limits, default_value_limits(), ReplayLimits::default());
     let source = fsl_cst::diagnostic::read_source(
@@ -475,7 +477,13 @@ fn position_inputs_with_models<'a>(
     )
     .and_then(|parsed| {
         let parsed = parsed.into_value();
-        let models = spine::select(&parsed, model_packages, limits.spine.model, cancel)?;
+        let models = spine::select(
+            &parsed,
+            model_packages,
+            limits.spine.model,
+            fixture.bounds(),
+            fixture.storage(),
+        )?;
         Ok((parsed, models.into_value()))
     });
     let inputs = match result {
@@ -487,7 +495,8 @@ fn position_inputs_with_models<'a>(
                 package_name: HOST_PACKAGE.into(),
                 limits: limits.spine,
                 output_work_units: limits.spine.package.projected_nodes,
-                cancel: cancel.clone(),
+                bounds: fixture.bounds().clone(),
+                storage: fixture.storage().clone(),
                 integer_division: None,
                 execution_points: None,
                 temporal_selections: Vec::new(),
@@ -1228,6 +1237,7 @@ fn hyper_behaviour_same_spelling_roles(
     let query =
         position_inputs_with_models(&owner, StageLimits::default(), cancel, dependencies, models);
     let limits = SpineLimits::default();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let parsed = spine::parse(
         &ParseRequest {
             source: &identity(),
@@ -1239,12 +1249,25 @@ fn hyper_behaviour_same_spelling_roles(
     )
     .unwrap()
     .into_value();
-    let selected = spine::select(&parsed, models, limits.model, cancel)
+    let selected = spine::select(
+        &parsed,
+        models,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
         .unwrap()
         .into_value();
     let ordinary = spine::check(
         &parsed,
-        UnitCheckOptions::new(HOST_PACKAGE.into(), &selected, dependencies, limits, cancel),
+        UnitCheckOptions::new(
+            HOST_PACKAGE.into(),
+            &selected,
+            dependencies,
+            limits,
+            fixture.bounds(),
+            fixture.storage(),
+        ),
     )
     .unwrap()
     .into_value();

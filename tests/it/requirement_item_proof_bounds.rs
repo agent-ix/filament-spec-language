@@ -50,6 +50,24 @@ fn range(lower: i64, upper: i64) -> FiniteBound {
         .expect("a non-empty range")
 }
 
+fn copy_finite_bound(bound: &FiniteBound) -> FiniteBound {
+    match bound {
+        FiniteBound::Cardinality { maximum } => FiniteBound::cardinality(*maximum),
+        FiniteBound::IntegerRange(range) => {
+            let fixture = FixtureContext::new();
+            FiniteBound::IntegerRange(
+                range
+                    .checked_copy(fixture.bounds(), fixture.storage())
+                    .expect("fixture integer range copies within bounds"),
+            )
+        }
+        FiniteBound::Depth { maximum } => FiniteBound::depth(maximum.get())
+            .expect("a copied depth remains nonzero"),
+        FiniteBound::Variants { members } => FiniteBound::variants(members.iter().cloned())
+            .expect("copied variants remain nonempty and unique"),
+    }
+}
+
 /// The bounded follow-up of `item` with `bound` for its one unbounded
 /// domain, and that domain with the kind FSL classified for it.
 fn bounded(item: &RequirementItem, bound: FiniteBound) -> (RequirementItem, ProofBound) {
@@ -57,7 +75,7 @@ fn bounded(item: &RequirementItem, bound: FiniteBound) -> (RequirementItem, Proo
         panic!("one unbounded domain: {:?}", item.unbounded());
     };
     let follow_up = item
-        .bounded(&BTreeMap::from([(domain.clone(), bound.clone())]))
+        .bounded(&BTreeMap::from([(domain.clone(), copy_finite_bound(&bound))]))
         .expect("one bound of the domain's kind");
     let expected = ProofBound::new(domain.clone(), Some(*kind), bound).expect("a paired bound");
     (follow_up, expected)
@@ -127,7 +145,7 @@ fn a_follow_up_from_a_later_record_has_its_own_index_and_the_original_occurrence
             .iter()
             .map(|(domain, kind)| {
                 assert_eq!(*kind, DomainKind::Integer);
-                ProofBound::new(domain.clone(), Some(*kind), bounds[domain].clone())
+                ProofBound::new(domain.clone(), Some(*kind), copy_finite_bound(&bounds[domain]))
                     .expect("a paired bound")
             })
             .collect();
@@ -213,7 +231,11 @@ fn subject_proof_bounds_are_independent_of_the_extent() {
     let expected: Vec<_> = bounds
         .iter()
         .map(|(domain, bound)| {
-            ProofBound::new(domain.clone(), Some(DomainKind::Population), bound.clone())
+            ProofBound::new(
+                domain.clone(),
+                Some(DomainKind::Population),
+                copy_finite_bound(bound),
+            )
                 .expect("a paired bound")
         })
         .collect();

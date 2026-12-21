@@ -16,7 +16,7 @@ use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{
     self, CheckedUnit, DependencyInput, ParseRequest, SpineLimits, SuppliedLibrary,
 };
-use fsl_replay_base::test_support::prelude::{fixture_integer_value, fixture_rational};
+use fsl_replay_base::test_support::prelude::*;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{AdmittedObservations, DocumentRef, Observation, SelfKind};
 use ix_trace_rs::trace;
@@ -62,6 +62,7 @@ fn checked() -> CheckedUnit {
         fsl_model_intake::package_input([model.as_slice()]).expect("the model is admitted");
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let identity = SourceIdentity::new("a", "unit");
     let parsed = spine::parse(
         &ParseRequest {
@@ -74,12 +75,25 @@ fn checked() -> CheckedUnit {
     )
     .expect("R parses")
     .into_value();
-    let models = spine::select(&parsed, &packages, limits.model, &cancel)
+    let models = spine::select(
+        &parsed,
+        &packages,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
         .expect("R selects its model")
         .into_value();
     spine::check(
         &parsed,
-        spine::UnitCheckOptions::new("r".to_owned(), &models, &dependencies, limits, &cancel),
+        spine::UnitCheckOptions::new(
+            "r".to_owned(),
+            &models,
+            &dependencies,
+            limits,
+            fixture.bounds(),
+            fixture.storage(),
+        ),
     )
     .expect("R checks")
     .into_value()
@@ -137,6 +151,7 @@ fn healthy(unit: &CheckedUnit, total: i64) -> bool {
         ObjectId::new("w1".to_owned()).expect("an object id"),
     );
     let whole = |value: i64| Value::Integer(fixture_integer_value(i128::from(value)));
+    let fixture = FixtureContext::new();
     let amount = Value::Quantity(filament_exact::Quantity::new(
         fixture_rational(total, 1),
         first.unit().clone(),
@@ -148,7 +163,14 @@ fn healthy(unit: &CheckedUnit, total: i64) -> bool {
             vec![
                 ("id", FieldValue::Present(text("w1"))),
                 ("ready", FieldValue::Present(Value::Boolean(true))),
-                ("receipts", FieldValue::Present(receipts.clone())),
+                (
+                    "receipts",
+                    FieldValue::Present(
+                        receipts
+                            .checked_copy(fixture.bounds(), fixture.storage())
+                            .expect("fixture receipts copy within bounds"),
+                    ),
+                ),
                 ("total", FieldValue::Present(amount)),
                 ("tally", FieldValue::Present(whole(0))),
                 ("wide", FieldValue::Present(whole(0))),

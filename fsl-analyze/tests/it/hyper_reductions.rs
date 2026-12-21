@@ -55,7 +55,7 @@ fn symmetry() -> Reductions {
 
 fn fixture_output_admission() -> fsl_foundation::budget::OutputAdmission {
     fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: 10_000_000,
+        work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         output_bytes: 16_777_216,
     })
 }
@@ -175,13 +175,13 @@ fn a_key_symmetry_keeps_the_verdict_with_fewer_states() {
     let cancel = Cancel::new();
     let root = TestRoot::with_cancel(&cancel);
     let mut exec = root.exec();
-    let replay_request = secure.replay_request(&cancel, &mut exec);
+    let replay_request = secure.replay_request(&cancel);
     let settlement_request = fsl_replay::HyperSettlementRequest {
         replay: replay_request,
         limits: ModelCheckLimits::default(),
         requested: &[],
     };
-    let settled = fsl_replay::settle_hyper_check(reduced, &settlement_request, &mut output_owner)
+    let settled = fsl_replay::settle_hyper_check(reduced, &settlement_request, &mut output_owner, &mut exec)
         .expect("FR-174's key-symmetry row needs no core certificate");
     let fsl_replay::TerminalValue::Proved {
         basis: fsl_replay::ProofBasis::Reduced { reductions },
@@ -233,7 +233,8 @@ fn a_state_constraint_reduces_and_holds_reduced() {
             subjects: subjects
                 .iter()
                 .map(|subject| {
-                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.iter()
+                        .map(fsl_replay_base::test_support::FixtureCheckedCopy::fixture_copy).collect())
                         .expect("native checked owner")
                 })
                 .collect(),
@@ -250,14 +251,14 @@ fn a_state_constraint_reduces_and_holds_reduced() {
     let cancel = Cancel::new();
     let root = TestRoot::with_cancel(&cancel);
     let mut exec = root.exec();
-    let mut replay_request = secure.replay_request(&cancel, &mut exec);
-    replay_request.subject = request.subject.clone();
+    let mut replay_request = secure.replay_request(&cancel);
+    replay_request.subject = request.subject;
     let settlement_request = fsl_replay::HyperSettlementRequest {
         replay: replay_request,
         limits: ModelCheckLimits::default(),
         requested: &[],
     };
-    let settled = fsl_replay::settle_hyper_check(low, &settlement_request, &mut output_owner)
+    let settled = fsl_replay::settle_hyper_check(low, &settlement_request, &mut output_owner, &mut exec)
         .expect("a constraint with no cut has a closed copy-swap certificate");
     assert!(matches!(
         settled.value(),
@@ -412,13 +413,13 @@ fn a_finite_diagonal_stabiliser_stores_the_actual_closed_tuple_orbits() {
     let cancel = Cancel::new();
     let root = TestRoot::with_cancel(&cancel);
     let mut exec = root.exec();
-    let replay_request = world.replay_request(&cancel, &mut exec);
+    let replay_request = world.replay_request(&cancel);
     let settlement_request = fsl_replay::HyperSettlementRequest {
         replay: replay_request,
         limits: ModelCheckLimits::default(),
         requested: &[],
     };
-    let settled = fsl_replay::settle_hyper_check(reduced, &settlement_request, &mut output_owner)
+    let settled = fsl_replay::settle_hyper_check(reduced, &settlement_request, &mut output_owner, &mut exec)
         .expect("the selected key symmetry keeps its uncertified settlement");
     assert!(matches!(
         settled.value(),
@@ -463,13 +464,13 @@ fn a_finite_constraint_keeps_genuine_boundaries_out_of_its_proof() {
     let cancel = Cancel::new();
     let root = TestRoot::with_cancel(&cancel);
     let mut exec = root.exec();
-    let replay_request = world.replay_request(&cancel, &mut exec);
+    let replay_request = world.replay_request(&cancel);
     let settlement_request = fsl_replay::HyperSettlementRequest {
         replay: replay_request,
         limits: ModelCheckLimits::default(),
         requested: &[],
     };
-    let settled = fsl_replay::settle_hyper_check(low, &settlement_request, &mut output_owner)
+    let settled = fsl_replay::settle_hyper_check(low, &settlement_request, &mut output_owner, &mut exec)
         .expect("finite closure settles uncertified without a checker certificate");
     assert!(matches!(
         settled.value(),
@@ -497,13 +498,13 @@ fn a_finite_constraint_keeps_genuine_boundaries_out_of_its_proof() {
     let cancel = Cancel::new();
     let root = TestRoot::with_cancel(&cancel);
     let mut exec = root.exec();
-    let replay_request = world.replay_request(&cancel, &mut exec);
+    let replay_request = world.replay_request(&cancel);
     let settlement_request = fsl_replay::HyperSettlementRequest {
         replay: replay_request,
         limits: ModelCheckLimits::default(),
         requested: &[],
     };
-    let settled = fsl_replay::settle_hyper_check(cut, &settlement_request, &mut output_owner)
+    let settled = fsl_replay::settle_hyper_check(cut, &settlement_request, &mut output_owner, &mut exec)
         .expect("the finite boundary retains the existing V-6 settlement");
     assert!(matches!(
         settled.value(),
@@ -675,7 +676,7 @@ fn a_finite_orbit_walk_stops_at_the_actual_transition_allowance() {
             retained: None,
             max_depth: None,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the caller's zero allowance is a typed stop");
     assert!(
@@ -722,7 +723,7 @@ fn finite_with_limits(
             reductions,
             max_depth: None,
         },
-        cancel,
+        &mut TestRoot::with_cancel(cancel).exec(),
     )
     .expect("the finite request has a typed outcome")
 }
@@ -1147,7 +1148,7 @@ fn a_finite_joint_walk_retains_inflight_cancellation_as_a_typed_stop() {
             retained: None,
             max_depth: None,
         },
-        &cancel,
+        &mut TestRoot::with_cancel(&cancel).exec(),
     )
     .expect("cancellation is a typed graph stop");
     assert_eq!(matcher.matches.get(), 1);

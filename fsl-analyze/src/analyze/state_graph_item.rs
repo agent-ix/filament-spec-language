@@ -1037,7 +1037,7 @@ fn run_timed(
             };
             let replay = evidence.as_ref().map(|evidence| {
                 let candidate = evidence.clone();
-                graph_replay_data(read, &candidate, Some(&stored), &mut *exec)
+                graph_replay_data(read, &candidate, Some(stored), &mut *exec)
                     .map_err(|failure| *failure)
             });
             fsl_replay::settle::model_check::graph_settle::settle_timed_graph_completion(
@@ -1064,7 +1064,7 @@ fn run_timed(
                 read,
                 evidence.as_ref(),
                 &mut over,
-                (Some(&stored), &native_reading),
+                (Some(stored), &native_reading),
                 cancel,
                 &mut *exec,
                 output_owner,
@@ -1492,7 +1492,7 @@ fn evidence_wire(
 fn graph_replay_data<'a>(
     read: &Run<'_, 'a>,
     evidence: &GraphEvidence,
-    certificate: Option<&fsl_replay::StoredZoneCertificate<ItemObligation<()>>>,
+    certificate: Option<fsl_replay::StoredZoneCertificate<ItemObligation<()>>>,
     exec: &mut EvalContext<'_>,
 ) -> Result<fsl_replay::GraphReplayData<'a>, Box<ReplayRefusal>> {
     let method = graph_method(read);
@@ -1621,7 +1621,7 @@ fn checked_native_graph_record(
     evidence: Option<&GraphEvidence>,
     over: &mut Option<ObjectReference>,
     timed: (
-        Option<&fsl_replay::StoredZoneCertificate<ItemObligation<()>>>,
+        Option<fsl_replay::StoredZoneCertificate<ItemObligation<()>>>,
         &fsl_replay::TimedReplay,
     ),
     cancel: &Cancel,

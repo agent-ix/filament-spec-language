@@ -15,7 +15,7 @@ use filament_semantic_value::supplied_stop::SuppliedLimits;
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::SpineLimits;
 use fsl_replay::{
-    call_requirements_for, run_with_requirements, Call, CallArgument, DependencyInput, Integer,
+    call_requirements_for, run_with_requirements, Call, CallArgument, DependencyInput,
     ObjectEnvironment, OccurrenceKey, Value,
 };
 use fsl_route::request::items_from_requirements;
@@ -109,6 +109,7 @@ fn check(
 fn checked_unit(text: &str) -> fsl_replay::spine::CheckedUnit {
     let source = SourceIdentity::new("agent-ix", "test:fr531-call-requirements");
     let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let limits = SpineLimits::default();
     let parsed = fsl_replay::spine::parse(
         &fsl_replay::spine::ParseRequest {
@@ -125,7 +126,8 @@ fn checked_unit(text: &str) -> fsl_replay::spine::CheckedUnit {
         &parsed,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         limits.model,
-        &cancel,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("no domain packages are selected")
     .into_value();
@@ -136,7 +138,8 @@ fn checked_unit(text: &str) -> fsl_replay::spine::CheckedUnit {
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .expect("the unit checks")
@@ -1026,6 +1029,7 @@ fn empty_collection_queries_return_their_defined_identity_on_the_spine() {
     let empty = filament_exact::from_admitted(sequence_type, Vec::new());
     let source = SourceIdentity::new("agent-ix", "test:tc-1308-empty-query");
     let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let limits = fsl_replay::spine::SpineLimits::default();
     let failure = |failure| {
         fsl_replay::spine::refusal_or_fault(failure).expect("no internal front-end fault")
@@ -1042,7 +1046,13 @@ fn empty_collection_queries_return_their_defined_identity_on_the_spine() {
     .map_err(failure)
     .expect("the source parses")
     .into_value();
-    let models = fsl_replay::spine::select(&parsed, &packages, limits.model, &cancel)
+    let models = fsl_replay::spine::select(
+        &parsed,
+        &packages,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
         .map_err(failure)
         .expect("the model selects")
         .into_value();
@@ -1053,7 +1063,8 @@ fn empty_collection_queries_return_their_defined_identity_on_the_spine() {
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .map_err(failure)
@@ -1188,6 +1199,7 @@ fn nested_predicate_query_preserves_nested_output_on_the_spine() {
     );
     let source = SourceIdentity::new("agent-ix", "test:tc-1308-query-budgets");
     let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let limits = fsl_replay::spine::SpineLimits::default();
     let packages = fsl_semantics::model::intake::ModelPackageInput::new();
     let failure = |failure| {
@@ -1205,7 +1217,13 @@ fn nested_predicate_query_preserves_nested_output_on_the_spine() {
     .map_err(failure)
     .expect("source parses")
     .into_value();
-    let models = fsl_replay::spine::select(&parsed, &packages, limits.model, &cancel)
+    let models = fsl_replay::spine::select(
+        &parsed,
+        &packages,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
         .map_err(failure)
         .expect("no models are selected")
         .into_value();
@@ -1216,7 +1234,8 @@ fn nested_predicate_query_preserves_nested_output_on_the_spine() {
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .map_err(failure)
@@ -1250,11 +1269,14 @@ fn nested_predicate_query_preserves_nested_output_on_the_spine() {
         ],
     );
     let original_input = format!("{input:?}");
+    let fixture = FixtureContext::new();
     let evaluate = || {
         fsl_eval::simulation::test_route::with_ctx(|ctx| {
             checked.package().call(
                 &QualifiedName::unqualified("nested").unwrap(),
-                vec![input.clone()],
+                vec![input
+                    .checked_copy(fixture.bounds(), fixture.storage())
+                    .expect("fixture input copies within bounds")],
                 &ObjectEnvironment::default(),
                 ctx,
             )
@@ -1297,6 +1319,7 @@ fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
     );
     let source = SourceIdentity::new("agent-ix", "test:tc-1308-query-inputs");
     let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let limits = fsl_replay::spine::SpineLimits::default();
     let packages = fsl_semantics::model::intake::ModelPackageInput::new();
     let failure = |failure| {
@@ -1314,7 +1337,13 @@ fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
     .map_err(failure)
     .expect("source parses")
     .into_value();
-    let models = fsl_replay::spine::select(&parsed, &packages, limits.model, &cancel)
+    let models = fsl_replay::spine::select(
+        &parsed,
+        &packages,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
         .map_err(failure)
         .expect("no models are selected")
         .into_value();
@@ -1325,7 +1354,8 @@ fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .map_err(failure)
@@ -1369,7 +1399,10 @@ fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
         values
             .iter()
             .map(|value| match value {
-                Value::Integer(value) => value.as_big().to_i64().expect("small test integer"),
+                Value::Integer(value) => value
+                    .fixture_to_string()
+                    .parse::<i64>()
+                    .expect("small test integer"),
                 other => panic!("integer query occurrence, got {other:?}"),
             })
             .collect::<Vec<_>>()

@@ -18,7 +18,7 @@
 use filament_checked::model::capability::Capability;
 use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::hyper::HyperUnsupported;
-use filament_exact::{Cancel, Origin, Role, Undefined};
+use filament_exact::{Cancel, Undefined};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -35,6 +35,7 @@ use fsl_replay::{
     ModelCheckLimits, ReachedLimit, ResultLabel, RunStats, SettlementBasis, TerminalValue, Truth,
     UnavailabilityCause, UndecidedCause, EXPLICIT_STATE,
 };
+use fsl_replay_base::test_support::fixture_origin;
 use fsl_route::reductions::Reductions;
 use fsl_route::request::items_from_requirements;
 use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin, Registry};
@@ -48,7 +49,7 @@ use crate::hyper_world::{non_interference, opaque, Vault, World, EQUAL_INPUTS, S
 
 fn fixture_output_admission() -> fsl_foundation::budget::OutputAdmission {
     fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: 10_000_000,
+        work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         output_bytes: 16_777_216,
     })
 }
@@ -87,6 +88,7 @@ fn try_settle_under(
             requested,
         },
         &mut output_owner,
+        &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
     )
 }
 
@@ -130,7 +132,7 @@ fn a_counterexample_that_replays_settles_refuted_and_is_carried() {
     for world in [leaky_lockstep(), leaky_opaque()] {
         let outcome = run(&world, ModelCheckLimits::default());
         let counterexample = match &outcome {
-            HyperOutcome::Violated { counterexample, .. } => counterexample.as_ref().clone(),
+            HyperOutcome::Violated { counterexample, .. } => crate::hyper_replay::copy_counterexample(&world, counterexample),
             other => panic!("expected a violation, got {other:?}"),
         };
         let record = settle(&world, outcome);
@@ -215,11 +217,11 @@ fn a_refutation_that_does_not_replay_settles_with_no_counterexample() {
     assert_eq!(stopped.counterexample(), None);
 
     // A counterexample of one trace more than the clause has is refused.
-    let mut extra = match &outcome {
-        HyperOutcome::Violated { counterexample, .. } => counterexample.as_ref().clone(),
+    let mut extra = match outcome {
+        HyperOutcome::Violated { counterexample, .. } => *counterexample,
         other => panic!("expected a violation, got {other:?}"),
     };
-    extra.traces.push(extra.traces[0].clone());
+    extra.traces.push(crate::hyper_replay::copy_counterexample(&world, &extra).traces.remove(0));
     let refused = settle(
         &world,
         HyperOutcome::Violated {
@@ -712,7 +714,7 @@ fn routed_hp4_hyper_item_settles_unsupported_requested_capability() {
         .find(|node| node.semantic_form() == "hyperproperty")
         .expect("the world holds a hyper clause node")
         .key();
-    let occurrence = OccurrenceKey::new(node.clone(), Origin::new(Role::new("claim"), 0));
+    let occurrence = OccurrenceKey::new(node.clone(), fixture_origin("claim", 0));
     let extent = ClaimExtent::from_domains(
         [(
             DomainKey::Node {
