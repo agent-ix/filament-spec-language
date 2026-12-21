@@ -20,12 +20,11 @@ fn denominator(
     exec: &ItemExec<'_>,
 ) -> Result<ProbabilityCertificateDocument, Failure> {
     let count = part.post.states.len();
-    let mut context = exec.ctx_mut();
     candidate.reserve(
         count.saturating_mul(std::mem::size_of::<Option<Rational>>()),
     )?;
     let mut terminal = std::iter::repeat_with(|| None).take(count).collect::<Vec<_>>();
-    let mut committed = filled_mask(count, false, candidate, &mut context)?;
+    let mut committed = filled_mask(count, false, candidate)?;
     let mut targets = Vec::new();
     for (at, original) in part.original.iter().copied().enumerate() {
         candidate.poll()?;
@@ -55,7 +54,6 @@ fn denominator(
             targets.push(key.clone());
         }
     }
-    drop(context);
     // Physical long-run payoff zero is not an activation failure. This view
     // keeps every original edge and absorbs only first activation/no-reach.
     let decided = std::mem::take(&mut part.post.decided);
@@ -181,13 +179,13 @@ pub(super) fn prepare(
             objective,
             accounting,
         )?;
-        let active = phase_mask(&source, candidate, &mut exec.ctx_mut())?;
-        let can_activate = predecessors(&source.product, active, candidate, &mut exec.ctx_mut())?;
+        let active = phase_mask(&source, candidate)?;
+        let can_activate = predecessors(&source.product, active, candidate)?;
         if source.residual_choice {
             return Err(Failure::Unavailable);
         }
-        let all = filled_mask(source.product.states.len(), true, candidate, &mut exec.ctx_mut())?;
-        let (post, original, mapped) = project(&source.product, &all, candidate, &mut exec.ctx_mut())?;
+        let all = filled_mask(source.product.states.len(), true, candidate)?;
+        let (post, original, mapped) = project(&source.product, &all, candidate)?;
         candidate.reserve( std::mem::size_of::<ConditionalPart>())?;
         let mut part = ConditionalPart {
             source,
@@ -211,7 +209,7 @@ pub(super) fn prepare(
             exec,
         )?;
         for (_, _, root) in &part.source.product.initial {
-            candidate.poll(&mut exec.ctx_mut())?;
+            candidate.poll()?;
             let original = part.mapped[root.index()].ok_or(ProbabilityDocumentError::Malformed)?;
             let key = part.post.states[original]
                 .certificate_state
@@ -322,7 +320,7 @@ pub(super) fn prepare(
         outer.conditional = Some(ProbabilityConditional::Vacuous);
         return Ok((parts, outer));
     }
-    let mut borrowed = scalar_buffer(parts.len(), candidate, &mut exec.ctx_mut())?;
+    let mut borrowed = scalar_buffer(parts.len(), candidate)?;
     for part in &parts {
         borrowed.push((
             &part.post,
