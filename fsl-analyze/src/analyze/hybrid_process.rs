@@ -94,6 +94,7 @@ pub(super) fn answer(
     call: &ProcessCall<'_>,
     request: &HybridProcessRequest,
     cancel: &filament_exact::Cancel,
+    exec: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<HybridAnswer, EngineReport> {
     let exchanged = call.exchange.exchange(request.bytes(), cancel);
     // This item is still open at the exchange boundary. Cancellation wins
@@ -136,7 +137,8 @@ pub(super) fn answer(
                 detail,
             )))
         }
-        Err(HybridEntryRefusal::NotRead(_)) => Err(unread_entry(entry, call.party)),
+        Err(HybridEntryRefusal::NotRead(_)) => Err(unread_entry(entry, call.party, exec)),
+        Err(HybridEntryRefusal::Stopped(stop)) => Err(super::hybrid_item::stop_refusal(exec, *stop)),
     }
 }
 
@@ -148,7 +150,6 @@ pub(super) fn answer(
 pub(super) fn compose(
     call: &ProcessCall<'_>,
     packages: ProcessPackages<'_>,
-    cancel: &filament_exact::Cancel,
 ) -> Result<HybridProcessRequest, fsl_replay::HybridProcessRequestRefusal> {
     use fsl_replay::HybridProcessRequestRefusal as Failure;
     let node = match &packages {
@@ -186,7 +187,6 @@ pub(super) fn compose(
             dependencies,
             claim,
             budget,
-            cancel,
         ),
         ProcessPackages::Source(dependencies) => {
             for dependency in &dependencies {
@@ -283,15 +283,19 @@ fn item_entry<'a>(
 /// solver result cannot hold. No other result is a hybrid provider's answer:
 /// a `proved`, `tested`, `measured`, `declined` or `refuted` entry that
 /// `read_entry` did not read is refused, never settled as the entry says.
-fn unread_entry(entry: &Value, party: ProviderParty) -> EngineReport {
+fn unread_entry(
+    entry: &Value,
+    party: ProviderParty,
+    exec: &fsl_eval::context::EvalContext<'_>,
+) -> EngineReport {
     match entry.get("result").and_then(Value::as_str) {
         Some("failed") => match entry.get("cause").and_then(failure_of) {
             Some(failure) => tool_failed(failure),
             None => report(TerminalValue::Failed),
         },
         Some("unsupported" | "inconclusive" | "incomplete") => {
-            match read_result_entry(entry, 0, party) {
-                Ok(read)
+            match read_result_entry(entry, 0, party, exec.route()) {
+                Ok(Ok(read))
                     if matches!(
                         read.record.value(),
                         TerminalValue::Unsupported(_) | TerminalValue::Inconclusive(_)
@@ -299,12 +303,13 @@ fn unread_entry(entry: &Value, party: ProviderParty) -> EngineReport {
                 {
                     report(read.record.into_value())
                 }
-                Ok(_) => invalid("invalid_result", "invalid-value", Some("/result")),
-                Err(refusal) => invalid(
+                Ok(Ok(_)) => invalid("invalid_result", "invalid-value", Some("/result")),
+                Ok(Err(refusal)) => invalid(
                     refusal.cause.code(),
                     refusal.cause.as_str(),
                     Some(&refusal.pointer),
                 ),
+                Err(stop) => super::hybrid_item::stop_refusal(exec, stop),
             }
         }
         _ => invalid("invalid_result", "invalid-value", Some("/result")),

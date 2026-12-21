@@ -2607,7 +2607,7 @@ pub fn resolve_items(
     units: &[RawSourceRef],
     binding: &SubjectBinding<'_>,
     limits: &AnalyzeLimits,
-    exec: &EvalContext<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Vec<ResolvedItem> {
     resolve_items_with_protocol_ordinals(
         ItemResolutionSubject { package, subject },
@@ -2644,7 +2644,7 @@ pub fn resolve_items_with_protocol_ordinals(
     binding: &SubjectBinding<'_>,
     limits: &AnalyzeLimits,
     protocol_ordinals: &BTreeMap<filament_exact::NodeKey, Option<u64>>,
-    exec: &EvalContext<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Vec<ResolvedItem> {
     let ItemResolutionSubject { package, subject } = resolution;
     match selections {
@@ -2728,7 +2728,7 @@ pub fn resolve_items_with_protocol_ordinals(
                 Err(never) => match never {},
             };
             resolved.extend(derived);
-            append_hyper_subject_items(package, subject, registry, &mut resolved);
+            append_hyper_subject_items(package, subject, registry, &mut resolved, exec);
             resolved
         }
         None => default_items(
@@ -2942,10 +2942,11 @@ pub fn resolve_call_items(
     function: &str,
     items: &[CallItem],
     registry: &Registry,
+    exec: &mut EvalContext<'_>,
 ) -> Vec<ResolvedItem> {
     items
         .iter()
-        .map(|call_item| resolve_call_item(package, function, call_item, registry))
+        .map(|call_item| resolve_call_item(package, function, call_item, registry, exec))
         .collect()
 }
 
@@ -2954,6 +2955,7 @@ fn resolve_call_item(
     function: &str,
     call_item: &CallItem,
     registry: &Registry,
+    exec: &EvalContext<'_>,
 ) -> ResolvedItem {
     let index = call_item.request_index;
     let named = call_item.backend.as_ref();
@@ -2985,14 +2987,18 @@ fn resolve_call_item(
         };
     };
     let kind = record.kind();
-    let candidates = crate::tie_rule::resolve_tie(
+    let candidates = match crate::tie_rule::resolve_tie(
         package,
         &call_item.claim,
         kind,
         named,
         false,
         record.candidates().clone(),
-    );
+        exec.route(),
+    ) {
+        Ok(candidates) => candidates,
+        Err(stop) => return ResolvedItem::SelectionStopped(stop.into(), None),
+    };
     let item = ClaimItem {
         request_index: index,
         claim: call_item.claim.clone(),
@@ -3158,6 +3164,7 @@ fn resolve_derived(
     registry: &Registry,
     binding: &SubjectBinding<'_>,
     name: &str,
+    exec: &EvalContext<'_>,
 ) -> Option<ResolvedItem> {
     let temporal = selection.temporal.as_ref()?;
     let kind = temporal.item_kind?.kind();
@@ -3189,7 +3196,7 @@ fn resolve_derived(
     {
         return Some(refusal);
     }
-    let derived = derived_items_for_selections(package, subject, registry, &[], 0, &reads)
+    let derived = derived_items_for_selections(package, subject, registry, &[], 0, &reads, exec)
         .into_iter()
         .find_map(|resolved| match resolved {
             ResolvedItem::Claim(claim)
@@ -3301,14 +3308,26 @@ fn resolve_schedule_claim(
     selection: &ItemSelection,
     registry: &Registry,
     name: &str,
+    exec: &EvalContext<'_>,
 ) -> Option<ResolvedItem> {
-    let claim = package
+    let Some(checked) = package
         .checked()
         .task_sets()
         .claims()
         .iter()
         .find(|checked| checked.name() == name)
-        .and_then(fsl_semantics::source::schedule_claim_occurrence)?;
+    else {
+        return None;
+    };
+    let claim = match fsl_semantics::source::schedule_claim_occurrence(
+        checked,
+        exec.bounds(),
+        exec.builder(),
+    ) {
+        Ok(Some(claim)) => claim,
+        Ok(None) => return None,
+        Err(stop) => return Some(ResolvedItem::SelectionStopped(stop.into(), None)),
+    };
     if selection
         .kind
         .as_deref()
@@ -3336,14 +3355,18 @@ fn resolve_schedule_claim(
             || registry.candidates(Capability::Schedulability, named.as_ref()),
             |record| record.candidates().clone(),
         );
-    let candidates = crate::tie_rule::resolve_tie(
+    let candidates = match crate::tie_rule::resolve_tie(
         package,
         &claim,
         Capability::Schedulability,
         named.as_ref(),
         false,
         candidates,
-    );
+        exec.route(),
+    ) {
+        Ok(candidates) => candidates,
+        Err(stop) => return Some(ResolvedItem::SelectionStopped(stop.into(), None)),
+    };
     let candidate_backends = candidate_list(&candidates);
     // EN-7's closed-form analysis has no finite bound to request. Other
     // candidate sets retain the bounded classification, including EN-6.
@@ -4099,7 +4122,7 @@ fn default_items(
     binding: &SubjectBinding<'_>,
     limits: &AnalyzeLimits,
     protocol_ordinals: &BTreeMap<filament_exact::NodeKey, Option<u64>>,
-    exec: &EvalContext<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Vec<ResolvedItem> {
     let graph = package.checker_record();
     let records = requirement_items(package, registry, None);
@@ -4243,6 +4266,10 @@ fn default_items(
             exec,
         ));
     }
+    // The protocol admission below needs the mutable route context. Release
+    // the composition resolver's immutable borrow before that admission and
+    // recreate it for premise materialization afterward.
+    drop(compositions);
     let derived = if subject.protocol.is_some() {
         protocol_derived_items(
             package,
@@ -4262,6 +4289,7 @@ fn default_items(
             binding,
             &resolved,
             resolved.len(),
+            exec,
         )
     };
     if matches!(derived.as_slice(), [ResolvedItem::SelectionStopped(..)]) {
@@ -4269,13 +4297,21 @@ fn default_items(
     }
     resolved.extend(derived);
     let first = resolved.len();
+    let mut compositions = composition_item::Context {
+        package,
+        subject,
+        registry,
+        binding,
+        limits,
+        exec,
+    };
     let written =
         match composition_item::premise_items(&mut compositions, premises, &mut resolved, first) {
             Ok(written) => written,
             Err(never) => match never {},
         };
     resolved.extend(written);
-    append_hyper_subject_items(package, subject, registry, &mut resolved);
+    append_hyper_subject_items(package, subject, registry, &mut resolved, exec);
     resolved
 }
 
@@ -4288,11 +4324,12 @@ fn derived_items(
     binding: &SubjectBinding<'_>,
     authored: &[ResolvedItem],
     first: usize,
+    exec: &EvalContext<'_>,
 ) -> Vec<ResolvedItem> {
     // FR-124-AC-12: the subject's items are over the models its universes
     // read, not over every model the unit selects.
     let selections = read_identities(package, binding);
-    derived_items_for_selections(package, subject, registry, authored, first, &selections)
+    derived_items_for_selections(package, subject, registry, authored, first, &selections, exec)
 }
 
 /// The model subjects named by hyper aliases, each of which contributes its
@@ -4302,6 +4339,7 @@ fn append_hyper_subject_items(
     subject: &SubjectSelection,
     registry: &Registry,
     resolved: &mut Vec<ResolvedItem>,
+    exec: &EvalContext<'_>,
 ) {
     let graph = package.checker_record();
     let mut aliases = BTreeSet::new();
@@ -4353,8 +4391,15 @@ fn append_hyper_subject_items(
         }
         let selections = BTreeSet::from([identity]);
         let first = resolved.len();
-        let derived =
-            derived_items_for_selections(package, subject, registry, &[], first, &selections);
+        let derived = derived_items_for_selections(
+            package,
+            subject,
+            registry,
+            &[],
+            first,
+            &selections,
+            exec,
+        );
         resolved.extend(derived);
     }
 }
@@ -4366,6 +4411,7 @@ fn derived_items_for_selections(
     authored: &[ResolvedItem],
     first: usize,
     selections: &BTreeSet<&str>,
+    exec: &EvalContext<'_>,
 ) -> Vec<ResolvedItem> {
     let graph = package.checker_record();
     let timed = timed_over(package, selections);
@@ -4416,11 +4462,15 @@ fn derived_items_for_selections(
             selections,
         );
     }
-    let written = request.derived(
+    let written = match request.derived(
         registry,
         None,
         &fsl_route::request::DerivedLimits::default(),
-    );
+        (exec.bounds(), exec.builder()),
+    ) {
+        Ok(written) => written,
+        Err(stop) => return vec![ResolvedItem::SelectionStopped(stop.into(), None)],
+    };
     written
         .items()
         .iter()
@@ -4524,7 +4574,7 @@ fn protocol_derived_items(
     authored: &[ResolvedItem],
     first: usize,
     protocol_ordinals: &BTreeMap<filament_exact::NodeKey, Option<u64>>,
-    exec: &EvalContext<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Vec<ResolvedItem> {
     let graph = package.checker_record();
     let Some(binding) = subject
@@ -4564,7 +4614,7 @@ fn protocol_derived_items(
         return Vec::new();
     }
     let non_atomic =
-        match super::protocol_item::has_non_atomic_access(package, admission, limits, &binding) {
+        match super::protocol_item::has_non_atomic_access(package, admission, limits, &binding, exec) {
             Ok(candidate) => candidate,
             Err((stop, bound)) => return vec![ResolvedItem::SelectionStopped(stop, bound)],
         };
@@ -4587,11 +4637,15 @@ fn protocol_derived_items(
             &requirements,
         );
     }
-    let written = request.derived(
+    let written = match request.derived(
         registry,
         None,
         &fsl_route::request::DerivedLimits::default(),
-    );
+        (exec.bounds(), exec.builder()),
+    ) {
+        Ok(written) => written,
+        Err(stop) => return vec![ResolvedItem::SelectionStopped(stop.into(), None)],
+    };
     written
         .items()
         .iter()
@@ -5682,6 +5736,9 @@ fn with_settlement<'a, R>(
         .admit_source_items(package, &binding, selections, &items)
         .map_err(AnalyzeDocumentError::from)?;
     refuse_clock_claim_items(package, &items)?;
+    // The source run's own route funds package read and later normalization.
+    let root = limits.route_root(cancel);
+    let mut exec = root.exec();
     let source_read = crate::provider::read_package_with_graph(
         package,
         binding.packages,
@@ -5695,11 +5752,10 @@ fn with_settlement<'a, R>(
                 refusal,
             )));
         }
-        (Err(crate::provider::NotAdmitted::HostAllocationFailed(failure)), _) => {
-            return Err(AnalyzeDocumentError::from(
-                super::AnalyzeRefusal::HostAllocationFailed(failure),
-            ));
+        (Err(crate::provider::NotAdmitted::Stopped(stop)), _) => {
+            return Err(stopped(&exec, stop));
         }
+        (Err(crate::provider::NotAdmitted::Other(_)), _) => return Err(AnalyzeDocumentError::Fault),
         read => read,
     };
     // Reduction admission and later settlement share the original prepared
@@ -5714,10 +5770,7 @@ fn with_settlement<'a, R>(
     analysis.model = analysis
         .model
         .with_reference_budget(reference_budget.0.clone(), reference_budget.1);
-    // The source run's own route: model normalization runs under the
-    // request's bounds and cancel.
-    let root = limits.route_root(cancel);
-    let mut exec = root.exec();
+    // Model normalization continues under the same request route.
     analysis
         .model
         .prepare_normalized_models(
@@ -5950,9 +6003,21 @@ fn with_settlement<'a, R>(
                     }
                     let subject = fsl_eval::model_subject::ModelSubject {
                         simulation: super::request::simulation(&source_input, binding, &limits),
-                        proof_bounds: temporal.proof_bounds.clone(),
+                        proof_bounds: temporal
+                            .proof_bounds
+                            .iter()
+                            .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
+                            .collect::<Result<Vec<_>, _>>()
+                            .map_err(|stop| stopped(&exec, stop))?,
                     };
-                    if fsl_replay::SubjectIdentity::of(&subject) != *evidence.subject() {
+                    if fsl_replay::SubjectIdentity::of(
+                        &subject,
+                        exec.bounds(),
+                        exec.builder(),
+                    )
+                    .map_err(|stop| stopped(&exec, stop))?
+                        != *evidence.subject()
+                    {
                         return Err(AnalyzeDocumentError::Fault);
                     }
                     let base_position = records.iter()
@@ -7128,7 +7193,9 @@ fn write_run(
         let admitted = match (original, exec) {
             (Some(original), Some(exec)) => {
                 fsl_replay_base::proof_result::native_prefix_refusal::admit_recording_read_work(
-                    original, exec, at,
+                    original,
+                    exec.bounds().cancel(),
+                    at,
                 )
             }
             _ => Err(fsl_replay::NativeProtocolPrefixRefusal::Fault(
