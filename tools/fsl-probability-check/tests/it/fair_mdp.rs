@@ -64,22 +64,27 @@ fn a_partial_fair_lower_is_checked_with_its_source_fairness() {
     let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = &settlement else {
         panic!("a partial fair lower settles terminal: {settlement:?}");
     };
-    assert!(
-        matches!(
-            record.value(),
-            TerminalValue::Proved {
-                basis: ProofBasis::ValueBounds {
+    let comparison = match record.value() {
+        TerminalValue::Proved {
+            basis:
+                ProofBasis::ValueBounds {
                     upper: fsl_replay::ExactBound::Finite(upper),
                     exploration: fsl_replay::BoundsExploration::Partial,
                     ..
                 },
-                certification: fsl_replay::Certification::Certified,
-            } if match super::fixture_compare_rationals(upper.value(), &super::fixture_rational(1, 1)) {
-                filament_exact::Outcome::Completed(order) => order.is_eq(),
-                filament_exact::Outcome::Stopped(stop) => panic!("fixture comparison stopped: {stop:?}"),
-            }
+            certification: fsl_replay::Certification::Certified,
+        } => Some(super::fixture_compare_rationals(
+            upper.value(),
+            &super::fixture_rational(1, 1),
+        )),
+        _ => None,
+    };
+    assert!(
+        matches!(
+            &comparison,
+            Some(filament_exact::Outcome::Completed(order)) if order.is_eq()
         ),
-        "a fair partial proof has no invented exact value: {record:?}"
+        "a fair partial proof has no invented exact value; comparison: {comparison:?}; record: {record:?}"
     );
     let [request] = requests.as_slice() else {
         panic!("one fair lower without a counterpart: {requests:?}");
