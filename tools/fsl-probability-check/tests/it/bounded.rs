@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Real bounded EN-5 documents checked by a separate qualified-core process.
 
-use fsl_analyze::analyze::{claim_binding, claim_identity, monitor_context};
+use fsl_analyze::analyze::{claim_identity, monitor_context};
 use std::io::Write;
 use std::process::{Command, Stdio};
 
@@ -56,6 +56,54 @@ pub(crate) fn claim_named<'g>(
         .find(|(claim, _)| claim.name() == name)
         .map(|(claim, facts)| fsl_replay::ClaimRef::new(claim, facts))
         .expect("the named claim")
+}
+
+#[derive(Debug)]
+enum FixtureClaimBindingError {
+    Graph(fsl_replay::ExactProbabilityGraphError),
+    Instances(fsl_eval::simulation::model::NoClaimInstances),
+    Execution(fsl_analyze::exact_probabilistic::Fail),
+}
+
+fn fixture_claim_binding(
+    system: &fsl_eval::simulation::model::ModelSystem<'_>,
+    claim: fsl_replay::ClaimRef<'_>,
+    execution: &fsl_analyze::exact_probabilistic::ItemExec<'_>,
+) -> Result<Option<fsl_replay::ClaimBinding>, FixtureClaimBindingError> {
+    let Some(over) = claim.over() else {
+        return Ok(None);
+    };
+    let filament_exact::ValueType::Reference(object) = over.1 else {
+        return Err(FixtureClaimBindingError::Graph(
+            fsl_replay::ExactProbabilityGraphError::UnsupportedBinding,
+        ));
+    };
+    let instances = system
+        .claim_instances(over.1, execution.bounds(), execution.storage())
+        .map_err(FixtureClaimBindingError::Instances)?;
+    if instances.as_slice().len() != 1 {
+        return Err(FixtureClaimBindingError::Graph(
+            fsl_replay::ExactProbabilityGraphError::UnsupportedBinding,
+        ));
+    }
+    let instance = instances.first();
+    let reference = system
+        .written_reference(
+            object.clone(),
+            instance,
+            execution.bounds(),
+            execution.storage(),
+        )
+        .map_err(|stop| FixtureClaimBindingError::Execution(execution.fail(stop)))?
+        .map_err(|_| {
+            FixtureClaimBindingError::Graph(
+                fsl_replay::ExactProbabilityGraphError::ExpansionRefused,
+            )
+        })?;
+    Ok(Some(fsl_replay::ClaimBinding {
+        instance: instance.clone(),
+        reference,
+    }))
 }
 
 pub(crate) mod mutation;
@@ -403,9 +451,10 @@ fn requests_for(
     .unwrap();
     let subject = checker(package, &simulation);
     let binding = with_item_exec(&cancel, exact.max_state_edge_visits, |execution| {
-        claim_binding(&system, claim, execution)
+        fixture_claim_binding(&system, claim, execution)
+            .map(|binding| binding.map(|binding| (binding.reference, binding.instance.key)))
     })
-    .unwrap_or_else(|_| panic!("the fixture claim binding resolves"));
+    .unwrap_or_else(|error| panic!("the fixture claim binding resolves: {error:?}"));
     if let Some(over) = claim.over() {
         if matches!(
             claim.form(),
@@ -414,10 +463,10 @@ fn requests_for(
             let binding = binding
                 .as_ref()
                 .expect("a probability claim names its over instance");
-            let context = monitor_context(claim, Some(&binding.reference)).unwrap();
+            let context = monitor_context(claim, Some(&binding.0)).unwrap();
             assert_eq!(context.binding[0].parameter, *over.2.unwrap());
             assert!(
-                matches!(&context.binding[0].value, fsl_eval::automaton::ContextBindingValue::Instance(key) if key == &binding.instance.key)
+                matches!(&context.binding[0].value, fsl_eval::automaton::ContextBindingValue::Instance(key) if key == &binding.1)
             );
         }
     }
@@ -592,7 +641,7 @@ fn requests_for(
 /// FR-1042-AC-23: the separate checker replays a finite-horizon fraction mean.
 #[trace("TC-3212", "FR-1042-AC-23")]
 #[test]
-fn fraction_mean_documents_are_accepted_by_the_separate_checker() {
+fn fraction_mean_documents_are_accepted_by_the_separate_checker() -> Result<(), filament_exact::Stop> {
     let mut source = model_source()
         .replace("{ true: 1, false: 9 }", "{ true: 1, false: 1 }")
         .replace("{ true: 1, false: 4 }", "{ true: 1, false: 3 }")
@@ -630,8 +679,8 @@ fn fraction_mean_documents_are_accepted_by_the_separate_checker() {
             record.value()
         );
     };
-    let expected = super::fixture_rational(5, 12);
-    let two_fifths = super::fixture_rational(2, 5);
+    let expected = super::fixture_rational(5, 12)?;
+    let two_fifths = super::fixture_rational(2, 5)?;
     assert_fixture_rational_order!(lower_end.value(), &expected, is_le);
     assert_fixture_rational_order!(&expected, upper_end.value(), is_le);
     assert_fixture_rational_order!(lower_end.value(), &two_fifths, is_ge);
@@ -645,13 +694,14 @@ fn fraction_mean_documents_are_accepted_by_the_separate_checker() {
         });
         assert_ne!(run(&altered).0, 0, "mutated mean bound must fail");
     }
+    Ok(())
 }
 
 /// FR-1042-AC-24: the fast/slow retry model's shifted quantile interval is
 /// checked independently at both ends, including a changed-value refusal.
 #[trace("TC-3212", "FR-1042-AC-24")]
 #[test]
-fn shifted_quantile_documents_are_accepted_by_the_separate_checker() {
+fn shifted_quantile_documents_are_accepted_by_the_separate_checker() -> Result<(), filament_exact::Stop> {
     let mut source = model_source()
         .replace("{ true: 1, false: 9 }", "{ true: 1, false: 1 }")
         .replace("{ true: 1, false: 4 }", "{ true: 3, false: 1 }");
@@ -686,8 +736,8 @@ fn shifted_quantile_documents_are_accepted_by_the_separate_checker() {
             record.value()
         );
     };
-    let exact = super::fixture_rational(3, 80);
-    let zero = super::fixture_rational(0, 1);
+    let exact = super::fixture_rational(3, 80)?;
+    let zero = super::fixture_rational(0, 1)?;
     assert_fixture_rational_order!(lower_end.value(), &zero, is_ge);
     assert_fixture_rational_order!(lower_end.value(), &exact, is_le);
     assert_fixture_rational_order!(&exact, upper_end.value(), is_le);
@@ -749,6 +799,14 @@ fn shifted_quantile_documents_are_accepted_by_the_separate_checker() {
                 .unwrap()
         );
         assert_eq!(doc["kind"], side);
+        let numerator = match super::fixture_integer_text(endpoint.numerator()) {
+            Ok(text) => text,
+            Err(stop) => panic!("fixture numerator text stopped: {stop:?}"),
+        };
+        let denominator = match super::fixture_integer_text(endpoint.denominator()) {
+            Ok(text) => text,
+            Err(stop) => panic!("fixture denominator text stopped: {stop:?}"),
+        };
         assert_eq!(
             doc["values"]
                 .as_array()
@@ -756,8 +814,7 @@ fn shifted_quantile_documents_are_accepted_by_the_separate_checker() {
                 .iter()
                 .find(|row| row["state"] == k0)
                 .map(|row| &row["value"]),
-            Some(&json!({"numerator": super::fixture_integer_text(endpoint.numerator()),
-                "denominator": super::fixture_integer_text(endpoint.denominator())}))
+            Some(&json!({"numerator": numerator, "denominator": denominator}))
         );
         let (code, output) = run(request);
         assert_eq!(code, 0, "{output}");
@@ -775,6 +832,7 @@ fn shifted_quantile_documents_are_accepted_by_the_separate_checker() {
     assert_ne!(code, 0, "changing only K0 to 1/16 must fail: {output}");
     assert_eq!(output["rule"], "inequality-fails");
     assert_eq!(output["at"]["product_key"], k0);
+    Ok(())
 }
 
 pub(super) fn proof(source: &str, snapshot: &[u8]) -> Value {
@@ -1862,12 +1920,15 @@ fn replace_source_and_rebind_with_mode(
         let binding = with_item_exec(
             &cancel,
             fsl_replay::ExactProbLimits::default().max_state_edge_visits,
-            |execution| claim_binding(&system, claim, execution),
+            |execution| {
+                fixture_claim_binding(&system, claim, execution)
+                    .map(|binding| binding.map(|binding| binding.reference))
+            },
         )
-        .unwrap_or_else(|_| panic!("the fixture claim binding resolves"))
+        .unwrap_or_else(|error| panic!("the fixture claim binding resolves: {error:?}"))
         .unwrap();
-        let previous_context = monitor_context(previous_claim, Some(&binding.reference)).unwrap();
-        let context = monitor_context(claim, Some(&binding.reference)).unwrap();
+        let previous_context = monitor_context(previous_claim, Some(&binding)).unwrap();
+        let context = monitor_context(claim, Some(&binding)).unwrap();
         let mut previous_monitor = fsl_eval::automaton::QualifiedBoundedMonitor::new(
             &previous_formula.formula(),
             &previous_context,
@@ -1917,7 +1978,7 @@ fn replace_source_and_rebind_with_mode(
                 .expect("the old key is reached by the actual checked monitor");
             let model = fsl_foundation::canonical_json::encode(&encoded[4][1]).unwrap();
             *key = fsl_replay::model_product_key(
-                Some(&binding.reference),
+                Some(&binding),
                 &model,
                 Some(monitor),
                 io,

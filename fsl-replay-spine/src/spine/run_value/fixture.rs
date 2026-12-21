@@ -10,7 +10,7 @@ pub(crate) struct Fixture {
     pub(crate) objects: ObjectEnvironment,
 }
 
-pub(crate) fn fixture(work: Option<u64>) -> Fixture {
+pub(crate) fn fixture() -> Fixture {
     let bounds = crate::route::test_bounds();
     let storage = filament_exact::StorageBudget::new(
         filament_exact::StorageClass::Builder,
@@ -23,9 +23,6 @@ pub(crate) fn fixture(work: Option<u64>) -> Fixture {
     )
     .unwrap();
     let mut limits = crate::spine::SpineLimits::default();
-    if let Some(work) = work {
-        limits.model.work_units = work;
-    }
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\nmodel Config = {:?};\nfunction keep using v(x: Config::ConfigVersion): Config::ConfigVersion pure {{ x }}\n",
         domain::PACKAGE_IDENTITY

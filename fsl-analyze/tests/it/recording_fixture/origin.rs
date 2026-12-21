@@ -3,9 +3,11 @@
 
 use crate::analyze_cli_support::{package_selection, request_over, Workspace, HANDOFF};
 use crate::fill::CellStarts as _;
-use filament_exact::{Cancel, FieldValue, NodeKey, StorageBudget, StorageClass, Value as NativeValue};
+use filament_exact::{Cancel, FieldValue, NodeKey, Value as NativeValue};
 use filament_semantic_value::identity_limits::IdentityLimits;
-use fsl_eval::simulation::model::{ModelSystem, PackageModelInput, ReferenceBudget, ReferenceExecution};
+use fsl_eval::simulation::model::{
+    ModelSystem, PackageModelInput, ReferenceBudget, ReferenceExecution,
+};
 use fsl_eval::simulation::protocol::{
     ProtocolState, ProtocolSystem, ProtocolTransition, ResolvedMemory, Sc, Status, StepKind,
 };
@@ -52,7 +54,10 @@ finish Done as (d: Boolean) { d };
 
 pub(crate) fn original_controls() -> (ReferenceBudget, Cancel) {
     let fixture = FixtureContext::new();
-    let storage = StorageBudget::new(StorageClass::Builder, 1_000_000_000);
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        1_000_000_000,
+    );
     (
         (
             Arc::new(ReferenceExecution::new(fixture.bounds(), &storage)),

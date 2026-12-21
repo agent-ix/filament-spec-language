@@ -2906,7 +2906,7 @@ mod composition_native;
 mod held_identity;
 mod package_run;
 #[cfg(feature = "test-support")]
-pub use package_run::simulation_extents;
+pub use package_run::{simulation_extents, SimulationExtentsError};
 pub(crate) use package_run::PackageSimulationInput;
 pub(crate) use package_run::{settle_plan_step, PlanStep};
 mod quire_assignment;

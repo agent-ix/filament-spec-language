@@ -317,10 +317,15 @@ fn a_cancelled_or_visit_bounded_check_returns_no_acceptance() {
                 state_edge_visits: visits,
                 ..limits
             };
-            matches!(
-                check(&Cancel::new(), limits),
-                Ok(ExactProbabilityCertificateCheck::Accepted(_))
-            )
+            match check(&Cancel::new(), limits) {
+                Ok(ExactProbabilityCertificateCheck::Accepted(_)) => true,
+                Err(ProbabilityDocumentError::Stopped(record)) => {
+                    assert_eq!(record.setting, Some("exact_prob.max_state_edge_visits"));
+                    assert_eq!(record.bound, Some(visits));
+                    false
+                }
+                other => panic!("unexpected check result at {visits} visits: {other:?}"),
+            }
         };
         assert!(accepts(limits.state_edge_visits));
         for cause in [CancelCause::Requested, CancelCause::Deadline] {

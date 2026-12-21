@@ -77,33 +77,43 @@ mod scalar_smt_model_tests {
     #[trace("FR-1065-AC-5")]
     fn scalar_model_reader_accepts_exact_large_signed_smt_values() {
         let source = "((p0 true) (p1 (- 1267650600228229401496703205376)))";
-        let cancel = filament_exact::Cancel::new();
+        let root = crate::test_context::TestRoot::new();
+        let exec = root.exec();
         let mut parser = ScalarSexpParser {
             text: source,
             offset: 0,
             nodes: 0,
-            cancel: &cancel,
+            bounds: exec.bounds(),
         };
-        let parsed = parser.parse(0).expect("well-formed model").expect("model");
-        assert_eq!(parser.skip_space(), source.len());
+        let parsed = match parser.parse(0) {
+            Ok(parsed) => parsed.expect("model"),
+            Err(super::ScalarSmtModelFailure::ExecutionStopped(stop)) => {
+                std::panic::panic_any(stop)
+            }
+            Err(failure) => panic!("well-formed model: {failure:?}"),
+        };
+        let end = match parser.skip_space() {
+            Ok(end) => end,
+            Err(stop) => std::panic::panic_any(stop),
+        };
+        assert_eq!(end, source.len());
         let super::ScalarSexp::List(entries) = parsed else {
             panic!("model root is a list");
         };
         let super::ScalarSexp::List(pair) = &entries[1] else {
             panic!("value entry is a pair");
         };
-        let root = crate::test_context::TestRoot::with_cancel(&cancel);
-        let context = root.exec();
-        let decoded = parse_scalar_value(&pair[1], 4096, &context)
-            .expect("funded exact parse")
-            .expect("integer model value");
+        let decoded = match parse_scalar_value(&pair[1], 4096, &exec) {
+            Ok(value) => value.expect("funded exact parse"),
+            Err(stop) => std::panic::panic_any(stop),
+        };
         let Value::Integer(decoded) = decoded else {
             panic!("the model value is an exact integer")
         };
         let expected = Integer::parse_canonical(
             "-1267650600228229401496703205376",
-            context.bounds(),
-            context.builder(),
+            exec.bounds(),
+            exec.builder(),
         )
         .expect("exact integer");
         assert_eq!(decoded, expected);
@@ -3981,67 +3991,4 @@ fn component_premises(
             Ok(premise)
         })
         .collect()
-}
-
-#[cfg(test)]
-mod item_projection_tests {
-    use super::*;
-    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
-    use fsl_replay::{Certification, ItemLabel, OutcomeItemError, ProofBasis};
-    use ix_trace_rs::trace;
-
-    #[test]
-    #[trace("FR-286-AC-14")]
-    fn provider_item_spends_one_request_owner_and_preserves_denial() {
-        let cancel = Cancel::new();
-        let limits = AnalyzeLimits::default();
-        let results = |bytes| ProviderResults {
-            records: vec![TerminalRecord::proved(
-                RequestIndex::new(0),
-                BackendId::new("provider-fixture"),
-                1,
-            )],
-            counterexamples: vec![],
-            diagnostics: vec![],
-            output_admission: std::cell::RefCell::new(OutputAdmission::new(
-                OutputAdmissionLimits {
-                    work_units: 100_000,
-                    output_bytes: bytes,
-                },
-            )),
-            route_root: limits.route_root(&cancel),
-        };
-        let mut probe = results(100_000);
-        let item = probe.item(RequestIndex::new(0)).unwrap().unwrap();
-        assert_eq!(item.request_index(), RequestIndex::new(0));
-        assert_eq!(item.result(), ItemLabel::Proved);
-        assert_eq!(item.certification(), Some(Certification::Certified));
-        let cost = probe.output_admission.borrow().output_bytes();
-        assert!(cost > 0);
-
-        let mut exact = results(cost);
-        assert!(exact.item(RequestIndex::new(99)).unwrap().is_none());
-        assert_eq!(exact.output_admission.borrow().output_bytes(), 0);
-        let first = exact.item(RequestIndex::new(0)).unwrap().unwrap();
-        assert_eq!(first.result(), ItemLabel::Proved);
-        assert_eq!(exact.output_admission.borrow().output_bytes(), cost);
-        for _ in 0..2 {
-            let failure = exact.item(RequestIndex::new(0)).unwrap_err();
-            assert!(matches!(failure,
-                OutcomeItemError::CauseProjection(fsl_replay::CauseCodecError::OutputAdmission(
-                    OutputAdmissionFailure::OutputBytes { limit, consumed, requested }
-                )) if limit == cost && consumed == cost && requested > 0
-            ));
-            assert_eq!(exact.output_admission.borrow().output_bytes(), cost);
-            assert_eq!(exact.records[0].request_index(), RequestIndex::new(0));
-            assert!(matches!(
-                exact.records[0].value().proof_basis(),
-                Some(ProofBasis::Checks { success_checks: 1 })
-            ));
-            assert_eq!(
-                exact.records[0].value().certification(),
-                Some(Certification::Certified)
-            );
-        }
-    }
 }

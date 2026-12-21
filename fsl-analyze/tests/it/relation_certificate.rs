@@ -49,7 +49,10 @@ impl Fixture {
     fn from_checked(
         (package, _, document): (
             CheckedPackage,
-            (CheckedModelRelation, fsl_semantics::source::RelationFacts),
+            (
+                crate::relation_claims_support::PackageOwnedRelation,
+                fsl_semantics::source::RelationFacts,
+            ),
             Vec<u8>,
         ),
     ) -> Self {

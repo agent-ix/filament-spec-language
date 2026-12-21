@@ -48,7 +48,36 @@ fn a_cancelled_read_is_stopped_with_its_observed_cause() {
         let exec = route_exec(&bounds);
         let record = stopped(exact_rational("1/3", "stamp", &exec));
         assert_eq!(record.cause, expected);
+        assert_eq!(
+            record.setting,
+            (cause == CancelCause::Deadline).then_some("evaluation.deadline_ms")
+        );
+        assert_eq!(record.bound, None);
     }
+}
+
+/// An unrecordable physical stop remains a kernel stop, not an invalid member.
+#[trace("FR-286-AC-5")]
+#[test]
+fn an_unrecordable_physical_stop_is_preserved() {
+    let bounds = route_bounds(test_limits(), &Cancel::new());
+    let exec = route_exec(&bounds);
+    let error = super::read_stop(
+        &exec,
+        "stamp",
+        filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+            requested_bytes: 17,
+        }),
+    );
+    assert!(
+        matches!(
+            &error,
+            ClauseReadError::KernelStop(filament_exact::Stop::Physical(
+                filament_exact::PhysicalStop::Allocation { requested_bytes: 17 }
+            ))
+        ),
+        "the original physical Stop must remain visible: {error:?}"
+    );
 }
 
 /// A spelling that is not canonical is the document's refusal, which a stop

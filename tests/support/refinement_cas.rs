@@ -49,6 +49,7 @@ pub enum RefinementCheckError {
     /// The source check refused or stopped under its caller context.
     Source(ContextSourcePreparedCheckRefusal<fsl_package::EmitRefusal>),
     /// The prepared graph could not be linked with its original owner.
+    /// `EmitRefusal::Stopped` preserves a bounded stop as a distinct outcome.
     Link(EmitRefusal),
 }
 
@@ -689,7 +690,10 @@ pub fn packages(variant: Variant) -> fsl_semantics::model::intake::ModelPackageI
 }
 
 /// The linked package of the unit with `refinement`, or its typed refusal.
-pub fn check(variant: Variant, refinement: &str) -> Result<CheckedPackage, RefinementCheckError> {
+pub fn check(
+    variant: Variant,
+    refinement: &str,
+) -> Result<CheckedPackage, RefinementCheckError> {
     check_with_internals(variant, refinement, None)
 }
 
@@ -879,10 +883,12 @@ impl World {
         mode: CheckMode,
     ) -> Self {
         let keys: Vec<String> = keys.iter().map(|key| (*key).to_owned()).collect();
-        let package = check_with_internals_mode(variant, refinement, internals, mode)
-            .unwrap_or_else(|refusals| {
-                panic!("{refinement}: the unit checks: {refusals:?}");
-            });
+        let package =
+            check_with_internals_mode(variant, refinement, internals, mode).unwrap_or_else(
+                |refusals| {
+                    panic!("{refinement}: the unit checks: {refusals:?}");
+                },
+            );
         let mut snapshots = BTreeMap::new();
         let spec_initial_value = if variant.tick {
             json!({"value": {"integer": "0"}, "id": {"integer": "0"}})

@@ -7996,7 +7996,7 @@ mod proof_value_tests {
             };
             assert!(Arc::ptr_eq(proof_source, &terminal_source));
             assert!(matches!(
-                proof_source.as_ref(),
+                proof_source.as_ref().as_ref(),
                 IncompleteCause::LimitReached {
                     limit: ModelCheckLimit::ZoneMaxCheckWork,
                     value: 7,

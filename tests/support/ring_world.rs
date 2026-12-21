@@ -1181,7 +1181,7 @@ pub fn ring_state(system: &ModelSystem<'_>, head: i64, size: i64, values: [i64; 
     {
         let Some(filament_semantic_value::declaration::CompositeShape::Record(fields)) = system
             .composite_shape(parcel_type, &ctx)
-            .expect("the Parcel declaration lookup completes")
+            .expect("the Parcel shape lookup fits")
         else {
             panic!("Parcel is a record");
         };

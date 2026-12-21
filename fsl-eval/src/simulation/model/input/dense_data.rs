@@ -24,7 +24,6 @@ pub(super) fn restore(
     budget: &filament_contract_model::NativeJoinBudget,
     #[cfg(test)] observer: Option<&mut Observer<'_>>,
 ) -> Result<(), PendingPackageForm> {
-    use filament_contract_model::CheckedTraversalBudget;
     #[cfg(test)]
     let mut observer = observer;
     #[cfg(test)]
