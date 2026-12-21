@@ -125,11 +125,20 @@ fn exact(operation: RationalArithmetic<'_>, exec: &EvalContext<'_>) -> Result<Ra
 
 /// The whole rational `value`.
 fn whole(value: u64, exec: &EvalContext<'_>) -> Result<Rational, Stop> {
-    Rational::from_parts(&Integer::from(value), &Integer::one(), exec.bounds(), exec.builder())
+    Rational::from_parts(
+        &Integer::from(value),
+        &Integer::one(),
+        exec.bounds(),
+        exec.builder(),
+    )
 }
 
 /// `multiplier` steps of the dwell `grid`.
-fn grid_multiple(grid: &Rational, multiplier: u64, exec: &EvalContext<'_>) -> Result<Rational, Stop> {
+fn grid_multiple(
+    grid: &Rational,
+    multiplier: u64,
+    exec: &EvalContext<'_>,
+) -> Result<Rational, Stop> {
     let factor = whole(multiplier, exec)?;
     exact(RationalArithmetic::Multiply(grid, &factor), exec)
 }
@@ -432,7 +441,13 @@ fn scheduled_dwells(
     multipliers: &[u64],
     grid: &Rational,
     exec: &EvalContext<'_>,
-) -> Result<(Vec<crate::hybrid_plan_rendering::ScheduledTransition>, Rational), Stop> {
+) -> Result<
+    (
+        Vec<crate::hybrid_plan_rendering::ScheduledTransition>,
+        Rational,
+    ),
+    Stop,
+> {
     let mut schedule = Vec::new();
     let mut horizon = whole(0, exec)?;
     for (&(source_mode, transition), &multiplier) in path.iter().zip(multipliers) {
@@ -603,7 +618,16 @@ pub fn validate_final_mode_candidate(
     else {
         return Ok(FinalModeCandidateValidation::NotApplicable);
     };
-    let Ok(wire) = fsl_package_base::wire_id::WireGraph::read_package_bytes(package_bytes) else {
+    let native = read_limits.native_join_budget();
+    let storage = native.storage().clone();
+    let bounds = filament_exact::Bounds::new(read_limits.value_limits(), cancel.clone());
+    let native = native.with_execution(&bounds, &storage);
+    let Ok(wire) = fsl_package_base::wire_id::WireGraph::read_package_bytes_accounted(
+        package_bytes,
+        &native,
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+        cancel,
+    ) else {
         return Ok(FinalModeCandidateValidation::NotApplicable);
     };
     let checked_schedule = fsl_replay::HybridPlanSchedule {
@@ -634,10 +658,13 @@ pub fn validate_final_mode_candidate(
         }
         Ok(Ok(())) => {}
     }
-    let certificate_check = answer.check_exact_certificate(&provider_request);
+    let certificate_check = matches!(
+        answer.check_exact_certificate(&provider_request),
+        Ok(Ok(()))
+    );
     drop(provider_request);
     Ok(
-        if answer.verdict == fsl_replay::HybridPlanVerdict::Validated && certificate_check.is_ok() {
+        if answer.verdict == fsl_replay::HybridPlanVerdict::Validated && certificate_check {
             FinalModeCandidateValidation::Validated
         } else {
             FinalModeCandidateValidation::Rejected
@@ -671,12 +698,14 @@ pub(crate) enum ScheduleFailure {
     GridExhausted,
     /// The model or candidate could not be admitted by this producer.
     Unsupported,
+    /// Bounded kernel work stopped before the candidate was decided.
+    Inconclusive,
     /// The original caller stopped preparation with this cause.
     Cancelled(fsl_replay::CancelCause),
 }
 
 /// The rendered names and dwell values for a proved hybrid plan.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct HybridPlanRender {
     /// Initial mode name.
     initial_mode: String,
@@ -694,7 +723,7 @@ impl HybridPlanRender {
 }
 
 /// One checked transition in a rendered hybrid plan.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct HybridPlanStep {
     /// Target operation name.
     operation: String,
@@ -883,23 +912,38 @@ pub fn execute_hybrid_plan(
         }
         Ok(Ok(())) => {}
     }
-    if let Some(cause) = cancel.cause() {
+    if let Err(stop) = exec.bounds().poll() {
         return Ok(HybridPlanExecution::Plan {
             result: Box::new(empty_plan_result(
                 PlanStatus::Incomplete,
-                Some(crate::plan_search::PlanStopCause::Cancelled(cause)),
+                Some(crate::plan_source::kernel_cause(stop, exec)),
             )),
             rendered: None,
         });
     }
-    let _elapsed = schedule
-        .elapsed()
-        .ok_or(HybridPlanExecutionFailure::Invariant(
-            "the hybrid schedule is malformed",
-        ))?;
+    let _elapsed = match schedule.elapsed() {
+        Ok(Some(elapsed)) => elapsed,
+        Ok(None) => {
+            return Err(HybridPlanExecutionFailure::Invariant(
+                "the hybrid schedule is malformed",
+            ))
+        }
+        Err(stop) => {
+            return Ok(HybridPlanExecution::Plan {
+                result: Box::new(empty_plan_result(
+                    PlanStatus::Incomplete,
+                    Some(crate::plan_source::kernel_cause(stop, exec)),
+                )),
+                rendered: None,
+            })
+        }
+    };
     let validated = match answer.verdict {
         fsl_replay::HybridPlanVerdict::Validated => {
-            answer.check_exact_certificate(&provider_request).is_ok()
+            matches!(
+                answer.check_exact_certificate(&provider_request),
+                Ok(Ok(()))
+            )
         }
         fsl_replay::HybridPlanVerdict::Infeasible
         | fsl_replay::HybridPlanVerdict::Inconclusive
@@ -1080,7 +1124,10 @@ fn path_dwell_horizon(
     };
     for equation in &mode.equations {
         let variable = equation.variable.name.as_str();
-        let Some(initial) = model.initial.as_ref().and_then(|initial| initial.entries.first())
+        let Some(initial) = model
+            .initial
+            .as_ref()
+            .and_then(|initial| initial.entries.first())
         else {
             return Ok(None);
         };
@@ -1094,8 +1141,7 @@ fn path_dwell_horizon(
             continue;
         }
         let increasing = !rate.numerator().is_negative();
-        let Some(bound) =
-            form::invariant_bound(&mode.invariant, variable, increasing, limits())?
+        let Some(bound) = form::invariant_bound(&mode.invariant, variable, increasing, limits())?
         else {
             return Ok(None);
         };

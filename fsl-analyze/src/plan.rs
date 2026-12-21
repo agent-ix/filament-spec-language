@@ -104,6 +104,12 @@ pub enum PlanRefusal {
     /// The simulation output owner refused a path, field or trace charge.
     #[error("plan simulation output admission failed: {0}")]
     OutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
+    /// A bounded model-based preflight operation stopped.
+    #[error("model-based plan preflight stopped: {0:?}")]
+    Stopped(filament_exact::Stop),
+    /// The model-based preflight could not classify the requested value domain.
+    #[error("model-based plan preflight refused: {0}")]
+    ModelBasedTest(Box<fsl_eval::simulation::model::ModelBasedTestError>),
 }
 
 impl CatalogCoded for PlanRefusal {
@@ -130,6 +136,7 @@ impl CatalogCoded for PlanRefusal {
             }
             Self::Reader(VerificationPlanRefusal::InvalidDocument { .. }) => None,
             Self::OutputAdmission(failure) => failure.catalog_fields(),
+            Self::Stopped(_) | Self::ModelBasedTest(_) => None,
             Self::Initial(failure) => match failure {
                 fsl_semantics::model::observation::AdmissionFailure::Refused(record)
                 | fsl_semantics::model::observation::AdmissionFailure::Incomplete(record) => {
@@ -141,6 +148,7 @@ impl CatalogCoded for PlanRefusal {
                         ("invariant", fault.invariant().to_owned()),
                     ]))
                 }
+                fsl_semantics::model::observation::AdmissionFailure::Stopped(_) => None,
             },
         }
     }
@@ -156,6 +164,8 @@ impl CatalogCoded for PlanRefusal {
             }
             Self::Reader(_) => CatalogCode::new("invalid_runtime_input", "invalid-value"),
             Self::OutputAdmission(failure) => failure.catalog_code(),
+            Self::Stopped(stop) => stop_catalog(stop),
+            Self::ModelBasedTest(failure) => failure.catalog_code(),
             Self::Initial(failure) => match failure {
                 fsl_semantics::model::observation::AdmissionFailure::Refused(record)
                 | fsl_semantics::model::observation::AdmissionFailure::Incomplete(record) => {
@@ -164,7 +174,23 @@ impl CatalogCoded for PlanRefusal {
                 fsl_semantics::model::observation::AdmissionFailure::Fault(fault) => {
                     fault.catalog_code()
                 }
+                fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
+                    stop_catalog(stop)
+                }
             },
+        }
+    }
+}
+
+fn stop_catalog(stop: &filament_exact::Stop) -> CatalogCode {
+    match stop {
+        filament_exact::Stop::Cancelled { .. } => {
+            CatalogCode::new("cancelled", "caller-cancelled")
+        }
+        filament_exact::Stop::ValueLimit { .. }
+        | filament_exact::Stop::Semantic(_)
+        | filament_exact::Stop::Physical(_) => {
+            CatalogCode::new("resource_exhausted", "insufficient-next-charge")
         }
     }
 }
@@ -332,7 +358,7 @@ pub fn execute_plan(
     };
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
+            work_units: limits.subject.emit.projected_nodes,
             output_bytes: fsl_package_base::internal::emit_limit_values(&limits.subject.emit).0,
         },
     );
@@ -479,9 +505,16 @@ pub fn plan_consumers(
             Ok(system) => {
                 admitted_initial |= !binding.initial.is_empty();
                 if bounded_tester {
-                    let bound = system
-                        .model_based_test_value_bits(&exec)
-                        .map_err(StageFailure::Fault)?;
+                    let bound = system.model_based_test_value_bits(&exec).map_err(|failure| {
+                        match failure {
+                            fsl_eval::simulation::model::ModelBasedTestError::Fault(fault) => {
+                                StageFailure::Fault(fault)
+                            }
+                            failure => StageFailure::Refused(PlanRefusal::ModelBasedTest(
+                                Box::new(failure),
+                            )),
+                        }
+                    })?;
                     match bound {
                         ModelBasedTestValueBits::Required => {
                             consumers.max_value_bits.push(node.name.clone());
@@ -507,8 +540,13 @@ pub fn plan_consumers(
     Ok(consumers)
 }
 
-fn consumes_initial(package: &CheckedPackage, node: &VerificationPlanNode) -> bool {
-    let state_subject = claim(package, node)
+fn consumes_initial(
+    package: &CheckedPackage,
+    node: &VerificationPlanNode,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<bool, filament_exact::Stop> {
+    let state_subject = claim(package, node, bounds, storage)?
         .and_then(|claim| {
             crate::claim_family::claim_family(
                 package,
@@ -525,12 +563,12 @@ fn consumes_initial(package: &CheckedPackage, node: &VerificationPlanNode) -> bo
             )
         });
     let frame_subject = node.method.name == "model_based_test" && selected_frame(package, node);
-    frame_subject
+    Ok(frame_subject
         || state_subject
             && matches!(
                 node.method.name.as_str(),
                 "model_check" | "model_based_test" | "simulate" | "contract_check"
-            )
+            ))
 }
 
 #[implements("FSpec-FR-192-AC-14")]
@@ -571,22 +609,36 @@ fn execution_order(plan: &VerificationPlan) -> Result<Vec<usize>, StageFailure<P
 }
 
 #[implements("FSpec-FR-192-AC-13", "FSpec-FR-192-AC-14")]
-fn claim(package: &CheckedPackage, node: &VerificationPlanNode) -> Option<OccurrenceKey> {
-    let requested_role = serde_json::to_value(&node.claim.occurrence.role).ok()?;
-    std::iter::once(package)
+fn claim(
+    package: &CheckedPackage,
+    node: &VerificationPlanNode,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Option<OccurrenceKey>, filament_exact::Stop> {
+    let Some(requested_role) = serde_json::to_value(&node.claim.occurrence.role)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_owned))
+    else {
+        return Ok(None);
+    };
+    for candidate in std::iter::once(package)
         .chain(package.dependencies().values().map(std::sync::Arc::as_ref))
-        .find_map(|candidate| {
-            candidate
-                .checker_record()
-                .occurrences()
-                .find_map(|(key, origin, _)| {
-                    let structural = fsl_package_base::wire_id::structural_id(&key);
-                    (node.claim.node.matches_structural(&structural)
-                        && requested_role.as_str() == Some(origin.role().as_str())
-                        && origin.ordinal() == node.claim.occurrence.ordinal)
-                        .then(|| OccurrenceKey::new(key, origin))
-                })
-        })
+    {
+        if let Some(found) = candidate
+            .checker_record()
+            .occurrences(bounds, storage)?
+            .find_map(|(key, origin, _)| {
+                let structural = fsl_package_base::wire_id::structural_id(&key);
+                (node.claim.node.matches_structural(&structural)
+                    && requested_role == origin.role().as_str()
+                    && origin.ordinal() == node.claim.occurrence.ordinal)
+                    .then(|| OccurrenceKey::new(key, origin))
+            })
+        {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
 }
 
 #[implements("FSpec-FR-192-AC-4")]
@@ -1336,48 +1388,56 @@ fn value_clause_consumes_bits(
     clause: &filament_exact::NodeKey,
     exec: &EvalContext<'_>,
 ) -> Result<bool, StageFailure<PlanRefusal>> {
-    for declaring in std::iter::once(package).chain(package.dependencies().values().map(std::sync::Arc::as_ref)) {
-      let graph = declaring.checker_record();
-      for declared in graph
-        .semantic_graph()
-        .nodes()
-        .filter_map(|node| node.declaration())
-        .filter_map(|name| name.last())
+    for declaring in
+        std::iter::once(package).chain(package.dependencies().values().map(std::sync::Arc::as_ref))
     {
-        let name = declared.as_str();
-        if graph.function_identity(name).as_ref() == Some(clause) {
-            let callable = graph
-                .checked()
-                .functions()
-                .callable(name)
-                .ok_or_else(|| plan_fault("value-clause-callable"))?;
-            return types_consume_value_bits(
-                callable
-                    .parameters()
-                    .iter()
-                    .map(|(_, ty)| ty.clone())
-                    .collect(),
-                graph.scope().types(),
-                exec,
-            );
+        let graph = declaring.checker_record();
+        for declared in graph
+            .semantic_graph()
+            .nodes()
+            .filter_map(|node| node.declaration())
+            .filter_map(|name| name.last())
+        {
+            let name = declared.as_str();
+            if graph.function_identity(name).as_ref() == Some(clause) {
+                let callable = graph
+                    .checked()
+                    .functions()
+                    .callable(name)
+                    .ok_or_else(|| plan_fault("value-clause-callable"))?;
+                return types_consume_value_bits(
+                    callable.parameters().iter().map(|(_, ty)| ty).collect(),
+                    graph.scope().types(),
+                    exec,
+                );
+            }
         }
-      }
     }
     Ok(false)
 }
 
 fn types_consume_value_bits(
-    roots: Vec<filament_exact::ValueType>,
+    roots: Vec<&filament_exact::ValueType>,
     types: &filament_semantic_value::declaration::TypeEnvironment,
     exec: &EvalContext<'_>,
 ) -> Result<bool, StageFailure<PlanRefusal>> {
+    let roots = roots
+        .into_iter()
+        .map(|value_type| value_type.checked_copy(exec.bounds(), exec.builder()))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|stop| StageFailure::Refused(PlanRefusal::Stopped(stop)))?;
     fsl_eval::simulation::model::model_based_test_types_need_value_bits(
         roots,
         types,
         exec.bounds(),
         exec.builder(),
     )
-    .map_err(StageFailure::Fault)
+    .map_err(|failure| match failure {
+        fsl_eval::simulation::model::ModelBasedTestError::Fault(fault) => {
+            StageFailure::Fault(fault)
+        }
+        failure => StageFailure::Refused(PlanRefusal::ModelBasedTest(Box::new(failure))),
+    })
 }
 
 /// The legacy preflight cause; native execution refusals retain their typed source.

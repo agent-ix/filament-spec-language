@@ -28,7 +28,9 @@ type WeightedSupport<T> = Vec<Vec<(T, Rational)>>;
 #[derive(Debug)]
 pub(crate) enum DistributionKeyError {
     Encoding(fsl_foundation::diagnostic::EncodingRefusal),
-    Capacity { requested: usize },
+    Capacity {
+        requested: usize,
+    },
     Limit,
     /// The kernel stopped the key's construction: a value limit, a storage
     /// bound, cancellation or a physical failure, as it arose.
@@ -105,9 +107,8 @@ pub(crate) fn derive_action(
             else {
                 return Err(ActionDerivationError::Malformed);
             };
-            probability =
-                route::rational(RationalArithmetic::Multiply(&probability, mass), route)
-                    .map_err(stopped)?;
+            probability = route::rational(RationalArithmetic::Multiply(&probability, mass), route)
+                .map_err(stopped)?;
             random.push(crate::copy::value(value, route).map_err(stopped)?);
         } else {
             scheduled_arguments.push(crate::copy::value(value, route).map_err(stopped)?);
@@ -119,7 +120,12 @@ pub(crate) fn derive_action(
         arguments: scheduled_arguments,
     };
     let post = system
-        .clone_state_within(state, system.identity_limits(), route.bounds(), route.storage())
+        .clone_state_within(
+            state,
+            system.identity_limits(),
+            route.bounds(),
+            route.storage(),
+        )
         .map_err(|error| ActionDerivationError::Stopped(PolicyStateError::NativeKey(error)))?;
     Ok(Action {
         identity,
@@ -406,7 +412,8 @@ pub(crate) fn advance_scenario<R, O: PlanOperations<R>>(
             .map_err(|stop| invocation(PolicyStateError::from(stop)))?;
         for partial in &partials {
             for support in &supports {
-                let mut scenario = crate::copy::scenario(partial, system, ctx).map_err(invocation)?;
+                let mut scenario =
+                    crate::copy::scenario(partial, system, ctx).map_err(invocation)?;
                 for outcome in &support.outcomes {
                     scenario
                         .outcomes
@@ -636,8 +643,8 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::{merge_equal_probability, weighted_successors};
-    use crate::route::fixture::{context, fraction, route};
     use crate::route;
+    use crate::route::fixture::{context, fraction, route};
 
     #[test]
     #[trace("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]

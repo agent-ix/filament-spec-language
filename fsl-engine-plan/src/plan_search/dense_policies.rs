@@ -24,13 +24,19 @@ pub(super) fn partition<R, O: PlanOperations<R>>(
     let convert = |error| ops.timed_read_stop(error);
     let mut rejected = Vec::new();
     let mut maximum = Integer::zero();
-    for bound in ops.dense_policy_bounds(rules).filter(|_| prefix_policy.is_none()) {
+    for bound in ops
+        .dense_policy_bounds(rules)
+        .filter(|_| prefix_policy.is_none())
+    {
         let (_, _, value) = owner.clock_bound(0, 0, bound).map_err(convert)?;
         if owner.order(&value, &maximum).map_err(convert)?.is_gt() {
             maximum = value;
         }
     }
-    for policy in prefix_policy.into_iter().chain((0..ops.policy_count(rules)).filter(|_| prefix_policy.is_none())) {
+    for policy in prefix_policy
+        .into_iter()
+        .chain((0..ops.policy_count(rules)).filter(|_| prefix_policy.is_none()))
+    {
         if !ops.is_dense_policy(rules, policy) {
             continue;
         }
@@ -61,14 +67,19 @@ pub(super) fn partition<R, O: PlanOperations<R>>(
                         owner.exec.bounds(),
                         owner.exec.storage(),
                     )
-                        .map_err(PolicyStateError::from)
-                        .map_err(PlanRegionFailure::from)
-                        .map_err(convert)?;
+                    .map_err(PolicyStateError::from)
+                    .map_err(PlanRegionFailure::from)
+                    .map_err(convert)?;
                     let mut pieces = Vec::new();
                     for cell in &undecided {
-                        let bad =
-                            dense_tail::word_violations(owner, machine, letters, cell, prefix_policy.is_none().then_some(&maximum))
-                                .map_err(convert)?;
+                        let bad = dense_tail::word_violations(
+                            owner,
+                            machine,
+                            letters,
+                            cell,
+                            prefix_policy.is_none().then_some(&maximum),
+                        )
+                        .map_err(convert)?;
                         owner.reserve(&mut pieces, bad.len()).map_err(convert)?;
                         pieces.extend(bad);
                     }
@@ -93,7 +104,9 @@ fn quiescent<R, O: PlanOperations<R>>(
     ctx: &mut EvalContext<'_>,
     history: &[&ModelSimState],
 ) -> Result<bool, O::Stop> {
-    let timed = ops.dense_timed_system(rules).ok_or(PolicyStateError::Invalid)?;
+    let timed = ops
+        .dense_timed_system(rules)
+        .ok_or(PolicyStateError::Invalid)?;
     let last = history.last().copied().ok_or(PolicyStateError::Invalid)?;
     fsl_eval::automaton::policy_plan_quiescence(timed, last, ctx)?
         .map_err(|error| ops.timed_read_stop(error.into()))
@@ -156,8 +169,15 @@ pub(super) fn schedules<R, O: PlanOperations<R>>(
     for phase in phases {
         dense_cells.push(Matrix::from_schedule(&mut owner, &phase).map_err(convert)?);
     }
-    let (admitted, rejected) =
-        partition(&mut owner, ops, (&mut *rules, &mut *ctx), dense_cells, histories, state_limit, None)?;
+    let (admitted, rejected) = partition(
+        &mut owner,
+        ops,
+        (&mut *rules, &mut *ctx),
+        dense_cells,
+        histories,
+        state_limit,
+        None,
+    )?;
     let mut schedules = Vec::new();
     let mut evidence = Vec::new();
     for (cell, rejects) in rejected
@@ -217,8 +237,15 @@ pub(super) fn accepts_at<R, O: PlanOperations<R>>(
     let mut cells = Vec::new();
     owner.reserve(&mut cells, 1).map_err(convert)?;
     cells.push(exact);
-    let (_, rejected) =
-        partition(&mut owner, ops, (&mut *rules, &mut *ctx), cells, histories, state_limit, None)?;
+    let (_, rejected) = partition(
+        &mut owner,
+        ops,
+        (&mut *rules, &mut *ctx),
+        cells,
+        histories,
+        state_limit,
+        None,
+    )?;
     Ok(rejected.is_empty())
 }
 
@@ -236,7 +263,15 @@ pub(super) fn viable_prefix<R, O: PlanOperations<R>>(
         if policy.is_some_and(|selected| selected != index) || !ops.is_dense_policy(rules, index) {
             continue;
         }
-        (cells, _) = partition(owner, ops, (&mut *rules, &mut *ctx), cells, histories, state_limit, Some(index))?;
+        (cells, _) = partition(
+            owner,
+            ops,
+            (&mut *rules, &mut *ctx),
+            cells,
+            histories,
+            state_limit,
+            Some(index),
+        )?;
         if cells.is_empty() {
             return Ok(false);
         }

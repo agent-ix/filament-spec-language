@@ -17,7 +17,8 @@ use crate::plan_source::{PlanOperations, PlanPrefix};
 use crate::{copy, route};
 
 use super::{
-    zero, MonitorStep, NativeReplayResult, ObjectiveKind, PlanLengths, PlanSearchError, ReportedPlan,
+    zero, MonitorStep, NativeReplayResult, ObjectiveKind, PlanLengths, PlanSearchError,
+    ReportedPlan,
 };
 
 type SelectedStep<S, E> = Result<Option<(S, ModelSimState)>, PlanSearchError<E>>;
@@ -154,7 +155,14 @@ pub(super) fn replay_with_state_limit<R, O: PlanOperations<R>>(
             probability: None,
         };
         let prepared = ops
-            .prepare_replayed_step(rules, ctx, prefix, &candidate, &plan.states[index + 1], step)
+            .prepare_replayed_step(
+                rules,
+                ctx,
+                prefix,
+                &candidate,
+                &plan.states[index + 1],
+                step,
+            )
             .map_err(PlanSearchError::rule_stopped)?;
         let Some(prepared) = prepared else {
             return Err(PlanSearchError::ReplayFailed {
@@ -210,9 +218,13 @@ pub(super) fn replay_with_state_limit<R, O: PlanOperations<R>>(
     };
     if (0..ops.policy_count(rules)).any(|index| ops.is_dense_policy(rules, index)) {
         let convert = |original| PlanSearchError::rule_stopped(ops.timed_read_stop(original));
-        let history = super::dense_policies::history(ctx, validated.states.iter()).map_err(convert)?;
-        let stamps = fsl_eval::automaton::plan_stamps(ctx, validated.steps.iter().map(|step| ops.delay(step)))
-            .map_err(|error| convert(error.into()))?;
+        let history =
+            super::dense_policies::history(ctx, validated.states.iter()).map_err(convert)?;
+        let stamps = fsl_eval::automaton::plan_stamps(
+            ctx,
+            validated.steps.iter().map(|step| ops.delay(step)),
+        )
+        .map_err(|error| convert(error.into()))?;
         if !super::dense_policies::accepts_at(ctx, ops, rules, &[history], &stamps, state_limit)
             .map_err(PlanSearchError::rule_stopped)?
         {
@@ -288,10 +300,13 @@ fn replay_probabilistic<R, O: PlanOperations<R>>(
     }
     let translate = |original| PlanSearchError::rule_stopped(ops.timed_read_stop(original));
     let storage = |original: fsl_eval::automaton::PolicyStateError| translate(original.into());
-    let mut weighted = if let Some(timed) = ops.dense_timed_system(rules) {
+    let mut weighted = if ops.dense_timed_system(rules).is_some() {
         let goals = ops
-            .timed_goal_bounds(rules)
+            .timed_goal_bounds(rules, ctx)
             .map_err(PlanSearchError::rule_stopped)?;
+        let timed = ops
+            .dense_timed_system(rules)
+            .expect("dense timing was checked");
         let delays = plan.steps.iter().map(|step| ops.delay(step));
         let stamps = fsl_eval::automaton::plan_stamps(ctx, delays.clone()).map_err(storage)?;
         let (timing, cell) = super::weighted_timed::Timing::initial(
@@ -390,10 +405,9 @@ fn replay_probabilistic<R, O: PlanOperations<R>>(
             let candidate = ops
                 .retain_action_step(&action, draw, system, ctx)
                 .map_err(PlanSearchError::rule_stopped)?;
-            let reached =
-                distribution::advance_scenarios(system, ops, &scenarios, scheduled, ctx)
-                    .map_err(|error| distribution_replay_stop::<R, O>(ops, error, ctx))?
-                    .ok_or_else(failed)?;
+            let reached = distribution::advance_scenarios(system, ops, &scenarios, scheduled, ctx)
+                .map_err(|error| distribution_replay_stop::<R, O>(ops, error, ctx))?
+                .ok_or_else(failed)?;
             let representative = reached
                 .first()
                 .and_then(|scenario| scenario.outcomes.first())
@@ -471,7 +485,9 @@ fn replay_probabilistic<R, O: PlanOperations<R>>(
         return Err(different_support());
     }
     for (actual, recorded) in states.iter().zip(&plan.states) {
-        if state_key::<R, O>(system, actual, ctx, ops)? != state_key::<R, O>(system, recorded, ctx, ops)? {
+        if state_key::<R, O>(system, actual, ctx, ops)?
+            != state_key::<R, O>(system, recorded, ctx, ops)?
+        {
             return Err(different_support());
         }
     }
@@ -611,7 +627,25 @@ pub fn substitute<R, O: PlanOperations<R>>(
                     .map_err(PlanSearchError::rule_stopped)?;
                 candidates.push((key, step, state));
             }
-            candidates.sort_by(|left, right| left.0.cmp(&right.0));
+            for index in 1..candidates.len() {
+                let mut cursor = index;
+                while cursor > 0 {
+                    if !ops
+                        .compare_step_keys(
+                            rules,
+                            ctx,
+                            &candidates[cursor].0,
+                            &candidates[cursor - 1].0,
+                        )
+                        .map_err(PlanSearchError::rule_stopped)?
+                        .is_lt()
+                    {
+                        break;
+                    }
+                    candidates.swap(cursor, cursor - 1);
+                    cursor -= 1;
+                }
+            }
             match candidates.into_iter().next() {
                 Some((_, step, state)) => Some((
                     step,
@@ -741,7 +775,9 @@ fn selected_outcome<R, O: PlanOperations<R>>(
         }
     };
     let visited = match timed_guards {
-        Some(guards) => system.visit_timed_plan_candidates(state, operations, guards, &mut visitor, ctx),
+        Some(guards) => {
+            system.visit_timed_plan_candidates(state, operations, guards, &mut visitor, ctx)
+        }
         None => system.visit_plan_candidates(state, operations, &mut visitor, ctx),
     };
     if let Some(error) = failure {
@@ -803,9 +839,7 @@ fn selected_outcome<R, O: PlanOperations<R>>(
             NativeCandidateError::Cancelled(cause) => PlanSearchError::rule_stopped(
                 PolicyStateError::from(filament_exact::Stop::Cancelled { cause }).into(),
             ),
-            NativeCandidateError::Expansion(original) => {
-                native_failure::<R, O>(ops, original, ctx)
-            }
+            NativeCandidateError::Expansion(original) => native_failure::<R, O>(ops, original, ctx),
         }
     })?;
     Ok(None)

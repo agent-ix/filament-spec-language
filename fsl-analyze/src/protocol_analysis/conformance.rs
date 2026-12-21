@@ -1298,7 +1298,12 @@ fn recording_incremental_native_report<M: fsl_eval::simulation::protocol::Memory
                             "prefix rows share the actual callback owner",
                         ));
                     }
-                    let record = recording_prefix_observation(index, owner, diagnostic, document);
+                    let record = recording_prefix_observation(
+                        index,
+                        prefix_owner,
+                        diagnostic,
+                        document,
+                    );
                     let summaries = prefix_owner
                         .native_facts()
                         .and_then(|facts| facts.instance_recovery_handle())
@@ -2098,7 +2103,7 @@ pub(crate) fn package_global_behavior_item<'a>(
                         break;
                     }
                 }
-                Ok(select_global_report(reports, &accounting))
+                Ok(select_global_report(reports, &accounting, exec))
             })();
             Ok(report?.with_accounting(accounting))
         },
