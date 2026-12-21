@@ -121,7 +121,7 @@ fn prepare<'p>(
             timed_trace: false,
             source_objects: true,
             retain_unavailable_sources: retain,
-            budget,
+            owner: super::super::InputBudget::Native(budget),
             refinements: None,
             selected_tasks: None,
             held_keys: None,

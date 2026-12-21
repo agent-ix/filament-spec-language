@@ -1042,8 +1042,6 @@ pub struct PackageTemporalRequest<'a> {
     pub snapshots: &'a fsl_semantics::model::observation::DocumentProvision,
     /// FR-106's observation limits.
     pub observation_limits: fsl_semantics::model::observation::ObservationLimits,
-    /// The route's value limits.
-    pub accounting: filament_exact::ValueLimits,
     /// The temporal clause's declared name.
     pub name: &'a str,
     /// The supplied trace.
@@ -1065,8 +1063,6 @@ pub struct PackageTemporalRequest<'a> {
     pub authentication: Option<TemporalAuthentication<'a>>,
     /// The ledger and window bounds.
     pub bounds: TemporalBounds,
-    /// The caller's cancellation handle for the whole route.
-    pub cancel: &'a filament_exact::Cancel,
 }
 
 /// FR-283: run one temporal clause over a supplied finite or lasso trace
@@ -1075,11 +1071,11 @@ pub struct PackageTemporalRequest<'a> {
 /// unauthenticated: its binding is not checked and its report carries no
 /// authenticated selection.
 #[implements("FR-194-AC-3")]
-pub fn run_package_temporal(request: &PackageTemporalRequest<'_>) -> ClauseRunReport {
-    let bounds = fsl_replay_spine::route::route_bounds(request.accounting, request.cancel);
-    let mut ctx =
-        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
-    run_package_temporal_over(request, None, &mut ctx)
+pub fn run_package_temporal(
+    request: &PackageTemporalRequest<'_>,
+    ctx: &mut EvalContext<'_>,
+) -> ClauseRunReport {
+    run_package_temporal_over(request, None, ctx)
 }
 
 /// [`run_package_temporal`] reading `tape` in place of the record samples the

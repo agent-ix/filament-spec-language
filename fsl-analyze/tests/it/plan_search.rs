@@ -2382,8 +2382,12 @@ fn native_plan_world_with_clock(
         fsl_cst::SyntaxLimits::default().source_bytes,
     )
     .expect("the authored native model source admits");
-    let packages = fsl_model_intake::package_input_from_sources([("test/native-plan", &source)])
-        .expect("the authored model compiles without modifying emitted JSON");
+    let packages = fsl_model_intake::package_input_from_sources(
+        [("test/native-plan", &source)],
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("the authored model compiles without modifying emitted JSON");
     let profiles = if profile_and_clock.1 == "model-time" {
         "profile planProfile = \"filament.temporal.complete/v1\";"
     } else {
@@ -2425,8 +2429,12 @@ fn finite_argument_world(
         fsl_cst::SyntaxLimits::default().source_bytes,
     )
     .expect("the authored finite model source admits");
-    let packages = fsl_model_intake::package_input_from_sources([("test/native-plan", &source)])
-        .expect("the authored finite model compiles");
+    let packages = fsl_model_intake::package_input_from_sources(
+        [("test/native-plan", &source)],
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("the authored finite model compiles");
     World::with_populations(
         Domain {
             package: "test/native-plan",
@@ -4083,10 +4091,14 @@ fn plan_time_references_keep_each_original_source_after_lowering() {
         )
         .expect("the original authored model source admits")
     });
-    let packages = fsl_model_intake::package_input_from_sources([
-        ("test/native-plan", &sources[0]),
-        ("test/other-native-plan", &sources[1]),
-    ])
+    let packages = fsl_model_intake::package_input_from_sources(
+        [
+            ("test/native-plan", &sources[0]),
+            ("test/other-native-plan", &sources[1]),
+        ],
+        fixture_bounds(),
+        fixture_storage(),
+    )
     .expect("the two distinct native model artifacts compile");
     let graph = crate::shared_world::declarations(
         r#"language "ix:native" edition "1-draft";

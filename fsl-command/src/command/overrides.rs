@@ -476,7 +476,6 @@ pub(super) fn analyze_limits(
     mut base: AnalyzeLimits,
     overrides: &RequestOverrides<'_>,
 ) -> AnalyzeLimits {
-    base.value = effective_value_limits(base.value, overrides);
     for (setting, bound) in overrides.limits.into_iter().flatten() {
         base.subject.observation.set_bound(*setting, *bound);
         base.subject.normalization.set_bound(*setting, *bound);
@@ -518,7 +517,7 @@ pub(super) fn effective_limits(
     Ok(CallerLimits {
         spine: overrides.spine_limits(),
         observation: observation.or(request.observation).unwrap_or_default(),
-        value: effective_value_limits(request.value_limits, overrides),
+        value: request.value_limits,
         ..CallerLimits::default()
     })
 }

@@ -154,9 +154,7 @@ function Even using v(n: Integer): Boolean pure { n * 2 - n = n }
             options: &ProviderOptions::default(),
         };
         let result = if let Phase::Limit(
-            key @ (Setting::MonitorMaxActivations
-            | Setting::MonitorPreparationWorkUnits
-            | Setting::MonitorPreparationStorage),
+            key @ (Setting::MonitorMaxActivations | Setting::MonitorPreparationStorage),
             bound,
         ) = phase
         {
@@ -166,11 +164,7 @@ function Even using v(n: Integer): Boolean pure { n * 2 - n = n }
                 bound
             } else {
                 limits.set(Setting::MonitorMaxActivations, 8).unwrap();
-                if key == Setting::MonitorPreparationWorkUnits {
-                    expected.work = bound;
-                } else {
-                    expected.storage = bound;
-                }
+                expected.storage = bound;
                 8
             };
             let mut prepared = false;
@@ -220,13 +214,7 @@ function Even using v(n: Integer): Boolean pure { n * 2 - n = n }
                     "value-validity alone cannot use a spill ceiling: {value}"
                 );
                 assert!(
-                    !matches!(
-                        routed_limit,
-                        Some((
-                            Setting::EmitUseLocationWorkUnits | Setting::EmitUseLocationStorage,
-                            _
-                        ))
-                    ),
+                    !matches!(routed_limit, Some((Setting::EmitUseLocationStorage, _))),
                     "expected E4 source capture to stop: {value}"
                 );
                 if routed_limit.is_some() {
@@ -285,10 +273,7 @@ function Even using v(n: Integer): Boolean pure { n * 2 - n = n }
                     // E4 can stop at source capture before item settlement.
                     // Its command error carries a source locus in details.
                     let value = &outcome.value;
-                    if matches!(
-                        name,
-                        Setting::EmitUseLocationWorkUnits | Setting::EmitUseLocationStorage
-                    ) {
+                    if name == Setting::EmitUseLocationStorage {
                         let command::RunCause::Spine(failure) = &error.cause else {
                             panic!("expected E4 refusal: {error:?}");
                         };
@@ -302,11 +287,7 @@ function Even using v(n: Integer): Boolean pure { n * 2 - n = n }
                         };
                         assert_eq!(limit.setting(), name);
                         assert_eq!(limit.configured_bound(), bound);
-                        let (cause, actual) = if name == Setting::EmitUseLocationWorkUnits {
-                            ("work-budget-exceeded", 1)
-                        } else {
-                            ("logical-storage-exceeded", 2)
-                        };
+                        let (cause, actual) = ("logical-storage-exceeded", 2);
                         assert_eq!(bound, 0);
                         assert_eq!(limit.actual(), actual);
                         assert_eq!(value["stage"], "emit", "{value}");

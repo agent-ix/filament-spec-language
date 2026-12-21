@@ -4,6 +4,7 @@
 use fsl_command::command::{
     GeneratePackageRequirementRows, GeneratePreparation, GenerateRegistryEntry, GenerateRouteInputs,
 };
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use ix_trace_rs::trace;
 
 /// An external caller can build the preparation tuple.
@@ -15,13 +16,13 @@ fn prepared(record: GenerateRegistryEntry) -> GeneratePreparation<()> {
 #[trace("FR-280-AC-12")]
 fn generate_executor_support_types_have_public_construction_paths() {
     let subject = fsl_analyze::analyze::document::SubjectSelection::default();
-    let mut budget = fsl_package::NativeJoinLimits::new(100, 100).budget();
+    let fixture = FixtureContext::new();
     let _context = GenerateRouteInputs {
         subject: &subject,
         model_input: None,
         hybrid_read: None,
-        native_join_budget: &mut budget,
-        hybrid_work_limit: 100,
+        bounds: fixture.bounds(),
+        storage: fixture.storage(),
     };
     let _route = GeneratePackageRequirementRows::route_context;
     let record = GenerateRegistryEntry {

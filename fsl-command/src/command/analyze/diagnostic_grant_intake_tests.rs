@@ -70,7 +70,11 @@ fn malformed_diagnostic_caps_refuse_before_source_or_package_intake() {
     removed["scalar_limits"]["unknown_setting"] = json!("1");
     for package in [false, true] {
         for (pointer, bad, member) in [
-            ("/scalar_limits/value_occurrences", json!(0), "value_occurrences"),
+            (
+                "/scalar_limits/value_occurrences",
+                json!(0),
+                "value_occurrences",
+            ),
             ("/retained_bytes", json!(null), "retained_bytes"),
             (
                 "/expansion_limits/max_candidates",

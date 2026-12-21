@@ -15,7 +15,8 @@ fn limits() -> ProbabilityDocumentLimits {
         states: 128,
         edges: 1024,
         scalar_bits: 128,
-        state_edge_visits: fsl_analyze::exact_probabilistic::ExactProbLimits::default().max_state_edge_visits,
+        state_edge_visits: fsl_analyze::exact_probabilistic::ExactProbLimits::default()
+            .max_state_edge_visits,
     }
 }
 
@@ -143,10 +144,14 @@ fn correct_bellman_values_cannot_hide_broken_positive_progress_ranks() {
         .expect("document");
     let mut document =
         read_probability_certificate(bytes, limits(), &Cancel::new()).expect("reads");
-    let original_values = document.values.iter().map(|row| fsl_replay::ExactProbabilityValue {
-        state: row.state.clone(),
-        value: row.value.fixture_copy(),
-    }).collect::<Vec<_>>();
+    let original_values = document
+        .values
+        .iter()
+        .map(|row| fsl_replay::ExactProbabilityValue {
+            state: row.state.clone(),
+            value: row.value.fixture_copy(),
+        })
+        .collect::<Vec<_>>();
     let expected = document
         .ranking
         .iter()

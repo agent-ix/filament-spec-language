@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Condvar, Mutex};
 use std::{collections::HashMap, thread::ThreadId};
 
+use crate::route::TestRoot;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::probabilistic::Event;
 use filament_checked::model::probabilistic::ProbForm;
@@ -21,6 +22,7 @@ use fsl_analyze::statistical::{
     SampledRequest, StatisticalClaim, StatisticalRequest, TestSubject, WalkStep,
     DEFAULT_MAX_WITNESSES,
 };
+use fsl_engine_statistical::statistical::Numbers;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::TransitionId;
 use fsl_eval::simulation::model::{ExpansionLimits, TimedSystem};
@@ -36,13 +38,11 @@ use fsl_replay::statistical::{
     StatisticalVerdict, WitnessReplay, WitnessValue,
 };
 use fsl_replay::SymmetryRefusal;
-use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
-use fsl_engine_statistical::statistical::Numbers;
-use crate::route::TestRoot;
 use fsl_replay::{ClaimPredicate, TerminalValue, UndefinedLocus};
 use fsl_replay::{
     IncompleteCause, ModelCheckLimit, StatisticalRequestRefusal, UnavailabilityCause,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use fsl_route::reductions::SymmetryDeclaration;
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -72,6 +72,10 @@ fn assert_incomplete_terminal_fields(actual: &TerminalValue, expected: &Terminal
         (
             Some(IncompleteCause::Cancelled { source: actual }),
             Some(IncompleteCause::Cancelled { source: expected }),
+        ) => assert_eq!(actual, expected),
+        (
+            Some(IncompleteCause::Stopped { stop: actual }),
+            Some(IncompleteCause::Stopped { stop: expected }),
         ) => assert_eq!(actual, expected),
         (
             Some(IncompleteCause::RouteUnavailableRegionMdp),
@@ -139,8 +143,12 @@ fn assert_statistical_stop_fields(
     }
     if let (Some(actual), Some(expected)) = (family(actual), family(expected)) {
         assert!(
-            fsl_foundation::runtime_value_path::semantic_incomplete_equal_with_funding(
-                actual, expected, owner
+            fsl_foundation::runtime_value_path::semantic_incomplete_equal(
+                actual,
+                expected,
+                fixture_bounds(),
+                fixture_storage(),
+                owner
             )
             .expect("the fixture owner funds native semantic cause comparison")
         );
@@ -555,8 +563,12 @@ fn a_candidate_stop_and_a_cancelled_request_settle_incomplete() {
         },
         meter: fixture_bounds().limits(),
     };
-    let local_record = settle_statistical(local_candidate, local_limits, TestRoot::new().exec().route())
-        .expect("the fixture native construction succeeds");
+    let local_record = settle_statistical(
+        local_candidate,
+        local_limits,
+        TestRoot::new().exec().route(),
+    )
+    .expect("the fixture native construction succeeds");
     assert_incomplete_terminal_fields(
         local_record.value(),
         &(TerminalValue::Incomplete(IncompleteCause::LimitReached {
@@ -600,8 +612,8 @@ fn a_candidate_stop_and_a_cancelled_request_settle_incomplete() {
             ..
         }
     ));
-    let cancelled_record =
-        settle_statistical(cancelled, limits, TestRoot::new().exec().route()).expect("the fixture native construction succeeds");
+    let cancelled_record = settle_statistical(cancelled, limits, TestRoot::new().exec().route())
+        .expect("the fixture native construction succeeds");
     assert_incomplete_terminal_fields(
         cancelled_record.value(),
         &(TerminalValue::Incomplete(IncompleteCause::Cancelled {
@@ -1615,7 +1627,10 @@ fn concurrent_cancellation_discards_unmerged_higher_traces() {
     let concurrent = check_sampled(
         concurrent_request,
         &mut concurrent_sampler,
-        &Numbers::under(TestRoot::with_cancel(&concurrent_cancel).bounds(), fixture_storage()),
+        &Numbers::under(
+            TestRoot::with_cancel(&concurrent_cancel).bounds(),
+            fixture_storage(),
+        ),
     )
     .expect("the cancellation is a stopped outcome");
 
@@ -1628,7 +1643,10 @@ fn concurrent_cancellation_discards_unmerged_higher_traces() {
             ..concurrent_request
         },
         &mut serial_sampler,
-        &Numbers::under(TestRoot::with_cancel(&serial_cancel).bounds(), fixture_storage()),
+        &Numbers::under(
+            TestRoot::with_cancel(&serial_cancel).bounds(),
+            fixture_storage(),
+        ),
     )
     .expect("the serial cancellation is a stopped outcome");
     assert_statistical_outcome_fields(&(concurrent), &(serial), &mut comparison_owner);
@@ -2086,7 +2104,8 @@ fn elapsed_measure_reads_the_sampled_timestamp_difference() {
         &body,
     );
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("a timed subject");
     let claim = crate::claims::claim_ref(world.package.checker_record(), "Latency");
     let outcome = check_statistical(
         StatisticalRequest {
@@ -2222,13 +2241,14 @@ fn timed_event_sampling_is_reproducible_and_replays_exact_grid_delays() {
     assert_eq!(quantized.basis.delay_grid_bits, Some(8));
     let witness = quantized.witnesses.first().expect("a sampled witness");
     assert!(witness.steps.iter().all(|step| {
-        step.delay
-            .as_ref()
-            .is_some_and(|delay| fixture_mul(delay, &ratio(256, 1)).denominator() == &fixture_integer_value(1))
+        step.delay.as_ref().is_some_and(|delay| {
+            fixture_mul(delay, &ratio(256, 1)).denominator() == &fixture_integer_value(1)
+        })
     }));
 
     let system = quantized_world.system();
-    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("a timed subject");
     let claim = crate::claims::claim_ref(quantized_world.package.checker_record(), "RareLate");
     let workload_name = match &claim.scheduler() {
         ProbScheduler::Workload(name) => name,
@@ -2625,11 +2645,16 @@ fn an_elapsed_witness_replays_over_the_window_that_starts_at_a() {
     let delays: Vec<_> = witness
         .steps
         .iter()
-        .map(|step| step.delay.as_ref().map(|delay| delay.as_ref().fixture_copy()))
+        .map(|step| {
+            step.delay
+                .as_ref()
+                .map(|delay| delay.as_ref().fixture_copy())
+        })
         .collect();
     assert_eq!(delays, [Some(ratio(5, 1)), Some(ratio(3, 1))]);
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("a timed subject");
     let claim = crate::claims::claim_ref(world.package.checker_record(), "Probe");
     let workload = world
         .package
@@ -2698,10 +2723,9 @@ fn the_two_ms_claim_keeps_its_first_violating_behaviours() {
             WitnessValue::Measure(MeasureValue::Censored { .. }) => {}
             other => panic!("a measured witness: {other:?}"),
         }
-        let product = witness
-            .steps
-            .iter()
-            .fold(ratio(1, 1), |product, step| fixture_mul(&product, &step.probability));
+        let product = witness.steps.iter().fold(ratio(1, 1), |product, step| {
+            fixture_mul(&product, &step.probability)
+        });
         assert_eq!(witness.path_probability, product);
         let [request, attempt, ..] = &witness.steps[..] else {
             panic!("a request and an attempt: {:?}", witness.steps);
@@ -2931,7 +2955,12 @@ fn a_dropped_coin_rejects_its_test_at_the_undefined_position() {
     assert_eq!(witness.trace, undefined.trace);
     assert_eq!(
         witness.value,
-        WitnessValue::Undefined(undefined.evaluation.copy_within(fixture_bounds(), fixture_storage()).unwrap())
+        WitnessValue::Undefined(
+            undefined
+                .evaluation
+                .copy_within(fixture_bounds(), fixture_storage())
+                .unwrap()
+        )
     );
     let drop = witness.steps.last().expect("the drop");
     assert!(matches!(drop.transition, TransitionId::Operation(_)));
@@ -3081,8 +3110,8 @@ fn exact_only_claims_are_refused_before_any_sample() {
                 StatisticalRefusal::ExactOnlyForm
             )
         ));
-        let record =
-            settle_statistical_refusal(refusal, TestRoot::new().exec().route()).expect("a gate refusal has a terminal settlement");
+        let record = settle_statistical_refusal(refusal, TestRoot::new().exec().route())
+            .expect("a gate refusal has a terminal settlement");
         let TerminalValue::Unsupported(cause) = record.value() else {
             panic!("an exact-only gate refusal settles unsupported: {record:?}");
         };
@@ -3114,7 +3143,8 @@ fn a_subject_without_an_initial_binding_pair_is_inconclusive() {
     )
     .expect_err("there is no test to sample");
     assert!(matches!(refusal, StatisticalRefusal::NoTest));
-    let record = settle_statistical_refusal(refusal, TestRoot::new().exec().route()).expect("NoTest settles");
+    let record = settle_statistical_refusal(refusal, TestRoot::new().exec().route())
+        .expect("NoTest settles");
     assert!(matches!(
         record.value().native_value(),
         TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInitialState)
@@ -3140,7 +3170,8 @@ fn a_statistical_claim_over_no_admitted_key_is_inconclusive_no_instance() {
     )
     .expect_err("there is no instance to sample");
     assert!(matches!(refusal, StatisticalRefusal::NoInstance));
-    let record = settle_statistical_refusal(refusal, TestRoot::new().exec().route()).expect("NoInstance settles");
+    let record = settle_statistical_refusal(refusal, TestRoot::new().exec().route())
+        .expect("NoInstance settles");
     assert!(matches!(
         record.value().native_value(),
         TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInstance)
@@ -3184,7 +3215,9 @@ fn fractions_are_decided_over_the_models_behaviours() {
     let estimate = long_run.estimate.as_ref().expect("a ratio estimate");
     let (low, high) = long_run.interval.as_ref().expect("a regenerative interval");
     assert!(
-        !fixture_less(low, &ratio(3, 10)) && fixture_less(low, estimate) && fixture_less(estimate, high),
+        !fixture_less(low, &ratio(3, 10))
+            && fixture_less(low, estimate)
+            && fixture_less(estimate, high),
         "{low:?} {estimate:?} {high:?}"
     );
     assert!(long_run.tests[0].samples >= 10, "min_cycles cycles closed");
@@ -3264,7 +3297,10 @@ fn two_symmetric_servers_run_one_test() {
     assert_eq!(plain.basis.alpha_per_test, ratio(1, 20));
 
     let ordinary = World::with_objects(&prob_world::service(&claim), &["a", "b"]);
-    let refusal = check_statistical(request(&ordinary, interchangeable()), &mut crate::route::TestRoot::new().exec());
+    let refusal = check_statistical(
+        request(&ordinary, interchangeable()),
+        &mut crate::route::TestRoot::new().exec(),
+    );
     let Err(refusal) = refusal else {
         panic!("a population not declared symmetric is refused: {refusal:?}");
     };
@@ -3486,7 +3522,12 @@ fn a_weightless_fraction_is_an_undefined_sample() {
     ));
     assert_eq!(
         verdict.witnesses[0].value,
-        WitnessValue::Undefined(undefined.evaluation.copy_within(fixture_bounds(), fixture_storage()).unwrap())
+        WitnessValue::Undefined(
+            undefined
+                .evaluation
+                .copy_within(fixture_bounds(), fixture_storage())
+                .unwrap()
+        )
     );
 }
 
@@ -4182,7 +4223,11 @@ fn exact_outcome(world: &crate::timed_world::World, name: &str) -> String {
     .remove(0);
     let outcome = serde_json::to_value(
         record
-            .outcome_item(&world.package, &TestRoot::new().exec(), &mut output_admission)
+            .outcome_item(
+                &world.package,
+                &TestRoot::new().exec(),
+                &mut output_admission,
+            )
             .expect("a terminal record")
             .expect("the outcome item is written"),
     )
@@ -4500,17 +4545,27 @@ fn an_idle_tail_reading_every_completion_agrees_on_is_decided() {
 /// The timed state just after `send` at 2 ms.
 fn state_after_send(world: &crate::timed_world::World) -> fsl_eval::simulation::StateKey {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("the subject is timed");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("the subject is timed");
     let initial = timed
         .initial(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let delayed = timed
-        .delay(&initial, &ratio(2, 1), &mut crate::route::TestRoot::new().exec())
+        .delay(
+            &initial,
+            &ratio(2, 1),
+            &mut crate::route::TestRoot::new().exec(),
+        )
         .expect("the delay reads")
         .expect("the delay is admissible");
-    let (_, after) = timed.steps(&delayed, &mut crate::route::TestRoot::new().exec()).expect("the steps read").remove(0);
-    timed.state_key(&after, &crate::route::TestRoot::new().exec()).expect("the state encodes")
+    let (_, after) = timed
+        .steps(&delayed, &mut crate::route::TestRoot::new().exec())
+        .expect("the steps read")
+        .remove(0);
+    timed
+        .state_key(&after, &crate::route::TestRoot::new().exec())
+        .expect("the state encodes")
 }
 
 /// FR-254-AC-8: two completions of the tail give different readings.
@@ -4939,7 +4994,8 @@ fn first_race(
     q: u32,
 ) -> fsl_eval::simulation::model::TimedRace {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("a timed subject");
     let workload = world
         .package
         .checked()
@@ -4956,8 +5012,15 @@ fn first_race(
         .initial(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    fsl_eval::simulation::model::sample_timed_race(&timed, &initial, workload, at, q, &mut crate::route::TestRoot::new().exec())
-        .expect("the race samples")
+    fsl_eval::simulation::model::sample_timed_race(
+        &timed,
+        &initial,
+        workload,
+        at,
+        q,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the race samples")
 }
 
 /// Each of two laws over the points `1 ms` and `3 ms` draws 1 ms with
@@ -5137,7 +5200,8 @@ fn a_witness_over_two_point_laws_replays() {
         witness.path_probability
     );
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("a timed subject");
     let claim = crate::claims::claim_ref(world.package.checker_record(), "Probe");
     let workload = world
         .package
@@ -5215,7 +5279,8 @@ fn replay_recorded(
     witness: &fsl_replay::statistical::SampledWitness,
 ) -> Result<SampledWitnessReplay, fsl_replay::statistical::SampledWitnessRefusal> {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("a timed subject");
     let claim = crate::claims::claim_ref(world.package.checker_record(), claim);
     let workload = world
         .package
@@ -5295,7 +5360,8 @@ fn with_delay(
 fn a_timed_witness_replays_from_its_draws_and_one_changed_draw_is_parity() {
     let world = race_world("");
     let verdict = one_witness(&world, "Early", 64, 7);
-    let wire_limits = fsl_foundation::identity_text::WireLimits::new(fixture_bounds(), fixture_storage());
+    let wire_limits =
+        fsl_foundation::identity_text::WireLimits::new(fixture_bounds(), fixture_storage());
     let spell = |verdict: &StatisticalVerdict| {
         fsl_replay_base::statistical::wire::statistical_verdict_wire(verdict, &wire_limits)
             .expect("the verdict fits the fixture limits")
@@ -5329,7 +5395,10 @@ fn a_timed_witness_replays_from_its_draws_and_one_changed_draw_is_parity() {
     assert_eq!(delay_of(&step.draws[a]).0, taken);
     assert_eq!(*delay_of(&step.draws[a]).1, ratio(1, 1));
     let lost = delay_of(&step.draws[b]).1.fixture_copy();
-    assert!(!fixture_less(&lost, &ratio(2, 1)) && fixture_less(&lost, &ratio(3, 1)), "{lost:?}");
+    assert!(
+        !fixture_less(&lost, &ratio(2, 1)) && fixture_less(&lost, &ratio(3, 1)),
+        "{lost:?}"
+    );
 
     assert_eq!(
         (replay_recorded(&world, "Early", &verdict.provenance, witness))
@@ -5369,7 +5438,11 @@ fn a_timed_witness_replays_from_its_draws_and_one_changed_draw_is_parity() {
             .expect("the sampled witness is readable"),
         (parity(0, Some(5))).expect("the authored replay expectation succeeds")
     );
-    assert_eq!(spell(&verdict), before, "a replay leaves the verdict unchanged");
+    assert_eq!(
+        spell(&verdict),
+        before,
+        "a replay leaves the verdict unchanged"
+    );
 }
 
 /// The record checker does not reproduce the sampler's choice allocation:
@@ -5384,12 +5457,15 @@ fn a_record_drawn_under_another_choice_allocation_is_parity_at_its_first_draw() 
     let verdict = one_witness(&world, "Early", 64, 7);
     let witness = &verdict.witnesses[0];
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("a timed subject");
     let initial = timed
         .initial(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    let windows = timed.scheduled_windows(&initial, &mut crate::route::TestRoot::new().exec()).expect("the windows read");
+    let windows = timed
+        .scheduled_windows(&initial, &mut crate::route::TestRoot::new().exec())
+        .expect("the windows read");
     let law = |identity: &filament_semantic_value::model_transition::ModelTransition| {
         let window = windows
             .iter()
@@ -5458,8 +5534,12 @@ fn a_timed_witness_checks_its_reward_list_at_replay() {
     };
     let reward = |index: usize| {
         let (name, value) = &rewards[index];
-        (fsl_replay_base::test_support::fixture_identifier(name.as_str()),
-         value.checked_copy(fixture_bounds(), fixture_storage()).expect("the reward value copies"))
+        (
+            fsl_replay_base::test_support::fixture_identifier(name.as_str()),
+            value
+                .checked_copy(fixture_bounds(), fixture_storage())
+                .expect("the reward value copies"),
+        )
     };
     for list in [
         vec![reward(1), reward(0)],
@@ -5477,7 +5557,10 @@ fn a_timed_witness_checks_its_reward_list_at_replay() {
             "{detail}"
         );
     }
-    let doubled = (fsl_replay_base::test_support::fixture_identifier(rewards[0].0.as_str()), Value::Integer(fixture_integer_value(2)));
+    let doubled = (
+        fsl_replay_base::test_support::fixture_identifier(rewards[0].0.as_str()),
+        Value::Integer(fixture_integer_value(2)),
+    );
     assert_eq!(
         (with_rewards(vec![doubled, reward(1)])).expect("the sampled witness is readable"),
         SampledWitnessReplay::Inconclusive(SampledParity::Draw(SampledDisagreement::Step {
@@ -5529,12 +5612,15 @@ fn a_uniform_delay_witness_replays_from_its_recorded_grid_draw() {
     );
     // The re-derived draws the replay compares the record with.
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("a timed subject");
     let initial = timed
         .initial(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    let windows = timed.scheduled_windows(&initial, &mut crate::route::TestRoot::new().exec()).expect("the windows read");
+    let windows = timed
+        .scheduled_windows(&initial, &mut crate::route::TestRoot::new().exec())
+        .expect("the windows read");
     let [window] = &windows[..] else {
         panic!("one racer: {windows:?}");
     };
@@ -5671,7 +5757,8 @@ fn tie_run(
     trace: u64,
 ) -> fsl_eval::simulation::model::TimedSample {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("a timed subject");
     let workload = world
         .package
         .checked()
@@ -5706,7 +5793,8 @@ fn tie_replay(
     end: &SampleEnd,
 ) -> Result<fsl_eval::simulation::TimedReplay, fsl_eval::simulation::SampledReplayRefusal> {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("a timed subject");
     let workload = world
         .package
         .checked()
@@ -5815,10 +5903,12 @@ fn a_tie_across_two_taken_steps_records_every_race_draw_on_its_first_step() {
     let rewards = run.steps[a_step]
         .rewards
         .iter()
-        .map(|(name, _)| (
-            fsl_replay_base::test_support::fixture_identifier(name.as_str()),
-            Value::Integer(fixture_integer_value(0)),
-        ))
+        .map(|(name, _)| {
+            (
+                fsl_replay_base::test_support::fixture_identifier(name.as_str()),
+                Value::Integer(fixture_integer_value(0)),
+            )
+        })
         .collect();
     zero_filled[b_step].rewards =
         StorageBox::admitted(rewards, fixture_bounds(), fixture_storage())
@@ -5881,7 +5971,8 @@ fn a_discrete_racer_at_q_zero_keeps_its_choice_index() {
         "0.05",
     );
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("a timed subject");
     let workload = world
         .package
         .checked()
@@ -6074,14 +6165,20 @@ mod time_window_exact {
         } else if let Some(value) = subsystem_value(&record) {
             Some(value)
         } else {
-            record
-                .probabilistic_counterexample
-                .as_ref()
-                .map(|witness| fixture_sub(&ratio(1, 1), witness.mass().expect("replayed path-set mass")))
+            record.probabilistic_counterexample.as_ref().map(|witness| {
+                fixture_sub(
+                    &ratio(1, 1),
+                    witness.mass().expect("replayed path-set mass"),
+                )
+            })
         };
         let outcome = serde_json::to_value(
             record
-                .outcome_item(&world.package, &TestRoot::new().exec(), &mut _record_output_owner)
+                .outcome_item(
+                    &world.package,
+                    &TestRoot::new().exec(),
+                    &mut _record_output_owner,
+                )
                 .expect("the original native terminal writes an outcome")
                 .expect("the outcome is spelled"),
         )
@@ -6333,7 +6430,9 @@ mod time_window_exact {
         ));
         let mut forged = fsl_replay::ProbabilityUndefinedWitness {
             path: copy_witness_with_system(&world.system(), &undefined.path),
-            evaluation: undefined.evaluation.copy_within(fixture_bounds(), fixture_storage())
+            evaluation: undefined
+                .evaluation
+                .copy_within(fixture_bounds(), fixture_storage())
                 .expect("the undefined evaluation copies"),
             product_state: undefined.product_state.clone(),
         };
@@ -6610,7 +6709,9 @@ mod time_window_exact {
             ),
         );
 
-        use fsl_analyze::exact_probabilistic::{build_product, ItemExec, ProductRefusal, ProductStop};
+        use fsl_analyze::exact_probabilistic::{
+            build_product, ItemExec, ProductRefusal, ProductStop,
+        };
         use fsl_foundation::stop_record::StopCause;
         let bound = 1 << 20;
         let root = TestRoot::new();
@@ -6691,7 +6792,11 @@ mod time_window_exact {
             "the product stops at the configured state count: {record:#?}"
         );
         let item = record
-            .outcome_item(&world.package, &TestRoot::new().exec(), &mut _record_output_owner)
+            .outcome_item(
+                &world.package,
+                &TestRoot::new().exec(),
+                &mut _record_output_owner,
+            )
             .expect("a terminal outcome item")
             .expect("the outcome item spells");
         let wire = serde_json::to_value(item).expect("the outcome serializes");
