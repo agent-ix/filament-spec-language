@@ -2536,7 +2536,7 @@ dependencies = [
 [[package]]
 name = "fsv-failing-allocator"
 version = "0.0.0"
-source = "git+https://github.com/agent-ix/filament-semantic-value?rev=c57d072c7628ab46d50c5753d0c0f5f7040ec674#c57d072c7628ab46d50c5753d0c0f5f7040ec674"
+source = "git+https://github.com/agent-ix/filament-semantic-value?branch=track%2Fbounded-exec#202260b7f6a1d199329878b192c0215d7895da4e"
 
 [[package]]
 name = "futures-core"
