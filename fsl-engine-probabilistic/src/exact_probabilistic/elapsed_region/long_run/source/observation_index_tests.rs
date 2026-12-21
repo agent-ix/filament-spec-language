@@ -157,7 +157,7 @@ fn edge_index_set_preserves_concrete_owner_first_work_storage_and_deadline_cause
             (0, Err(Error::Document(ref error))) if storage_bound(error) == Some(17) => {}
             (1, Err(Error::Document(ref error)))
                 if stop_cause(error) == Some(fsl_foundation::stop_record::StopCause::Deadline) => {}
-            (_, other) => panic!("native first cause changed: {other:?}"),
+            (_, other) => std::panic::panic_any(other),
         }
         let SourceMap::Admitted(records) = &indices else {
             unreachable!();

@@ -77,9 +77,9 @@ pub(crate) fn builder() -> filament_exact::StorageBudget {
 /// The occurrence `ordinal` of `role`, admitted under the route's bounds.
 pub(crate) fn origin(role: &str, ordinal: u64) -> filament_exact::Origin {
     let role = filament_exact::Role::construct(role.to_owned(), shared_bounds(), &builder())
-        .expect("an admitted role");
+        .unwrap_or_else(std::panic::panic_any);
     filament_exact::Origin::construct(role, ordinal, shared_bounds(), &builder())
-        .expect("an admitted occurrence")
+        .unwrap_or_else(std::panic::panic_any)
 }
 
 /// Exact rational arithmetic, copy and order under the route's bounds, for
@@ -110,12 +110,12 @@ pub(crate) mod num {
 
     /// `left * right`.
     pub(crate) fn mul(left: &Rational, right: &Rational) -> Rational {
-        arithmetic(RationalArithmetic::Multiply(left, right)).expect("an admitted product")
+        arithmetic(RationalArithmetic::Multiply(left, right)).unwrap_or_else(std::panic::panic_any)
     }
 
     /// `left + right`.
     pub(crate) fn add(left: &Rational, right: &Rational) -> Rational {
-        arithmetic(RationalArithmetic::Add(left, right)).expect("an admitted sum")
+        arithmetic(RationalArithmetic::Add(left, right)).unwrap_or_else(std::panic::panic_any)
     }
 
     /// `left / right`, or `None` for a zero divisor.
@@ -123,7 +123,7 @@ pub(crate) mod num {
         match arithmetic(RationalArithmetic::Divide(left, right)) {
             Ok(value) => Some(value),
             Err(Stop::Semantic(SemanticStop::Undefined(Undefined::DivisionByZero))) => None,
-            Err(stop) => panic!("an admitted quotient: {stop:?}"),
+            Err(stop) => std::panic::panic_any(stop),
         }
     }
 
@@ -131,13 +131,13 @@ pub(crate) mod num {
     pub(crate) fn copy(value: &Rational) -> Rational {
         value
             .checked_copy(super::shared_bounds(), &super::builder())
-            .expect("an admitted copy")
+            .unwrap_or_else(std::panic::panic_any)
     }
 
     /// The order of `left` and `right`.
     pub(crate) fn order(left: &Rational, right: &Rational) -> Ordering {
         fsl_eval_kernel::rational_compare(left, right, super::shared_bounds(), &super::builder())
-            .expect("an admitted order")
+            .unwrap_or_else(std::panic::panic_any)
     }
 
     /// `numerator/denominator` spelling of `value`.
@@ -148,7 +148,8 @@ pub(crate) mod num {
 
 /// `value` held under the route's builder storage.
 pub(crate) fn boxed<T>(value: T) -> filament_exact::StorageBox<T> {
-    filament_exact::StorageBox::admitted(value, shared_bounds(), &builder()).expect("admitted")
+    filament_exact::StorageBox::admitted(value, shared_bounds(), &builder())
+        .unwrap_or_else(std::panic::panic_any)
 }
 
 /// An admitted copy of a checked temporal clause.
@@ -157,7 +158,7 @@ pub(crate) fn clause_copy(
 ) -> filament_checked::model::temporal::CheckedTemporalClause {
     clause
         .checked_copy(shared_bounds(), &builder())
-        .expect("an admitted clause copy")
+        .unwrap_or_else(std::panic::panic_any)
 }
 
 /// A comparable reading of a clock constraint: its place, operator and bound.
@@ -191,7 +192,7 @@ pub(crate) fn edge_view(edge: &fsl_eval::automaton::ClockedEdge) -> EdgeView {
 pub(crate) fn value_copy(value: &filament_exact::Value) -> filament_exact::Value {
     value
         .checked_copy(shared_bounds(), &builder())
-        .expect("an admitted value copy")
+        .unwrap_or_else(std::panic::panic_any)
 }
 
 /// The comparable reading of a guarded step's constraint parts.

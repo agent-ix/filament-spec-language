@@ -195,34 +195,71 @@ pub(crate) fn reproduced(settlement: &ModelTraceObservation) -> bool {
 /// The steps `moves` take from `world`'s initial state, each after its
 /// delay, by the first step of the named operation enabled then.
 pub(crate) fn walk(world: &World, moves: &[(&str, Rational)]) -> Vec<ModelStep> {
+    walk_result(world, moves).unwrap_or_else(panic_walk_failure)
+}
+
+/// [`walk`] retaining its typed expansion, timed, or key failure.
+pub(crate) fn walk_result(
+    world: &World,
+    moves: &[(&str, Rational)],
+) -> Result<Vec<ModelStep>, WalkFailure> {
     let system = world.system();
     let root = TestRoot::new();
     let mut ctx = root.exec();
     let timed = TimedSystem::new(&system, "M", &ctx).expect("a timed subject");
     let mut state: TimedState = timed
         .initial(&ctx)
-        .expect("the fixture native initial domain constructs")
+        .map_err(WalkFailure::Initial)?
         .remove(0);
     let mut steps = Vec::new();
     for (operation, delay) in moves {
         state = timed
             .delay(&state, delay, &mut ctx)
-            .expect("decided")
+            .map_err(WalkFailure::Delay)?
             .expect("an admissible delay");
         let (step, next) = timed
             .steps(&state, &mut ctx)
-            .expect("decided")
+            .map_err(WalkFailure::Steps)?
             .into_iter()
             .find(|(step, _)| step.operation().contains(&format!("Call/{operation}\"")))
             .unwrap_or_else(|| panic!("`{operation}` is enabled"));
         steps.push(ModelStep {
             transition: step.transition().clone(),
-            post_state: timed.state_key(&next, &ctx).expect("a key"),
+            post_state: timed
+                .state_key(&next, &ctx)
+                .map_err(WalkFailure::Key)?,
             delay: Some(delay.fixture_copy()),
         });
         state = next;
     }
-    steps
+    Ok(steps)
+}
+
+#[derive(Debug)]
+pub(crate) enum WalkFailure {
+    Initial(fsl_eval::simulation::ExpansionStop),
+    Delay(fsl_eval::simulation::model::TimedStop),
+    Steps(fsl_eval::simulation::model::TimedStop),
+    Key(fsl_eval::simulation::model::ModelKeyError),
+}
+
+fn panic_walk_failure(failure: WalkFailure) -> Vec<ModelStep> {
+    match failure {
+        WalkFailure::Initial(stop) => std::panic::panic_any(stop),
+        WalkFailure::Delay(stop) | WalkFailure::Steps(stop) => match stop {
+            fsl_eval::simulation::model::TimedStop::PredicateStopped(stop) => {
+                std::panic::panic_any(stop)
+            }
+            fsl_eval::simulation::model::TimedStop::Expansion(expansion) => {
+                std::panic::panic_any(expansion)
+            }
+            stop => panic!("timed walk fixture was undecided: {stop:?}"),
+        },
+        WalkFailure::Key(fsl_eval::simulation::model::ModelKeyError::Stopped(stop)) => {
+            std::panic::panic_any(stop)
+        }
+        WalkFailure::Key(error) => panic!("timed walk fixture key failed: {error:?}"),
+    }
 }
 
 /// A counterexample of `kind` with `prefix`, over `world`'s instance `c`.

@@ -7583,11 +7583,11 @@ mod tests {
         let dependencies = BTreeMap::from([("dep".to_owned(), dependency)]);
         document(json!({"request_index": 0, "package": "dep"}))
             .validate_accounting_references(&own, &dependencies, &bounds, &storage)
-            .expect("the bounded reference validation runs")
+            .unwrap_or_else(std::panic::panic_any)
             .expect("the reference resolves in the named dependency graph");
         let own_scope = document(json!({"request_index": 0}))
             .validate_accounting_references(&own, &dependencies, &bounds, &storage)
-            .expect("the bounded reference validation runs")
+            .unwrap_or_else(std::panic::panic_any)
             .expect_err("the own graph has no node at the held index");
         assert!(matches!(
             own_scope,
@@ -7595,7 +7595,7 @@ mod tests {
         ));
         let unknown = document(json!({"request_index": 0, "package": "elsewhere"}))
             .validate_accounting_references(&own, &dependencies, &bounds, &storage)
-            .expect("the bounded reference validation runs")
+            .unwrap_or_else(std::panic::panic_any)
             .expect_err("an unnamed dependency graph is refused");
         assert!(matches!(
             unknown,
@@ -11577,11 +11577,6 @@ mod tests {
     fn execution_stop_keeps_preparation_limits_and_cancellation_distinct() {
         use filament_eval::{PrepareLimitReached, PrepareSetting};
         for (setting, name, cause) in [
-            (
-                PrepareSetting::CompileWorkUnits,
-                "prepare.compile_work_units",
-                "work-budget-exceeded",
-            ),
             (
                 PrepareSetting::CodeBytes,
                 "prepare.code_bytes",

@@ -13,7 +13,22 @@ use super::{Coverage, DiagonalPredicate, Integer, TargetShape, Zone, ZoneError};
 
 fn universe(dim: usize) -> Zone {
     let fixture = FixtureContext::new();
-    Zone::universe(dim, &fixture.exec()).expect("a fixture zone fits its bounded context")
+    zone_result(
+        Zone::universe(dim, &fixture.exec()),
+        "a fixture zone fits its bounded context",
+    )
+}
+
+fn zone_result<T>(result: Result<T, ZoneError>, context: &str) -> T {
+    match result {
+        Ok(value) => value,
+        Err(ZoneError::Stopped(stop)) => std::panic::panic_any(stop),
+        Err(error) => panic!("{context}: {error:?}"),
+    }
+}
+
+fn stop_result<T>(result: Result<T, filament_exact::Stop>) -> T {
+    result.unwrap_or_else(std::panic::panic_any)
 }
 
 fn int(value: i64) -> Integer {
@@ -26,8 +41,7 @@ fn zone(dim: usize, bounds: &[(usize, usize, i64, bool)]) -> Zone {
     let fixture = FixtureContext::new();
     let ctx = fixture.exec();
     for &(i, j, c, strict) in bounds {
-        zone.constrain(i, j, &int(c), strict, &ctx)
-            .expect("in range");
+        zone_result(zone.constrain(i, j, &int(c), strict, &ctx), "in range");
     }
     zone
 }
@@ -44,32 +58,32 @@ fn subtract(
 
 fn copy_zone(zone: &Zone) -> Zone {
     let fixture = FixtureContext::new();
-    zone.copy(&fixture.exec())
-        .expect("a fixture zone fits its context")
+    zone_result(zone.copy(&fixture.exec()), "a fixture zone fits its context")
 }
 
 fn exact_add(left: &Integer, right: &Integer) -> Integer {
     let fixture = FixtureContext::new();
-    crate::certificate::exact_ops::integer(
+    stop_result(crate::certificate::exact_ops::integer(
         filament_exact::IntegerArithmetic::Add(left, right),
         &fixture.exec(),
-    )
-    .expect("fixture integer addition fits its context")
+    ))
 }
 
 fn exact_neg(value: &Integer) -> Integer {
     let fixture = FixtureContext::new();
-    crate::certificate::exact_ops::integer(
+    stop_result(crate::certificate::exact_ops::integer(
         filament_exact::IntegerArithmetic::Negate(value),
         &fixture.exec(),
-    )
-    .expect("fixture integer negation fits its context")
+    ))
 }
 
 fn exact_power_of_ten(exponent: u64) -> Integer {
     let fixture = FixtureContext::new();
-    Integer::power_of_ten(exponent, fixture.bounds(), fixture.storage())
-        .expect("fixture power fits its context")
+    stop_result(Integer::power_of_ten(
+        exponent,
+        fixture.bounds(),
+        fixture.storage(),
+    ))
 }
 
 fn constrain_diagonal(

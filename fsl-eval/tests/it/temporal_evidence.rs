@@ -1057,8 +1057,7 @@ fn a_formula_nested_one_hundred_thousand_deep_evaluates_on_a_small_stack() {
         .spawn(move || {
             let limits = fsl_cst::SyntaxLimits::default()
                 .with_tokens(DEPTH * 4)
-                .with_nodes(DEPTH * 4)
-                .with_work_units(usize::MAX);
+                .with_nodes(DEPTH * 4);
             fixture_within(EVENT_PROFILE, "c: Counter", "on origin", &body, limits)
         })
         .expect("a build thread")
@@ -1118,8 +1117,7 @@ fn deep_branching_quantification_evaluates_on_a_small_stack() {
             .spawn(move || {
                 let limits = fsl_cst::SyntaxLimits::default()
                     .with_tokens(DEPTH * 4 + 64)
-                    .with_nodes(DEPTH * 4 + 64)
-                    .with_work_units(usize::MAX);
+                    .with_nodes(DEPTH * 4 + 64);
                 let built = fixture_within(EVENT_PROFILE, "c: Counter", "on origin", &body, limits);
                 std::thread::Builder::new()
                     .stack_size(512 * 1024)
