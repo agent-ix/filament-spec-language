@@ -1098,6 +1098,7 @@ fn refining_from_units(
     .with_unwritten_timed_members()
     .with_unwritten_refinements();
     let regions = declarations.regions();
+    let ctx = fixture_context();
     let prepared = Prepared::check(declarations, CheckMode::Linked, &ctx)
         .map_err(|failure| match failure {
             fsl_semantics::check::ContextSourcePreparedCheckRefusal::Check(mut refusals) => {
