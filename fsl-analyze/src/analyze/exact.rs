@@ -5279,11 +5279,11 @@ struct Settling<'s, 'a> {
 /// complete product (FR-1041, FR-1042): from the interval's two documents when
 /// the solve ended in one, else from the exact values.
 #[implements("FR-1041-AC-1")]
-fn settle_fair_proved(
+fn settle_fair_proved<'exec>(
     at: &Settling<'_, '_>,
     interval: Option<&Interval>,
     candidate_budget: &mut Option<candidate::CandidateBudget<'_, '_>>,
-    exec: &ItemExec<'_>,
+    exec: &'exec ItemExec<'exec>,
     accounting: &mut accounting::Capture,
 ) -> Option<EngineReport> {
     let Settling {
@@ -5464,10 +5464,10 @@ fn copy_probability_values(
 }
 
 #[implements("FR-1042-AC-11", "FSpec-FR-411-AC-8")]
-fn settle_partial_lower(
+fn settle_partial_lower<'exec>(
     at: &Settling<'_, '_>,
     interval: Option<&Interval>,
-    exec: &ItemExec<'_>,
+    exec: &'exec ItemExec<'exec>,
     accounting: &mut accounting::Capture,
 ) -> Option<EngineReport> {
     let Settling {
@@ -5632,12 +5632,12 @@ fn settle_partial_lower(
 /// The refutation of a claim whose bound does not hold: the fair witness, the
 /// subsystem lower certificate, or the replayed path set, by the claim's form
 /// and the subject's shape.
-fn refute(
+fn refute<'exec>(
     at: &Settling<'_, '_>,
     interval: Option<&Interval>,
     monitor: Option<PropertyMonitor>,
-    candidate_budget: &mut Option<candidate::CandidateBudget<'_, '_>>,
-    exec: &ItemExec<'_>,
+    candidate_budget: &mut Option<candidate::CandidateBudget<'exec, 'exec>>,
+    exec: &'exec ItemExec<'exec>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let Settling {
@@ -5705,7 +5705,7 @@ fn refute(
     }
     let mut own_budget =
         candidate::CandidateBudget::new(accounting::candidate(accounting, document_limits), exec);
-    let subsystem_refutation = || {
+    let mut subsystem_refutation = || {
         let budget = match candidate_budget.as_mut() {
             Some(budget) => budget,
             None => &mut own_budget,
@@ -5769,11 +5769,11 @@ fn refute(
 /// The proved settlement of a claim the solve ended in an interval for
 /// (FR-1042): the interval's two documents, with precision raised until the
 /// checker accepts them when the claim has a monitor.
-fn settle_interval_claim(
+fn settle_interval_claim<'exec>(
     at: &Settling<'_, '_>,
     interval: Interval,
     monitor: Option<PropertyMonitor>,
-    exec: &ItemExec<'_>,
+    exec: &'exec ItemExec<'exec>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let Settling {
@@ -5862,11 +5862,11 @@ fn settle_interval_claim(
 
 /// The proved settlement of a claim whose bound holds with exact values:
 /// the certificate, its proof document, and the checker's acceptance.
-fn settle_certificate(
+fn settle_certificate<'exec>(
     at: &Settling<'_, '_>,
     monitor: Option<PropertyMonitor>,
     candidate_budget: &mut Option<candidate::CandidateBudget<'_, '_>>,
-    exec: &ItemExec<'_>,
+    exec: &'exec ItemExec<'exec>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let Settling {
@@ -6473,9 +6473,7 @@ fn copy_values(
     values
         .iter()
         .map(|value| {
-            value
-                .checked_copy(exec.bounds(), exec.storage())
-                .map_err(Fail::Stopped)
+            exec.kernel(value.checked_copy(exec.bounds(), exec.storage()))
         })
         .collect()
 }
@@ -6648,14 +6646,14 @@ fn raise_until_accepted(
 /// and settle by the claim's side. Each document is checked before it is
 /// reported, and a rejection of either settles `inconclusive`.
 #[implements("FR-621-AC-37")]
-fn settle_interval(
+fn settle_interval<'exec>(
     subject_of: &IntervalSubject<'_>,
     interval: &Interval,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     subject: SubjectLimits<'_>,
-    exec: &ItemExec<'_>,
+    exec: &'exec ItemExec<'exec>,
     accounting: &mut accounting::Capture,
 ) -> Result<EngineReport, Box<EngineReport>> {
     use fsl_replay::SubsystemBoundKind;
@@ -6669,7 +6667,7 @@ fn settle_interval(
         (SubsystemBoundKind::Upper, &interval.upper),
     ] {
         let mut values = Vec::with_capacity(ends.len());
-        for end in *ends {
+        for end in ends.iter() {
             let value = match end.rational(exec) {
                 Ok(value) => value,
                 Err(FhError::Stopped(stop)) => return Ok(stopped(&stop.0)),
@@ -8042,7 +8040,7 @@ fn replay_produced_witness<
                                         }
                                     }),
                                     transition: Some(transition),
-                                    draw: Some(match copy_values(exec, &draw.random) {
+                                    draw: Some(match copy_values(exec, &draw) {
                                         Ok(values) => values,
                                         Err(error) => {
                                             return document_failure_at_claim(
@@ -8677,7 +8675,7 @@ fn replay_timed_paths(
                     exec,
                 ) {
                     Ok(Some(elapsed)) => {
-                        step.elapsed = match arithmetic::copy_boxed(exec, &elapsed) {
+                        step.elapsed = match arithmetic::copy(exec, &elapsed) {
                             Ok(elapsed) => elapsed,
                             Err(failure) => return witness_copy_failure(failure),
                         }
