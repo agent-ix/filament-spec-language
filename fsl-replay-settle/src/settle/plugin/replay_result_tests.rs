@@ -85,7 +85,7 @@ fn plugin_counterexample_settles_by_its_replay() {
 fn plugin_counterexample_refusal_matches_the_replay_refusal_conversion() {
     let refusal = || {
         ReplayRefusal::OutputAdmission(
-            fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
+            fsl_foundation::budget::OutputAdmissionFailure::ProjectedNodes {
                 limit: 0,
                 consumed: 0,
                 requested: 1,

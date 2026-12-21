@@ -71,7 +71,10 @@ fn assert_partial_mean_time_lower(source: &str, expected: i64, states: usize) ->
                     ..
                 },
                 certification: fsl_replay::Certification::Certified,
-            } if super::super::fixture_compare_rationals(lower.value(), &super::super::fixture_rational(expected, 1)).is_eq()
+            } if match super::super::fixture_compare_rationals(lower.value(), &super::super::fixture_rational(expected, 1)) {
+                filament_exact::Outcome::Completed(order) => order.is_eq(),
+                filament_exact::Outcome::Stopped(stop) => panic!("fixture comparison stopped: {stop:?}"),
+            }
         ),
         "the partial minimum lower is {expected} ms: {record:?}"
     );

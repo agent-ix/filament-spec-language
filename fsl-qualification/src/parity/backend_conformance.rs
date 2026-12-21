@@ -309,13 +309,6 @@ fn prepare_bounds(
     for (limits, setting) in [
         (
             PrepareLimits {
-                compile_work_units: 0,
-                ..PrepareLimits::default()
-            },
-            fsl_foundation::Setting::PrepareCompileWorkUnits,
-        ),
-        (
-            PrepareLimits {
                 code_bytes: 0,
                 ..PrepareLimits::default()
             },

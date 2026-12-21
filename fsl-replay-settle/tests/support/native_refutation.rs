@@ -154,8 +154,7 @@ pub(crate) fn refuted(index: RequestIndex, closure: bool) -> TerminalRecord {
             replay: Ok(data),
         };
         let mut output = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_000_000,
+            projected_nodes: 10_000_000,
         });
         let record = if closure {
             settle_model_check_over_stutter_closure(outcome, request, &mut output, &mut ctx)

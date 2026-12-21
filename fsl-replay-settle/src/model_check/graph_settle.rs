@@ -952,15 +952,10 @@ mod replay_refusal_tests {
     #[test]
     #[trace("FSpec-FR-331-AC-87")]
     fn replay_materialization_refusals_keep_the_original_typed_source() {
-        let mut output = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
-        });
-        let work = output.admit_work(1).unwrap_err();
-        let bytes = output.admit_output_materialization(1).unwrap_err();
+        let mut output = OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 });
+        let nodes = output.admit_projected_nodes(1).unwrap_err();
         for (refusal, admission, requested) in [
-            (ReplayRefusal::OutputAdmission(work), Some(work), None),
-            (ReplayRefusal::OutputAdmission(bytes), Some(bytes), None),
+            (ReplayRefusal::OutputAdmission(nodes), Some(nodes), None),
             (
                 ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested: 17 },
                 None,
@@ -984,11 +979,7 @@ mod replay_refusal_tests {
                     assert_eq!(Some(*failure), admission);
                     assert!(matches!(
                         failure,
-                        OutputAdmissionFailure::Work {
-                            limit: 0,
-                            consumed: 0,
-                            requested: 1
-                        } | OutputAdmissionFailure::OutputBytes {
+                        OutputAdmissionFailure::ProjectedNodes {
                             limit: 0,
                             consumed: 0,
                             requested: 1

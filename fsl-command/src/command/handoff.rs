@@ -774,7 +774,10 @@ mod tests {
                     out: None,
                 },
                 corpus: checked_handoff::Corpus::None,
-                native_join: fsl_package_base::NativeJoinLimits::new(1 << 40, 1 << 24),
+                native_join_storage: filament_exact::StorageBudget::new(
+                    filament_exact::StorageClass::Builder,
+                    1 << 24,
+                ),
             },
             &directory.join("handoff"),
         )
