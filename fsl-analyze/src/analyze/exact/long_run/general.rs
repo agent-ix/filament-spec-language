@@ -42,14 +42,14 @@ struct Part {
     reason = "Pass existing source and caller owners without a second budget context."
 )]
 #[implements("FR-204-AC-44", "FR-204-AC-45")]
-fn refine_source_locks(
+fn refine_source_locks<'item: 'exec, 'exec>(
     source: &mut kernel::Source,
     timed: &TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
     grid: &kernel::Grid,
     needed: &[bool],
     limits: &ExactProbLimits,
-    route: &ItemExec<'_>,
+    route: &'item ItemExec<'exec>,
 ) -> Result<bool, kernel::SourceError> {
     source.mark_ready_source_locks(
         timed,
@@ -71,15 +71,15 @@ fn refine_source_locks(
     reason = "Borrow the existing original source, cover and candidate owners."
 )]
 #[implements("FR-204-AC-44", "FR-204-AC-45", "FR-921-AC-33")]
-fn complete_source_locks(
+fn complete_source_locks<'item: 'exec, 'exec>(
     source: &mut kernel::Source,
     accepting: &[Vec<usize>],
     timed: &TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
     grid: &kernel::Grid,
     limits: &ExactProbLimits,
-    candidate: &mut CandidateBudget<'_, '_>,
-    route: &ItemExec<'_>,
+    candidate: &mut CandidateBudget<'item, 'exec>,
+    route: &'item ItemExec<'exec>,
 ) -> Result<(), Failure> {
     let count = source.product.states.len();
     let mut observed = Vec::new();
@@ -117,10 +117,10 @@ fn complete_source_locks(
 )]
 #[implements("FR-204-AC-49")]
 #[implements("FR-940-AC-39")]
-pub(in crate::analyze::exact) fn run(
+pub(in crate::analyze::exact) fn run<'item: 'exec, 'exec>(
     request: ProductRequest<'_>,
     cancel: &Cancel,
-    route: &ItemExec<'_>,
+    route: &'item ItemExec<'exec>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
@@ -211,7 +211,7 @@ pub(in crate::analyze::exact) fn run(
             },
             document_limits,
             cancel,
-            candidate::NativeProbabilityOperations,
+            candidate::NativeProbabilityAdmission::new(route),
         ) {
             Ok(source) => source,
             Err(error)
@@ -475,7 +475,7 @@ pub(in crate::analyze::exact) fn run(
         accounting::document(accounting, document_limits),
         cancel,
     );
-    checked_report(checked, certificate, None, None, subject)
+    checked_report(checked, certificate, None, None, subject, route)
 }
 
 #[implements("FR-196-AC-31", "FR-920-AC-11")]
