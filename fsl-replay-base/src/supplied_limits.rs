@@ -6,9 +6,8 @@ use filament_semantic_value::supplied_stop::SuppliedLimits;
 use fsl_foundation::diagnostic::Code;
 
 /// Why a wire `limits.supplied` object is refused before anything is
-/// consumed (FSpec FR-323 AC-10): the object is closed and complete, and
-/// each ceiling is an exact unsigned 64-bit integer. No ceiling is borrowed
-/// from a stage setting, the evaluator or the population ceiling.
+/// consumed (FSpec FR-323 AC-10): the object is closed and its magnitude
+/// ceiling is an exact unsigned 64-bit integer.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum SuppliedLimitsRefusal {
     /// `limits.supplied` is not a JSON object.
@@ -42,9 +41,8 @@ impl SuppliedLimitsRefusal {
     }
 }
 
-/// Read a wire `limits.supplied` object (FSpec FR-323 AC-10): exactly
-/// `admission_work_units`, `conversion_work_units` and
-/// `numeric_magnitude_bits` (B), each an exact `u64`.
+/// Read the exact `u64` `numeric_magnitude_bits` from a closed wire
+/// `limits.supplied` object (FSpec FR-323 AC-10).
 ///
 /// # Errors
 ///
@@ -53,27 +51,20 @@ impl SuppliedLimitsRefusal {
 pub fn read_supplied_limits(
     value: &serde_json::Value,
 ) -> Result<SuppliedLimits, SuppliedLimitsRefusal> {
-    const ADMISSION: &str = "admission_work_units";
-    const CONVERSION: &str = "conversion_work_units";
     const MAGNITUDE: &str = "numeric_magnitude_bits";
     let serde_json::Value::Object(members) = value else {
         return Err(SuppliedLimitsRefusal::NotAnObject);
     };
     if let Some(name) = members
         .keys()
-        .find(|name| !matches!(name.as_str(), ADMISSION | CONVERSION | MAGNITUDE))
+        .find(|name| name.as_str() != MAGNITUDE)
     {
         return Err(SuppliedLimitsRefusal::UnknownMember { name: name.clone() });
     }
-    let ceiling = |member: &'static str| {
-        members
-            .get(member)
-            .ok_or(SuppliedLimitsRefusal::Incomplete { member })?
-            .as_u64()
-            .ok_or(SuppliedLimitsRefusal::NotUnsigned64 { member })
-    };
-    Ok(SuppliedLimits::default()
-        .with_admission_work_units(ceiling(ADMISSION)?)
-        .with_conversion_work_units(ceiling(CONVERSION)?)
-        .with_numeric_magnitude_bits(ceiling(MAGNITUDE)?))
+    let magnitude = members
+        .get(MAGNITUDE)
+        .ok_or(SuppliedLimitsRefusal::Incomplete { member: MAGNITUDE })?
+        .as_u64()
+        .ok_or(SuppliedLimitsRefusal::NotUnsigned64 { member: MAGNITUDE })?;
+    Ok(SuppliedLimits::default().with_numeric_magnitude_bits(magnitude))
 }

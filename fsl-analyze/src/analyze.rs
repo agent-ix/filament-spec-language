@@ -7907,7 +7907,7 @@ mod operation_contract_bound_detail_tests {
 #[cfg(test)]
 mod proof_value_tests {
     use super::task_product_item::{ProofVerdict, TaskProof};
-    use super::{AnalyzeLimits, DeadlineSupply, TerminalValue};
+    use super::TerminalValue;
     use crate::zone_check::{TaskProductSearchOutcome, TaskProductSearchStop};
     use filament_exact::CancelCause;
     use fsl_replay::{
@@ -7919,10 +7919,10 @@ mod proof_value_tests {
     fn proof_value(
         proof: TaskProof,
         outcome: &TaskProductSearchOutcome,
-        owner: &mut fsl_foundation::budget::OutputAdmission,
+        ctx: &fsl_eval::context::EvalContext<'_>,
     ) -> Option<TerminalValue> {
         proof
-            .into_settlement(outcome, owner)
+            .into_settlement(outcome, ctx)
             .expect("the declared owner admits this proof fixture")
             .1
     }
@@ -7958,12 +7958,8 @@ mod proof_value_tests {
     #[test]
     fn retained_proof_stops_preserve_one_source_and_the_original_admission_refusal() {
         use super::task_product_item::ProofVerdict;
-        use fsl_foundation::budget::{
-            OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits,
-        };
         use std::sync::Arc;
 
-        let declared = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         for checked in [false, true] {
             let make = || {
                 let verdict = if checked {
@@ -7985,12 +7981,10 @@ mod proof_value_tests {
                 .as_str()
                 .unwrap()
                 .as_ptr();
-            let mut admitted = OutputAdmission::new(OutputAdmissionLimits {
-                work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-                output_bytes: declared.subject.emit.output_bytes,
-            });
+            let route = crate::test_context::TestRoot::new();
+            let admitted = route.exec();
             let (retained, value) = original
-                .into_settlement(&outcome(!checked), &mut admitted)
+                .into_settlement(&outcome(!checked), &admitted)
                 .expect("the declared finite request admits one retained stop");
             let Some(TerminalValue::IncompleteShared(terminal_source)) = value else {
                 panic!("both deciding stop routes retain their original incomplete cause");
@@ -8019,12 +8013,9 @@ mod proof_value_tests {
                     .as_ptr(),
                 certificate_pointer
             );
-            assert_eq!(admitted.work_units(), 1);
-            let bytes = admitted.output_bytes();
-            assert!(bytes > 0);
             let (retained, value) = retained
-                .into_settlement(&outcome(!checked), &mut admitted)
-                .expect("the same request admits one additional source reference");
+                .into_settlement(&outcome(!checked), &admitted)
+                .expect("the retained source reuses its bounded storage");
             let Some(TerminalValue::IncompleteShared(additional_source)) = value else {
                 panic!("reusing a retained proof must preserve its incomplete value");
             };
@@ -8034,15 +8025,6 @@ mod proof_value_tests {
                 ProofVerdict::CheckedStoppedShared(source) | ProofVerdict::StoppedShared(source)
                     if Arc::ptr_eq(source, &terminal_source)
             ));
-            assert_eq!(admitted.work_units(), 2);
-            assert_eq!(
-                admitted.output_bytes(),
-                bytes
-                    + u64::try_from(std::mem::size_of::<Arc<IncompleteCause>>())
-                        .expect("a source handle fits output accounting"),
-                "the original source is reused and the actual new reference is cumulatively funded"
-            );
-
             let original = make();
             let certificate_pointer = original
                 .certificate
@@ -8051,23 +8033,18 @@ mod proof_value_tests {
                 .as_str()
                 .unwrap()
                 .as_ptr();
-            let mut refused = OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 1,
-                output_bytes: bytes - 1,
-            });
-            let (original, failure) = original
-                .into_settlement(&outcome(!checked), &mut refused)
-                .expect_err("one fewer byte refuses before allocating shared custody");
-            assert!(
-                matches!(failure, OutputAdmissionFailure::OutputBytes { limit, consumed: 0, requested }
-                if limit == bytes - 1 && requested == bytes)
+            let refused_bounds = fsl_replay_spine::route::test_bounds();
+            let refused = fsl_replay_spine::route::route_ctx(
+                &refused_bounds,
+                filament_eval::StorageLimits {
+                    pending_bytes: 0,
+                    builder_bytes: 0,
+                },
             );
-            assert_eq!(
-                refused.work_units(),
-                1,
-                "the prior admitted work debit is retained"
-            );
-            assert_eq!(refused.output_bytes(), 0);
+            let (original, stop) = original
+                .into_settlement(&outcome(!checked), &refused)
+                .expect_err("zero builder storage refuses shared custody");
+            assert!(matches!(stop, filament_exact::Stop::Physical(_)));
             assert_eq!(
                 original
                     .certificate
@@ -8094,12 +8071,16 @@ mod proof_value_tests {
                 other => panic!("admission changed the original native stop: {other:?}"),
             }
         }
-        let mut unused = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
-        });
+        let unused_bounds = fsl_replay_spine::route::test_bounds();
+        let unused = fsl_replay_spine::route::route_ctx(
+            &unused_bounds,
+            filament_eval::StorageLimits {
+                pending_bytes: 0,
+                builder_bytes: 0,
+            },
+        );
         let (original, value) = proof(ProofVerdict::Stopped(limit()))
-            .into_settlement(&outcome(false), &mut unused)
+            .into_settlement(&outcome(false), &unused)
             .expect("an unused pass stop needs no duplicate storage");
         assert!(value.is_none());
         assert!(matches!(
@@ -8110,7 +8091,6 @@ mod proof_value_tests {
                 required: None
             })
         ));
-        assert_eq!((unused.work_units(), unused.output_bytes()), (0, 0));
     }
 
     /// FR-418: `proved` only for an accepted certificate, whatever the
@@ -8118,19 +8098,14 @@ mod proof_value_tests {
     #[trace("FR-235-AC-1")]
     #[test]
     fn an_accepted_certificate_settles_proved() {
-        let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-        let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-                output_bytes: limits.subject.emit.output_bytes,
-            },
-        );
+        let route = crate::test_context::TestRoot::new();
+        let ctx = route.exec();
         for closed in [true, false] {
             assert!(matches!(
                 proof_value(
                     proof(ProofVerdict::Checked(ZoneCertificateVerdict::Accepted)),
                     &outcome(closed),
-                    &mut output_admission
+                    &ctx
                 ),
                 Some(TerminalValue::Proved { .. })
             ));
@@ -8142,13 +8117,8 @@ mod proof_value_tests {
     #[trace("FR-235-AC-1")]
     #[test]
     fn a_rejection_and_a_checker_stop_settle_with_the_checkers_cause() {
-        let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-        let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-                output_bytes: limits.subject.emit.output_bytes,
-            },
-        );
+        let route = crate::test_context::TestRoot::new();
+        let ctx = route.exec();
         for closed in [true, false] {
             let rejected = ZoneCertificateVerdict::Rejected(CertificateRejection {
                 rule: CertificateRule::SuccessorMissing,
@@ -8157,7 +8127,7 @@ mod proof_value_tests {
             let value = proof_value(
                 proof(ProofVerdict::Checked(rejected)),
                 &outcome(closed),
-                &mut output_admission,
+                &ctx,
             )
             .expect("a rejected checker verdict settles");
             let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }) =
@@ -8175,7 +8145,7 @@ mod proof_value_tests {
                     limit(),
                 ))),
                 &outcome(closed),
-                &mut output_admission,
+                &ctx,
             )
             .expect("a checker stop settles at either search extent");
             assert!(matches!(
@@ -8195,23 +8165,14 @@ mod proof_value_tests {
     #[trace("FR-235-AC-1")]
     #[test]
     fn a_pass_stop_or_fault_settles_only_when_the_search_closed() {
-        let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-        let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-                output_bytes: limits.subject.emit.output_bytes,
-            },
-        );
+        let route = crate::test_context::TestRoot::new();
+        let ctx = route.exec();
         let causes: [fn() -> IncompleteCause; 2] = [limit, || IncompleteCause::Cancelled {
             source: CancelCause::Requested,
         }];
         for make in causes {
-            let settled = proof_value(
-                proof(ProofVerdict::Stopped(make())),
-                &outcome(true),
-                &mut output_admission,
-            )
-            .expect("a pass stop settles only after closure");
+            let settled = proof_value(proof(ProofVerdict::Stopped(make())), &outcome(true), &ctx)
+                .expect("a pass stop settles only after closure");
             match make() {
                 IncompleteCause::LimitReached { .. } => assert!(matches!(
                     settled.incomplete_cause(),
@@ -8229,25 +8190,17 @@ mod proof_value_tests {
                 )),
                 other => panic!("unexpected fixture stop: {other:?}"),
             }
-            assert!(proof_value(
-                proof(ProofVerdict::Stopped(make())),
-                &outcome(false),
-                &mut output_admission
-            )
-            .is_none());
+            assert!(proof_value(proof(ProofVerdict::Stopped(make())), &outcome(false), &ctx)
+                .is_none());
         }
         assert!(matches!(
-            proof_value(
-                proof(ProofVerdict::Fault),
-                &outcome(true),
-                &mut output_admission
-            ),
+            proof_value(proof(ProofVerdict::Fault), &outcome(true), &ctx),
             Some(TerminalValue::Failed)
         ));
         assert!(proof_value(
             proof(ProofVerdict::Fault),
             &outcome(false),
-            &mut output_admission
+            &ctx
         )
         .is_none());
     }
@@ -8257,20 +8210,10 @@ mod proof_value_tests {
     #[trace("FR-235-AC-1")]
     #[test]
     fn an_uncertified_set_leaves_the_concrete_result() {
-        let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-        let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-                output_bytes: limits.subject.emit.output_bytes,
-            },
-        );
+        let route = crate::test_context::TestRoot::new();
+        let ctx = route.exec();
         for closed in [true, false] {
-            assert!(proof_value(
-                proof(ProofVerdict::Uncertified),
-                &outcome(closed),
-                &mut output_admission
-            )
-            .is_none());
+            assert!(proof_value(proof(ProofVerdict::Uncertified), &outcome(closed), &ctx).is_none());
         }
     }
 }

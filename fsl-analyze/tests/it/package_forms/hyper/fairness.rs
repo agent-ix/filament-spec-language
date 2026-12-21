@@ -102,7 +102,8 @@ fn both_model_inputs_require_the_declaring_fairness_owner() {
                     identities: &identities,
                     equality: Some(&equality),
                 },
-                &mut budget,
+                fixture_bounds(),
+                fixture_storage(),
             )
             .expect("supply joins");
         let input = PackageModelInput::of_bounded(
@@ -166,7 +167,8 @@ fn fair_forms_still_refuse_bounded_aligned_and_existential_tail_cases() {
                 identities: &handoff.identities,
                 equality: handoff.equality.as_ref(),
             },
-            &mut budget,
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("supply joins");
     let clause = &handoff.compiled.checked().checked().hyper_clauses()[0];

@@ -3980,7 +3980,23 @@ mod tests {
     fn fake_clock_deadline_stops_generation_before_preparation() {
         let directory = tempfile::tempdir().unwrap();
         let target = directory.path().join("artifacts");
-        let mut document: Value = serde_json::from_str(PACKAGE_REQUEST).unwrap();
+        std::fs::write(directory.path().join("unit.native"), UNIT).unwrap();
+        let mut document = json!({
+            "format": "native-generate/1",
+            "request": {
+                "program": {"source": {
+                    "file": "unit.native",
+                    "authority": "test",
+                    "identity": "deadline-unit",
+                    "document": "DeadlineUnit",
+                    "formal_revision": 1,
+                }},
+                "items": [
+                    {"claim": "Unused", "kind": "temporal-satisfaction", "target": "aot-crate"},
+                    {"claim": "Unused", "kind": "temporal-satisfaction", "target": "runtime-monitor"},
+                ],
+            }
+        });
         document["request"]["deadline_ms"] = json!(1);
         let bytes = serde_json::to_vec(&document).unwrap();
         let cancel = Cancel::new();
@@ -4054,7 +4070,10 @@ mod tests {
                     out: None,
                 },
                 corpus: Corpus::None,
-                native_join: limits.native_join_limits(),
+                native_join_storage: filament_exact::StorageBudget::new(
+                    filament_exact::StorageClass::Builder,
+                    limits.native_join_limits().storage,
+                ),
             },
             &directory.join("handoff"),
         )

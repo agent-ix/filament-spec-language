@@ -58,7 +58,10 @@ fn compile_handoff(directory: &Path) {
                 out: None,
             },
             corpus: Corpus::None,
-            native_join: limits.native_join_limits(),
+            native_join_storage: StorageBudget::new(
+                StorageClass::Builder,
+                limits.native_join_limits().storage,
+            ),
         },
         &directory.join("handoff"),
     )

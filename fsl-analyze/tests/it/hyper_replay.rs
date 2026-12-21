@@ -872,7 +872,7 @@ fn a_cancelled_replay_reproduces_nothing() {
     );
 
     let mut output_owner = fixture_output_admission();
-    let record = settle_hyper_check(
+    let settled = settle_hyper_check(
         HyperOutcome::Violated {
             counterexample: Box::new(counterexample),
             stats: RunStats::default(),
@@ -884,9 +884,22 @@ fn a_cancelled_replay_reproduces_nothing() {
         },
         &mut output_owner,
         &mut exec,
-    )
-    .expect("settles");
-    assert!(!matches!(record.value(), TerminalValue::Refuted));
+    );
+    assert!(
+        matches!(
+            settled,
+            Err(fsl_replay::HyperSettleRefusal::Certificate(ref refusal))
+                if matches!(
+                    refusal.as_ref(),
+                    fsl_replay::ProductClosureRefusal::Stopped(
+                        fsl_replay::IncompleteCause::Cancelled {
+                            source: CancelCause::Requested
+                        }
+                    )
+                )
+        ),
+        "settlement propagates the cancelled certificate replay: {settled:?}"
+    );
 }
 
 /// A set emptied by an existential `μ_E` with no value is the same: §8.2's

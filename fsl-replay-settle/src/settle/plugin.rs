@@ -8,11 +8,11 @@
 
 use crate::settling::{refuted_record, settled_record, SettledEvidence};
 use crate::TerminalRecord;
-use fsl_replay_base::proof_result::{InconclusiveCause, TerminalValue};
-use fsl_replay_engine::execute::ReplayRefusal;
-use fsl_replay_base::result::{InputSettlement, ReplayResult};
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::{BackendId, RequestIndex};
+use fsl_replay_base::proof_result::{InconclusiveCause, TerminalValue};
+use fsl_replay_base::result::{InputSettlement, ReplayResult};
+use fsl_replay_engine::execute::ReplayRefusal;
 use ix_trace_rs::implements;
 
 /// Independently replay one original plugin request as canonical assignments
@@ -40,9 +40,13 @@ use ix_trace_rs::implements;
 pub fn plugin_counterexample_record(
     request_index: RequestIndex,
     plugin: BackendId,
-    job: fsl_replay_engine::execute::ReplayJob<'_>,
+    job: fsl_replay_engine::execute::ReplayJob<'_, '_>,
 ) -> TerminalRecord {
-    record_plugin_replay(request_index, plugin, fsl_replay_engine::execute::replay(job))
+    record_plugin_replay(
+        request_index,
+        plugin,
+        fsl_replay_engine::execute::replay(job),
+    )
 }
 
 /// Fold only the result produced by this owner's replay. Raw result mapping
@@ -83,27 +87,25 @@ pub(crate) fn record_plugin_replay(
 
 #[cfg(test)]
 mod retained_cause_tests {
+    use super::*;
     use fsl_replay_base::proof_result::vocabulary::{FslOnlyCause, PluginResultRefusal};
     use fsl_replay_base::proof_result::ProofBasis;
-    use super::*;
-    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
     use ix_trace_rs::trace;
 
     #[trace("FR-1052-AC-4", "FSpec-FR-331-AC-87")]
     #[test]
     fn plugin_refuses_the_policy_cause_and_returns_its_original_proof() {
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 64,
-            output_bytes: 65_536,
-        });
-        owner.admit_work(3).unwrap();
         let proof = TerminalRecord::from_plugin_proof(
             RequestIndex::new(0),
             BackendId::new("plugin"),
             ProofBasis::BoundedComplete { depth: 3 },
         )
         .unwrap();
-        let policy = Box::new(proof).require_certified(&mut owner).unwrap();
+        let storage =
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Retained, 65_536);
+        let policy = Box::new(proof)
+            .require_certified(fsl_replay_base::test_support::fixture_bounds(), &storage)
+            .unwrap();
         let TerminalValue::Inconclusive(cause) = (*policy).into_value() else {
             panic!("the core must withhold the uncertified plugin proof");
         };
@@ -111,7 +113,6 @@ mod retained_cause_tests {
             panic!("the policy must retain the original native proof");
         };
         let original_basis = std::ptr::from_ref(original.basis());
-        let prefix = (owner.work_units(), owner.output_bytes());
         let refused = TerminalRecord::from_plugin_inconclusive(
             RequestIndex::new(0),
             BackendId::new("plugin"),
@@ -130,8 +131,10 @@ mod retained_cause_tests {
             actual.basis(),
             ProofBasis::BoundedComplete { depth: 3 }
         ));
-        assert_eq!(actual.certification(), fsl_replay_base::proof_result::Certification::Trusted);
-        assert_eq!((owner.work_units(), owner.output_bytes()), prefix);
+        assert_eq!(
+            actual.certification(),
+            fsl_replay_base::proof_result::Certification::Trusted
+        );
     }
 
     #[trace("FR-1052-AC-4", "FSpec-FR-331-AC-87")]
@@ -160,7 +163,10 @@ mod retained_cause_tests {
             panic!("the owned native cause must be returned on refusal");
         };
         assert!(std::ptr::eq(basis.as_ref(), original));
-        assert_eq!(certification, fsl_replay_base::proof_result::Certification::Trusted);
+        assert_eq!(
+            certification,
+            fsl_replay_base::proof_result::Certification::Trusted
+        );
     }
 }
 
