@@ -12,6 +12,7 @@
 //! window start, the run end and the idle-tail rules are the ones that ship.
 //! The expected values are the step 2 design note's, derived by hand.
 
+use fsl_replay_base::test_support::prelude::*;
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::timed::CheckedClockConstraint;
 
@@ -23,7 +24,7 @@ use filament_checked::model::probabilistic::FractionMeasure;
 use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::task::ClockOp;
 use filament_checked::model::timed::ClockId;
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::{Cancel, Rational};
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_analyze::statistical::{
     check_statistical, monotone, witness_reader, Monotone, StatisticalRequest,
@@ -44,7 +45,7 @@ use super::models::PROFILES;
 use crate::timed_world::{self, World};
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
+    fixture_rational(numerator, denominator)
 }
 
 fn ms(value: i64) -> Rational {

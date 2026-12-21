@@ -200,11 +200,15 @@ fn offered_for(
     let mut named = rows(&document(found))
         .into_iter()
         .map(|(key, value, rank)| {
-            let value = Rational::new(
-                value["numerator"].as_str().unwrap().parse().unwrap(),
-                value["denominator"].as_str().unwrap().parse().unwrap(),
+            let numerator = fixture_integer(value["numerator"].as_str().unwrap());
+            let denominator = fixture_integer(value["denominator"].as_str().unwrap());
+            let value = Rational::from_parts(
+                &numerator,
+                &denominator,
+                fixture_bounds(),
+                fixture_storage(),
             )
-            .unwrap();
+            .expect("fixture rational is admissible");
             (key, value, rank.as_u64().unwrap())
         })
         .collect::<Vec<_>>();

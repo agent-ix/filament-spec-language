@@ -11,6 +11,7 @@ use fsl_engine_protocol::protocol_analysis::finite_replay::cancellation_probe::{
         self, CandidateCancelled, Evaluating, Pending, Read, Shortened, Shortening, Splitting,
     },
 };
+use fsl_replay_base::test_support::prelude::*;
 
 fn both_inputs(name: &str, protocol: &str, check: impl Fn(&Workspace, &Value, u64)) {
     let ws = Workspace::new(name);
@@ -78,8 +79,28 @@ fn cancelled_at(ws: &Workspace, members: &Value, expected: &[Event]) {
 
 #[trace("FR-941-AC-15")]
 #[test]
-fn finite_replay_cancels_at_document_admission_before_strict_parsing() {
+fn finite_replay_bounds_document_admission_before_strict_parsing() {
+    use filament_exact::{PhysicalStop, Stop, StorageClass};
+    use fsl_engine_protocol::protocol_analysis::finite_replay::{SuppliedTrace, TraceReadError};
+
     both_inputs("replay-read", &order_protocol(true), |ws, members, _| {
+        let bytes = std::fs::read(ws.path("trace.json")).unwrap();
+        let fixture = FixtureContext::new();
+        let context = fsl_replay_spine::route::route_ctx(
+            fixture.bounds(),
+            filament_eval::StorageLimits {
+                builder_bytes: 0,
+                ..crate::route::storage()
+            },
+        );
+        assert!(matches!(
+            SuppliedTrace::read(&bytes, &context),
+            Err(TraceReadError::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
+                class: StorageClass::Builder,
+                bound: 0,
+                ..
+            })))
+        ));
         cancelled_at(ws, members, &[Read]);
         let control = run(ws, members, &Cancel::new());
         assert_eq!(control.exit, 0, "{}", control.document());
