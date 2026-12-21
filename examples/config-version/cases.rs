@@ -160,9 +160,9 @@ cases! {
             result: true,
         },
         integer_bits: None,
-        // The zero occurrence ceiling leaves source compilation intact and
-        // stops the first evaluated integer expression.
-        value_occurrences: Some(0),
+        // One occurrence admits the first compile-time value; evaluation
+        // needs another occurrence and stops at the bounded expression.
+        value_occurrences: Some(1),
         ..PARENT_CASE
     },
     Unchanged => CaseSpec {
