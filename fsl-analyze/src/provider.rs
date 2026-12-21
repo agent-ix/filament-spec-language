@@ -70,7 +70,7 @@ pub struct ProviderResults {
 #[cfg(test)]
 mod scalar_smt_model_tests {
     use super::{parse_scalar_value, ScalarSexpParser};
-    use filament_exact::Value;
+    use filament_exact::{Integer, Value};
     use ix_trace_rs::trace;
 
     #[test]
@@ -110,9 +110,12 @@ mod scalar_smt_model_tests {
         let Value::Integer(decoded) = decoded else {
             panic!("the model value is an exact integer")
         };
-        let expected = fsl_replay_base::test_support::fixture_integer(
+        let expected = Integer::parse_canonical(
             "-1267650600228229401496703205376",
-        );
+            exec.bounds(),
+            exec.builder(),
+        )
+        .expect("exact integer");
         assert_eq!(decoded, expected);
     }
 }
