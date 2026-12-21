@@ -5,8 +5,8 @@ use super::candidate::{rational_bytes, sort, CandidateBudget};
 use super::long_run_document::{long_run_document, weighted_long_run_document};
 use super::*;
 use crate::exact_probabilistic::{
-    build_retaining_monitor_in_scope, decide_long_run_workload, BudgetedProductError,
-    FairRandomizedWitness, ProductKind,
+    build_retaining_monitor_in_scope, build_retaining_monitor_with_budget_in_scope,
+    decide_long_run_workload, BudgetedProductError, FairRandomizedWitness, ProductKind,
 };
 use fsl_engine_probabilistic::exact_probabilistic::{LongRunResult, ZeroWeightResult};
 use fsl_replay::{
@@ -38,17 +38,14 @@ type LongRunSolution = (
 #[implements("FR-621-AC-37")]
 #[implements("FR-203-AC-33")]
 #[implements("FR-940-AC-39")]
-pub(super) fn run<'item, 'exec>(
+pub(super) fn run<'item: 'exec, 'exec>(
     mut request: ProductRequest<'_>,
     cancel: &Cancel,
-    exec: &'item mut ItemExec<'exec>,
+    exec: &'item ItemExec<'exec>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
-) -> EngineReport
-where
-    'exec: 'item,
-{
+) -> EngineReport {
     let claim = request.claim;
     let ProbForm::LongRunFraction { bound, weight, .. } = &claim.form() else {
         return not_yet(NOT_YET);
@@ -150,20 +147,18 @@ where
             Err(error) => build_refusal(error, subject, exec),
         };
     }
-    let mut candidate = CandidateBudget::new(accounting::candidate(accounting, document_limits));
+    let mut candidate =
+        CandidateBudget::new(accounting::candidate(accounting, document_limits), exec);
     let product = {
         let identity = candidate.identity;
         let proof_bounds = std::mem::take(&mut request.subject.proof_bounds);
-        let result = {
-            let mut admission = candidate.admission(exec);
-            crate::exact_probabilistic::build_retaining_monitor_with_admission(
-                accounting::product(accounting, request),
-                identity,
-                &mut admission,
-                candidate::NativeProbabilityOperations,
-            )
-        };
-        match result {
+        match build_retaining_monitor_with_budget_in_scope(
+            accounting::product(accounting, request),
+            identity,
+            exec,
+            cancel,
+            candidate::NativeProbabilityOperations,
+        ) {
             Ok((ProbBuild::Built(product), _)) => product,
             Ok((ProbBuild::Partial { .. }, _)) => return max_states_limit(&limits, subject, exec),
             Ok((ProbBuild::ActivationFrontier { .. }, _)) => return not_yet(NOT_YET),
@@ -227,8 +222,8 @@ where
         }
     };
     for state in &product.states {
-        if candidate.poll(exec).is_err() {
-            return document_failure(candidate.denied(), subject, exec);
+        if let Err(error) = candidate.poll() {
+            return document_failure(error, subject, exec);
         }
         if state.certificate_state.is_some() {
             return not_yet(NOT_YET);
@@ -243,8 +238,8 @@ where
         return not_yet(NOT_YET);
     }
     for state in &product.states {
-        if candidate.poll(exec).is_err() {
-            return document_failure(candidate.denied(), subject, exec);
+        if let Err(error) = candidate.poll() {
+            return document_failure(error, subject, exec);
         }
         if state.monitor.is_some() || state.accumulator.is_some() || state.pending.is_some() {
             return not_yet(NOT_YET);
@@ -252,14 +247,14 @@ where
     }
     if let Some(weight) = weight {
         let rewards = product.edges.iter().map(|edge| edge.rewards.as_slice());
-        if let Err(error) = admit_weights(rewards, weight, document_limits, &mut candidate, exec) {
+        if let Err(error) = admit_weights(rewards, weight, document_limits, &mut candidate) {
             return document_failure(error, subject, exec);
         }
     }
     let mut predicate = Vec::with_capacity(product.labels.len());
     for labels in &product.labels {
-        if candidate.poll(exec).is_err() {
-            return document_failure(candidate.denied(), subject, exec);
+        if let Err(error) = candidate.poll() {
+            return document_failure(error, subject, exec);
         }
         predicate.push(labels.first().copied().unwrap_or(false));
     }
@@ -400,7 +395,7 @@ where
         // FR-202: the same long-run evidence, checked over the rebuilt
         // workload chain in its counterexample role, settles `refuted` only
         // after replay reproduces the strict comparison.
-        let initial_key = match candidate.key(exec, reference, &product.states[initial.index()].model) {
+        let initial_key = match candidate.key(reference, &product.states[initial.index()].model) {
             Ok(key) => key,
             Err(error) => return document_failure(error, subject, exec),
         };
@@ -480,7 +475,7 @@ where
         tamper(&mut certificate);
     }
     for row in &certificate.values {
-        if let Err(error) = candidate.retain_row(exec, row) {
+        if let Err(error) = candidate.retain_row(row) {
             return document_failure(error, subject, exec);
         }
     }
@@ -599,8 +594,8 @@ struct EveryScheduler<'a> {
 #[implements("FR-621-AC-37")]
 fn every_scheduler(
     request: EveryScheduler<'_>,
-    candidate: &mut CandidateBudget,
-    exec: &mut ItemExec<'_>,
+    candidate: &mut CandidateBudget<'_, '_>,
+    exec: &ItemExec<'_>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
@@ -874,12 +869,12 @@ fn every_scheduler(
     let mut pending = vec![initial];
     reached[initial.index()] = true;
     while let Some(state) = pending.pop() {
-        if candidate.poll(exec).is_err() {
-            return document_failure(candidate.denied(), subject, exec);
+        if let Err(error) = candidate.poll() {
+            return document_failure(error, subject, exec);
         }
         for edge in chain.outgoing(state) {
-            if candidate.poll(exec).is_err() {
-                return document_failure(candidate.denied(), subject, exec);
+            if let Err(error) = candidate.poll() {
+                return document_failure(error, subject, exec);
             }
             if !edge.probability.is_zero() && !reached[edge.to.index()] {
                 reached[edge.to.index()] = true;
@@ -890,20 +885,19 @@ fn every_scheduler(
     let mut rows = Vec::new();
     let mut reached_count = 0usize;
     for is_reached in &reached {
-        if candidate.poll(exec).is_err() {
-            return document_failure(candidate.denied(), subject, exec);
+        if let Err(error) = candidate.poll() {
+            return document_failure(error, subject, exec);
         }
         reached_count += usize::from(*is_reached);
     }
     if let Err(error) = candidate.reserve(
-        exec,
         reached_count.saturating_mul(std::mem::size_of::<ExactProbabilityValue>()),
     ) {
         return document_failure(error, subject, exec);
     }
     for (state, model) in product.states.iter().enumerate() {
-        if candidate.poll(exec).is_err() {
-            return document_failure(candidate.denied(), subject, exec);
+        if let Err(error) = candidate.poll() {
+            return document_failure(error, subject, exec);
         }
         if !reached[state] {
             continue;
@@ -911,10 +905,10 @@ fn every_scheduler(
         let Some(ExtRational::Finite(value)) = solved.values.get(state) else {
             return broken();
         };
-        if let Err(error) = candidate.reserve(exec, rational_bytes(value)) {
+        if let Err(error) = candidate.reserve(rational_bytes(value)) {
             return document_failure(error, subject, exec);
         }
-        match candidate.key(exec, binding, &model.model) {
+        match candidate.key(binding, &model.model) {
             Ok(state) => match super::arithmetic::owned_copy(exec, value)
                 .map_err(super::candidate::arithmetic_error)
             {
@@ -935,8 +929,8 @@ fn every_scheduler(
         .drain(..)
         .zip(evidence.gain_bias.drain(..))
     {
-        if candidate.poll(exec).is_err() {
-            return document_failure(candidate.denied(), subject, exec);
+        if let Err(error) = candidate.poll() {
+            return document_failure(error, subject, exec);
         }
         if keep(component.states.first()) {
             kept_components.push(component);
@@ -960,8 +954,8 @@ fn every_scheduler(
     let mut scheduler = Vec::new();
     let mut spelled = Vec::new();
     for state in product.ids() {
-        if candidate.poll(exec).is_err() {
-            return document_failure(candidate.denied(), subject, exec);
+        if let Err(error) = candidate.poll() {
+            return document_failure(error, subject, exec);
         }
         if !reached[state.index()] {
             continue;
@@ -980,7 +974,7 @@ fn every_scheduler(
             }
             return not_yet(NOT_YET);
         };
-        let key = match candidate.key(exec, binding, &product.states[state.index()].model) {
+        let key = match candidate.key(binding, &product.states[state.index()].model) {
             Ok(key) => key,
             Err(error) => return document_failure(error, subject, exec),
         };
@@ -1053,7 +1047,7 @@ fn every_scheduler(
         Ok(subsystem) => subsystem,
         Err(error) => return document_failure(error, subject, exec),
     };
-    let initial_key = match candidate.key(exec, binding, &product.states[initial.index()].model) {
+    let initial_key = match candidate.key(binding, &product.states[initial.index()].model) {
         Ok(key) => key,
         Err(error) => return document_failure(error, subject, exec),
     };
@@ -1180,8 +1174,8 @@ fn fair_randomized_refutation(
     limits: &crate::exact_probabilistic::ExactProbLimits,
     cancel: &Cancel,
     subject: SubjectLimits<'_>,
-    budget: &mut CandidateBudget,
-    exec: &mut ItemExec<'_>,
+    budget: &mut CandidateBudget<'_, '_>,
+    exec: &ItemExec<'_>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
@@ -1255,12 +1249,12 @@ fn fair_randomized_refutation(
     reached[initial.index()] = true;
     pending.push(*initial);
     while let Some(state) = pending.pop() {
-        if budget.poll(exec).is_err() {
-            return document_failure(budget.denied(), subject, exec);
+        if let Err(error) = budget.poll() {
+            return document_failure(error, subject, exec);
         }
         for edge in chain.outgoing(state) {
-            if budget.poll(exec).is_err() {
-                return document_failure(budget.denied(), subject, exec);
+            if let Err(error) = budget.poll() {
+                return document_failure(error, subject, exec);
             }
             if !edge.probability.is_zero() && !reached[edge.to.index()] {
                 reached[edge.to.index()] = true;
@@ -1269,14 +1263,14 @@ fn fair_randomized_refutation(
         }
     }
     let key = |state: crate::exact_probabilistic::ProbStateId,
-               budget: &mut CandidateBudget| {
-        budget.key(exec, binding, &product.states[state.index()].model)
+               budget: &mut CandidateBudget<'_, '_>| {
+        budget.key(binding, &product.states[state.index()].model)
     };
     let mut scheduler = Vec::new();
     let mut spelled = Vec::new();
     for state in product.ids() {
-        if budget.poll(exec).is_err() {
-            return document_failure(budget.denied(), subject, exec);
+        if let Err(error) = budget.poll() {
+            return document_failure(error, subject, exec);
         }
         if !reached[state.index()] {
             continue;
@@ -1320,8 +1314,8 @@ fn fair_randomized_refutation(
             crate::exact_probabilistic::SchedulerChoice::Randomized(distribution) => {
                 let mut alternatives = Vec::with_capacity(distribution.len());
                 for (ActionChoice(index), probability) in distribution {
-                    if budget.poll(exec).is_err() {
-                        return document_failure(budget.denied(), subject, exec);
+                    if let Err(error) = budget.poll() {
+                        return document_failure(error, subject, exec);
                     }
                     let mut selected = vec![None; product.states.len()];
                     selected[state.index()] = Some(*index);
@@ -1356,8 +1350,8 @@ fn fair_randomized_refutation(
         let spelled_key =
             fsl_eval::simulation::StateKey::from_canonical_bytes(state_key.as_bytes().to_vec());
         for (action, probability) in alternatives {
-            if budget.poll(exec).is_err() {
-                return document_failure(budget.denied(), subject, exec);
+            if let Err(error) = budget.poll() {
+                return document_failure(error, subject, exec);
             }
             let AnalyzerAction::Identity(identity) = action else {
                 return not_yet(NOT_YET);
@@ -1461,20 +1455,19 @@ fn admit_weights<'e>(
     edges: impl Iterator<Item = &'e [(filament_exact::Identifier, filament_exact::Value)]>,
     name: &filament_exact::Identifier,
     limits: ProbabilityDocumentLimits,
-    budget: &mut CandidateBudget,
-    exec: &mut ItemExec<'_>,
+    budget: &mut CandidateBudget<'_, '_>,
 ) -> Result<(), ProbabilityDocumentError> {
     use filament_exact::Value;
     for rewards in edges {
-        budget.poll(exec).map_err(|_| budget.denied())?;
+        budget.poll()?;
         for (reward, value) in rewards {
-            budget.poll(exec).map_err(|_| budget.denied())?;
+            budget.poll()?;
+            let admission = budget.admission();
             if reward != name {
                 continue;
             }
             let (bits, negative) = match value {
                 Value::Integer(integer) => {
-                    let mut admission = budget.admission(exec);
                     admission.integer(integer).map_err(|_| admission.denied())?;
                     (integer.magnitude_bits(), integer.is_negative())
                 }
@@ -1514,11 +1507,10 @@ fn bias_rows(
     product: &ProbProduct,
     binding: Option<&ObjectReference>,
     evidence: &crate::exact_probabilistic::GainBias,
-    budget: &mut CandidateBudget,
-    exec: &mut ItemExec<'_>,
+    budget: &mut CandidateBudget<'_, '_>,
+    exec: &ItemExec<'_>,
 ) -> Result<Vec<ExactProbabilityValue>, ProbabilityDocumentError> {
     budget.reserve(
-        exec,
         evidence
             .bias
             .len()
@@ -1526,14 +1518,14 @@ fn bias_rows(
     )?;
     let mut rows = Vec::with_capacity(evidence.bias.len());
     for (state, value) in &evidence.bias {
-        budget.poll(exec).map_err(|_| budget.denied())?;
+        budget.poll()?;
         let state = product
             .states
             .get(state.index())
             .ok_or(ProbabilityDocumentError::Malformed)?;
-        budget.reserve(exec, rational_bytes(value))?;
+        budget.reserve(rational_bytes(value))?;
         rows.push(ExactProbabilityValue {
-            state: budget.key(exec, binding, &state.model)?,
+            state: budget.key(binding, &state.model)?,
             value: super::arithmetic::owned_copy(exec, value)
                 .map_err(super::candidate::arithmetic_error)?,
         });
@@ -1560,15 +1552,14 @@ fn components(
     // name the actions of.
     policy: Option<(&ModelSystem<'_>, ComponentPolicy<'_>)>,
     centered_weight: Option<&str>,
-    budget: &mut CandidateBudget,
-    exec: &mut ItemExec<'_>,
+    budget: &mut CandidateBudget<'_, '_>,
+    exec: &ItemExec<'_>,
 ) -> Result<Vec<LongRunProbabilityComponent>, ProbabilityDocumentError> {
     use crate::exact_probabilistic::{policy_action, ProductAction};
     if solution.components.len() != solution.gain_bias.len() {
         return Err(ProbabilityDocumentError::Malformed);
     }
     budget.reserve(
-        exec,
         solution
             .components
             .len()
@@ -1576,7 +1567,7 @@ fn components(
     )?;
     let mut components = Vec::with_capacity(solution.components.len());
     for (component, evidence) in solution.components.iter().zip(&solution.gain_bias) {
-        budget.poll(exec).map_err(|_| budget.denied())?;
+        budget.poll()?;
         if component.states.len() != evidence.bias.len() {
             return Err(ProbabilityDocumentError::Malformed);
         }
@@ -1587,7 +1578,7 @@ fn components(
             Some((system, ComponentPolicy::Deterministic(selected))) => {
                 let mut rows = Vec::with_capacity(component.states.len());
                 for state in &component.states {
-                    budget.poll(exec).map_err(|_| budget.denied())?;
+                    budget.poll()?;
                     let choice =
                         match policy_action(product, *state, selected, exec).map_err(|error| {
                             match error {
@@ -1613,7 +1604,7 @@ fn components(
                         .get(state.index())
                         .ok_or(ProbabilityDocumentError::Malformed)?;
                     rows.push(fsl_replay::LongRunPolicyRow {
-                        state: budget.key(exec, binding, &model.model)?,
+                        state: budget.key(binding, &model.model)?,
                         choice: fsl_replay::LongRunPolicyChoice::Deterministic(choice),
                     });
                 }
@@ -1623,7 +1614,7 @@ fn components(
             Some((system, ComponentPolicy::Randomized(selected))) => {
                 let mut rows = Vec::with_capacity(component.states.len());
                 for state in &component.states {
-                    budget.poll(exec).map_err(|_| budget.denied())?;
+                    budget.poll()?;
                     let choices = match selected.get(state.index()).and_then(Option::as_ref) {
                         Some(crate::exact_probabilistic::SchedulerChoice::Deterministic(
                             crate::exact_probabilistic::ActionChoice(index),
@@ -1711,7 +1702,7 @@ fn components(
                         .get(state.index())
                         .ok_or(ProbabilityDocumentError::Malformed)?;
                     rows.push(fsl_replay::LongRunPolicyRow {
-                        state: budget.key(exec, binding, &model.model)?,
+                        state: budget.key(binding, &model.model)?,
                         choice: choices,
                     });
                 }
@@ -1721,7 +1712,7 @@ fn components(
         };
         let mut zero_weight = None;
         for pair in &solution.zero_weight {
-            budget.poll(exec).map_err(|_| budget.denied())?;
+            budget.poll()?;
             let pair: &ZeroWeightResult = pair;
             if pair.component == component.states {
                 zero_weight = Some(zero_weight_pair(
@@ -1769,30 +1760,28 @@ fn zero_weight_pair(
     binding: Option<&ObjectReference>,
     pair: &ZeroWeightResult,
     system: &ModelSystem<'_>,
-    budget: &mut CandidateBudget,
-    exec: &mut ItemExec<'_>,
+    budget: &mut CandidateBudget<'_, '_>,
+    exec: &ItemExec<'_>,
 ) -> Result<fsl_replay::LongRunClassPair, ProbabilityDocumentError> {
     budget.reserve(
-        exec,
         product
             .states
             .len()
             .saturating_mul(std::mem::size_of::<Option<usize>>()),
     )?;
     budget.reserve(
-        exec,
         pair.policy
             .len()
             .saturating_mul(std::mem::size_of::<fsl_replay::LongRunPolicyRow>()),
     )?;
     let mut selected = vec![None; product.states.len()];
     for (state, choice) in &pair.policy {
-        budget.poll(exec).map_err(|_| budget.denied())?;
+        budget.poll()?;
         selected[state.index()] = Some(*choice);
     }
     let mut policy = Vec::new();
     for (state, _) in &pair.policy {
-        budget.poll(exec).map_err(|_| budget.denied())?;
+        budget.poll()?;
         let action =
             match crate::exact_probabilistic::policy_action(product, *state, &selected, exec)
                 .map_err(|error| match error {
@@ -1813,7 +1802,7 @@ fn zero_weight_pair(
                 _ => return Err(ProbabilityDocumentError::Unsupported),
             };
         policy.push(fsl_replay::LongRunPolicyRow {
-            state: budget.key(exec, binding, &product.states[state.index()].model)?,
+            state: budget.key(binding, &product.states[state.index()].model)?,
             choice: fsl_replay::LongRunPolicyChoice::Deterministic(action),
         });
     }

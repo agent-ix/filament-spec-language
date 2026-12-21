@@ -35,18 +35,15 @@ struct Part {
 }
 
 #[implements("FR-204-AC-44", "FR-204-AC-45")]
-fn refine_source_locks<'borrow, 'ctx>(
+fn refine_source_locks<'item: 'exec, 'exec>(
     source: &mut kernel::Source,
     timed: &TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
     grid: &kernel::Grid,
     needed: &[bool],
     limits: &ExactProbLimits,
-    route: &'borrow mut ItemExec<'ctx>,
-) -> Result<bool, kernel::SourceError>
-where
-    'ctx: 'borrow,
-{
+    route: &'item ItemExec<'exec>,
+) -> Result<bool, kernel::SourceError> {
     source.mark_ready_source_locks(
         timed,
         claim,
@@ -67,38 +64,32 @@ where
     reason = "Borrow the existing original source, cover and candidate owners."
 )]
 #[implements("FR-204-AC-44", "FR-204-AC-45", "FR-921-AC-33")]
-fn complete_source_locks(
+fn complete_source_locks<'item: 'exec, 'exec>(
     source: &mut kernel::Source,
     accepting: &[Vec<usize>],
     timed: &TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
     grid: &kernel::Grid,
     limits: &ExactProbLimits,
-    candidate: &mut CandidateBudget,
-    route: &mut ItemExec<'_>,
-) -> Result<(), Failure>
-{
+    candidate: &mut CandidateBudget<'item, 'exec>,
+    route: &'item ItemExec<'exec>,
+) -> Result<(), Failure> {
     let count = source.product.states.len();
     let mut observed = Vec::new();
-    kernel::reserve_source_capacity(&mut candidate.admission(route), &mut observed, count)?;
+    kernel::reserve_source_capacity(candidate.admission(), &mut observed, count)?;
     observed.resize(count, false);
     for component in accepting {
         for state in component {
-            candidate.poll(route).map_err(|_| candidate.denied())?;
+            candidate.poll()?;
             *observed
                 .get_mut(*state)
                 .ok_or(ProbabilityDocumentError::Malformed)? = true;
         }
     }
     let mut needed =
-        kernel::support_predecessors(
-            &source.product,
-            observed,
-            |_| true,
-            &mut candidate.admission(route),
-        )?;
+        kernel::support_predecessors(&source.product, observed, |_| true, candidate.admission())?;
     for reached in &mut needed {
-        candidate.poll(route).map_err(|_| candidate.denied())?;
+        candidate.poll()?;
         *reached = !*reached;
     }
     refine_source_locks(source, timed, claim, grid, &needed, limits, route)?;
@@ -117,17 +108,14 @@ fn complete_source_locks(
 )]
 #[implements("FR-204-AC-49")]
 #[implements("FR-940-AC-39")]
-pub(in crate::analyze::exact) fn run<'item, 'exec>(
+pub(in crate::analyze::exact) fn run<'item: 'exec, 'exec>(
     request: ProductRequest<'_>,
     cancel: &Cancel,
-    route: &'item mut ItemExec<'exec>,
+    route: &'item ItemExec<'exec>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
-) -> EngineReport
-where
-    'exec: 'item,
-{
+) -> EngineReport {
     if request.claim.activation().is_each() {
         return conditional::run(request, cancel, route, tamper, tamper_witness, accounting);
     }
@@ -145,6 +133,13 @@ where
         expansion: simulation.limits.expansion,
         meter: route.bounds().limits(),
     };
+    let unavailable = || {
+        settled(
+            ExactProbBuildIssue::RegionNotBuilt(RegionCause::DelayWeightedFraction),
+            subject,
+            route,
+        )
+    };
     if claim.activation().is_each()
         || !matches!(
             fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity()),
@@ -155,11 +150,7 @@ where
             )
         )
     {
-        return settled(
-            ExactProbBuildIssue::RegionNotBuilt(RegionCause::DelayWeightedFraction),
-            subject,
-            route,
-        );
+        return unavailable();
     }
     let system = match admit_in_scope(simulation.clone(), route, cancel) {
         Ok(system) => system,
@@ -167,26 +158,19 @@ where
     };
     let timed = match TimedSystem::for_subject(&system, claim.subject(), &route.ctx()) {
         Ok(timed) => timed,
-        Err(_) => return settled(
-            ExactProbBuildIssue::RegionNotBuilt(RegionCause::DelayWeightedFraction),
-            subject,
-            route,
-        ),
+        Err(_) => return unavailable(),
     };
     if !matches!(
         timed.source().source().clone(),
         filament_checked::model::temporal::TimeSourceKind::Dense
     ) {
-        return settled(
-            ExactProbBuildIssue::RegionNotBuilt(RegionCause::DelayWeightedFraction),
-            subject,
-            route,
-        );
+        return unavailable();
     }
     let limits = request.limits;
     let document_limits = ProbabilityDocumentLimits::for_exact(&limits);
-    let mut candidate = CandidateBudget::new(accounting::candidate(accounting, document_limits));
-    let grid = match kernel::derive_grid(&timed, claim, &limits, &mut candidate.admission(route)) {
+    let mut candidate =
+        CandidateBudget::new(accounting::candidate(accounting, document_limits), route);
+    let grid = match kernel::derive_grid(&timed, claim, &limits, candidate.admission()) {
         Ok(grid) => grid,
         Err(error) => return reset_long_run::build_error(error, subject, route),
     };
@@ -218,7 +202,7 @@ where
             },
             document_limits,
             cancel,
-            &mut candidate.admission(route),
+            candidate::NativeProbabilityAdmission::new(route),
         ) {
             Ok(source) => source,
             Err(error)
@@ -229,7 +213,6 @@ where
                 ) || matches!(&error, SourceError::Kernel(error)
                         if matches!(error.as_ref(), BuildError::UndefinedReplay)) =>
             {
-                drop(candidate);
                 return super::run(request, cancel, route, tamper, tamper_witness, accounting);
             }
             Err(kernel::SourceError::Document(error)) => {
@@ -264,11 +247,7 @@ where
             accounting,
         ) {
             Ok(solution) => solution,
-            Err(Failure::Unavailable) => return settled(
-                ExactProbBuildIssue::RegionNotBuilt(RegionCause::DelayWeightedFraction),
-                subject,
-                route,
-            ),
+            Err(Failure::Unavailable) => return unavailable(),
             Err(Failure::Document(error))
             | Err(Failure::Source(kernel::SourceError::Document(error))) => {
                 return document_failure(error, subject, route)
@@ -290,7 +269,7 @@ where
                 )
             }
         };
-        if let Err(error) = candidate.reserve(route, std::mem::size_of::<Part>()) {
+        if let Err(error) = candidate.reserve(std::mem::size_of::<Part>()) {
             return document_failure(error, subject, route);
         }
         parts.push(Part {
@@ -299,7 +278,7 @@ where
             reference,
         });
     }
-    if let Err(error) = candidate.reserve(route,
+    if let Err(error) = candidate.reserve(
         parts
             .len()
             .saturating_mul(std::mem::size_of::<(&ProbProduct, &LongRunResult)>()),
@@ -483,17 +462,15 @@ fn action(
     source: &kernel::Source,
     state: crate::exact_probabilistic::ProbStateId,
     choice: &ProductAction,
-    candidate: &mut CandidateBudget,
-    exec: &mut ItemExec<'_>,
+    candidate: &mut CandidateBudget<'_, '_>,
+    exec: &ItemExec<'_>,
 ) -> Result<fsl_replay::ProductAction, ProbabilityDocumentError> {
     if matches!(choice, ProductAction::Identity(_)) {
         let schedule = source
             .schedule_for(state, choice)
             .ok_or(ProbabilityDocumentError::Malformed)?;
-        candidate.reserve(
-            exec,
-            std::mem::size_of::<fsl_replay::Schedule>() + schedule.as_bytes().len(),
-        )?;
+        candidate
+            .reserve(std::mem::size_of::<fsl_replay::Schedule>() + schedule.as_bytes().len())?;
         return Ok(fsl_replay::ProductAction::Identity(schedule.clone()));
     }
     canonical_action(system, &source.product, choice, exec, &|key| {

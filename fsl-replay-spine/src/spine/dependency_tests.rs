@@ -14,9 +14,8 @@ use ix_trace_rs::trace;
 use serde_json::Value;
 
 use super::{
-    compose, CompileRefusal, ComposeFailure, ComposedUnit,
-    DependencyInput, DependencyInputRefusal, DependencyLimits, ImportRefusal, SourceHolder,
-    SpineLimits, SpineStage, SuppliedLibrary,
+    compose, CompileRefusal, ComposeFailure, ComposedUnit, DependencyInput, DependencyInputRefusal,
+    DependencyLimits, ImportRefusal, SourceHolder, SpineLimits, SpineStage, SuppliedLibrary,
 };
 
 const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -81,7 +80,7 @@ fn compile_as(
     identity: &str,
     source: &str,
     dependencies: &DependencyInput,
-) -> Result<ComposedUnit, ComposeFailure> {
+) -> Result<ComposedUnit, Box<CompileRefusal>> {
     compose(
         SourceIdentity::new("a", identity),
         &format!("{identity}.native"),
@@ -90,6 +89,10 @@ fn compile_as(
         dependencies,
         SpineLimits::default(),
     )
+    .map_err(|failure| match failure {
+        ComposeFailure::Compile(refusal) => refusal,
+        other => panic!("composition stopped before a compile refusal: {other:?}"),
+    })
 }
 
 /// The importing unit `u`: the header, then `body`.
@@ -113,14 +116,11 @@ fn wire(compiled: &ComposedUnit) -> Value {
 /// `library` kind and that row's hint.
 #[trace("TC-3199", "FR-865-AC-18", "FR-865-AC-24", "FR-286-AC-40")]
 #[test]
-fn missing_library_diagnostic_carries_its_selection() -> Result<(), ComposeFailure> {
+fn missing_library_diagnostic_carries_its_selection() {
     let declaration = import("test/geometry", "g");
     let source = unit(&format!("{declaration}{H}"));
-    let missing = match compile_as("u", &source, &DependencyInput::default()) {
-        Err(ComposeFailure::Compile(refusal)) => refusal,
-        Err(failure) => return Err(failure),
-        Ok(_) => panic!("nothing supplies test/geometry"),
-    };
+    let missing = compile_as("u", &source, &DependencyInput::default())
+        .expect_err("nothing supplies test/geometry");
     let diagnostic = crate::outcome::OutcomeDiagnostic::from_compile_refusal(&missing);
     let wire = serde_json::to_value(&diagnostic).expect("the typed diagnostic serializes");
     assert_eq!(wire["code"], "missing_import", "{wire}");
@@ -131,7 +131,6 @@ fn missing_library_diagnostic_carries_its_selection() -> Result<(), ComposeFailu
         "Supply the library in the request's libraries member, or with --library <identity>=<file> on fsl check.",
         "{wire}"
     );
-    Ok(())
 }
 
 /// FR-099-AC-3 (TC-446 step 3), selection and dependency input: each
@@ -139,17 +138,14 @@ fn missing_library_diagnostic_carries_its_selection() -> Result<(), ComposeFailu
 #[trace("FR-099-AC-3", "TC-446")]
 #[trace("FSpec-FR-307-AC-6", "FSpec-TC-227")]
 #[test]
-fn selection_and_dependency_input_refusals() -> Result<(), ComposeFailure> {
+fn selection_and_dependency_input_refusals() {
     let geometry = library("test/geometry", "geometry", F);
     let declaration = import("test/geometry", "g");
     let source = unit(&format!("{declaration}{H}"));
 
     // No library supplied.
-    let missing = match compile_as("u", &source, &DependencyInput::default()) {
-        Err(ComposeFailure::Compile(refusal)) => refusal,
-        Err(failure) => return Err(failure),
-        Ok(_) => panic!("nothing supplies test/geometry"),
-    };
+    let missing = compile_as("u", &source, &DependencyInput::default())
+        .expect_err("nothing supplies test/geometry");
     assert_eq!(missing.stage(), SpineStage::Intake);
     assert_eq!(missing.code(), Code::MissingImport);
     assert!(
@@ -197,11 +193,8 @@ fn selection_and_dependency_input_refusals() -> Result<(), ComposeFailure> {
     );
 
     // A library whose source has the unit's authority and identity.
-    let unit_owner = match compile_as("u", &source, &input(vec![library("test/geometry", "u", F)])) {
-        Err(ComposeFailure::Compile(refusal)) => refusal,
-        Err(failure) => return Err(failure),
-        Ok(_) => panic!("the library repeats the unit's owner"),
-    };
+    let unit_owner = compile_as("u", &source, &input(vec![library("test/geometry", "u", F)]))
+        .expect_err("the library repeats the unit's owner");
     assert_eq!(unit_owner.stage(), SpineStage::Intake);
     assert_eq!(unit_owner.code(), Code::InvalidPackage);
     assert!(unit_owner.region().is_none());
@@ -222,7 +215,6 @@ fn selection_and_dependency_input_refusals() -> Result<(), ComposeFailure> {
         .expect_err("an identity is non-empty");
     assert_eq!(empty.code(), Code::InvalidIdentifier);
     assert_eq!(empty.host_cause(), Some(HostCause::SelectionIdentity));
-    Ok(())
 }
 
 #[test]
@@ -289,7 +281,7 @@ fn multi_source_owner_conflicts_scan_every_other_library() {
 #[trace("FR-099-AC-3", "TC-446")]
 #[trace("FSpec-FR-307-AC-4", "FSpec-TC-227")]
 #[test]
-fn a_cycle_and_a_library_refusal() -> Result<(), ComposeFailure> {
+fn a_cycle_and_a_library_refusal() {
     // test/a and test/b import each other.
     let b_imports_a = import("test/a", "la");
     let cycle_input = input(vec![
@@ -297,11 +289,7 @@ fn a_cycle_and_a_library_refusal() -> Result<(), ComposeFailure> {
         library("test/b", "b", &format!("{b_imports_a}{H}")),
     ]);
     let source = unit(&format!("{}{H}", import("test/a", "la")));
-    let cycle = match compile_as("u", &source, &cycle_input) {
-        Err(ComposeFailure::Compile(refusal)) => refusal,
-        Err(failure) => return Err(failure),
-        Ok(_) => panic!("a imports b imports a"),
-    };
+    let cycle = compile_as("u", &source, &cycle_input).expect_err("a imports b imports a");
     assert_eq!(cycle.stage(), SpineStage::Intake);
     assert_eq!(cycle.code(), Code::InvalidPackage);
     let CompileRefusal::Import {
@@ -321,19 +309,16 @@ fn a_cycle_and_a_library_refusal() -> Result<(), ComposeFailure> {
     // test/a imports a test/missing nothing supplies.
     let a_imports_missing = import("test/missing", "m");
     let source = unit(&format!("{}{H}", import("test/a", "la")));
-    let wrapped = match compile_as(
-            "u",
-            &source,
-            &input(vec![library(
-                "test/a",
-                "a",
-                &format!("{a_imports_missing}{H}"),
-            )]),
-        ) {
-        Err(ComposeFailure::Compile(refusal)) => refusal,
-        Err(failure) => return Err(failure),
-        Ok(_) => panic!("test/a's own import is missing"),
-    };
+    let wrapped = compile_as(
+        "u",
+        &source,
+        &input(vec![library(
+            "test/a",
+            "a",
+            &format!("{a_imports_missing}{H}"),
+        )]),
+    )
+    .expect_err("test/a's own import is missing");
     assert_eq!(wrapped.stage(), SpineStage::Intake);
     assert_eq!(wrapped.code(), Code::MissingImport);
     let CompileRefusal::Dependency { path, refusal } = &*wrapped else {
@@ -353,7 +338,6 @@ fn a_cycle_and_a_library_refusal() -> Result<(), ComposeFailure> {
     assert_eq!(refusal.region().unwrap().source().identity(), "a");
     let a_source = format!("{HEADER}{a_imports_missing}{H}");
     assert_eq!(covered(&a_source, &wrapped), "\"test/missing\"");
-    Ok(())
 }
 
 /// FR-110 (TC-490): E3 resolves the header of each library the S4 source
@@ -362,16 +346,13 @@ fn a_cycle_and_a_library_refusal() -> Result<(), ComposeFailure> {
 /// the identity literal in the library's own source.
 #[trace("TC-490", "FR-110-AC-2")]
 #[test]
-fn a_library_header_that_does_not_resolve_is_refused() -> Result<(), ComposeFailure> {
+fn a_library_header_that_does_not_resolve_is_refused() {
     let bad = HEADER.replace("filament.value.complete/v1", "test:unknown-profile");
     let mut lib_a = library("test/a", "a", H);
     lib_a.bytes = format!("{bad}{H}").into_bytes();
     let source = unit(&format!("{}{H}", import("test/a", "la")));
-    let wrapped = match compile_as("u", &source, &input(vec![lib_a])) {
-        Err(ComposeFailure::Compile(refusal)) => refusal,
-        Err(failure) => return Err(failure),
-        Ok(_) => panic!("test/a's header selects an unknown profile"),
-    };
+    let wrapped = compile_as("u", &source, &input(vec![lib_a]))
+        .expect_err("test/a's header selects an unknown profile");
     assert_eq!(wrapped.stage(), SpineStage::Assembly);
     assert_eq!(wrapped.code(), Code::UnknownProfile);
     let CompileRefusal::Dependency { path, refusal } = &*wrapped else {
@@ -385,7 +366,6 @@ fn a_library_header_that_does_not_resolve_is_refused() -> Result<(), ComposeFail
     assert_eq!(refusal.region().unwrap().source().identity(), "a");
     let a_source = format!("{bad}{H}");
     assert_eq!(covered(&a_source, &wrapped), "\"test:unknown-profile\"");
-    Ok(())
 }
 
 /// FR-099-AC-1 (TC-446 step 1): an import that nothing references still
@@ -397,8 +377,7 @@ fn a_library_header_that_does_not_resolve_is_refused() -> Result<(), ComposeFail
 fn an_unreferenced_import_selects_its_library_and_an_unimported_one_changes_nothing() {
     let source = unit(&format!("{}{H}", import("test/geometry", "g")));
     let geometry = library("test/geometry", "geometry", F);
-    let alone = compile_as("u", &source, &input(vec![geometry.clone()]))
-        .unwrap_or_else(|failure| std::panic::panic_any(failure));
+    let alone = compile_as("u", &source, &input(vec![geometry.clone()])).expect("compiles");
     assert_eq!(
         alone
             .package
@@ -409,8 +388,7 @@ fn an_unreferenced_import_selects_its_library_and_an_unimported_one_changes_noth
     );
 
     let other = library("test/other", "other", H);
-    let with_other = compile_as("u", alone.source.text(), &input(vec![geometry, other]))
-        .unwrap_or_else(|failure| std::panic::panic_any(failure));
+    let with_other = compile_as("u", alone.source.text(), &input(vec![geometry, other])).expect("compiles");
     assert_eq!(alone.emitted.bytes(), with_other.emitted.bytes());
 }
 
@@ -435,7 +413,7 @@ fn library_identities_are_strings_listed_in_byte_order() {
         format!("{import_a}{import_b}"),
     ] {
         let compiled = compile_as("u", &unit(&format!("{imports}{H}")), &dependencies)
-            .unwrap_or_else(|failure| std::panic::panic_any(failure));
+            .expect("both libraries compile");
         assert_eq!(
             compiled
                 .package
@@ -468,7 +446,7 @@ fn library_identities_are_strings_listed_in_byte_order() {
         .map(|(index, library)| import(&library.identity, &format!("l{index}")))
         .collect();
     let compiled = compile_as("u", &unit(&format!("{imports}{H}")), &input(supplied))
-        .unwrap_or_else(|failure| std::panic::panic_any(failure));
+        .expect("four libraries compile");
     let identities: Vec<String> = wire(&compiled)["lock"]["dependency_selections"]
         .as_array()
         .unwrap()
@@ -506,7 +484,7 @@ fn compile_under(
     source: &str,
     libraries: Vec<SuppliedLibrary>,
     dependencies: DependencyLimits,
-) -> Result<ComposedUnit, ComposeFailure> {
+) -> Result<ComposedUnit, Box<CompileRefusal>> {
     compose(
         SourceIdentity::new("a", "u"),
         "u.native",
@@ -518,6 +496,10 @@ fn compile_under(
             ..SpineLimits::default()
         },
     )
+    .map_err(|failure| match failure {
+        ComposeFailure::Compile(refusal) => refusal,
+        other => panic!("composition stopped before a dependency refusal: {other:?}"),
+    })
 }
 
 /// The dependency limit a compile stopped at, and the identity of the
@@ -550,12 +532,12 @@ fn a_dependency_chain_of_any_length_compiles_on_a_small_stack() {
         .spawn(|| {
             let (source, chain) = chain_of(CHAIN);
             let compiled = compile_as("u", &source, &input(chain))
-                .unwrap_or_else(|failure| std::panic::panic_any(failure));
+                .expect("a chain longer than any fixed depth compiles");
             assert_eq!(compiled.package.dependency_selections().len(), CHAIN);
         })
         .expect("spawn a 512 KiB thread")
         .join()
-        .unwrap_or_else(|failure| std::panic::panic_any(failure));
+        .expect("the compile must not overflow a 512 KiB stack");
 }
 
 /// FR-099-AC-7: a unit importing `a`, which imports `b`, which imports `c`.
@@ -565,17 +547,14 @@ fn a_dependency_chain_of_any_length_compiles_on_a_small_stack() {
 /// compiles.
 #[trace("FR-099-AC-7", "TC-446")]
 #[test]
-fn the_libraries_limit_refuses_the_import_that_would_exceed_it() -> Result<(), ComposeFailure> {
+fn the_libraries_limit_refuses_the_import_that_would_exceed_it() {
     let (source, chain) = chain_of(3);
     let limits = |libraries| DependencyLimits {
         libraries,
         ..DependencyLimits::default()
     };
-    let refusal = match compile_under(&source, chain.clone(), limits(2)) {
-        Err(ComposeFailure::Compile(refusal)) => refusal,
-        Err(failure) => return Err(failure),
-        Ok(_) => panic!("a third library exceeds two"),
-    };
+    let refusal =
+        compile_under(&source, chain.clone(), limits(2)).expect_err("a third library exceeds two");
     assert_eq!(refusal.code(), Code::StageLimitExceeded);
     assert!(
         refusal.code().is_incomplete(),
@@ -589,8 +568,7 @@ fn the_libraries_limit_refuses_the_import_that_would_exceed_it() -> Result<(), C
     assert_eq!(limit.actual(), 3);
     assert_eq!(limit.setting(), Setting::DependencyLibraries);
     assert_eq!(limit.setting().name(), "dependency.libraries");
-    compile_under(&source, chain, limits(3)).unwrap_or_else(|failure| std::panic::panic_any(failure));
-    Ok(())
+    assert!(compile_under(&source, chain, limits(3)).is_ok());
 }
 
 /// FR-099-AC-7: with `dependency.import_edges` at 2 the same unit refuses at
@@ -598,17 +576,14 @@ fn the_libraries_limit_refuses_the_import_that_would_exceed_it() -> Result<(), C
 /// 3 it compiles.
 #[trace("FR-099-AC-7", "TC-446")]
 #[test]
-fn the_import_edges_limit_refuses_the_import_that_would_exceed_it() -> Result<(), ComposeFailure> {
+fn the_import_edges_limit_refuses_the_import_that_would_exceed_it() {
     let (source, chain) = chain_of(3);
     let limits = |import_edges| DependencyLimits {
         import_edges,
         ..DependencyLimits::default()
     };
-    let refusal = match compile_under(&source, chain.clone(), limits(2)) {
-        Err(ComposeFailure::Compile(refusal)) => refusal,
-        Err(failure) => return Err(failure),
-        Ok(_) => panic!("a third import exceeds two"),
-    };
+    let refusal =
+        compile_under(&source, chain.clone(), limits(2)).expect_err("a third import exceeds two");
     assert_eq!(refusal.code(), Code::StageLimitExceeded);
     let (_, limit) = reached_dependency_limit(&refusal);
     assert_eq!(limit.kind(), LimitKind::EdgeCount);
@@ -616,8 +591,7 @@ fn the_import_edges_limit_refuses_the_import_that_would_exceed_it() -> Result<()
     assert_eq!(limit.actual(), 3);
     assert_eq!(limit.setting(), Setting::DependencyImportEdges);
     assert_eq!(limit.setting().name(), "dependency.import_edges");
-    compile_under(&source, chain, limits(3)).unwrap_or_else(|failure| std::panic::panic_any(failure));
-    Ok(())
+    assert!(compile_under(&source, chain, limits(3)).is_ok());
 }
 
 /// FR-099-AC-7: with `dependency.source_bytes` one byte below the three
@@ -625,18 +599,15 @@ fn the_import_edges_limit_refuses_the_import_that_would_exceed_it() -> Result<()
 /// the setting; at the sum it compiles.
 #[trace("FR-099-AC-7", "TC-446")]
 #[test]
-fn the_source_bytes_limit_refuses_the_library_that_would_exceed_it() -> Result<(), ComposeFailure> {
+fn the_source_bytes_limit_refuses_the_library_that_would_exceed_it() {
     let (source, chain) = chain_of(3);
     let total: usize = chain.iter().map(|library| library.bytes.len()).sum();
     let limits = |source_bytes| DependencyLimits {
         source_bytes,
         ..DependencyLimits::default()
     };
-    let refusal = match compile_under(&source, chain.clone(), limits(total - 1)) {
-        Err(ComposeFailure::Compile(refusal)) => refusal,
-        Err(failure) => return Err(failure),
-        Ok(_) => panic!("one byte short of the three sources"),
-    };
+    let refusal = compile_under(&source, chain.clone(), limits(total - 1))
+        .expect_err("one byte short of the three sources");
     assert_eq!(refusal.code(), Code::StageLimitExceeded);
     let (_, limit) = reached_dependency_limit(&refusal);
     assert_eq!(limit.kind(), LimitKind::InputBytes);
@@ -644,8 +615,7 @@ fn the_source_bytes_limit_refuses_the_library_that_would_exceed_it() -> Result<(
     assert_eq!(limit.actual(), u128::try_from(total).unwrap());
     assert_eq!(limit.setting(), Setting::DependencySourceBytes);
     assert_eq!(limit.setting().name(), "dependency.source_bytes");
-    compile_under(&source, chain, limits(total)).unwrap_or_else(|failure| std::panic::panic_any(failure));
-    Ok(())
+    assert!(compile_under(&source, chain, limits(total)).is_ok());
 }
 
 /// FR-091-AC-24's selective form (ADR-015 D-1): the assembler refuses
@@ -665,7 +635,7 @@ fn the_assembler_refuses_only_the_unadmitted_import() {
         &DependencyInput::default(),
         SpineLimits::default(),
     )
-    .unwrap_or_else(|failure| std::panic::panic_any(failure));
+    .unwrap();
     let view = view_of(&alone.package, "fixture").unwrap();
     let source = unit(&format!(
         "{}{}{H}",
@@ -717,18 +687,15 @@ fn the_assembler_refuses_only_the_unadmitted_import() {
 /// naming both candidates, at the call.
 #[trace("FR-317-AC-3", "TC-820")]
 #[test]
-fn a_union_and_an_import_alias_sharing_a_member_name_are_ambiguous() -> Result<(), ComposeFailure> {
+fn a_union_and_an_import_alias_sharing_a_member_name_are_ambiguous() {
     use fsl_semantics::check::{CheckCause, QualifiedCandidate};
     let geometry = library("test/geometry", "geometry", F);
     let source = unit(&format!(
         "{}union g {{ f(Integer) }}\nfunction h using v(): g pure {{ g::f(1) }}\n",
         import("test/geometry", "g"),
     ));
-    let refusal = match compile_as("u", &source, &input(vec![geometry])) {
-        Err(ComposeFailure::Compile(refusal)) => refusal,
-        Err(failure) => return Err(failure),
-        Ok(_) => panic!("g::f has a union and an import candidate"),
-    };
+    let refusal = compile_as("u", &source, &input(vec![geometry]))
+        .expect_err("g::f has a union and an import candidate");
     assert_eq!(refusal.code(), Code::AmbiguousDeclaration);
     assert_eq!(refusal.cause(), Some("ambiguous-name"));
     assert_eq!(covered(&source, &refusal), "g::f(1)");
@@ -747,7 +714,6 @@ fn a_union_and_an_import_alias_sharing_a_member_name_are_ambiguous() -> Result<(
         ambiguous.candidates.as_slice(),
         [QualifiedCandidate::Union(_), QualifiedCandidate::Import(alias)] if alias == "g"
     ));
-    Ok(())
 }
 
 /// The domain package the refusal library's `model M` selects.
@@ -766,7 +732,7 @@ fn spine_model() -> Vec<u8> {
 #[trace("FR-099-AC-5", "TC-446")]
 #[trace("FSpec-FR-307-AC-6", "FSpec-TC-227")]
 #[test]
-fn an_imported_name_whose_signature_is_package_dependent_refuses() -> Result<(), ComposeFailure> {
+fn an_imported_name_whose_signature_is_package_dependent_refuses() {
     let document = spine_model();
     let bounds = crate::route::test_bounds();
     let storage = filament_exact::StorageBudget::new(
@@ -825,10 +791,19 @@ fn an_imported_name_whose_signature_is_package_dependent_refuses() -> Result<(),
         ),
     ] {
         let source = unit(&format!("{declaration}{body}"));
-        let refusal = match compile_with(&u, source.as_bytes(), &dependencies) {
-            Err(ComposeFailure::Compile(refusal)) => refusal,
-            Err(failure) => return Err(failure),
-            Ok(_) => panic!("a package-dependent signature is ineligible"),
+        let refusal = match compile_with(&u, source.as_bytes(), &dependencies)
+            .expect_err("a package-dependent signature is ineligible")
+        {
+            ComposeFailure::Compile(refusal) => refusal,
+            ComposeFailure::Cancelled(cause) => {
+                panic!("{callee}: composition cancelled unexpectedly: {cause:?}")
+            }
+            ComposeFailure::Stopped(stop) => {
+                panic!("{callee}: composition stopped unexpectedly: {stop:?}")
+            }
+            ComposeFailure::Fault(fault) => {
+                panic!("{callee}: composition faulted unexpectedly: {fault:?}")
+            }
         };
         assert_eq!(refusal.code(), Code::IllTyped, "{callee}: {refusal}");
         let cause = match &*refusal {
@@ -846,7 +821,6 @@ fn an_imported_name_whose_signature_is_package_dependent_refuses() -> Result<(),
             covered(&source, &refusal)
         );
     }
-    Ok(())
 }
 
 /// ADR-015 D-5: an imported call evaluates the library function's body
@@ -874,7 +848,7 @@ fn an_imported_call_evaluates_in_the_library_and_returns_to_the_caller() {
         import("test/geometry", "g")
     ));
     let compiled = compile_as("u", &source, &input(vec![geometry]))
-        .unwrap_or_else(|failure| std::panic::panic_any(failure));
+        .unwrap_or_else(|refusal| panic!("p checks: {refusal}"));
     let bounds = crate::route::test_bounds();
     let exec = crate::route::route_exec(&bounds);
     let p = QualifiedName::unqualified("p", &bounds, exec.storage().budget()).unwrap();
@@ -911,7 +885,7 @@ fn an_imported_call_evaluates_in_the_library_and_returns_to_the_caller() {
 /// `missing_declaration`/`missing-name`.
 #[trace("FR-087-AC-13", "TC-379")]
 #[test]
-fn e3_resolves_an_imported_name_only_through_its_qualifier() -> Result<(), ComposeFailure> {
+fn e3_resolves_an_imported_name_only_through_its_qualifier() {
     use fsl_semantics::check::CheckCause;
 
     let geometry = library("test/geometry", "geometry", F);
@@ -933,11 +907,7 @@ fn e3_resolves_an_imported_name_only_through_its_qualifier() -> Result<(), Compo
         let source = unit(&format!(
             "{declaration}function p using v(y: Int[0, 9]): Boolean pure {{ {call} }}\n"
         ));
-        let refusal = match compile_as("u", &source, &dependencies) {
-            Err(ComposeFailure::Compile(refusal)) => refusal,
-            Err(failure) => return Err(failure),
-            Ok(_) => panic!("no such name"),
-        };
+        let refusal = compile_as("u", &source, &dependencies).expect_err("no such name");
         assert_eq!(refusal.stage(), SpineStage::Check, "{call}");
         assert_eq!(refusal.code(), Code::MissingDeclaration, "{call}");
         let CompileRefusal::Check { refusals } = &*refusal else {
@@ -953,7 +923,6 @@ fn e3_resolves_an_imported_name_only_through_its_qualifier() -> Result<(), Compo
         }
         assert_eq!(refusals[0].cause.cause(), Some("missing-name"), "{call}");
     }
-    Ok(())
 }
 
 /// ADR-015 D-5 (`is_package_independent`): a library function over each
@@ -982,7 +951,7 @@ fn an_imported_call_over_each_independent_scalar_kind_checks_and_reads() {
             import("test/geometry", "g")
         ));
         let compiled = compile_as("u", &source, &input(vec![geometry]))
-            .unwrap_or_else(|failure| std::panic::panic_any(failure));
+            .unwrap_or_else(|refusal| panic!("{kind}: {refusal}"));
         view_of(&compiled.package, "fixture")
             .unwrap_or_else(|refusal| panic!("{kind}: the I2 read admits p: {refusal}"));
     }
@@ -993,8 +962,7 @@ fn an_imported_call_over_each_independent_scalar_kind_checks_and_reads() {
 /// qualifier of an import written without `as` is `missing_declaration`.
 #[trace("FSpec-FR-307-AC-4", "FSpec-TC-227")]
 #[test]
-fn a_duplicate_import_qualifier_is_ambiguous_and_an_unaliased_import_binds_no_name(
-) -> Result<(), ComposeFailure> {
+fn a_duplicate_import_qualifier_is_ambiguous_and_an_unaliased_import_binds_no_name() {
     let dependencies = input(vec![
         library("test/geometry", "geometry", F),
         library("test/other", "other", F),
@@ -1005,11 +973,8 @@ fn a_duplicate_import_qualifier_is_ambiguous_and_an_unaliased_import_binds_no_na
         import("test/geometry", "g"),
         import("test/other", "g"),
     ));
-    let refusal = match compile_as("u", &duplicate, &dependencies) {
-        Err(ComposeFailure::Compile(refusal)) => refusal,
-        Err(failure) => return Err(failure),
-        Ok(_) => panic!("one qualifier names two imports"),
-    };
+    let refusal =
+        compile_as("u", &duplicate, &dependencies).expect_err("one qualifier names two imports");
     assert_eq!(refusal.code(), Code::AmbiguousDeclaration);
     let CompileRefusal::Assembly {
         refusal: assembly, ..
@@ -1026,22 +991,17 @@ fn a_duplicate_import_qualifier_is_ambiguous_and_an_unaliased_import_binds_no_na
         "import \"test/geometry\";\n\
          function p using v(y: Int[0, 9]): Boolean pure { g::f(y) }\n",
     );
-    let refusal = match compile_as("u", &unaliased, &dependencies) {
-        Err(ComposeFailure::Compile(refusal)) => refusal,
-        Err(failure) => return Err(failure),
-        Ok(_) => panic!("an import without `as` binds no qualifier"),
-    };
+    let refusal = compile_as("u", &unaliased, &dependencies)
+        .expect_err("an import without `as` binds no qualifier");
     assert_eq!(refusal.code(), Code::MissingDeclaration);
     assert_eq!(covered(&unaliased, &refusal), "g::f(y)");
-    Ok(())
 }
 
 /// FR-286-AC-40: a call-site refusal wrapping a `missing_import` compile
 /// refusal keeps its cause, `selection` and hint, whichever variant wraps it.
 #[trace("TC-3199", "TC-3203", "FR-865-AC-18", "FR-865-AC-24", "FR-286-AC-40")]
 #[test]
-fn wrapped_call_site_refusals_keep_their_cause_selection_and_hint(
-) -> Result<(), ComposeFailure> {
+fn wrapped_call_site_refusals_keep_their_cause_selection_and_hint() {
     use crate::spine::call_site::CallSiteRefusal;
     use crate::outcome::OutcomeDiagnostic;
     use filament_semantic_value::selection::DefinitionRef;
@@ -1049,29 +1009,23 @@ fn wrapped_call_site_refusals_keep_their_cause_selection_and_hint(
 
     let library_hint = "Supply the library in the request's libraries member, or with --library <identity>=<file> on fsl check.";
     let extension_hint = "Add the selected extension's definition to the request's extensions member, or remove the selection.";
-    let import_refusal = match compile_as(
-            "u",
-            &unit(&format!("{}{H}", import("test/geometry", "g"))),
-            &DependencyInput::default(),
-        ) {
-        Err(ComposeFailure::Compile(refusal)) => refusal,
-        Err(failure) => return Err(failure),
-        Ok(_) => panic!("nothing supplies test/geometry"),
-    };
+    let import_refusal = compile_as(
+        "u",
+        &unit(&format!("{}{H}", import("test/geometry", "g"))),
+        &DependencyInput::default(),
+    )
+    .expect_err("nothing supplies test/geometry");
     let outer = library(
         "test/outer",
         "outer",
         &format!("{}{F}", import("test/inner", "i")),
     );
-    let dependency_refusal = match compile_as(
-            "u",
-            &unit(&format!("{}{H}", import("test/outer", "o"))),
-            &input(vec![outer]),
-        ) {
-        Err(ComposeFailure::Compile(refusal)) => refusal,
-        Err(failure) => return Err(failure),
-        Ok(_) => panic!("test/outer imports a library nothing supplies"),
-    };
+    let dependency_refusal = compile_as(
+        "u",
+        &unit(&format!("{}{H}", import("test/outer", "o"))),
+        &input(vec![outer]),
+    )
+    .expect_err("test/outer imports a library nothing supplies");
     let extension_refusal = CompileRefusal::Extension(ExtensionRefusal::MissingDependency {
         dependent: DefinitionRef::new("agent-ix", "ext.a").unwrap(),
         dependency: DefinitionRef::new("agent-ix", "ext.gone").unwrap(),
@@ -1117,7 +1071,6 @@ fn wrapped_call_site_refusals_keep_their_cause_selection_and_hint(
         assert_eq!(wire["selection"], *kind, "{wire}");
         assert_eq!(wire["hint"], *hint, "{wire}");
     }
-    Ok(())
 }
 
 mod imported_call;

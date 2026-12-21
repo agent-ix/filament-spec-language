@@ -24,8 +24,7 @@ use filament_checked::model::temporal::BinaryTemporal;
 use filament_checked::model::temporal::CheckedInterval;
 use filament_exact::{Cancel, ValueType};
 use filament_semantic_value::identity_limits::IdentityLimits;
-use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError;
+use fsl_eval::simulation::model::ModelKeyError;
 use fsl_eval::simulation::model::{
     workload_mean_time, ClaimForm, DelayClass, ModelSystem, PredicateReading, ReadFrom,
     RouteConditions, TimedSystem,
@@ -41,17 +40,10 @@ use super::digital;
 /// view drops. The caller never substitutes a new visit count.
 pub trait ProbabilityOperations: Copy {
     /// A native view borrowing one original item scope.
-    type Admission<'borrow, 'ctx>: FundedProbability<'ctx>
-    where
-        'ctx: 'borrow;
+    type Admission<'a>: FundedProbability<'a>;
 
     /// Borrow the original item for one or more native operations.
-    fn admission<'borrow, 'ctx>(
-        &self,
-        item: &'borrow mut super::item::ItemExec<'ctx>,
-    ) -> Self::Admission<'borrow, 'ctx>
-    where
-        'ctx: 'borrow;
+    fn admission<'a>(&self, item: &'a super::item::ItemExec<'a>) -> Self::Admission<'a>;
 }
 
 /// A native funding operation was denied. The view retains the first cause;
@@ -100,11 +92,8 @@ pub fn key_refusal<'a>(
 /// refusal. The producer supplies geometry and physical sums; the caller
 /// supplies their native encoding and copying operations.
 pub trait ProbabilityFunding<'a> {
-    /// The item this view borrows, for the duration of this borrow.
-    fn item(&self) -> &super::item::ItemExec<'a>;
-
-    /// The item when an evaluator entry needs its context exclusively.
-    fn item_mut(&mut self) -> &mut super::item::ItemExec<'a>;
+    /// The item this view borrows, independent of this mutable borrow.
+    fn item(&self) -> &'a super::item::ItemExec<'a>;
 
     /// The original cancellation handle.
     fn cancel(&self) -> &'a Cancel {
@@ -192,55 +181,6 @@ pub trait ProbabilityFunding<'a> {
     ) -> fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError;
 }
 
-/// Object-safe caller operations needed by bounded model reconstruction.
-/// Rich identity encoders stay on [`ProbabilityFunding`]; this view exposes
-/// the same underlying owner for scoped context and refusal handling.
-pub trait ProbabilityFundingCore<'a> {
-    /// The original item context.
-    fn item(&self) -> &super::item::ItemExec<'a>;
-    /// The original item context for an evaluator entry.
-    fn item_mut(&mut self) -> &mut super::item::ItemExec<'a>;
-    /// The original cancellation handle.
-    fn cancel(&self) -> &'a Cancel;
-    /// Take one item-wide visit.
-    fn visit(&mut self) -> Result<(), FundingDenied>;
-    /// Poll the original cancellation/deadline owner.
-    fn poll(&mut self) -> Result<(), FundingDenied>;
-    /// Recover the first funding refusal.
-    fn denied(&mut self) -> ProbabilityDocumentError;
-    /// Preserve a key refusal under this owner.
-    fn refusal(&mut self, error: ModelKeyError) -> ProbabilityDocumentError;
-    /// Preserve an expansion refusal under this owner.
-    fn expansion_refusal(&mut self, error: ModelKeyExpansionError) -> ProbabilityDocumentError;
-}
-
-impl<'a, T: ProbabilityFunding<'a> + ?Sized> ProbabilityFundingCore<'a> for T {
-    fn item(&self) -> &super::item::ItemExec<'a> {
-        ProbabilityFunding::item(self)
-    }
-    fn item_mut(&mut self) -> &mut super::item::ItemExec<'a> {
-        ProbabilityFunding::item_mut(self)
-    }
-    fn cancel(&self) -> &'a Cancel {
-        ProbabilityFunding::cancel(self)
-    }
-    fn visit(&mut self) -> Result<(), FundingDenied> {
-        ProbabilityFunding::visit(self)
-    }
-    fn poll(&mut self) -> Result<(), FundingDenied> {
-        ProbabilityFunding::poll(self)
-    }
-    fn denied(&mut self) -> ProbabilityDocumentError {
-        ProbabilityFunding::denied(self)
-    }
-    fn refusal(&mut self, error: ModelKeyError) -> ProbabilityDocumentError {
-        ProbabilityFunding::refusal(self, error)
-    }
-    fn expansion_refusal(&mut self, error: ModelKeyExpansionError) -> ProbabilityDocumentError {
-        ProbabilityFunding::expansion_refusal(self, error)
-    }
-}
-
 /// Native codecs and copies on the same funded view as the producer's model work.
 pub trait FundedProbability<'a>: ProbabilityFunding<'a> {
     /// Encode identity events under the same caller admission.
@@ -255,8 +195,8 @@ pub trait FundedProbability<'a>: ProbabilityFunding<'a> {
         &mut self,
         input: fsl_replay_base::probability_certificate::vocabulary::DigitalProductKeyInput,
         unit: &filament_exact::NodeKey,
-        true_sum: &super::item::Q,
-        total_sum: &super::item::Q,
+        true_sum: &filament_exact::Rational,
+        total_sum: &filament_exact::Rational,
         identity: IdentityLimits,
     ) -> Result<fsl_replay_base::product_action::ProbabilityProductKey, ModelKeyError>;
 
@@ -288,102 +228,13 @@ pub trait FundedProbability<'a>: ProbabilityFunding<'a> {
     >;
 }
 
-impl<'borrow, 'ctx, T: FundedProbability<'ctx> + ?Sized> FundedProbability<'ctx>
-    for &'borrow mut T
-{
-    fn encode_identity(
-        &mut self,
-        value: &impl filament_canonical::Encode,
-        identity: IdentityLimits,
-    ) -> Result<Vec<u8>, ModelKeyError> {
-        (**self).encode_identity(value, identity)
-    }
-    fn digital_key_with_delay(
-        &mut self,
-        input: fsl_replay_base::probability_certificate::vocabulary::DigitalProductKeyInput,
-        unit: &filament_exact::NodeKey,
-        true_sum: &super::item::Q,
-        total_sum: &super::item::Q,
-        identity: IdentityLimits,
-    ) -> Result<fsl_replay_base::product_action::ProbabilityProductKey, ModelKeyError> {
-        (**self).digital_key_with_delay(input, unit, true_sum, total_sum, identity)
-    }
-    fn general_region_key(
-        &mut self,
-        key: &fsl_replay_base::probability_certificate::region_key::types::RegionKey,
-        control: &fsl_replay_base::probability_certificate::document::vocabulary::GeneralLongRunControl,
-        pending: Option<&[u8]>, model: &[u8], clocks: &[Vec<u8>],
-        binding: Option<&filament_exact::ObjectReference>, unit: &filament_exact::NodeKey,
-        identity: IdentityLimits,
-    ) -> Result<fsl_replay_base::product_action::ProbabilityProductKey, ModelKeyError> {
-        (**self).general_region_key(key, control, pending, model, clocks, binding, unit, identity)
-    }
-    fn clone_general_control(
-        &mut self,
-        control: &fsl_replay_base::probability_certificate::document::vocabulary::GeneralLongRunControl,
-        identity: IdentityLimits,
-    ) -> Result<fsl_replay_base::probability_certificate::document::vocabulary::GeneralLongRunControl, ModelKeyError> {
-        (**self).clone_general_control(control, identity)
-    }
-}
-
-impl<'borrow, 'ctx, T: ProbabilityFunding<'ctx> + ?Sized> ProbabilityFunding<'ctx>
-    for &'borrow mut T
-{
-    fn item(&self) -> &super::item::ItemExec<'ctx> { (**self).item() }
-    fn item_mut(&mut self) -> &mut super::item::ItemExec<'ctx> { (**self).item_mut() }
-    fn cancel(&self) -> &'ctx Cancel { (**self).cancel() }
-    fn visit(&mut self) -> Result<(), FundingDenied> { (**self).visit() }
-    fn poll(&mut self) -> Result<(), FundingDenied> { (**self).poll() }
-    fn check_storage(&mut self, bytes: u64) -> Result<(), FundingDenied> { (**self).check_storage(bytes) }
-    fn reserve_storage(&mut self, bytes: u64) -> Result<(), FundingDenied> { (**self).reserve_storage(bytes) }
-    fn reserve(&mut self, bytes: usize) -> Result<(), FundingDenied> { (**self).reserve(bytes) }
-    fn integer(&mut self, value: &filament_exact::Integer) -> Result<(), FundingDenied> { (**self).integer(value) }
-    fn read_identity(&mut self, bytes: &[u8], identity: IdentityLimits) -> Result<filament_canonical::Document, ModelKeyError> {
-        (**self).read_identity(bytes, identity)
-    }
-    fn ordinary_region_key(
-        &mut self,
-        key: &fsl_replay_base::probability_certificate::region_key::types::RegionKey,
-        model: &[u8], clocks: &[Vec<u8>], binding: Option<&filament_exact::ObjectReference>,
-        unit: &filament_exact::NodeKey, identity: IdentityLimits, cancel: &Cancel,
-    ) -> Result<fsl_replay_base::product_action::ProbabilityProductKey, ModelKeyError> {
-        (**self).ordinary_region_key(key, model, clocks, binding, unit, identity, cancel)
-    }
-    fn pending_product_key(
-        &mut self,
-        key: &fsl_replay_base::product_action::ProbabilityProductKey,
-        pending: &[u8], identity: IdentityLimits, cancel: &Cancel,
-    ) -> Result<fsl_replay_base::product_action::ProbabilityProductKey, ModelKeyError> {
-        (**self).pending_product_key(key, pending, identity, cancel)
-    }
-    fn activated_product_key(
-        &mut self,
-        key: &fsl_replay_base::product_action::ProbabilityProductKey,
-        instance: &filament_exact::ObjectReference,
-        phase: fsl_replay_base::probability_certificate::vocabulary::ActivationPhase,
-        identity: IdentityLimits, cancel: &Cancel,
-    ) -> Result<fsl_replay_base::product_action::ProbabilityProductKey, ModelKeyError> {
-        (**self).activated_product_key(key, instance, phase, identity, cancel)
-    }
-    fn denied(&mut self) -> fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError {
-        (**self).denied()
-    }
-    fn refusal(&mut self, error: ModelKeyError) -> fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError {
-        (**self).refusal(error)
-    }
-    fn expansion_refusal(&mut self, error: fsl_eval::simulation::model::ModelKeyExpansionError) -> fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError {
-        (**self).expansion_refusal(error)
-    }
-}
-
 /// Each condition a row of the table tests, as EN-5 reads it.
 #[implements("FR-877-AC-7", "FR-877-AC-10", "FR-877-AC-15")]
 pub fn conditions(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
     claim: fsl_semantics::source::ClaimRef<'_>,
-    item: &mut super::item::ItemExec<'_>,
+    item: &super::item::ItemExec<'_>,
 ) -> Result<Option<RouteConditions>, fsl_eval::simulation::ExpansionStop> {
     let Some(delays) = delay_class(system, claim) else {
         return Ok(None);
@@ -504,7 +355,7 @@ fn delay_class_in(
                     operation.declaring(),
                     operation.name(),
                     IdentityLimits::default(),
-                    &ProbabilityFundingCore::item(admission).ctx(),
+                    &admission.item().ctx(),
                 );
                 read.map_err(|error| {
                     super::digital::source_admission_refusal(admission.refusal(error))
@@ -538,10 +389,7 @@ fn delay_class_in(
     let operations = match admission.as_deref_mut() {
         Some(admission) => {
             let read =
-                system.operations_with_budget(
-                    IdentityLimits::default(),
-                    &ProbabilityFundingCore::item(admission).ctx(),
-                );
+                system.operations_with_budget(IdentityLimits::default(), &admission.item().ctx());
             read.map_err(|error| {
                 super::digital::source_admission_refusal(admission.refusal(error))
             })?
@@ -815,7 +663,7 @@ fn holds_at_every_initial(
     timed: &TimedSystem<'_, '_>,
     claim: fsl_semantics::source::ClaimRef<'_>,
     from: &CheckedPredicate,
-    item: &mut super::item::ItemExec<'_>,
+    item: &super::item::ItemExec<'_>,
 ) -> Result<bool, fsl_eval::simulation::ExpansionStop> {
     let bindings = match &claim.over() {
         None => vec![None],
@@ -848,7 +696,7 @@ fn holds_at_every_initial(
             let reading = system.state_predicates(
                 initial.discrete(),
                 &[(from, binding.as_ref())],
-                item.ctx_mut(),
+                &mut item.ctx_mut(),
             );
             match reading {
                 Ok(readings)

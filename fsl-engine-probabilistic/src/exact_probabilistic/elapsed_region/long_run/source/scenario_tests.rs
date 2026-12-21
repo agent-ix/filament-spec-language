@@ -9,7 +9,7 @@ use filament_exact::{Needed, StorageLease};
 use fsl_foundation::stop_record::{StopCause, StopUnit};
 use ix_trace_rs::trace;
 
-type Admission<'a, O> = <O as ProbabilityOperations>::Admission<'a, 'static>;
+type Admission<'a, O> = <O as ProbabilityOperations>::Admission<'a>;
 type CapacityKey<A> =
     fn(&Position, &mut A) -> Result<ProbabilityProductKey, ProbabilityDocumentError>;
 
@@ -51,7 +51,7 @@ pub(super) fn constants(item: &ItemExec<'_>) -> (Q, Q, Rewards) {
 /// prefix plays the part the old cumulative counter played: a denial is at
 /// `bound`, and the live bytes measure what the view spent.
 pub(super) struct Funded {
-    pub(super) item: &'static mut ItemExec<'static>,
+    pub(super) item: &'static ItemExec<'static>,
     _prefix: StorageLease,
 }
 
@@ -75,7 +75,7 @@ pub(super) fn funded(
     limits.max_state_edge_visits = u64::MAX;
     limits.max_rational_bits = limits.max_rational_bits.max(1 << 20);
     let bounds: &'static ItemBounds = Box::leak(Box::new(ItemBounds::new(&limits, &cancel)));
-    let item: &'static mut ItemExec<'static> = Box::leak(Box::new(bounds.exec()));
+    let item: &'static ItemExec<'static> = Box::leak(Box::new(bounds.exec()));
     let lease = item
         .storage()
         .reserve(prefix)

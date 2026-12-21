@@ -11,7 +11,7 @@ use fsl_foundation::stop_record::StopCause;
 use fsl_replay_base::probability_certificate::region_key::types::ClockPlace;
 use ix_trace_rs::{implements, trace};
 
-type Admission<'a, O> = <O as ProbabilityOperations>::Admission<'a, 'static>;
+type Admission<'a, O> = <O as ProbabilityOperations>::Admission<'a>;
 
 pub(super) fn run_scenario<'model, S: Scenario<'model>>(name: &str, scenario: &mut S) -> bool {
     match name {

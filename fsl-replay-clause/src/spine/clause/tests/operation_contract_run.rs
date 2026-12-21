@@ -367,7 +367,7 @@ fn imported_operation_refusal_uses_retained_compiled_clause_source() {
         &request.dependencies,
         request.limits,
     )
-    .unwrap_or_else(|failure| std::panic::panic_any(failure));
+    .unwrap();
     let sources = super::super::compiled_sources(&compiled.checked);
     assert_eq!(sources[0].text().as_bytes(), unit.bytes);
     let graph = compiled.package.checker_record();

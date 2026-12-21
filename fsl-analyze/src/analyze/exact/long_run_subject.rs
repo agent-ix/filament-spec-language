@@ -51,7 +51,7 @@ fn long_run_subject<'a>(
     claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &mut ItemExec<'_>,
+    exec: &ItemExec<'_>,
     storage: &mut u64,
 ) -> Result<LongRunSubject<'a>, ProbabilityDocumentError> {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};

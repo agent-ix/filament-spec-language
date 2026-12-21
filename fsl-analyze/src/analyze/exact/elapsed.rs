@@ -64,7 +64,7 @@ fn refute_symbolic(
     solution: &crate::exact_probabilistic::elapsed_region::Solution,
     region: bool,
     scale: u64,
-    exec: &mut ItemExec<'_>,
+    exec: &ItemExec<'_>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     if solution.initial != request.start {
@@ -294,7 +294,7 @@ fn refute_symbolic(
 pub(super) fn run<'i>(
     request: ProductRequest<'_>,
     cancel: &Cancel,
-    exec: &'i mut ItemExec<'i>,
+    exec: &'i ItemExec<'i>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
@@ -790,7 +790,7 @@ fn route_configuration(
     timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
     limits: &fsl_replay::ExactProbLimits,
-    exec: &mut ItemExec<'_>,
+    exec: &ItemExec<'_>,
     subject: SubjectLimits<'_>,
 ) -> Result<(Option<super::timed_route::TimedRoute>, bool, bool), EngineReport> {
     let route = super::timed_route::timed_route(system, timed, claim, limits, exec);

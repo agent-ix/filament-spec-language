@@ -26,17 +26,14 @@ use document::document;
 #[implements("FR-480-AC-22", "FR-940-AC-61")]
 #[implements("FR-621-AC-37")]
 #[implements("FR-940-AC-39")]
-pub(super) fn run<'borrow, 'ctx>(
+pub(super) fn run<'i>(
     request: ProductRequest<'_>,
     cancel: &Cancel,
-    exec: &'borrow mut ItemExec<'ctx>,
+    exec: &'i ItemExec<'i>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
-) -> EngineReport
-where
-    'ctx: 'borrow,
-{
+) -> EngineReport {
     let claim = request.claim;
     let ProbForm::LongRunFraction {
         predicate, bound, ..
@@ -81,13 +78,15 @@ where
         scalar_bits: limits.max_rational_bits,
         state_edge_visits: limits.max_state_edge_visits,
     };
-    let mut candidate = CandidateBudget::new(accounting::candidate(accounting, document_limits));
+    let mut candidate =
+        CandidateBudget::new(accounting::candidate(accounting, document_limits), exec);
     let source = match kernel::source(
         &system,
         &timed,
         claim.subject(),
         accounting::timed_model(accounting, &limits),
-        &mut candidate.admission(exec),
+        cancel,
+        exec,
         candidate::NativeProbabilityOperations,
     ) {
         Ok(source) => source,
@@ -112,7 +111,7 @@ where
         Err(error) => return build_refusal(error, subject, exec),
     };
     if let Err(error) =
-        candidate.reserve(exec, usize::try_from(source.retained_bytes).unwrap_or(usize::MAX))
+        candidate.reserve(usize::try_from(source.retained_bytes).unwrap_or(usize::MAX))
     {
         return document_failure(error, subject, exec);
     }
@@ -164,7 +163,7 @@ where
             let reading = system.state_predicates(
                 &state.model,
                 &[(predicate, reference.as_ref())],
-                exec.ctx_mut(),
+                &mut exec.ctx_mut(),
             );
             match reading {
                 Ok(readings) => match readings.first() {
@@ -197,13 +196,11 @@ where
             }
         }
         // The key closure and the expansion share the route context.
-        let identity = candidate.identity;
-        let mut funding = candidate.admission(exec);
         let expanded = kernel::expand(
             &source,
             &held,
             instance.clone(),
-            &mut |state, stage, funding| {
+            &mut |state, stage| {
                 product_key(
                     &system,
                     &timed,
@@ -211,12 +208,12 @@ where
                     reference.as_ref(),
                     state,
                     stage,
-                    identity,
-                    funding,
+                    &mut candidate,
+                    exec,
                 )
             },
             &limits,
-            &mut funding,
+            exec,
         );
         let expanded = match expanded {
             Ok(expanded) => expanded,
@@ -454,18 +451,15 @@ pub(super) fn bindings(
 #[implements("FR-204-AC-45", "FSpec-FR-411-AC-12")]
 #[implements("FR-921-AC-33")]
 #[implements("FR-621-AC-37")]
-pub(super) fn outside_stage<'borrow, 'ctx>(
+pub(super) fn outside_stage<'i>(
     request: ProductRequest<'_>,
     cancel: &Cancel,
-    exec: &'borrow mut ItemExec<'ctx>,
+    exec: &'i ItemExec<'i>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     subject: SubjectLimits<'_>,
     accounting: &mut accounting::Capture,
-) -> EngineReport
-where
-    'ctx: 'borrow,
-{
+) -> EngineReport {
     let claim = request.claim;
     let simulation = request.subject.simulation.clone();
     let limits = request.limits;
@@ -612,8 +606,8 @@ fn product_key(
     binding: Option<&ObjectReference>,
     state: usize,
     stage: Stage<'_>,
-    identity: IdentityLimits,
-    funding: &mut candidate::NativeProbabilityAdmission<'_, '_, '_>,
+    candidate: &mut CandidateBudget<'_, '_>,
+    exec: &ItemExec<'_>,
 ) -> Result<ProbabilityProductKey, BuildError> {
     let root = &source.states[state];
     let mut pending = None;
@@ -648,14 +642,12 @@ fn product_key(
                 let pending_key = system.pending_transition_key_bytes_with_budget(
                     &choice.scheduled,
                     &draw.random,
-                    identity,
-                    funding.item_mut().ctx_mut(),
+                    candidate.identity,
+                    &mut exec.ctx_mut(),
                 );
-                let bytes = pending_key
-                    .map_err(|error| candidate::key_refusal(&funding.item().ctx(), error))?;
-                funding
-                    .reserve(bytes.len())
-                    .map_err(|_| funding.denied())?;
+                let bytes =
+                    pending_key.map_err(|error| candidate::key_refusal(&exec.ctx(), error))?;
+                candidate.reserve(bytes.len())?;
                 pending = Some(
                     serde_json::from_slice(&bytes)
                         .map_err(|_| ProbabilityDocumentError::Malformed)?,
@@ -677,9 +669,9 @@ fn product_key(
                 ),
             };
             let interval = ResetLongRunInterval {
-                lower: ticks(&choice.interval.lower, source.scale, funding.item())?,
+                lower: ticks(&choice.interval.lower, source.scale, exec)?,
                 lower_closed: choice.interval.lower_closed,
-                upper: ticks(&choice.interval.upper, source.scale, funding.item())?,
+                upper: ticks(&choice.interval.upper, source.scale, exec)?,
                 upper_closed: choice.interval.upper_closed,
             };
             (
@@ -696,7 +688,7 @@ fn product_key(
         }
     };
     let point = match time {
-        Some(time) => ticks(time, source.scale, funding.item())?,
+        Some(time) => ticks(time, source.scale, exec)?,
         None => 0,
     };
     let mut clocks = Vec::new();
@@ -722,17 +714,13 @@ fn product_key(
             "model",
             "object_type",
             owner.node(),
-            funding.item().bounds(),
-            funding.item().storage(),
+            exec.bounds(),
+            exec.storage(),
         )
-        .map_err(|stop| candidate::stop_error(&funding.item().ctx(), stop))?;
+        .map_err(|stop| candidate::stop_error(&exec.ctx(), stop))?;
         let declaring =
-            fsl_foundation::node_wire::node_key_to_json(
-                &declaring,
-                funding.item().bounds(),
-                funding.item().storage(),
-            )
-            .map_err(|stop| candidate::stop_error(&funding.item().ctx(), stop))?;
+            fsl_foundation::node_wire::node_key_to_json(&declaring, exec.bounds(), exec.storage())
+                .map_err(|stop| candidate::stop_error(&exec.ctx(), stop))?;
         let receiver = fsl_eval::simulation::model::reference_canonical_text(place.object())
             .map_err(|_| ProbabilityDocumentError::Malformed)?;
         let receiver: JsonValue =
@@ -749,7 +737,7 @@ fn product_key(
         }
         let cap = source.caps[index];
         let live = timed
-            .live(place, &root.model, &funding.item().ctx())
+            .live(place, &root.model, &exec.ctx())
             .map_err(|error| BuildError::Refused(ProductRefusal::Expansion(error)))?;
         let (position, corner) = if !live {
             (fsl_replay::ClockPlace::Integer(0), 0)
@@ -798,10 +786,10 @@ fn product_key(
             "declared",
             fsl_foundation::node_wire::node_key_to_json(
                 timed.source().unit_node(),
-                funding.item().bounds(),
-                funding.item().storage(),
+                exec.bounds(),
+                exec.storage(),
             )
-            .map_err(|stop| candidate::stop_error(&funding.item().ctx(), stop))?
+            .map_err(|stop| candidate::stop_error(&exec.ctx(), stop))?
         ]),
         scale: source.scale,
         clocks,
@@ -817,9 +805,7 @@ fn product_key(
     }
     .encode()
     .map_err(ProbabilityDocumentError::Graph)?;
-    funding
-        .reserve(key.as_bytes().len())
-        .map_err(|_| funding.denied())?;
+    candidate.reserve(key.as_bytes().len())?;
     Ok(key)
 }
 
