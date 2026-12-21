@@ -116,6 +116,9 @@ fn raw_kernel_stop_remains_incomplete_and_writes_no_limit_row() {
     )
     .expect("the incomplete terminal encodes");
     assert_eq!(wire["result"], "incomplete");
+    let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(&stop);
+    assert_eq!(wire["cause"]["code"], code.as_str());
+    assert_eq!(wire["cause"]["kind"], cause);
     assert!(wire.get("limit_reached").is_none(), "no limit row is created");
     assert!(wire["cause"].get("limit").is_none());
     assert!(wire["cause"].get("setting").is_none());
