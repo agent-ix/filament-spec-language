@@ -293,10 +293,27 @@ fn ledger<'e, 'b>(ctx: &'e mut EvalContext<'b>, work: u64) -> Ledger<'e, 'b> {
 }
 
 /// The walk's result in a comparable form.
-fn outcome(result: Done<Vec<Dbm>>) -> Result<Vec<Dbm>, String> {
+#[derive(Debug, Eq, PartialEq)]
+enum OutcomeFailure {
+    Stopped {
+        cause: fsl_foundation::stop_record::StopCause,
+        setting: Option<&'static str>,
+        bound: Option<u64>,
+    },
+    Other(String),
+}
+
+fn outcome(result: Done<Vec<Dbm>>) -> Result<Vec<Dbm>, OutcomeFailure> {
     result.map_err(|failure| match failure {
-        Failure::Stop(stop) => format!("{stop:?}"),
-        Failure::Rescale(Rescale(denominator)) => format!("rescale {denominator}"),
+        Failure::Stop(SymbolicStop::Stopped(record)) => OutcomeFailure::Stopped {
+            cause: record.cause,
+            setting: record.setting,
+            bound: record.bound,
+        },
+        Failure::Stop(other) => OutcomeFailure::Other(format!("{other:?}")),
+        Failure::Rescale(Rescale(denominator)) => {
+            OutcomeFailure::Other(format!("rescale {denominator}"))
+        }
     })
 }
 
@@ -467,10 +484,17 @@ fn a_hundred_thousand_diagonals_refine_on_a_small_stack() {
         // A bound the walk cannot meet stops it on its way down with the
         // budget stop naming the setting, and charges nothing past it.
         let (stopped, charged) = walk(&many, 50_000);
-        let Err(stop) = stopped else {
+        let Err(OutcomeFailure::Stopped {
+            cause,
+            setting,
+            bound,
+        }) = stopped
+        else {
             panic!("a 50,000-unit bound stops a walk that needs more");
         };
-        assert!(stop.starts_with("Stopped("), "{stop}");
+        assert_eq!(cause, fsl_foundation::stop_record::StopCause::SearchLimit);
+        assert_eq!(setting, Some("zone_check.max_check_work"));
+        assert_eq!(bound, Some(50_000));
         assert_eq!(charged, 50_000);
     });
 }
