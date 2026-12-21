@@ -250,27 +250,68 @@ fn recheck(item: &Item<'_>, record: &CandidateRecord) -> Recheck {
 }
 
 fn declared_domain(item: &Item<'_>) -> Result<Option<Vec<super::DomainBound>>> {
-    let Ok(target) = ValueTarget::select(
+    use fsl_replay::value_check::ValueCheckSelection;
+    let cancel = Cancel::new();
+    let bounds = filament_exact::Bounds::new(item.limits.value, cancel);
+    let context = agreement_context(&bounds, item.limits);
+    let stopped = |stop| Error::QualificationStopped(Box::new(stop));
+    let target = match ValueTarget::select(
         item.checked.package(),
         &item.claim.claim_name,
         &item.claim.item.claim,
-    ) else {
-        return Ok(None);
+        context.bounds(),
+        context.builder(),
+    ) {
+        Ok(target) => target,
+        Err(ValueCheckSelection::NoForm | ValueCheckSelection::MissingNode) => return Ok(None),
+        Err(ValueCheckSelection::Stopped(stop)) => return Err(stopped(stop)),
+        Err(ValueCheckSelection::Fault(fault)) => return Err(refusal(format!("{fault:?}"))),
     };
-    let mut bounds = Vec::new();
+    let mut domains = Vec::new();
     for parameter in target.parameters() {
         if let fsl_replay::value_check::ParameterDomain::Integers(Some(interval)) =
             parameter.domain()
         {
-            bounds.push(super::DomainBound {
-                parameter: fsl_foundation::node_wire::node_key_to_json(&parameter.wire())
-                    .map_err(|error| refusal(error.to_string()))?,
-                lower: interval.lower().to_string(),
-                upper: interval.upper().to_string(),
+            domains.push(super::DomainBound {
+                parameter: fsl_foundation::node_wire::node_key_to_json(
+                    &parameter.wire(),
+                    context.bounds(),
+                    context.builder(),
+                )
+                .map_err(stopped)?,
+                lower: interval
+                    .lower()
+                    .to_decimal_text(context.bounds(), context.builder())
+                    .map_err(stopped)?
+                    .as_str()
+                    .to_owned(),
+                upper: interval
+                    .upper()
+                    .to_decimal_text(context.bounds(), context.builder())
+                    .map_err(stopped)?
+                    .as_str()
+                    .to_owned(),
             });
         }
     }
-    Ok((!bounds.is_empty()).then_some(bounds))
+    Ok((!domains.is_empty()).then_some(domains))
+}
+
+pub(super) fn agreement_context<'a>(
+    bounds: &'a filament_exact::Bounds,
+    limits: &fsl_replay::CallerLimits,
+) -> fsl_eval::context::EvalContext<'a> {
+    fsl_eval::context::EvalContext::route_root(
+        bounds,
+        filament_eval::StorageLimits {
+            builder_bytes: limits.engines.storage[3],
+            ..filament_eval::StorageLimits::default()
+        },
+        fsl_eval::context::StorageSettings {
+            builder: "storage.builder_bytes",
+            pending: "storage.pending_bytes",
+        },
+    )
 }
 
 fn recheck_value(item: &Item<'_>, record: &CandidateRecord) -> Recheck {
@@ -280,14 +321,7 @@ fn recheck_value(item: &Item<'_>, record: &CandidateRecord) -> Recheck {
     };
     let cancel = Cancel::new();
     let bounds = filament_exact::Bounds::new(item.limits.value, cancel);
-    let mut context = fsl_eval::context::EvalContext::route_root(
-        &bounds,
-        filament_eval::StorageLimits::default(),
-        fsl_eval::context::StorageSettings {
-            builder: "storage.builder_bytes",
-            pending: "storage.pending_bytes",
-        },
-    );
+    let mut context = agreement_context(&bounds, item.limits);
     let target = match ValueTarget::select(
         item.checked.package(),
         &item.claim.claim_name,
@@ -296,7 +330,9 @@ fn recheck_value(item: &Item<'_>, record: &CandidateRecord) -> Recheck {
         context.builder(),
     ) {
         Ok(target) => target,
-        Err(fsl_replay::value_check::ValueCheckSelection::Stopped(stop)) => return recheck_kernel_stop(stop),
+        Err(fsl_replay::value_check::ValueCheckSelection::Stopped(stop)) => {
+            return recheck_kernel_stop(stop)
+        }
         Err(fsl_replay::value_check::ValueCheckSelection::Fault(fault)) => {
             return Recheck::Fault {
                 detail: format!("{fault:?}"),
@@ -312,7 +348,9 @@ fn recheck_value(item: &Item<'_>, record: &CandidateRecord) -> Recheck {
         return Recheck::Inconclusive;
     };
     let assignments = match fsl_replay::read_assignment_counterexample(
-        counterexample, context.bounds(), context.builder(),
+        counterexample,
+        context.bounds(),
+        context.builder(),
     ) {
         Ok(Ok(assignments)) => assignments,
         Ok(Err(_)) => return refused("counterexample-not-assignments"),
@@ -320,15 +358,22 @@ fn recheck_value(item: &Item<'_>, record: &CandidateRecord) -> Recheck {
     };
     let mut values = Vec::new();
     for parameter in target.parameters() {
-        let Some(assignment) = assignments.iter().find(|entry| entry.parameter == parameter.wire()) else {
+        let Some(assignment) = assignments
+            .iter()
+            .find(|entry| entry.parameter == parameter.wire())
+        else {
             return refused("witness-value-not-supported");
         };
         let value = match &assignment.value {
-            fsl_replay::WitnessValue::Integer(value) => {
-                filament_exact::Integer::parse_canonical(&value.to_string(), context.bounds(), context.builder())
-                    .map(RuntimeValue::Integer)
-            }
-            fsl_replay::WitnessValue::ExactInteger(value) => value.checked_copy(context.bounds(), context.builder()).map(RuntimeValue::Integer),
+            fsl_replay::WitnessValue::Integer(value) => filament_exact::Integer::parse_canonical(
+                &value.to_string(),
+                context.bounds(),
+                context.builder(),
+            )
+            .map(RuntimeValue::Integer),
+            fsl_replay::WitnessValue::ExactInteger(value) => value
+                .checked_copy(context.bounds(), context.builder())
+                .map(RuntimeValue::Integer),
             fsl_replay::WitnessValue::Boolean(value) => Ok(RuntimeValue::Boolean(*value)),
             _ => return refused("witness-value-not-supported"),
         };
@@ -365,34 +410,71 @@ fn recheck_value(item: &Item<'_>, record: &CandidateRecord) -> Recheck {
     }
 }
 
-fn recheck_kernel_stop(stop: filament_exact::Stop) -> Recheck {
+pub(super) fn recheck_kernel_stop(stop: filament_exact::Stop) -> Recheck {
     use filament_exact::{PhysicalStop, Stop};
     let (code, cause) = match stop {
-        Stop::Cancelled { cause } => ("cancelled", fsl_foundation::stop_record::StopCause::from(cause).as_str()),
-        Stop::ValueLimit { limit, .. } => ("resource_exhausted", fsl_foundation::stop_record::limit_setting(limit)),
-        Stop::Physical(PhysicalStop::WorkspaceLimit { class, .. }) => {
-            ("resource_exhausted", fsl_eval::simulation::ExpansionLimit::Storage(class).limit_name())
+        Stop::Cancelled { cause } => (
+            "cancelled",
+            fsl_foundation::stop_record::StopCause::from(cause).as_str(),
+        ),
+        Stop::ValueLimit { limit, .. } => (
+            "resource_exhausted",
+            fsl_foundation::stop_record::limit_setting(limit),
+        ),
+        Stop::Physical(PhysicalStop::WorkspaceLimit { class, .. }) => (
+            "resource_exhausted",
+            fsl_eval::simulation::ExpansionLimit::Storage(class).limit_name(),
+        ),
+        Stop::Physical(PhysicalStop::Allocation { .. }) => {
+            ("resource_exhausted", "allocation-failed")
         }
-        Stop::Physical(PhysicalStop::Allocation { .. }) => ("resource_exhausted", "allocation-failed"),
-        Stop::Physical(PhysicalStop::Capacity { .. }) => ("resource_exhausted", "reservation-size-overflow"),
-        Stop::Semantic(cause) => return Recheck::Fault { detail: format!("{cause:?}") },
+        Stop::Physical(PhysicalStop::Capacity { .. }) => {
+            ("resource_exhausted", "reservation-size-overflow")
+        }
+        Stop::Semantic(cause) => {
+            return Recheck::Fault {
+                detail: format!("{cause:?}"),
+            }
+        }
     };
-    Recheck::Refused { code: code.to_owned(), cause: cause.to_owned() }
+    Recheck::Refused {
+        code: code.to_owned(),
+        cause: cause.to_owned(),
+    }
 }
 
 fn recheck_replay_stop(stop: fsl_replay::outcome::Stop) -> Recheck {
-    use fsl_foundation::stop_record::StopCause;
     use fsl_replay::outcome::Stop;
     let (code, cause) = match stop {
-        Stop::Cancelled(cause) => return recheck_kernel_stop(filament_exact::Stop::Cancelled { cause }),
+        Stop::Cancelled(cause) => {
+            return recheck_kernel_stop(filament_exact::Stop::Cancelled { cause })
+        }
         Stop::Limit(limit) => ("stage_limit_exceeded", limit.setting().name()),
-        Stop::Stopped(record) => match record.cause {
-            StopCause::Cancelled | StopCause::Deadline => ("cancelled", record.cause.as_str()),
-            StopCause::StorageLimit => ("resource_exhausted", record.setting.unwrap_or(record.cause.as_str())),
-            cause => ("stage_limit_exceeded", record.setting.unwrap_or(cause.as_str())),
-        },
+        Stop::Stopped(record) => return recheck_stop_record(&record),
     };
-    Recheck::Refused { code: code.to_owned(), cause: cause.to_owned() }
+    Recheck::Refused {
+        code: code.to_owned(),
+        cause: cause.to_owned(),
+    }
+}
+
+pub(super) fn recheck_stop_record(record: &fsl_foundation::stop_record::StopRecord) -> Recheck {
+    use fsl_foundation::stop_record::StopCause;
+    let (code, cause) = match record.cause {
+        StopCause::Cancelled | StopCause::Deadline => ("cancelled", record.cause.as_str()),
+        StopCause::StorageLimit => (
+            "resource_exhausted",
+            record.setting.unwrap_or(record.cause.as_str()),
+        ),
+        cause => (
+            "stage_limit_exceeded",
+            record.setting.unwrap_or(cause.as_str()),
+        ),
+    };
+    Recheck::Refused {
+        code: code.to_owned(),
+        cause: cause.to_owned(),
+    }
 }
 
 struct CompiledVector {
@@ -544,13 +626,19 @@ fn compile(
             json!({"input":"expected one source file"}),
         )));
     };
-    let cancel = Cancel::new();
+    let bounds = filament_exact::Bounds::new(limits.value, Cancel::new());
+    let mut context = agreement_context(&bounds, limits);
     let source_identity = SourceIdentity::new("agent-ix", &source.0.path);
     let compile_error = |error: spine::FrontEndFailure| {
-        let settlement = if matches!(error, fsl_foundation::diagnostic::StageFailure::Fault(_)) {
-            Settlement::ToolFailure
-        } else {
-            Settlement::NotCompiled
+        use fsl_foundation::diagnostic::StageFailure;
+        let settlement = match &error {
+            StageFailure::Cancelled(_)
+            | StageFailure::Limit(_)
+            | StageFailure::LimitWithPayload(..) => Settlement::NotCompared,
+            StageFailure::Fault(_) => Settlement::ToolFailure,
+            StageFailure::Refused(_) | StageFailure::RefusedWithPayload(..) => {
+                Settlement::NotCompiled
+            }
         };
         let detail = match corpus::gate_front_end_failure(error) {
             Ok(actual) => actual,
@@ -565,7 +653,7 @@ fn compile(
             bytes: &source.2,
         },
         limits.spine.source,
-        &cancel,
+        bounds.cancel(),
     )
     .map_err(compile_error)?
     .into_value();
@@ -574,17 +662,32 @@ fn compile(
             .iter()
             .filter(|(input, _, _)| input.kind == InputKind::Model)
             .map(|(_, _, bytes)| bytes.as_slice()),
+        context.bounds(),
+        context.builder(),
     )
     .map_err(|error| {
-        Box::new(failed_vector(
-            vector,
-            Settlement::NotCompiled,
-            json!({"model":format!("{error:?}")}),
-        ))
+        use fsl_semantics::model::intake::ReadFailure;
+        let (settlement, detail) = match error {
+            ReadFailure::Refused(refusal) => (
+                Settlement::NotCompiled,
+                json!({"model":format!("{refusal:?}")}),
+            ),
+            ReadFailure::Stopped(stop) => (
+                Settlement::NotCompared,
+                json!({"model": recheck_kernel_stop(stop)}),
+            ),
+        };
+        Box::new(failed_vector(vector, settlement, detail))
     })?;
-    let models = spine::select(&parsed, &packages, limits.spine.model, &cancel)
-        .map_err(compile_error)?
-        .into_value();
+    let models = spine::select(
+        &parsed,
+        &packages,
+        limits.spine.model,
+        context.bounds(),
+        context.builder(),
+    )
+    .map_err(compile_error)?
+    .into_value();
     let checked = spine::check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -592,7 +695,8 @@ fn compile(
             &models,
             &DependencyInput::default(),
             limits.spine,
-            &cancel,
+            context.bounds(),
+            context.builder(),
         ),
     )
     .map_err(compile_error)?
@@ -614,6 +718,7 @@ fn compile(
         &[checked.source().reference().clone()],
         &binding,
         &AnalyzeLimits::published(DeadlineSupply::Unbounded),
+        &mut context,
     );
     let (claims, unresolved) = retain_resolution(vector, resolved);
     let models = inputs.iter().filter(|(input,_,_)| input.kind == InputKind::Model).map(|(input,path,_)| json!({"format":"semantic-ir/2.0.0","source":{"file":path,"authority":"agent-ix","identity":input.path,"document":input.path,"formal_revision":1}})).collect::<Vec<_>>();

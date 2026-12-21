@@ -66,7 +66,7 @@ pub mod hybrid {
 /// Interface-mismatch settlement for source and admitted package declarations.
 pub mod mismatch {
     pub use fsl_replay_settle::settle::mismatch::{
-        settle_package_declared_mismatch, settle_package_interface_mismatch,
+        settle_package_declared_mismatch, settle_package_interface_mismatch_bounded,
         settle_source_declared_mismatch, settle_source_interface_mismatch,
         MismatchSettlementRefusal, PackageMismatchRefusal,
     };

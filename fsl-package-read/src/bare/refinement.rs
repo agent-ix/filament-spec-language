@@ -2,7 +2,7 @@
 //! Evidence required up front by the shared-package refinement checker.
 
 use filament_contract_model::{
-    CheckedNodeKind, CheckedNodeOwner, CompositeTypeForm, ModelForm, NativeJoinBudget,
+    CheckedNodeKind, CheckedNodeOwner, CompositeTypeForm, ModelForm,
     ScalarTypeForm, StateForm,
 };
 use ix_trace_rs::implements;
@@ -20,7 +20,13 @@ impl BarePackage<'_> {
     ///
     /// The caller's stop, which is never an incomplete supply.
     #[implements("FR-245-AC-16")]
-    pub fn has_refinement_supply(&self, owner: &NativeJoinBudget) -> Result<bool, NativeRowError> {
+    pub fn has_refinement_supply(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<bool, NativeRowError> {
+        let mut ledger = NativeLedger::new(bounds, storage)
+            .map_err(crate::row_ledger::stopped("refinement-supply"))?;
         let Some(supply) = self.supply() else {
             return Ok(false);
         };
@@ -31,8 +37,6 @@ impl BarePackage<'_> {
         if self.identities().is_none() || equality.is_foreign_to(self.package) {
             return Ok(false);
         }
-        let mut ledger =
-            NativeLedger::of(owner).map_err(crate::row_ledger::stopped("refinement-supply"))?;
         let budget = &mut ledger;
         let locus = native_row::start(budget, "refinement-supply")?;
         let nodes = self.package.resolved_graph().nodes.len();

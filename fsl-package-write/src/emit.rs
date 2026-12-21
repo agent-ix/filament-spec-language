@@ -13372,32 +13372,21 @@ struct ForeignNodes {
     graph_cache_limit: u64,
 }
 
-/// The wire graph of a dependency's emitted `bytes`, read under the use
-/// budget's ledger and cancellation. A stop of the caller's bounds or storage
-/// owner stays a stop; any other failure is a writer fault.
+/// Read a dependency's emitted graph under the use owner's bounds and storage.
 fn read_foreign_graph(
     bytes: &[u8],
     use_budget: &UseEmissionBudget,
 ) -> Result<crate::wire_id::WireGraph, EmitRefusal> {
-    use crate::wire_id::{
-        StructuralKeyMaterializationError as Materialization, WireGraphError,
-        WireGraphPreparationError as Preparation, WireIdError,
-    };
-    let cancel = use_budget.cancel();
-    let read = use_budget.with_ledger(|ledger| {
-        crate::wire_id::WireGraph::read_package_bytes_accounted(
-            bytes,
-            ledger,
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-            &cancel,
-        )
-    });
-    read.map_err(|error| match error {
-        WireGraphError::Cancelled(cause) => Stop::Cancelled { cause }.into(),
-        WireGraphError::Materialization(Materialization::Stopped { stop, .. })
-        | WireGraphError::Materialization(Materialization::Wire(WireIdError::Stopped(stop)))
-        | WireGraphError::Preparation(Preparation::Stopped(stop)) => stop.into(),
-        _ => fsl_package_base::EmitRefusal::SourceMapInvariant,
+    use crate::wire_id::BoundedWireGraphError;
+    use filament_contract_model::CheckedTraversalBudget;
+    crate::wire_id::WireGraph::read_package_bytes_bounded(
+        bytes,
+        use_budget.bounds(),
+        use_budget.storage(),
+    )
+    .map_err(|error| match error {
+        BoundedWireGraphError::Stop(stop) => stop.into(),
+        BoundedWireGraphError::Graph(_) => EmitRefusal::SourceMapInvariant,
     })
 }
 

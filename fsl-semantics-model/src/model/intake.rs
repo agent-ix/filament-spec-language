@@ -58,6 +58,10 @@ use crate::model::refusal::{IntakeLimit, MemberPath, MemberRoot, MemberSegment};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::domain_package::OperationEffect;
+use filament_contract_model::{
+    CheckedNodePathSegment, CheckedSemanticNodeV2, ExactTypeProjectionBoundedError,
+    SelectedExactDeclarationRow, SelectedExactFieldRow,
+};
 use filament_exact::{
     evaluate_integer_arithmetic, order_numbers, Bounds, DecimalType, Integer, IntegerArithmetic,
     IntegerInterval, OrderedOperands, OrderingOperator, Outcome, Presence, Rational,
@@ -66,6 +70,7 @@ use filament_exact::{
 };
 use fsl_foundation::diagnostic::{Code, JsonPointer};
 use fsl_foundation::source::SourceCoordinates;
+use fsl_foundation::{eval_storage::LeasedVec, exec::StorageOwner};
 use fsl_foundation::IntakeLimits;
 use ix_trace_rs::implements;
 
@@ -137,48 +142,89 @@ pub fn selected_exact_field_row_matches_node(
 /// admitted in `package`. Rows for declarations not present in this package
 /// graph are outside the emitted projection and do not enter the witness.
 ///
-/// The join charges `budget`, the caller's one finite native work and storage
-/// allowance for the pass; this helper never creates, defaults or resets an
-/// allowance, so two joins on the same budget are charged cumulatively
-/// (FR-531, FR-358).
+/// Membership filtering and the join run under the caller's bounds and
+/// live storage owner (FR-531, FR-358).
 ///
 /// # Errors
 ///
-/// IR's typed refusal, a budget denial (`ExhaustedWork` or
-/// `ExhaustedStorage`) included.
+/// Preserves a stop or IR's typed refusal.
 pub fn selected_exact_identities_from_rows(
     package: &filament_contract_model::CheckedPackageV2,
-    declaration_rows: &[filament_contract_model::SelectedExactDeclarationRow],
-    field_rows: &[filament_contract_model::SelectedExactFieldRow],
-    budget: &mut filament_contract_model::NativeJoinBudget,
+    declaration_rows: &[SelectedExactDeclarationRow],
+    field_rows: &[SelectedExactFieldRow],
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<
     filament_contract_model::SelectedExactIdentities,
-    filament_contract_model::ExactTypeProjectionError,
+    ExactTypeProjectionBoundedError,
 > {
-    filament_contract_model::SelectedExactIdentities::from_stage_rows(
-        package,
-        declaration_rows
-            .iter()
-            .filter(|row| {
-                package
-                    .resolved_graph()
-                    .nodes
-                    .iter()
-                    .any(|node| selected_exact_declaration_row_matches_node(row, node))
-            })
-            .cloned(),
-        field_rows
-            .iter()
-            .filter(|row| {
-                package
-                    .resolved_graph()
-                    .nodes
-                    .iter()
-                    .any(|node| selected_exact_field_row_matches_node(row, node))
-            })
-            .cloned(),
-        budget,
+    let nodes = &package.resolved_graph().nodes;
+    let storage_owner = StorageOwner::new(storage.clone(), fsl_foundation::eval_storage::BUILDER_BYTES_SETTING);
+    let declarations = select_identity_rows(
+        declaration_rows,
+        nodes,
+        bounds,
+        &storage_owner,
+        selected_exact_declaration_row_matches_node,
     )
+    .map_err(ExactTypeProjectionBoundedError::Stopped)?;
+    let fields = select_identity_rows(
+        field_rows,
+        nodes,
+        bounds,
+        &storage_owner,
+        selected_exact_field_row_matches_node,
+    )
+    .map_err(ExactTypeProjectionBoundedError::Stopped)?;
+    let mut copy_bytes = 0usize;
+    let path_size = std::mem::size_of::<CheckedNodePathSegment>();
+    for row in declarations.as_slice() {
+        bounds.poll().map_err(ExactTypeProjectionBoundedError::Stopped)?;
+        copy_bytes = copy_bytes
+            .saturating_add(row.structural_node.path.len().saturating_mul(path_size))
+            .saturating_add(row.selected_document.len())
+            .saturating_add(row.original_identity.len());
+    }
+    for row in fields.as_slice() {
+        bounds.poll().map_err(ExactTypeProjectionBoundedError::Stopped)?;
+        copy_bytes = copy_bytes
+            .saturating_add(row.record_node.path.len().saturating_mul(path_size))
+            .saturating_add(row.selected_document.len())
+            .saturating_add(row.record_original_identity.len())
+            .saturating_add(row.field_original_identity.len());
+    }
+    let _copies = storage
+        .reserve(filament_exact::length_amount(copy_bytes))
+        .map_err(ExactTypeProjectionBoundedError::Stopped)?;
+    filament_contract_model::SelectedExactIdentities::from_stage_rows_bounded(
+        package,
+        declarations.as_slice().iter().copied().cloned(),
+        fields.as_slice().iter().copied().cloned(),
+        bounds,
+        storage,
+    )
+}
+
+fn select_identity_rows<'a, T>(
+    rows: &'a [T],
+    nodes: &[CheckedSemanticNodeV2],
+    bounds: &Bounds,
+    storage: &StorageOwner,
+    matches_node: impl Fn(&T, &CheckedSemanticNodeV2) -> bool,
+) -> Result<LeasedVec<&'a T>, Stop> {
+    bounds.poll()?;
+    let mut selected = LeasedVec::new(storage)?;
+    for row in rows {
+        bounds.poll()?;
+        for node in nodes {
+            bounds.poll()?;
+            if matches_node(row, node) {
+                selected.push(row)?;
+                break;
+            }
+        }
+    }
+    Ok(selected)
 }
 
 /// Whether `refusal` is the caller's native budget running out rather than a

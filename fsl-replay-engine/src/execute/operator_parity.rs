@@ -276,7 +276,6 @@ pub fn replay_operator_parity(
     claim: OperatorClaim,
     replay_limits: ReplayLimits,
     cancel: &Cancel,
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> OperatorParityReport {
     // The report carries the claim itself as its identity: moved, not copied.
     let OperatorClaim {
@@ -315,7 +314,6 @@ pub fn replay_operator_parity(
         packages,
         &identity,
         replay_limits,
-        output_owner,
         &ctx,
     ) {
         Ok(result) => result,
@@ -377,7 +375,6 @@ fn settle(
     packages: &ModelPackageInput,
     claim: &OperatorIdentity,
     replay_limits: ReplayLimits,
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ctx: &EvalContext<'_>,
 ) -> Result<OperatorParityResult, ReplayRefusal> {
     ctx.poll().map_err(ReplayRefusal::Stopped)?;
@@ -391,7 +388,7 @@ fn settle(
         request,
         limits.observation,
         ctx,
-        output_owner,
+        ctx.builder(),
     )?;
     let compiled =
         recompile::<fsl_package::UseEmissionBudget>(request, packages, &limits, ctx.route())?;

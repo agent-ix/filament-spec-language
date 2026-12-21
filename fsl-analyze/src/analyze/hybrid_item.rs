@@ -62,7 +62,6 @@ enum HybridSubject<'a> {
         wire: &'a WireGraph,
         selected: &'a fsl_package::SelectedHybrid,
         supply: fsl_replay::HandoffSupply<'a>,
-        native_budget: &'a std::sync::Mutex<filament_contract_model::NativeJoinBudget>,
     },
 }
 
@@ -120,7 +119,6 @@ pub(super) fn package_item<'a>(
     bytes: &'a [u8],
     wire: &'a WireGraph,
     supply: fsl_replay::HandoffSupply<'a>,
-    native_budget: &'a std::sync::Mutex<filament_contract_model::NativeJoinBudget>,
     request_index: RequestIndex,
     form: &'a HybridItem,
     limits: super::AnalyzeLimits,
@@ -144,7 +142,6 @@ pub(super) fn package_item<'a>(
             wire,
             selected,
             supply,
-            native_budget,
         },
     )
 }
@@ -288,24 +285,21 @@ fn run_item<'a>(
                             super::hybrid_process::compose(
                                 &call,
                                 ProcessPackages::Source(dependencies),
+                                &exec,
                             )
                         }
                         HybridSubject::Package {
                             selected,
-                            native_budget,
                             supply,
                             ..
                         } => {
-                            let Ok(mut budget) = native_budget.lock() else {
-                                return Ok(broken());
-                            };
                             super::hybrid_process::compose(
                                 &call,
                                 ProcessPackages::Selected {
                                     claim: selected,
                                     dependencies: supply.dependencies,
-                                    budget: &mut budget,
                                 },
+                                &exec,
                             )
                         }
                     };
@@ -315,8 +309,10 @@ fn run_item<'a>(
                         Err(Failure::Preparation(original)) => {
                             return Err(super::AnalyzeRefusal::HybridProcessPreparation(original));
                         }
-                        Err(Failure::PackageBudget(original)) => {
-                            return Err(super::AnalyzeRefusal::Package(*original));
+                        Err(Failure::Stopped(stop)) => {
+                            return Err(super::AnalyzeRefusal::ReplayMaterialization(Box::new(
+                                fsl_replay::ReplayRefusal::ValueMaterialization(*stop),
+                            )));
                         }
                         Err(_) => return Ok(super::hybrid_process::malformed_request()),
                     };
@@ -376,7 +372,7 @@ fn run_item<'a>(
                     certificate.as_ref(),
                     party,
                     bounds,
-                    output_admission,
+                    &exec,
                 );
                 match settled {
                     Ok((terminal, counterexample, certificate)) => {

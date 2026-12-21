@@ -57,9 +57,10 @@ fn rooted_conditions_keep_claim_regions_and_raw_formula_visits() {
         other => panic!("authentic consuming rows admit: {other:?}"),
     };
     let mut supply_budget = NativeJoinBudget::new(10_000_000, 10_000_000);
-    let identities =
-        fsl_package_read::source_read::identity_rows::identity_rows(&emission, &admitted, &mut supply_budget)
-            .unwrap();
+    let identities = fsl_package_read::source_read::identity_rows::identity_rows(
+        &emission, &admitted, supply_budget.bounds(), supply_budget.storage(),
+    )
+    .unwrap();
     let package = crate::BarePackage::new(&admitted)
         .with_supply(
             crate::BareSupply {
@@ -112,9 +113,8 @@ fn rooted_conditions_keep_claim_regions_and_raw_formula_visits() {
                 .iter()
                 .find(|row| row.root == root && row.visit == 0)
                 .unwrap();
-            let mut measured = NativeJoinBudget::new(10_000_000, 10_000_000);
             let term = package
-                .project_holds_for_use(&claim, position, &mut measured)
+                .project_holds_for_use(&claim, position, &bounds, &storage)
                 .unwrap();
             let projection = term.projection();
             let location = projection.location(projection.root()).unwrap();
@@ -135,32 +135,21 @@ fn rooted_conditions_keep_claim_regions_and_raw_formula_visits() {
                     .ordinal(),
                 expected.occurrence.ordinal
             );
-                        assert!(matches!(
-                package.project_holds_for_use(
-                    &claim,
-                    position,
-                    &mut NativeJoinBudget::new(10_000_000, 0)
-                ),
-                Err(fsl_package_read::bare_term::BareUseProjectionRefusal::Use(
-                    fsl_package_read::occurrence_source::UseSourceRefusal::Native(_)
-                ))
-            ));
-            assert!(matches!(
-                package.project_holds_for_use(
-                    &claim,
-                    position,
-                    &mut NativeJoinBudget::new(10_000_000, 0)
-                ),
-                Err(fsl_package_read::bare_term::BareUseProjectionRefusal::Use(
-                    fsl_package_read::occurrence_source::UseSourceRefusal::Native(_)
-                ))
-            ));
+            let empty = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
+            let refusal = package
+                .project_holds_for_use(&claim, position, &bounds, &empty)
+                .err()
+                .expect("source projection needs live storage");
+            assert!(matches!(refusal.stop(), Some(filament_exact::Stop::Physical(
+                filament_exact::PhysicalStop::WorkspaceLimit { bound: 0, .. }
+            ))));
             let mut whole = None;
             package
-                .visit_temporal_atom_sources_with_budget(
+                .visit_temporal_atom_sources_bounded(
                     &claim,
                     position,
-                    &mut measured,
+                    &bounds,
+                    &storage,
                     |source| {
                         whole = Some(source.region);
                         false
@@ -225,9 +214,10 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
         other => panic!("authentic consuming rows admit: {other:?}"),
     };
     let mut supply_budget = NativeJoinBudget::new(10_000_000, 10_000_000);
-    let identities =
-        fsl_package_read::source_read::identity_rows::identity_rows(&emission, &admitted, &mut supply_budget)
-            .unwrap();
+    let identities = fsl_package_read::source_read::identity_rows::identity_rows(
+        &emission, &admitted, supply_budget.bounds(), supply_budget.storage(),
+    )
+    .unwrap();
     let package = crate::BarePackage::new(&admitted)
         .with_supply(
             crate::BareSupply {
@@ -258,9 +248,8 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
             formula.kind() == Some(fsl_package_read::checked_views::FormulaOperation::Holds)
         })
         .unwrap();
-    let mut budget = NativeJoinBudget::new(10_000_000, 10_000_000);
     let term = package
-        .project_holds_for_use(&claim, position, &mut budget)
+        .project_holds_for_use(&claim, position, &bounds, &storage)
         .unwrap();
     let projection = term.projection();
     let root = projection.root();
@@ -292,16 +281,14 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
     for (expected, (position, _)) in positions.into_iter().enumerate() {
         assert_eq!(position, expected);
     }
-    assert!(matches!(
-        package.project_holds_for_use(
-            &claim,
-            position,
-            &mut NativeJoinBudget::new(10_000_000, 0)
-        ),
-        Err(fsl_package_read::bare_term::BareUseProjectionRefusal::Use(
-            fsl_package_read::occurrence_source::UseSourceRefusal::Native(_)
-        ))
-    ));
+    let empty = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
+    let refusal = package
+        .project_holds_for_use(&claim, position, &bounds, &empty)
+        .err()
+        .expect("source projection needs live storage");
+    assert!(matches!(refusal.stop(), Some(filament_exact::Stop::Physical(
+        filament_exact::PhysicalStop::WorkspaceLimit { bound: 0, .. }
+    ))));
 }
 
 /// Source-emitted population parameters retain their exact optional maximum.
@@ -391,8 +378,10 @@ fn admitted_population_parameter_types_preserve_absence_zero_and_maximum() {
         other => panic!("source-emitted package must be admitted: {other:?}"),
     };
     let mut budget = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
-    let identities =
-        fsl_package_read::source_read::identity_rows::identity_rows(&emission, &admitted, &mut budget).unwrap();
+    let identities = fsl_package_read::source_read::identity_rows::identity_rows(
+        &emission, &admitted, budget.bounds(), budget.storage(),
+    )
+    .unwrap();
     let package = crate::BarePackage::new(&admitted)
         .with_supply(
             crate::BareSupply {
@@ -591,8 +580,10 @@ fn unpaid_and_admitted_body_paths(
         other => panic!("the authentic emitted body must read: {other:?}"),
     };
     let mut budget = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
-    let identities =
-        fsl_package_read::source_read::identity_rows::identity_rows(&emission, &admitted, &mut budget).unwrap();
+    let identities = fsl_package_read::source_read::identity_rows::identity_rows(
+        &emission, &admitted, budget.bounds(), budget.storage(),
+    )
+    .unwrap();
     let package = crate::BarePackage::new(&admitted)
         .with_supply(
             crate::BareSupply {

@@ -160,7 +160,7 @@ pub fn settle_timed_graph_completion<'a>(
             None,
         );
         record.witness_samples = witness_samples;
-        retain_graph_context(&mut record, &request.subject, claim, output)?;
+        retain_graph_context(&mut record, &request.subject, claim, ctx)?;
         Ok(Some(record))
     })();
     match result {
@@ -292,7 +292,7 @@ pub fn settle_graph_refutation(
         undefined,
     );
     record.witness_samples = witness_samples;
-    retain_graph_context(&mut record, subject, claim, output)?;
+    retain_graph_context(&mut record, subject, claim, ctx)?;
     Ok((Some(record), instance.over))
 }
 
@@ -303,10 +303,10 @@ fn retain_graph_context(
     record: &mut StateGraphRecord,
     subject: &fsl_replay_base::certificate::subject::vocabulary::CheckedSubject<'_>,
     claim: &filament_checked::model::state_graph::CheckedStateGraphClaim,
-    output: &mut OutputAdmission,
+    ctx: &EvalContext<'_>,
 ) -> Result<(), ReplayRefusal> {
     retain_graph_binding_context(record, subject.package, &subject.binding,
-        &subject.proof_bounds, claim, output)
+        &subject.proof_bounds, claim, ctx)
 }
 
 #[implements("FR-289-AC-3", "FR-1051-AC-43")]
@@ -316,7 +316,7 @@ pub(super) fn retain_graph_binding_context(
     binding: &fsl_replay_base::certificate::subject::vocabulary::SubjectBinding<'_>,
     proof_bounds: &[fsl_foundation::bound::ProofBound],
     claim: &filament_checked::model::state_graph::CheckedStateGraphClaim,
-    output: &mut OutputAdmission,
+    ctx: &EvalContext<'_>,
 ) -> Result<(), ReplayRefusal> {
     if !proof_bounds.is_empty()
         || !matches!(
@@ -338,8 +338,9 @@ pub(super) fn retain_graph_binding_context(
         SubjectPackage::Source { package, .. } => package.checked().package_name(),
         SubjectPackage::Package(input) => input.package().package().name(),
     };
-    crate::settling::admit_transfer_context(package_name, occurrence, binding, None, output)
-        .map_err(ReplayRefusal::OutputAdmission)?;
+    let storage = crate::settling::reserve_transfer_context(
+        package_name, occurrence, binding, None, ctx.bounds(), ctx.builder(),
+    ).map_err(ReplayRefusal::ValueMaterialization)?;
     let owner = match package {
         SubjectPackage::Source { package, .. } => TransferOwner::Source(package.shared_graph()),
         SubjectPackage::Package(input) => TransferOwner::Admitted {
@@ -359,6 +360,7 @@ pub(super) fn retain_graph_binding_context(
         claim.claim().kind(),
         None,
         None,
+        storage,
     ));
     Ok(())
 }
@@ -398,7 +400,7 @@ pub fn settle_state_graph(
     (StateGraphInstanceOutcome, ModelCheckSettlementError),
 > {
     let instance = instance
-        .try_into_shared_end(output)
+        .try_into_shared_end(ctx.bounds(), ctx.builder())
         .map_err(|(instance, failure)| {
             (
                 instance,
@@ -434,7 +436,7 @@ pub fn settle_state_graph(
     match result {
         Ok((mut record, checked_decision)) => {
             if checked_decision {
-                if let Err(refusal) = retain_graph_context(&mut record, subject, claim, output) {
+                if let Err(refusal) = retain_graph_context(&mut record, subject, claim, ctx) {
                     return Err((
                         instance,
                         ModelCheckSettlementError::ReplayMaterialization(Box::new(refusal)),
@@ -788,7 +790,7 @@ impl Certified<'_, '_> {
             checked => row_of_check(
                 checked,
                 || unreachable!("the accepted check already invoked its callback"),
-                output,
+                ctx,
             ),
         }
     }

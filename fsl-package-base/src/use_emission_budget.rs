@@ -12,12 +12,10 @@ use std::sync::Mutex;
 #[cfg(feature = "std")]
 #[doc(hidden)]
 pub struct UseEmissionBudgetState {
-    /// Admitted native work and storage.
-    pub ledger: filament_contract_model::NativeJoinBudget,
-    /// Cancellation identity shared with the source checker.
-    pub cancel: filament_exact::Cancel,
-    /// First refused source-use locus.
-    pub first_denial: Option<fsl_semantics::check::SourceUseLocus>,
+    /// Value bounds and cancellation shared with the source checker.
+    pub bounds: filament_exact::Bounds,
+    /// The emission's live storage owner.
+    pub storage: filament_exact::StorageBudget,
     /// Identity of the graph prepared under this state.
     pub prepared_graph: Option<fsl_semantics::check::SourceUseIdentity>,
     /// State shared by a retained source-use grant.

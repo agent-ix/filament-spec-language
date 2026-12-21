@@ -345,13 +345,15 @@ mod tests {
         let identities = fsl_package_read::source_read::identity_rows(
             unit.emitted_unit.emission(),
             &admitted,
-            &mut joins,
+            joins.bounds(),
+            joins.storage(),
         )
         .expect("the emission identity rows join");
         let equality = fsl_package_read::source_read::equality_witness(
             unit.emitted_unit.emission(),
             &admitted,
-            &mut joins,
+            joins.bounds(),
+            joins.storage(),
         )
         .expect("the emission equality witness joins");
         let bare = fsl_package_read::bare::BarePackage::new(&admitted)
@@ -364,11 +366,12 @@ mod tests {
                 &mut joins,
             )
             .expect("the actual package supplies admit");
-        let input = fsl_eval::simulation::model::PackageModelInput::of(
+        let input = fsl_eval::simulation::model::PackageModelInput::of_bounded(
             &bare,
             &packages,
             fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-            &mut joins,
+            joins.bounds(),
+            joins.storage(),
         )
         .expect("the original package metadata admits");
         let fixture = FixtureContext::new();

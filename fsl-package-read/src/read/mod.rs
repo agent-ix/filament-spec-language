@@ -267,8 +267,10 @@ fn source_map_has_identity(
 ) -> Result<bool, ImportViewRefusal> {
     let package = &*read.admitted;
     // The keys are rebuilt under the read's own effective limits.
-    let execution = read.effective_limits.native_join_budget();
-    let graph = wire_graph(package, execution.bounds(), execution.storage()).map_err(|error| {
+    let (bounds, storage) = read
+        .effective_limits
+        .execution_resources(&filament_exact::Cancel::new());
+    let graph = wire_graph(package, &bounds, &storage).map_err(|error| {
         ImportViewRefusal::Read {
             package: LibraryName::of_package(package),
             refusal: Box::new(match error {
@@ -689,7 +691,8 @@ pub fn read_checked_package_v2_at(
         )));
     }
     // The read's keys and source map are built under its own limits.
-    let execution = limits.native_join_budget();
+    let (bounds, storage) = limits.execution_resources(&filament_exact::Cancel::new());
+    let (bounds, storage) = (&bounds, &storage);
     match read_checked_package(bytes, limits.for_ir(), evidence) {
         CheckedPackageDispatchResult::AdmittedV2(package) => {
             if package.name() != identity.as_str() {
@@ -702,7 +705,9 @@ pub fn read_checked_package_v2_at(
                     }),
                 });
             }
-            let plan_refusal = match crate::internal::plan_candidate_refusal(&package, &execution) {
+            let plan_refusal = match crate::internal::plan_candidate_refusal_bounded(
+                &package, bounds, storage,
+            ) {
                 Ok(refusal) => refusal,
                 Err(stop) => return Err(stopped_stage_failure(stop)),
             };
@@ -717,7 +722,6 @@ pub fn read_checked_package_v2_at(
                     Err(fault) => refused(fsl_package_base::V2ReadRefusal::Fault(fault)),
                 };
             }
-            let (bounds, storage) = (execution.bounds(), execution.storage());
             let timed_models = match TimedModelNodes::from_admitted(&package, bounds, storage) {
                 Ok(models) => models,
                 Err(TimedModelReadFailure::Stopped(stop)) => return Err(stopped_stage_failure(stop)),
@@ -801,7 +805,9 @@ pub fn read_checked_package_v2_at(
         }
         CheckedPackageDispatchResult::Refused(refusal) => {
             let refusal =
-                match crate::internal::locate_plan_candidate_refusal(bytes, refusal, &execution) {
+                match crate::internal::locate_plan_candidate_refusal_bounded(
+                    bytes, refusal, bounds, storage,
+                ) {
                     Ok(refusal) => refusal,
                     Err(stop) => return Err(stopped_stage_failure(stop)),
                 };

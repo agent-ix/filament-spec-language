@@ -58,7 +58,7 @@ pub enum ZoneSettleRefusal {
         /// The original rule and typed locus, returned unchanged on admission denial.
         rejection: CertificateRejection,
         /// The cumulative request owner's original denial.
-        failure: OutputAdmissionFailure,
+        failure: filament_exact::Stop,
     },
 }
 
@@ -159,9 +159,10 @@ impl ZoneCheckRecord {
         mut self: Box<Self>,
         request_index: fsl_foundation::RequestIndex,
         backend: fsl_foundation::BackendId,
-        owner: &mut OutputAdmission,
-    ) -> Result<(Box<Self>, crate::TerminalRecord), (Box<Self>, OutputAdmissionFailure)> {
-        match self.value.try_split_for_retention(owner) {
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<(Box<Self>, crate::TerminalRecord), (Box<Self>, filament_exact::Stop)> {
+        match self.value.try_split_for_retention(bounds, storage) {
             Ok((native, terminal)) => {
                 self.value = native;
                 let terminal = if matches!(terminal.native_value(), TerminalValue::Refuted)
@@ -475,7 +476,6 @@ fn settle_certificate<'a>(
     inputs: impl FnOnce(&EvalContext<'_>) -> Result<CheckInputs<'a>, ReplayRefusal>,
     non_zeno: Option<NonZeno>,
     ctx: &mut EvalContext<'_>,
-    owner: &mut OutputAdmission,
 ) -> Result<ZoneCheckRecord, ZoneSettleRefusal> {
     let proof = checked_form(stored, ctx)?;
     let inputs = match inputs(ctx) {
@@ -489,7 +489,7 @@ fn settle_certificate<'a>(
         }
         Err(refusal) => Err(refusal),
     };
-    certified(verdict, non_zeno, owner)
+    certified(verdict, non_zeno, ctx)
 }
 
 /// FR-235: settle `item` as one terminal record. The map is exhaustive with
@@ -626,7 +626,7 @@ pub fn settle_zone_check<'a>(
                 ).map_err(|error| ZoneSettleRefusal::ReplayMaterialization(Box::new(error)))?;
             }
             let verdict = check_zone_certificate(certificate, &obligation, &proof, limits, ctx);
-            certified(verdict, stored.non_zeno, output_owner)?
+            certified(verdict, stored.non_zeno, ctx)?
         }
         // FR-160 (FSpec FR-430): a symmetry-reduced proof, which no core
         // checker reads. FR-235's map has no reduced row (spec gap
@@ -935,7 +935,7 @@ pub fn stop_cause(cause: ZoneStop, cancel: &Cancel) -> Option<IncompleteCause> {
 fn certified<O>(
     checked: Result<ZoneCertificateVerdict, ZoneCertificateRefusal<O>>,
     non_zeno: Option<NonZeno>,
-    output_owner: &mut OutputAdmission,
+    ctx: &EvalContext<'_>,
 ) -> Result<ZoneCheckRecord, ZoneSettleRefusal> {
     let mut record = match checked {
         Ok(ZoneCertificateVerdict::Accepted) => ZoneCheckRecord::row(
@@ -951,7 +951,8 @@ fn certified<O>(
         Ok(ZoneCertificateVerdict::Rejected(CertificateRejection { rule, at })) => {
             let at = match fsl_replay_base::proof_result::SharedCertificateLocus::try_new(
                 at,
-                output_owner,
+                ctx.bounds(),
+                ctx.builder(),
             ) {
                 Ok(at) => at,
                 Err((at, failure)) => {
@@ -1057,7 +1058,7 @@ pub fn settle_timed_refinement<'a>(
     let inputs = |ctx: &EvalContext<'_>| refinement_inputs(request, ctx);
     let liveness = match (&outcome.safety, &outcome.liveness) {
         (TimedSafetyOutcome::Holds { certificate, .. }, Some(liveness)) => {
-            let safety = settle_certificate(certificate, inputs, None, ctx, output_owner)?;
+            let safety = settle_certificate(certificate, inputs, None, ctx)?;
             if !matches!(safety.value.native_value(), TerminalValue::Proved { .. }) {
                 return Ok(safety);
             }
@@ -1111,7 +1112,7 @@ fn timed_safety<'a>(
 ) -> Result<ZoneCheckRecord, ZoneSettleRefusal> {
     Ok(match outcome {
         TimedSafetyOutcome::Holds { certificate, .. } => {
-            return settle_certificate(certificate, inputs, None, ctx, output_owner)
+            return settle_certificate(certificate, inputs, None, ctx)
         }
         TimedSafetyOutcome::Violated { counterexample, .. } => {
             return violated(counterexample, replay, output_owner, ctx)

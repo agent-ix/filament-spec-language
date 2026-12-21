@@ -442,16 +442,15 @@ pub fn emit_limit_values(limits: &crate::EmitLimits) -> (u64, u64, u64) {
     )
 }
 
-/// The per-request limits of one checked authoring output owner: the
-/// projected-node bound (`output.projected_nodes`) and the canonical-byte
-/// bound (`emit.output_bytes`) of `limits`.
+/// The checked authoring output owner's per-request projected-node bound
+/// (`output.projected_nodes`). Package encoding uses `emit.output_bytes` from
+/// the original `EmitLimits`.
 #[must_use]
 pub fn output_admission_limits(
     limits: &crate::EmitLimits,
 ) -> fsl_foundation::budget::OutputAdmissionLimits {
     fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: limits.projected_nodes,
-        output_bytes: limits.output_bytes,
+        projected_nodes: limits.projected_nodes,
     }
 }
 

@@ -85,14 +85,12 @@ pub fn replay_strategy(
     package: &CheckedPackageV2,
     request: RealizabilityRequest<'_>,
     witness: &RealizabilityWitness,
-    output: &mut fsl_foundation::budget::OutputAdmission,
     exec: &mut EvalContext<'_>,
 ) -> Result<RealizabilityOutcome, RealizabilityRefusal<ReplayRefusal>> {
     fsl_engine_protocol::protocol_analysis::realize::replay_strategy_observing(
         package,
         request,
         witness,
-        output,
         &AnalyzerRoutePreparation,
         exec,
     )

@@ -2,7 +2,6 @@
 //! Reader-side plan-candidate rule applied to admitted package bytes.
 
 use alloc::vec;
-use filament_contract_model::NativeJoinBudget;
 use filament_exact::Stop;
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2, CheckedTerm};
 
@@ -14,14 +13,6 @@ use filament_contract_model::{CheckedNodeId, CheckedPackageV2, CheckedTerm};
 /// # Errors
 /// The caller's stop, when its bounds, cancellation or storage owner stopped
 /// the refusal's construction; a stop is no refusal of the package.
-pub fn plan_candidate_refusal(
-    package: &CheckedPackageV2,
-    native: &filament_contract_model::NativeJoinBudget,
-) -> Result<Option<filament_contract_model::CheckedPackageRefusal>, filament_exact::Stop> {
-    plan_candidate_refusal_bounded(package, native.bounds(), native.storage())
-}
-
-/// The same plan-candidate rule under route-owned bounds and storage.
 pub fn plan_candidate_refusal_bounded(
     package: &CheckedPackageV2,
     bounds: &filament_exact::Bounds,
@@ -111,15 +102,6 @@ pub fn plan_candidate_refusal_bounded(
 /// The caller's stop, when its bounds, cancellation or storage owner stopped
 /// the location; a stop is no refusal of the package.
 #[ix_trace_rs::string_edge]
-pub fn locate_plan_candidate_refusal(
-    bytes: &[u8],
-    refusal: filament_contract_model::CheckedPackageRefusal,
-    native: &NativeJoinBudget,
-) -> Result<filament_contract_model::CheckedPackageRefusal, Stop> {
-    locate_plan_candidate_refusal_bounded(bytes, refusal, native.bounds(), native.storage())
-}
-
-/// Locate a plan-candidate refusal under route-owned bounds and storage.
 pub fn locate_plan_candidate_refusal_bounded(
     bytes: &[u8],
     refusal: filament_contract_model::CheckedPackageRefusal,

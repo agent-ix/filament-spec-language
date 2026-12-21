@@ -61,9 +61,11 @@ fn equality_witness_materializes_complete_original_rows() {
     let emission = emission();
     let package = native(&emission);
     refuses_without_storage(|budget| {
-        crate::emit::equality_reader::equality_witness(&emission, &package, budget)
+        crate::emit::equality_reader::equality_witness(
+            &emission, &package, budget.bounds(), budget.storage(),
+        )
     });
-    let witness = crate::emit::equality_reader::equality_witness(&emission, &package, &mut ample())
+    let witness = crate::emit::equality_reader::equality_witness(&emission, &package, &bounds, &storage)
         .expect("real witness");
     let applications = emission.equality_producer_identity_rows();
     assert_eq!(witness.applications().len(), applications.len());
@@ -125,7 +127,8 @@ fn enum_and_collection_conversions_preserve_owner_values_under_one_allowance() {
         refuses_without_storage(|budget| {
             fsl_package_base::selected_source_collection_row_to_ir(
                 row,
-                budget,
+                budget.bounds(),
+                budget.storage(),
                 collection_locus(index),
             )
         });
@@ -149,7 +152,8 @@ fn enum_and_collection_conversions_preserve_owner_values_under_one_allowance() {
         .map(|(index, row)| {
             fsl_package_base::selected_source_collection_row_to_ir(
                 row,
-                &mut shared,
+                shared.bounds(),
+                shared.storage(),
                 collection_locus(index),
             )
             .expect("selected collection row")
@@ -238,7 +242,8 @@ fn a_retained_map_never_loses_its_key_or_poisons_another_collection() {
     let mut conversion_budget = ample();
     let converted = fsl_package_base::selected_source_collection_row_to_ir(
         supported,
-        &mut conversion_budget,
+        conversion_budget.bounds(),
+        conversion_budget.storage(),
         collection_locus(supported_index),
     )
     .expect("unrelated map must not poison selected collection conversion");
@@ -265,14 +270,16 @@ fn a_retained_map_never_loses_its_key_or_poisons_another_collection() {
     refuses_without_storage(|budget| {
         fsl_package_base::selected_source_collection_row_to_ir(
             map_row,
-            budget,
+            budget.bounds(),
+            budget.storage(),
             collection_locus(map_index),
         )
     });
     let mut shared = NativeJoinBudget::new(10_000_000, 10_000_000);
     let converted = fsl_package_base::selected_source_collection_row_to_ir(
         map_row,
-        &mut shared,
+        shared.bounds(),
+        shared.storage(),
         collection_locus(map_index),
     )
     .expect("selected map preserves its real key and value");
@@ -282,7 +289,9 @@ fn a_retained_map_never_loses_its_key_or_poisons_another_collection() {
     assert!(matches!(&*converted.value_type, ValueType::Map(_)));
     assert_ne!(converted.key_node.as_ref(), Some(&converted.element_node));
     let original_key = converted.key_node.clone().expect("the original map key");
-    let identity_rows = crate::emit::identity_rows::identity_rows(&maps, &package, &mut shared)
+    let identity_rows = crate::emit::identity_rows::identity_rows(
+        &maps, &package, shared.bounds(), shared.storage(),
+    )
         .expect("authentic record witnesses");
     let identities = identity_rows
         .selected(&package, &mut shared)
@@ -303,9 +312,11 @@ fn a_retained_map_never_loses_its_key_or_poisons_another_collection() {
     missing_key.key_node = None;
     let mut wrong_key = converted.clone();
     wrong_key.key_node = Some(converted.element_node.clone());
+    let conversion = ample();
     let mut misplaced_key = fsl_package_base::selected_source_collection_row_to_ir(
         supported,
-        &mut ample(),
+        conversion.bounds(),
+        conversion.storage(),
         collection_locus(supported_index),
     )
     .expect("the unrelated sequence still converts");
@@ -540,34 +551,36 @@ fn fresh_signed_boundary_payloads_remain_exact_through_the_observed_equality_ada
 fn cold_integer_adapter_controls(emit: &dyn Fn() -> Emission) -> crate::ReadEqualityRows {
     let emission = emit();
     let package = native(&emission);
-    let expected =
-        crate::emit::equality_reader::equality_witness(&emission, &package, &mut ample())
-            .expect("independent complete materialization");
+    let (bounds, storage) = crate::emit::tests::execution();
+    let expected = crate::emit::equality_reader::equality_witness(&emission, &package, &bounds, &storage)
+        .expect("independent complete materialization");
     // A newly built emission holds empty lazy caches. It is built outside
     // observation and is never inspected first.
     let cold = emit();
-    let mut budget = NativeJoinBudget::new(u64::MAX, 0);
+    let no_storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
     let _ = allocation_counter::measure(|| {});
     let mut outcome = None;
     let observed = allocation_counter::measure(|| {
         outcome = Some(crate::emit::equality_reader::equality_witness(
             &cold,
             &package,
-            &mut budget,
+            &bounds,
+            &no_storage,
         ));
     });
     let error = outcome.expect("adapter ran").expect_err("no storage");
     assert_eq!(observed.count_total, 0);
     assert_eq!(observed.bytes_total, 0);
     assert_eq!(error.code(), NativeRowErrorCode::Stopped);
-    assert_eq!(budget.storage().live(), 0);
+    assert_eq!(no_storage.live(), 0);
     let fresh = emit();
     let mut copied = None;
     let admitted = allocation_counter::measure(|| {
         copied = Some(crate::emit::equality_reader::equality_witness(
             &fresh,
             &package,
-            &mut ample(),
+            &bounds,
+            &storage,
         ));
     });
     assert!(

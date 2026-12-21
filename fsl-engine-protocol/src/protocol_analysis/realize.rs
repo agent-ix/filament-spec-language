@@ -26,7 +26,7 @@ use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2};
-use filament_exact::Stop;
+use filament_exact::{Stop, StorageLease};
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelFinding, ModelSystem, TerminalClass};
 use fsl_eval::simulation::protocol::{
@@ -137,14 +137,18 @@ pub trait RealizabilityOperations {
     where
         'model: 'system;
     /// Start a role-observation history.
-    fn history(&self, roles: usize) -> Self::History;
+    fn history(
+        &self,
+        roles: usize,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Self::History, RealizabilityRefusal<Self::ComparisonError>>;
     /// Bind newly live instance captures into a history.
     fn bind<'system, 'model>(
         &self,
         arena: &Self::Arena<'system, 'model>,
         state: &ProtocolState<Sc>,
         history: Self::History,
-        owner: &mut fsl_foundation::budget::OutputAdmission,
+        ctx: &EvalContext<'_>,
     ) -> Result<Self::History, RealizabilityRefusal<Self::ComparisonError>>
     where
         'model: 'system;
@@ -153,7 +157,7 @@ pub trait RealizabilityOperations {
         &self,
         history: &Self::History,
         step: Option<&RoleStep>,
-        owner: &mut fsl_foundation::budget::OutputAdmission,
+        ctx: &EvalContext<'_>,
     ) -> Result<Self::History, RealizabilityRefusal<Self::ComparisonError>>;
     /// Decide whether any role's own history exceeds the bound.
     fn exceeds(&self, history: &Self::History, max_history: u64) -> bool;
@@ -161,7 +165,8 @@ pub trait RealizabilityOperations {
     fn observations(
         &self,
         history: &Self::History,
-        owner: &mut fsl_foundation::budget::OutputAdmission,
+        ctx: &EvalContext<'_>,
+        storage: &mut StorageLease,
     ) -> Result<
         Vec<fsl_replay_base::protocol_analysis::strategy::ObservationClass>,
         RealizabilityRefusal<Self::ComparisonError>,
@@ -171,7 +176,8 @@ pub trait RealizabilityOperations {
         &self,
         arena: &Self::Arena<'system, 'model>,
         transition: &ProtocolTransition,
-        owner: &mut fsl_foundation::budget::OutputAdmission,
+        ctx: &EvalContext<'_>,
+        storage: &mut StorageLease,
     ) -> Result<Option<RoleStep>, RealizabilityRefusal<Self::ComparisonError>>
     where
         'model: 'system;
@@ -349,7 +355,7 @@ where
     #[implements("FSpec-FR-331-AC-87")]
     fn explore(
         &self,
-        output_admission: &mut fsl_foundation::budget::OutputAdmission,
+        storage: &mut StorageLease,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Result<Vec<Node>, RunLimit>, OperationsRefusal<O>> {
         let mut nodes: Vec<Node> = Vec::new();
@@ -366,8 +372,10 @@ where
             .into_iter()
             .enumerate()
             .rev()
-            .map(|(initial, state)| (state, None, initial, 0, self.operations.history(roles)))
-            .collect();
+            .map(|(initial, state)| {
+                Ok((state, None, initial, 0, self.operations.history(roles, ctx)?))
+            })
+            .collect::<Result<_, OperationsRefusal<O>>>()?;
         // Depth first, children in the system's canonical successor order;
         // a child's id is larger than its parent's.
         while let Some((state, parent, initial, depth, seen)) = stack.pop() {
@@ -381,7 +389,7 @@ where
             }
             let seen = self
                 .operations
-                .bind(&self.arena, &state, seen, output_admission)?;
+                .bind(&self.arena, &state, seen, ctx)?;
             let max_live_instances = fsl_eval::simulation::protocol::live_instance_bound(None);
             let instance_bound_reached = self
                 .operations
@@ -398,7 +406,7 @@ where
                 lost: None,
                 leaf: true,
                 value: Value::Cut(Open::Horizon),
-                observations: self.operations.observations(&seen, output_admission)?,
+                observations: self.operations.observations(&seen, ctx, storage)?,
             };
             let finding = finding_value(self.operations.finding_value(&expansion.findings));
             if finding == Some(Value::Lose) {
@@ -438,14 +446,14 @@ where
                 for (at, (transition, next)) in expansion.successors.into_iter().enumerate().rev() {
                     let step =
                         self.operations
-                            .classify(&self.arena, &transition, output_admission)?;
+                            .classify(&self.arena, &transition, ctx, storage)?;
                     stack.push((
                         next,
                         Some((id, at)),
                         initial,
                         depth + 1,
                         self.operations
-                            .extended(&seen, step.as_ref(), output_admission)?,
+                            .extended(&seen, step.as_ref(), ctx)?,
                     ));
                     node.moves.push(Move {
                         step,
@@ -928,7 +936,8 @@ fn search<O: RealizabilityOperations>(
         max_history: admitted.max_history,
         budget,
     };
-    let nodes = match game.explore(output_admission, ctx)? {
+    let mut graph_storage = ctx.builder().reserve(0).map_err(stopped)?;
+    let nodes = match game.explore(&mut graph_storage, ctx)? {
         Ok(nodes) => nodes,
         Err(limit) => return Ok(Settled::Failed(limit)),
     };
@@ -983,7 +992,7 @@ fn search<O: RealizabilityOperations>(
     game.gate(
         key,
         strategies,
-        (admitted.open_range, output_admission),
+        admitted.open_range,
         ctx,
     )
 }
@@ -1004,7 +1013,6 @@ pub fn replay_strategy<O: RealizabilityOperations>(
     package: &CheckedPackageV2,
     request: RealizabilityRequest<'_>,
     witness: &RealizabilityWitness,
-    output_admission: &mut fsl_foundation::budget::OutputAdmission,
     ctx: &mut EvalContext<'_>,
 ) -> Result<RealizabilityOutcome, OperationsRefusal<O>> {
     let budget = request.budget;
@@ -1024,7 +1032,7 @@ pub fn replay_strategy<O: RealizabilityOperations>(
             game.gate(
                 &key,
                 witness.strategies.clone(),
-                (admitted.open_range, output_admission),
+                admitted.open_range,
                 ctx,
             )?
         }
@@ -1223,10 +1231,10 @@ where
         &self,
         key: &ProtocolAnalysisKey,
         strategies: Vec<RoleStrategy>,
-        (open_range, output_admission): (bool, &mut fsl_foundation::budget::OutputAdmission),
+        open_range: bool,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Settled, OperationsRefusal<O>> {
-        let closure = match self.walk(&strategies, output_admission, ctx)? {
+        let closure = match self.walk(&strategies, ctx)? {
             Ok(closure) => closure,
             Err(WalkFailure::Limit(limit)) => return Ok(Settled::Failed(limit)),
             Err(WalkFailure::NotShown) => {
@@ -1253,7 +1261,6 @@ where
     fn walk(
         &self,
         strategies: &[RoleStrategy],
-        output_admission: &mut fsl_foundation::budget::OutputAdmission,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Result<Closure, WalkFailure>, OperationsRefusal<O>> {
         let roles = self.operations.names(&self.arena).roles().len();
@@ -1268,7 +1275,7 @@ where
             .map_err(RealizabilityRefusal::Protocol)?;
         let mut stack: Vec<(ProtocolState<Sc>, usize, O::History)> = Vec::new();
         for state in initial.into_iter().rev() {
-            stack.push((state, 0, self.operations.history(roles)));
+            stack.push((state, 0, self.operations.history(roles, ctx)?));
         }
         while let Some((state, depth, seen)) = stack.pop() {
             visited += 1;
@@ -1279,7 +1286,7 @@ where
             }
             let seen = self
                 .operations
-                .bind(&self.arena, &state, seen, output_admission)?;
+                .bind(&self.arena, &state, seen, ctx)?;
             let (expansion, terminal) = self
                 .operations
                 .system(&self.arena)
@@ -1290,7 +1297,8 @@ where
                 return Ok(Err(WalkFailure::NotShown));
             }
             // A class the table lacks matters only where the role acts.
-            let observations = self.operations.observations(&seen, output_admission)?;
+            let mut storage = ctx.builder().reserve(0).map_err(stopped)?;
+            let observations = self.operations.observations(&seen, ctx, &mut storage)?;
             let committed: Vec<Option<StrategyAction>> = observations
                 .iter()
                 .enumerate()
@@ -1303,7 +1311,7 @@ where
             for (transition, next) in expansion.successors {
                 let step = self
                     .operations
-                    .classify(&self.arena, &transition, output_admission)?;
+                    .classify(&self.arena, &transition, ctx, &mut storage)?;
                 if let Some(step) = &step {
                     match &committed[step.role] {
                         Some(action) if *action == step.action => {}
@@ -1331,7 +1339,7 @@ where
                     next,
                     depth + 1,
                     self.operations
-                        .extended(&seen, step.as_ref(), output_admission)?,
+                        .extended(&seen, step.as_ref(), ctx)?,
                 ));
             }
         }

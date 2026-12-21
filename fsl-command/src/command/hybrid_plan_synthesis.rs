@@ -461,9 +461,7 @@ fn provider_validates_final_mode_candidate(
                 cause: "invalid-result",
             }
         }
-        adapter::HybridCandidateValidationFailure::Stopped(stop) => {
-            super::RunCause::NativeStop(stop)
-        }
+        adapter::HybridCandidateValidationFailure::Stopped(stop) => super::ctx_stop(ctx, stop),
     })
 }
 

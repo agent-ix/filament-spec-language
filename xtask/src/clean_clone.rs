@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use filament_contract_model::{
-    CheckedPackageBudgetedDispatchResult, CheckedPackageEvidenceInsertionError,
-    CheckedPackageRefusalCode,
+    CheckedPackageDispatchResult, CheckedPackageEvidenceInsertionError, CheckedPackageRefusalCode,
 };
+use filament_exact::{Bounds, Cancel, Stop, StorageBudget, StorageClass};
 use ix_trace_rs::implements;
 
 use crate::Outcome;
@@ -121,7 +121,9 @@ enum CloneError {
     #[error("FSL I2 reader refused emitted switch package: {0:?}")]
     ReaderRefused(CheckedPackageRefusalCode),
     #[error("FSL I2 reader did not admit emitted switch package: {0:?}")]
-    ReaderNotAdmitted(Box<CheckedPackageBudgetedDispatchResult>),
+    ReaderNotAdmitted(Box<CheckedPackageDispatchResult>),
+    #[error("FSL I2 reader stopped while reading the emitted switch package: {0:?}")]
+    ReaderStopped(Box<Stop>),
 }
 
 /// Why a test temporary directory could not be created.
@@ -757,9 +759,7 @@ fn run_examples(clone: &Path, home: &Path, target: &Path) -> Result<String, Clon
 
 #[implements("NFR-017-AC-2")]
 fn read_back_switch_package(bytes: &[u8], model_path: &Path) -> Result<(), CloneError> {
-    use filament_contract_model::{
-        CheckedPackageBudgetedDispatchResult as Read, CheckedPackageEvidence, NativeJoinBudget,
-    };
+    use filament_contract_model::{CheckedPackageDispatchResult as Read, CheckedPackageEvidence};
 
     let model = std::fs::read(model_path).map_err(|source| CloneError::ReadSwitchModel {
         path: model_path.to_path_buf(),
@@ -782,16 +782,21 @@ fn read_back_switch_package(bytes: &[u8], model_path: &Path) -> Result<(), Clone
         .insert_domain_package_document("test/orders", model.into_boxed_slice())
         .map_err(CloneError::ModelEvidence)?;
     let extensions = fsl_semantics::library::bundle::DefinitionCatalog::default();
-    let mut budget = NativeJoinBudget::new(1 << 24, 1 << 24).with_read_storage_limit(1 << 24);
-    match fsl_package::read_checked_package_with_extensions(
+    let bounds = Bounds::new(fsl_foundation::default_value_limits(), Cancel::new());
+    let storage = StorageBudget::new(StorageClass::Builder, 1 << 24);
+    match fsl_package::read_checked_package_with_extensions_bounded(
         bytes,
         &evidence,
         &extensions,
         fsl_package::V2ReadLimits::bounded(1 << 24),
-        &mut budget,
-    ) {
+        &bounds,
+        &storage,
+    )
+    .map_err(|stop| CloneError::ReaderStopped(Box::new(stop)))?
+    {
         Read::AdmittedV2(_) => Ok(()),
         Read::Refused(refusal) => Err(CloneError::ReaderRefused(refusal.code)),
+        Read::Stopped(stop) => Err(CloneError::ReaderStopped(Box::new(stop))),
         outcome => Err(CloneError::ReaderNotAdmitted(Box::new(outcome))),
     }
 }

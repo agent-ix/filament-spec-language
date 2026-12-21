@@ -128,16 +128,6 @@ pub trait AnalysisView: sealed::Sealed {
         crate::composition_view::composition_view(self.package(), node, bounds, storage)
     }
 
-    /// Read a composition under the invocation's cumulative native budget.
-    /// Its metered member and reference accessors continue that same budget.
-    fn composition_with_budget(
-        &self,
-        node: &CheckedNodeId,
-        budget: &mut filament_contract_model::NativeJoinBudget,
-    ) -> Result<crate::CompositionView<'_>, crate::CompositionViewRefusal> {
-        crate::composition_view::composition_view_with_budget(self.package(), node, budget)
-    }
-
     /// Resolve an explicitly selected occurrence against this owning package.
     /// An ambiguous multi-region occurrence requires an exact region selector.
     fn occurrence_source(
@@ -167,12 +157,13 @@ pub trait AnalysisView: sealed::Sealed {
         &self,
         coordinate: crate::occurrence_source::BodySourceCoordinate<'_>,
         selected: Option<&fsl_foundation::source::provenance::SourceRegion>,
-        budget: &mut filament_contract_model::NativeJoinBudget,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<
         crate::occurrence_source::OccurrenceSource,
         crate::occurrence_source::UseSourceRefusal,
     > {
-        crate::occurrence_source::body_source(self.package(), coordinate, selected, budget)
+        crate::occurrence_source::body_source(self.package(), coordinate, selected, bounds, storage)
     }
 
     /// Bounded independent path reconstruction is unavailable in the nominated
@@ -182,7 +173,8 @@ pub trait AnalysisView: sealed::Sealed {
     fn use_location_cursor<'p>(
         &'p self,
         _root: &filament_contract_model::CheckedUseLocationRoot,
-        _budget: &mut filament_contract_model::NativeJoinBudget,
+        _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
     ) -> Result<
         filament_contract_model::CheckedUseLocations<'p>,
         crate::occurrence_source::UseSourceRefusal,
@@ -194,18 +186,19 @@ pub trait AnalysisView: sealed::Sealed {
         )
     }
 
-    /// Resolve one exact consuming root/visit under the invocation's original
-    /// native allowance. The admitted row selects its source region explicitly.
+    /// Resolve one exact consuming root/visit under the invocation's bounds
+    /// and storage. The admitted row selects its source region explicitly.
     #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-67")]
     fn use_source(
         &self,
         coordinate: crate::occurrence_source::UseSourceCoordinate<'_>,
-        budget: &mut filament_contract_model::NativeJoinBudget,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<
         crate::occurrence_source::OccurrenceSource,
         crate::occurrence_source::UseSourceRefusal,
     > {
-        crate::occurrence_source::use_source(self.package(), coordinate, budget)
+        crate::occurrence_source::use_source(self.package(), coordinate, bounds, storage)
     }
 
     /// The model identities the package selects, ascending (FR-533).

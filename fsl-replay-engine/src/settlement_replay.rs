@@ -87,6 +87,7 @@ enum PreparedTraceReplay<'a> {
         supply: Option<HandoffSupply<'a>>,
         emission_selections: Vec<fsl_package_base::TemporalClockSelection>,
         native_clause: bool,
+        storage: filament_exact::StorageLease,
     },
     Retained,
 }
@@ -226,6 +227,7 @@ impl<'a> TraceReplayData<'a> {
             retained_clause,
         } = subject;
         replay::poll_cancel(ctx)?;
+        let mut wire_storage = ctx.builder().reserve(0).map_err(ReplayRefusal::ValueMaterialization)?;
         let (package, dependencies, byte_provision, supply, emission_selections) = match (
             self.route,
             selected.package,
@@ -251,7 +253,7 @@ impl<'a> TraceReplayData<'a> {
                     match native.emission {
                         fsl_package_base::AnalysisEmission::GraphOnly { graph, .. } => {
                             fsl_replay_certificate_check::certificate::clock_selection::validate_retained_declaration(selected, claim, &graph, clocks.rows(), ctx)?;
-                            bind_trace_limits(self.stage_limits, selected.limits, identity, owner)?;
+                            bind_trace_limits(self.stage_limits, selected.limits, identity, owner, ctx, &mut wire_storage)?;
                             return Ok(PreparedTraceReplay::Retained);
                         }
                         fsl_package_base::AnalysisEmission::Refused(refusal) => {
@@ -286,7 +288,7 @@ impl<'a> TraceReplayData<'a> {
                     fsl_package_base::AnalysisEmission::GraphOnly { graph, refusal } => {
                         if let Some(claim) = retained_clause {
                             fsl_replay_certificate_check::certificate::clock_selection::validate_retained_declaration(selected, claim, &graph, clocks.rows(), ctx)?;
-                            bind_trace_limits(self.stage_limits, selected.limits, identity, owner)?;
+                            bind_trace_limits(self.stage_limits, selected.limits, identity, owner, ctx, &mut wire_storage)?;
                             return Ok(PreparedTraceReplay::Retained);
                         }
                         return Err(ReplayRefusal::Provision(Box::new(
@@ -334,7 +336,7 @@ impl<'a> TraceReplayData<'a> {
             EnvelopeSource::ModelTrace => ReplaySource::ModelTrace,
             _ => return Err(fault("settlement-replay-source-is-trace")),
         };
-        let stage_limits = bind_trace_limits(self.stage_limits, selected.limits, identity, owner)?;
+        let stage_limits = bind_trace_limits(self.stage_limits, selected.limits, identity, owner, ctx, &mut wire_storage)?;
         let wire = ReplayRequestWire {
             package,
             dependencies,
@@ -363,13 +365,14 @@ impl<'a> TraceReplayData<'a> {
                 .map(|domain| domain.checked_copy(ctx.bounds(), ctx.builder()))
                 .collect::<Result<_, _>>()
                 .map_err(|stop| replay::stop_refusal(ctx, stop))?,
-            documents: documents(selected, &self.excluded_documents, owner)?,
+            documents: documents(selected, &self.excluded_documents, owner, ctx, &mut wire_storage)?,
         };
         Ok(PreparedTraceReplay::Wire {
             wire: Box::new(wire),
             supply,
             emission_selections,
             native_clause: retained_clause.is_some_and(|claim| fsl_replay_certificate_check::certificate::clock_selection::requires_checked_source_replay(selected, claim)),
+            storage: wire_storage,
         })
     }
 
@@ -519,6 +522,7 @@ impl<'a> TraceReplayData<'a> {
                 supply,
                 emission_selections,
                 native_clause,
+                storage: _wire_storage,
             } => {
                 if native_clause {
                     replay::replay_checked_source_model_trace(
@@ -647,6 +651,7 @@ impl<'a> TraceReplayData<'a> {
             supply,
             emission_selections,
             native_clause: _,
+            storage: _wire_storage,
         } = self.wire(
             TraceWireSubject {
                 selected: &native.model,
@@ -827,8 +832,10 @@ fn bind_trace_limits(
     subject: fsl_eval::simulation::model::SubjectRunLimits,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     owner: &mut OutputAdmission,
+    ctx: &EvalContext<'_>,
+    storage: &mut filament_exact::StorageLease,
 ) -> Result<std::collections::BTreeMap<String, u64>, ReplayRefusal> {
-    let mut stage = crate::graph_settlement_replay::bind_subject_limits(stage, subject, owner)?;
+    let mut stage = crate::graph_settlement_replay::bind_subject_limits(stage, subject, owner, ctx, storage)?;
     crate::graph_settlement_replay::bind_settings(
         &mut stage,
         &[(
@@ -836,6 +843,8 @@ fn bind_trace_limits(
             identity.input_bytes,
         )],
         owner,
+        ctx,
+        storage,
     )?;
     Ok(stage)
 }
@@ -901,16 +910,22 @@ pub(crate) fn documents(
     selected: &CheckedSubject<'_>,
     excluded: &[DocumentRef],
     owner: &mut OutputAdmission,
+    ctx: &EvalContext<'_>,
+    storage: &mut filament_exact::StorageLease,
 ) -> Result<Vec<Vec<u8>>, ReplayRefusal> {
     let mut result = Vec::new();
     for document in selected.binding.packages.values() {
-        let mut counter = ByteCount(0);
-        serde_json::to_writer(&mut counter, document.tree()).expect("JSON length is measurable");
-        admit(&mut result, counter.0, owner)?;
+        let mut counter = ByteCount { bytes: 0, bounds: ctx.bounds(), stop: None };
+        let measured = serde_json::to_writer(&mut counter, document.tree());
+        if let Some(stop) = counter.stop {
+            return Err(replay::stop_refusal(ctx, stop));
+        }
+        measured.map_err(|_| ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
+        admit(&mut result, counter.bytes, owner, storage)?;
         let mut bytes = Vec::new();
-        bytes.try_reserve_exact(counter.0).map_err(|_| {
+        bytes.try_reserve_exact(counter.bytes).map_err(|_| {
             ReplayRefusal::ReplayMaterializationHostAllocationFailed {
-                requested: counter.0,
+                requested: counter.bytes,
             }
         })?;
         serde_json::to_writer(&mut bytes, document.tree())
@@ -918,10 +933,11 @@ pub(crate) fn documents(
         result.push(bytes);
     }
     for (name, bytes) in selected.binding.snapshots {
+        replay::poll_cancel(ctx)?;
         if excluded.contains(name) {
             continue;
         }
-        admit(&mut result, bytes.len(), owner)?;
+        admit(&mut result, bytes.len(), owner, storage)?;
         let mut retained = Vec::new();
         retained.try_reserve_exact(bytes.len()).map_err(|_| {
             ReplayRefusal::ReplayMaterializationHostAllocationFailed {
@@ -939,20 +955,15 @@ fn admit(
     output: &mut Vec<Vec<u8>>,
     bytes: usize,
     owner: &mut OutputAdmission,
+    storage: &mut filament_exact::StorageLease,
 ) -> Result<(), ReplayRefusal> {
-    let work = u64::try_from(bytes)
-        .ok()
-        .and_then(|n| n.checked_add(1))
-        .ok_or(ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
     owner
-        .admit_work(work)
+        .admit_projected_nodes(1)
         .map_err(ReplayRefusal::OutputAdmission)?;
     let initialized = bytes
         .checked_add(std::mem::size_of::<Vec<u8>>())
         .ok_or(ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
-    owner
-        .admit_output_materialization(initialized)
-        .map_err(ReplayRefusal::OutputAdmission)?;
+    reserve_wire_storage(storage, initialized)?;
     output.try_reserve_exact(1).map_err(|_| {
         ReplayRefusal::ReplayMaterializationHostAllocationFailed {
             requested: initialized,
@@ -960,11 +971,29 @@ fn admit(
     })
 }
 
-struct ByteCount(usize);
-impl std::io::Write for ByteCount {
+pub(crate) fn reserve_wire_storage(
+    storage: &mut filament_exact::StorageLease,
+    bytes: usize,
+) -> Result<(), ReplayRefusal> {
+    let needed = storage.bytes()
+        .checked_add(filament_exact::length_amount(bytes))
+        .ok_or(ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
+    storage.resize(needed).map_err(ReplayRefusal::ValueMaterialization)
+}
+
+struct ByteCount<'a> {
+    bytes: usize,
+    bounds: &'a filament_exact::Bounds,
+    stop: Option<filament_exact::Stop>,
+}
+impl std::io::Write for ByteCount<'_> {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0 = self
-            .0
+        if let Err(stop) = self.bounds.poll() {
+            self.stop = Some(stop);
+            return Err(std::io::Error::other("replay document sizing stopped"));
+        }
+        self.bytes = self
+            .bytes
             .checked_add(bytes.len())
             .ok_or_else(|| std::io::Error::other("JSON byte count overflow"))?;
         Ok(bytes.len())

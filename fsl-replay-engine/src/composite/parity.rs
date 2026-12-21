@@ -78,7 +78,6 @@ fn prepare(
     packages: &ModelPackageInput,
     claim: &CompositeParityClaim,
     replay_limits: ReplayLimits,
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Prepared, ReplayRefusal> {
     ctx.poll().map_err(ReplayRefusal::Stopped)?;
@@ -92,7 +91,7 @@ fn prepare(
         &request,
         limits.observation,
         ctx,
-        output_owner,
+        ctx.builder(),
     )?;
     let compiled =
         recompile::<fsl_package::UseEmissionBudget>(&request, packages, &limits, ctx.route())?;
@@ -284,7 +283,6 @@ pub fn replay_composite_parity(
     falsified: FalsifiedParity,
     replay_limits: ReplayLimits,
     cancel: &Cancel,
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<CompositeParityReport, ReplayRefusal> {
     // The identity is built before anything is decoded, under the claim's
     // own value limits over the caller's handle; a stop is carried.
@@ -307,7 +305,6 @@ pub fn replay_composite_parity(
             packages,
             &claim,
             replay_limits,
-            output_owner,
             &mut ctx,
         )?;
         falsified_rows(&prepared, &claim, &identity, falsified, &ctx)
@@ -567,7 +564,6 @@ pub fn settle_verified_shadow(
     verified: VerifiedShadow,
     replay_limits: ReplayLimits,
     cancel: &Cancel,
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<VerifiedShadowReport, ReplayRefusal> {
     // As in `replay_composite_parity`: the identity precedes decoding.
     let identity_bounds = fsl_replay_spine::route::route_bounds(claim.limits, cancel);
@@ -591,7 +587,6 @@ pub fn settle_verified_shadow(
             packages,
             &claim,
             replay_limits,
-            output_owner,
             &mut ctx,
         )
     });

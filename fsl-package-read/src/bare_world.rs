@@ -120,29 +120,8 @@ impl BareWorld {
         Ok(self)
     }
 
-    /// Restore dense-model data declarations through S3's production
-    /// assembly over the already admitted model views and authenticated time
-    /// declarations. The model retains its normalization owners and meters.
+    /// Restore dense model data through S3's assembly under caller bounds and storage.
     #[implements("FR-940-AC-67", "FR-940-AC-78")]
-    pub fn read_dense_model_data(
-        &mut self,
-        model: &mut fsl_semantics::model::state::StateModel,
-        sources: &[fsl_semantics::source::ModelTimeSource],
-        units: &BTreeMap<String, filament_exact::UnitId>,
-        budget: &mut filament_contract_model::NativeJoinBudget,
-    ) -> Result<(), BareStateObjectFailure> {
-        use filament_contract_model::CheckedTraversalBudget;
-        let (bounds, storage) = (budget.bounds(), budget.storage());
-        let types = model.read_dense_data_types(sources, units, bounds, storage)?;
-        self.types = std::sync::Arc::new(
-            types
-                .checked_copy(bounds, storage)
-                .map_err(BareStateObjectFailure::Stopped)?,
-        );
-        Ok(())
-    }
-
-    /// Direct bounds and storage owner variant of dense model restoration.
     pub fn read_dense_model_data_bounded(
         &mut self,
         model: &mut fsl_semantics::model::state::StateModel,
@@ -176,27 +155,6 @@ impl BareWorld {
     /// [`BareStateObjectFailure::Stopped`] when the caller's bounds stop the
     /// read; otherwise the model's own admission or assembly refusal.
     #[implements("FR-940-AC-66", "FR-940-AC-67", "FR-940-AC-77", "FR-1044-AC-16")]
-    pub fn read_state_object_types(
-        &mut self,
-        model: &mut fsl_semantics::model::state::StateModel,
-        units: &BTreeMap<String, filament_exact::UnitId>,
-        budget: &mut filament_contract_model::NativeJoinBudget,
-    ) -> Result<filament_checked::model::operation::OperationTable, BareStateObjectFailure> {
-        use filament_contract_model::CheckedTraversalBudget;
-        let (bounds, storage) = (budget.bounds(), budget.storage());
-        let types = model.read_state_object_types(units, bounds, storage)?;
-        self.types = std::sync::Arc::new(
-            types
-                .checked_copy(bounds, storage)
-                .map_err(BareStateObjectFailure::Stopped)?,
-        );
-        model
-            .operation_table(units, bounds, storage)
-            .map_err(BareStateObjectFailure::Assembly)
-    }
-
-    /// Bounded equivalent of [`Self::read_state_object_types`] for a route
-    /// that owns bounds and storage directly.
     pub fn read_state_object_types_bounded(
         &mut self,
         model: &mut fsl_semantics::model::state::StateModel,
@@ -495,19 +453,6 @@ impl BarePackage<'_> {
         self.world_of(false, true, bounds, storage)
     }
 
-    /// Construct the same package world while charging every actual native
-    /// type-environment work request to the caller's cumulative ledger before
-    /// semantic-value performs it.
-    #[ix_trace_rs::string_edge]
-    #[implements("FR-1044-AC-16")]
-    pub fn world_with_native_budget(
-        &self,
-        budget: &mut filament_contract_model::NativeJoinBudget,
-    ) -> Result<BareWorld, BareSelectionFailure> {
-        use filament_contract_model::CheckedTraversalBudget;
-        self.world_of(false, true, budget.bounds(), budget.storage())
-    }
-
     /// [`Self::world`] with the object types of the package's source-object
     /// rows declared in its type environment, so an operation of a source
     /// type resolves in it (FR-569). A type declared this way has no field.
@@ -523,18 +468,6 @@ impl BarePackage<'_> {
         storage: &filament_exact::StorageBudget,
     ) -> Result<BareWorld, BareSelectionFailure> {
         self.world_of(true, true, bounds, storage)
-    }
-
-    /// [`Self::world_with_native_budget`] with the package's source-object
-    /// declarations included in the same owning environment.
-    #[ix_trace_rs::string_edge]
-    #[implements("FR-1044-AC-16")]
-    pub fn world_with_source_objects_and_native_budget(
-        &self,
-        budget: &mut filament_contract_model::NativeJoinBudget,
-    ) -> Result<BareWorld, BareSelectionFailure> {
-        use filament_contract_model::CheckedTraversalBudget;
-        self.world_of(true, true, budget.bounds(), budget.storage())
     }
 
     #[implements("FR-531-AC-62", "FR-106-AC-72")]

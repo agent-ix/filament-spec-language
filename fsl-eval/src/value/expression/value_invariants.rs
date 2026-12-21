@@ -631,7 +631,7 @@ fn evaluate_checked(
 /// The one walker: pair every value with each invariant that applies to its
 /// type, order the pairs by path and clause key, and run each body through
 /// `run` under the one context, stopping at the first kernel stop.
-/// The caller's shared output owner funds path comparisons and row movement.
+/// The caller's output owner admits path nodes during comparisons.
 #[implements("FR-366-AC-4", "FSpec-FR-331-AC-87")]
 fn evaluate_values<I: ValueInvariant>(
     invariants: &[I],
@@ -662,11 +662,6 @@ fn evaluate_values<I: ValueInvariant>(
                 runtime_value_path_cmp(&left.path, &right.path, ctx.bounds(), ctx.builder(), owner)
                     .map_err(ValueInvariantEvaluationFailure::PathComparison)?;
             let order = if order.is_eq() {
-                owner.admit_work(1).map_err(|failure| {
-                    ValueInvariantEvaluationFailure::PathComparison(
-                        RuntimeValuePathCompareFailure::Admission(failure),
-                    )
-                })?;
                 left_clause.clause().cmp(right_clause.clause())
             } else {
                 order
@@ -674,11 +669,6 @@ fn evaluate_values<I: ValueInvariant>(
             if order.is_le() {
                 break;
             }
-            owner.admit_work(1).map_err(|failure| {
-                ValueInvariantEvaluationFailure::PathComparison(
-                    RuntimeValuePathCompareFailure::Admission(failure),
-                )
-            })?;
             tasks.swap(position - 1, position);
             position -= 1;
         }
@@ -819,8 +809,7 @@ mod funded_order_tests {
     #[trace("FSpec-FR-331-AC-87")]
     fn typed_map_key_paths_are_ordered_before_evaluating_invariants() {
         let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 10_000,
-            output_bytes: 10_000,
+            projected_nodes: 10_000,
         });
         let bounds = Bounds::new(value_limits(), Cancel::new());
         let mut ctx = route(&bounds);
@@ -843,15 +832,14 @@ mod funded_order_tests {
                     if key == &Integer::from(expected)
             ));
         }
-        assert!(owner.work_units() > 0);
+        assert!(owner.projected_nodes() > 0);
     }
 
     #[test]
     #[trace("FSpec-FR-331-AC-87")]
     fn denied_path_ordering_keeps_the_original_owner_failure() {
         let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 10_000,
+            projected_nodes: 0,
         });
         let bounds = Bounds::new(value_limits(), Cancel::new());
         let result = evaluate_values(
@@ -867,22 +855,21 @@ mod funded_order_tests {
         assert!(matches!(
             result,
             Err(ValueInvariantEvaluationFailure::PathComparison(
-                RuntimeValuePathCompareFailure::Admission(OutputAdmissionFailure::Work {
+                RuntimeValuePathCompareFailure::Admission(OutputAdmissionFailure::ProjectedNodes {
                     limit: 0,
                     consumed: 0,
                     ..
                 })
             ))
         ));
-        assert_eq!(owner.work_units(), 0);
+        assert_eq!(owner.projected_nodes(), 0);
     }
 
     #[test]
     #[trace("FSpec-FR-331-AC-87")]
     fn incomparable_map_keys_stop_ordering_instead_of_becoming_equal() {
         let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 10_000,
-            output_bytes: 10_000,
+            projected_nodes: 10_000,
         });
         let bounds = Bounds::new(value_limits(), Cancel::new());
         let result = evaluate_values(
@@ -907,8 +894,7 @@ mod funded_order_tests {
     #[trace("FSpec-FR-331-AC-87")]
     fn a_kernel_stop_ends_the_evaluation_at_the_stopped_invariant() {
         let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 10_000,
-            output_bytes: 10_000,
+            projected_nodes: 10_000,
         });
         let bounds = Bounds::new(value_limits(), Cancel::new());
         let mut ctx = route(&bounds);

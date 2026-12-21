@@ -40,7 +40,7 @@ use crate::reader_protocol_projection::preparation::native_type::{
 };
 use crate::reader_protocol_projection::{declared_value_type, TypeError, TypeReader};
 use crate::BarePackage;
-use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
+use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
 
 mod funding;
 
@@ -688,40 +688,17 @@ impl BarePackage<'_> {
         ordinary(self.source_model_inputs_in(Route::Plain(bounds, storage), None))
     }
 
-    /// Construct the same carried source rows under the invocation's original
-    /// bounds, cancellation handle and live storage owner.
-    ///
-    /// # Errors
-    /// Shared fact faults and the original first preparation stop remain
-    /// distinct; model-local fact faults stay beside their own unit.
+    /// Read source facts through the available canonical keys under the caller's bounds.
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
-    #[cfg(feature = "test-support")]
-    pub fn source_model_inputs_with_native_budget(
+    pub fn source_model_inputs_prepared(
         &self,
-        budget: &mut NativeJoinBudget,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
         keys: Option<&fsl_package_base::wire_id::WireGraph>,
     ) -> Result<Vec<SourceModelInput>, SourceModelInputReadError> {
-        self.source_model_inputs_native(budget, keys)
-    }
-
-    #[implements("FR-940-AC-67", "FR-940-AC-77")]
-    #[cfg(not(feature = "test-support"))]
-    pub(crate) fn source_model_inputs_with_native_budget(
-        &self,
-        budget: &mut NativeJoinBudget,
-        keys: Option<&fsl_package_base::wire_id::WireGraph>,
-    ) -> Result<Vec<SourceModelInput>, SourceModelInputReadError> {
-        self.source_model_inputs_native(budget, keys)
-    }
-
-    #[implements("FR-940-AC-67", "FR-940-AC-77")]
-    fn source_model_inputs_native(
-        &self,
-        budget: &mut NativeJoinBudget,
-        keys: Option<&fsl_package_base::wire_id::WireGraph>,
-    ) -> Result<Vec<SourceModelInput>, SourceModelInputReadError> {
-        let native = NativeTypePreparation::new(InputPreparation::of(
-            budget,
+        let native = NativeTypePreparation::new(InputPreparation::new(
+            bounds,
+            storage,
             NativeJoinLocus {
                 source: NativeJoinLocusSource::Package,
                 form: "source-model-input",

@@ -2,11 +2,11 @@
 //! FR-531: derive reader identity rows from the producer emission.
 
 use filament_contract_model::{
-    NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource, SelectedExactDeclarationRow,
+    ExactTypeProjectionBoundedError, NativeJoinLocus, NativeJoinLocusSource, SelectedExactDeclarationRow,
     SelectedExactFieldRow, SelectedExactIdentities, SelectedExactIdentity, SelectedSourceObjectRow,
     SelectedSourceOperationRow, SelectedSourceRecordRow, SelectedSourceUnionRow,
 };
-use filament_exact::{EffectiveId, MemberId, MemberOwner, PathSegmentView};
+use filament_exact::{Bounds, EffectiveId, MemberId, MemberOwner, PathSegmentView, StorageBudget};
 use fsl_package_base::{Emission, SelectedSourceRecordRow as PackageSourceRecordRow};
 use ix_trace_rs::implements;
 
@@ -29,15 +29,20 @@ macro_rules! test_support_api {
 pub fn identity_rows(
     emission: &Emission,
     package: &filament_contract_model::CheckedPackageV2,
-    owner: &mut NativeJoinBudget,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<ReadIdentityRows, IdentityFileRefusal> {
-    // The ledger stays open across the provider join, which borrows the owner.
-    let (bounds, storage) = (owner.bounds().clone(), owner.storage().clone());
-    let mut ledger = NativeLedger::new(&bounds, &storage)
+    // Keep the producer rows reserved across the IR join.
+    let mut ledger = NativeLedger::new(bounds, storage)
         .map_err(crate::row_ledger::stopped("identity_rows"))?;
     let (declarations, fields) = identity_input_rows(emission, &mut ledger)?;
-    let joined = SelectedExactIdentities::from_stage_rows(package, declarations, fields, owner)
-        .map_err(|error| IdentityFileRefusal::Native(Box::new(error)))?;
+    let joined =
+        SelectedExactIdentities::from_stage_rows_bounded(package, declarations, fields, bounds, storage)
+            .map_err(|error| match error {
+                ExactTypeProjectionBoundedError::Refused(error) => IdentityFileRefusal::Native(Box::new(error)),
+                ExactTypeProjectionBoundedError::Stopped(stop) =>
+                    crate::row_ledger::stopped("identity_rows")(stop).into(),
+            })?;
     identity_output_rows(emission, package, &joined, &mut ledger)
 }
 

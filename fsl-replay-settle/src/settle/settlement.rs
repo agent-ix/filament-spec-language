@@ -67,9 +67,10 @@ pub trait TerminalRecordSettlement: Sized {
         request_index: RequestIndex,
         backend: BackendId,
         record: crate::model_check::graph_settle::StateGraphRecord,
-        owner: &mut fsl_foundation::budget::OutputAdmission,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<(Self, crate::model_check::graph_settle::StateGraphRecord),
-        Box<(crate::model_check::graph_settle::StateGraphRecord, fsl_foundation::budget::OutputAdmissionFailure)>>;
+        Box<(crate::model_check::graph_settle::StateGraphRecord, filament_exact::Stop)>>;
     /// FR-203: a `proved` record with basis `ExactValue` for an exact
     /// probability the EN-5 certificate checker accepted. The accepted check
     /// is the only evidence taken: its value is the record's value, and a
@@ -152,7 +153,8 @@ pub trait TerminalRecordSettlement: Sized {
         request_index: RequestIndex,
         backend: BackendId,
         record: Box<HyperRecord>,
-        owner: &mut fsl_foundation::budget::OutputAdmission,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<(Self, Box<HyperRecord>), HyperTerminalRetentionError>;
 
 }
@@ -467,11 +469,12 @@ impl TerminalRecordSettlement for TerminalRecord {
         request_index: RequestIndex,
         backend: BackendId,
         record: crate::model_check::graph_settle::StateGraphRecord,
-        owner: &mut fsl_foundation::budget::OutputAdmission,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<(Self, crate::model_check::graph_settle::StateGraphRecord),
-        Box<(crate::model_check::graph_settle::StateGraphRecord, fsl_foundation::budget::OutputAdmissionFailure)>>
+        Box<(crate::model_check::graph_settle::StateGraphRecord, filament_exact::Stop)>>
     {
-        record.retain_terminal(request_index, backend, owner)
+        record.retain_terminal(request_index, backend, bounds, storage)
     }
     fn proved_by_exact_certificate(
         request_index: RequestIndex,
@@ -620,7 +623,8 @@ impl TerminalRecordSettlement for TerminalRecord {
         request_index: RequestIndex,
         backend: BackendId,
         mut record: Box<HyperRecord>,
-        owner: &mut fsl_foundation::budget::OutputAdmission,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<(Self, Box<HyperRecord>), HyperTerminalRetentionError> {
         if matches!(record.value.native_value(), TerminalValue::Refuted)
             && record.counterexample.is_none()
@@ -637,7 +641,7 @@ impl TerminalRecordSettlement for TerminalRecord {
             });
         }
         let value = record.value;
-        match value.try_split_for_retention(owner) {
+        match value.try_split_for_retention(bounds, storage) {
             Ok((native, terminal)) => {
                 record.value = native;
                 Ok((of_value(request_index, backend, terminal), record))
@@ -684,7 +688,7 @@ pub enum HyperTerminalRetentionError {
         /// The same report box restored with its original value.
         original: Box<HyperRecord>,
         /// The original cumulative output-admission failure.
-        failure: fsl_foundation::budget::OutputAdmissionFailure,
+        failure: filament_exact::Stop,
     },
 }
 

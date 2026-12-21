@@ -35,14 +35,14 @@ pub enum RefinementTraceSettlement {
 /// Cloning this handle never copies the settlement or its disagreement.
 #[derive(Clone, Debug)]
 pub struct RetainedRefinementReplayParity {
-    original: std::sync::Arc<RefinementTraceSettlement>,
+    original: super::SharedOutput<RefinementTraceSettlement>,
 }
 
 impl RetainedRefinementReplayParity {
     /// Borrow the disagreement from the checked original settlement.
     #[implements("FR-630-AC-14")]
     pub fn cause(&self) -> &DisagreementCause {
-        match self.original.as_ref() {
+        match self.original.as_ref().as_ref() {
             RefinementTraceSettlement::Inconclusive(cause) => cause,
             _ => unreachable!("the retained source was checked before construction"),
         }
@@ -57,17 +57,17 @@ pub trait RetainedRefinementReplayParityExt: Sized {
     /// not allocate or charge an owner. Other variants are returned unchanged
     /// rather than reclassified as replay parity.
     fn new(
-        original: std::sync::Arc<RefinementTraceSettlement>,
-    ) -> Result<Self, std::sync::Arc<RefinementTraceSettlement>>;
+        original: super::SharedOutput<RefinementTraceSettlement>,
+    ) -> Result<Self, super::SharedOutput<RefinementTraceSettlement>>;
 }
 
 impl RetainedRefinementReplayParityExt for RetainedRefinementReplayParity {
     #[implements("FR-630-AC-14")]
     fn new(
-        original: std::sync::Arc<RefinementTraceSettlement>,
-    ) -> Result<Self, std::sync::Arc<RefinementTraceSettlement>> {
+        original: super::SharedOutput<RefinementTraceSettlement>,
+    ) -> Result<Self, super::SharedOutput<RefinementTraceSettlement>> {
         if matches!(
-            original.as_ref(),
+            original.as_ref().as_ref(),
             RefinementTraceSettlement::Inconclusive(_)
         ) {
             Ok(Self { original })

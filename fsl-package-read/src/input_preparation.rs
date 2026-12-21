@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Borrowed native admission for preparing the invocation's existing inputs.
 
-use filament_contract_model::{
-    CheckedNodeComparisonError, CheckedTraversalBudget, NativeJoinBudget, NativeJoinLocus,
-};
+use filament_contract_model::{CheckedNodeComparisonError, CheckedTraversalBudget, NativeJoinLocus};
 use filament_exact::{Bounds, CancelCause, Needed, PhysicalStop, Stop, StorageBudget, StorageLease};
 use ix_trace_rs::implements;
 
@@ -183,8 +181,9 @@ impl<'a> InputPreparation<'a> {
     }
 
     /// Borrow a native join budget's bounds and storage owner at this coordinate.
+    #[cfg(any(test, feature = "test-support"))]
     #[implements("FR-940-AC-67", "FR-940-AC-76")]
-    pub fn of(budget: &'a NativeJoinBudget, locus: NativeJoinLocus) -> Self {
+    pub fn of(budget: &'a filament_contract_model::NativeJoinBudget, locus: NativeJoinLocus) -> Self {
         Self::new(budget.bounds(), budget.storage(), locus)
     }
 
