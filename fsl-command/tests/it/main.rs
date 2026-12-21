@@ -86,6 +86,17 @@ mod short_circuit_integer_division;
 mod spill_ceiling;
 #[path = "../support/mod.rs"]
 pub(crate) mod support;
+
+/// Read package documents under a fresh bounded fixture context.
+pub(crate) fn fixture_package_input<'a>(
+    documents: impl IntoIterator<Item = &'a [u8]>,
+) -> Result<
+    fsl_model_intake::ModelPackageInput,
+    fsl_semantics::model::intake::ReadFailure<fsl_semantics::model::intake::ModelRefusal>,
+> {
+    let context = fsl_replay_base::test_support::FixtureContext::new();
+    fsl_model_intake::package_input(documents, context.bounds(), context.storage())
+}
 mod temporal_clause_run;
 mod temporal_owner_cohort;
 mod wire_schema;

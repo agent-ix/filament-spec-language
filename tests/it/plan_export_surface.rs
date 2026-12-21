@@ -1571,7 +1571,6 @@ fn an_export_outcome_document_has_operation_export() {
 #[test]
 #[trace("TC-2996", "FR-865-AC-7")]
 fn an_export_outcome_renders_as_four_lines() {
-    use filament_exact::Cancel;
     use fsl_inspect::{render_outcome, RenderForm, RenderSources};
     let directory = tempfile::tempdir().unwrap();
     let path = counter_request(
@@ -1581,12 +1580,14 @@ fn an_export_outcome_renders_as_four_lines() {
     );
     let (_, value, outcome) = run_path(&path, &fsl_command::command::RequestOverrides::default());
     let document = outcome.expect("an outcome document");
+    let render_context = fsl_replay::test_support::FixtureContext::new();
     let rendered = render_outcome(
         &document,
         RenderForm::Text,
         &RenderSources::from_sources(Vec::new()),
         fsl_replay::RenderLimits::default(),
-        &Cancel::new(),
+        render_context.bounds(),
+        render_context.storage(),
     )
     .expect("the document renders");
     let text = rendered.value().as_str().to_owned();

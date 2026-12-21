@@ -295,7 +295,7 @@ fn compile_accepts_a_multi_unit_program_array() {
         })
         .collect();
     let admitted = fsl_replay::spine::admit_parsed_unit_list(parsed, &dependencies).unwrap();
-    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let packages = crate::fixture_package_input(std::iter::empty::<&[u8]>()).unwrap();
     let models =
         fsl_replay::spine::select_units(&admitted, &packages, limits.model, limits.source, &cancel)
             .unwrap()
@@ -734,7 +734,7 @@ fn a_complete_v1_request_with_a_domain_package_locks_its_model_selection() {
         fsl_foundation::SourceIdentity::new("agent-ix", "test:spine"),
         "program.native",
         &program,
-        &fsl_model_intake::package_input([document.as_slice()]).unwrap(),
+        &crate::fixture_package_input([document.as_slice()]).unwrap(),
         &fsl_replay::spine::DependencyInput::default(),
     )
     .unwrap();
@@ -1038,7 +1038,7 @@ fn published_case_mismatches(group: &str) -> (Vec<String>, usize) {
             apply_published_patch(&mut document, operation);
         }
         let bytes = document.to_string();
-        let parsed = fsl_model_intake::package_input([bytes.as_bytes()]);
+        let parsed = crate::fixture_package_input([bytes.as_bytes()]);
         let causes = fsl_model_intake::parse_document_with_causes(
             bytes.as_bytes(),
             fsl_model_intake::IntakeLimits::default(),
@@ -1363,7 +1363,7 @@ fn refinement_internals_compile_matches_the_spine_composition() {
             .collect();
         let admitted = fsl_replay::spine::admit_parsed_unit_list(parsed, &dependencies).unwrap();
         let packages =
-            fsl_model_intake::package_input(documents.iter().map(Vec::as_slice)).unwrap();
+            crate::fixture_package_input(documents.iter().map(Vec::as_slice)).unwrap();
         let models = fsl_replay::spine::select_units(
             &admitted,
             &packages,

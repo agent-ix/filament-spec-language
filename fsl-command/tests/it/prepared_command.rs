@@ -158,7 +158,7 @@ fn preparation_retains_owned_inputs_and_the_existing_run_outcomes() {
         assert_eq!(input.package_name, "offered:unit");
         assert_eq!(
             input.packages,
-            fsl_model_intake::package_input([DOMAIN]).unwrap()
+            crate::fixture_package_input([DOMAIN]).unwrap()
         );
         assert_eq!(
             input.dependencies,

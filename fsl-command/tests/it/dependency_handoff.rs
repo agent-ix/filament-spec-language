@@ -688,7 +688,7 @@ fn a_domain_document_selected_only_by_a_library_is_bound_to_that_library() {
         .unwrap()
         .replace("test/counter", "test/replacement-counter")
         .into_bytes();
-    fsl_model_intake::package_input([changed.as_slice()])
+    crate::fixture_package_input([changed.as_slice()])
         .expect("the replacement passes outer validation before dependency selection");
     std::fs::write(directory.join("counter.json"), changed).unwrap();
     let (exit, result) = run_request(directory, request, Default::default());

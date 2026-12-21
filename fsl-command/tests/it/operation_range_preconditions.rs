@@ -72,7 +72,7 @@ fn kept_contracts_exclude_precondition_range_transfer_through_public_commands() 
                 let (file, format) = if route == "model-unit" {
                     ("shop.fsl", "native-model-unit/1")
                 } else {
-                    let packages = fsl_model_intake::package_input([model.as_bytes()])
+                    let packages = crate::fixture_package_input([model.as_bytes()])
                         .expect("model intake preserves the operation declarations");
                     let tree = packages.get("example/shop").unwrap().tree();
                     std::fs::write(
