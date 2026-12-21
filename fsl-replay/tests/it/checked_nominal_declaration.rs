@@ -46,7 +46,7 @@ fn node_id(package: &[u8], tag: &str, name: &str) -> NodeKey {
 #[trace("TC-1263", "FR-485-AC-13")]
 #[test]
 fn public_consumer_reads_complete_ordered_nominal_members_from_one_selection() {
-    let native = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
     let acquisition = acquire_checked_closure(
         fsl_replay::CompileUnit {
             source: SourceIdentity::new("a", "unit"),
@@ -58,7 +58,7 @@ fn public_consumer_reads_complete_ordered_nominal_members_from_one_selection() {
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
-        &native,
+        &fixture.exec(),
     )
     .expect("checked closure");
     let function = node_id(

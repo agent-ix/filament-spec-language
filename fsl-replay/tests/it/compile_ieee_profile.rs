@@ -33,12 +33,8 @@ fn compile(text: &str) -> Result<EmittedUnit<AdmittedContext>, AdmittedRefusal> 
             StageLimits::default(),
             ReplayLimits::default(),
         ),
-        &native(),
+        &fsl_replay_base::test_support::FixtureContext::new().exec(),
     )
-}
-
-fn native() -> filament_contract_model::NativeJoinBudget {
-    filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000)
 }
 
 fn wire(text: &str) -> Value {
@@ -727,7 +723,7 @@ fn a_supplied_library_never_replaces_an_ieee_intrinsic() {
                 StageLimits::default(),
                 ReplayLimits::default(),
             ),
-            &native(),
+            &fsl_replay_base::test_support::FixtureContext::new().exec(),
         ) else {
             panic!("{call}: the call must refuse");
         };

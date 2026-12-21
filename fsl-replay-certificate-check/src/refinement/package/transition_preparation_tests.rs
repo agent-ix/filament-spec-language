@@ -210,4 +210,3 @@ fn two_emitted_boolean_transitions_are_covered_and_cancellation_is_preserved() {
         })
     ));
 }
-

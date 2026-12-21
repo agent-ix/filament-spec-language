@@ -1120,19 +1120,22 @@ pub(crate) fn verify_producer_native_protocol_owner<M: MemoryModel>(
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     #[trace("FR-895-AC-56", "FR-895-AC-57")]
     #[test]
     fn producer_wire_match_uses_the_written_native_value() {
-        let original = (
-            Arc::new(Mutex::new(fsl_package::NativeJoinBudget::new(4096, 4096))),
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-        );
         let bounds = fsl_replay_spine::route::test_bounds();
         let ctx = fsl_replay_spine::route::route_ctx(
             &bounds,
             filament_eval::StorageLimits::default(),
+        );
+        let original = (
+            Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+                ctx.bounds(),
+                ctx.builder(),
+            )),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         let scope = ProducerNativeProtocolPrefixScope::new(
             &original,

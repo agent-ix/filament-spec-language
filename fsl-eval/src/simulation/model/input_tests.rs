@@ -168,7 +168,6 @@ mod tests {
             )
             .expect("the original type owner admits the Sample fixture");
         let objects = fsl_semantics::model::object_environment::ObjectEnvironment::default();
-        let mut joins = fsl_package::NativeJoinBudget::new(0, 0);
         let bounds = Bounds::new(
             ValueLimits {
                 integer_bits: 1_000_000,
@@ -214,7 +213,6 @@ mod tests {
                         &objects,
                         &mut ctx,
                         &claim,
-                        &mut joins,
                     )
                     .expect("the authentic source owner supplies its original body");
                 assert!(matches!(
@@ -235,7 +233,6 @@ mod tests {
                         &objects,
                         &mut stopped_ctx,
                         &claim,
-                        &mut joins,
                     )
                     .expect("the source callback retains its original stop");
                 assert!(matches!(
@@ -278,7 +275,6 @@ mod tests {
                     &objects,
                     &mut ctx,
                     &wrong,
-                    &mut joins,
                 ),
                 Err(crate::value::TemporalUseFailure::Call(_))
             ),
@@ -385,11 +381,11 @@ mod tests {
         })
         .unwrap();
         assert!(source.input().reference_source_owner().is_some());
-        let mut joins = fsl_package::NativeJoinBudget::new(10_000_000, 10_000_000);
         let source_catalog = fsl_package::ReferenceCatalog::from_checked_model(
             &checked,
             source.reference_model(),
-            &mut joins,
+            &bounds,
+            &storage,
         )
         .unwrap();
         assert_runtime_catalog_owner(&source, &source_catalog);
@@ -409,9 +405,9 @@ mod tests {
         )
         .unwrap();
         let identities =
-            fsl_package::identity_rows(&emission, read.admitted(), &mut joins).unwrap();
+            fsl_package::identity_rows(&emission, read.admitted(), &bounds, &storage).unwrap();
         let equality =
-            fsl_package::equality_witness(&emission, read.admitted(), &mut joins).unwrap();
+            fsl_package::equality_witness(&emission, read.admitted(), &bounds, &storage).unwrap();
         let identity_bytes = identities
             .to_bytes(read.admitted(), &bounds, &storage)
             .unwrap();
@@ -419,7 +415,7 @@ mod tests {
             .to_bytes(read.admitted(), &bounds, &storage)
             .unwrap();
         let identities =
-            fsl_package::ReadIdentityRows::read(&identity_bytes, read.admitted(), &mut joins)
+            fsl_package::ReadIdentityRows::read(&identity_bytes, read.admitted(), &bounds, &storage)
                 .unwrap();
         let equality = fsl_package::ReadEqualityRows::read(
             &equality_bytes,
@@ -435,14 +431,16 @@ mod tests {
                     identities: &identities,
                     equality: Some(&equality),
                 },
-                &mut joins,
+                &bounds,
+                &storage,
             )
             .unwrap();
-        let prepared = PackageModelInput::of(
+        let prepared = PackageModelInput::of_bounded(
             &bare,
             &packages,
             fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-            &mut joins,
+            &bounds,
+            &storage,
         )
         .unwrap();
         let input = prepared.input();
@@ -466,7 +464,8 @@ mod tests {
         let admitted_catalog = fsl_package::ReferenceCatalog::from_admitted_model(
             read.admitted(),
             admitted.reference_model(),
-            &mut joins,
+            &bounds,
+            &storage,
         )
         .unwrap();
         assert_runtime_catalog_owner(&admitted, &admitted_catalog);
@@ -534,11 +533,12 @@ mod tests {
             )
         })
         .unwrap();
-        let mut joins = fsl_package::NativeJoinBudget::new(10_000_000, 10_000_000);
+        let (bounds, storage) = crate::test_support::context();
         let catalog = fsl_package::ReferenceCatalog::from_checked_model(
             &checked,
             system.reference_model(),
-            &mut joins,
+            &bounds,
+            &storage,
         )
         .unwrap();
         assert_runtime_catalog_owner(&system, &catalog);

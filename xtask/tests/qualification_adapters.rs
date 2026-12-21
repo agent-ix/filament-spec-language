@@ -55,7 +55,7 @@ fn fixture_replay(
     supply: Option<fsl_replay::HandoffSupply<'_>>,
     cancel: &Cancel,
 ) -> Result<fsl_replay::ReplayResult, fsl_replay::ReplayRefusal> {
-    let bounds = Bounds::new(wire.value_limits, cancel.clone());
+    let bounds = Bounds::new(wire.effective_value_limits(), cancel.clone());
     let mut ctx = fsl_eval::context::EvalContext::route_root(
         &bounds,
         filament_eval::StorageLimits::default(),
@@ -72,7 +72,9 @@ fn fixture_replay(
         ),
         None => (
             fsl_replay::decode_replay_request(wire, limits),
-            fsl_replay::ReplayRoute::Source { temporal_selections: &[] },
+            fsl_replay::ReplayRoute::Source {
+                temporal_selections: &[],
+            },
         ),
     };
     fsl_replay::replay(fsl_replay::ReplayJob {
@@ -88,7 +90,9 @@ fn fixture_replay_json(
     let bounds = Bounds::new(fsl_replay::CallerLimits::default().value, Cancel::new());
     let storage = StorageBudget::new(StorageClass::Builder, 16 * 1024 * 1024);
     let wire = replay_result_function_json(
-        result, Some(output_owner), &WireLimits::new(&bounds, &storage),
+        result,
+        Some(output_owner),
+        &WireLimits::new(&bounds, &storage),
     )
     .expect("qualification replay output encodes");
     serde_json::from_str(&wire).expect("qualification replay output is JSON")
@@ -109,7 +113,11 @@ fn fixture_name(exec: &fsl_foundation::exec::Exec<'_>) -> fsl_replay::QualifiedN
         .expect("the fixture names a function")
 }
 
-fn fixture_origin(role: &str, ordinal: u64, exec: &fsl_foundation::exec::Exec<'_>) -> fsl_replay::Origin {
+fn fixture_origin(
+    role: &str,
+    ordinal: u64,
+    exec: &fsl_foundation::exec::Exec<'_>,
+) -> fsl_replay::Origin {
     let bounds = exec.bounds();
     let storage = exec.storage().budget();
     let role = fsl_replay::Role::construct(role.to_owned(), bounds, storage)
@@ -208,9 +216,23 @@ fn replay_source_strict_refusal_parity_with_code(
 ) -> fsl_replay::ReplayRefusal {
     let mut source_owner = fixture_output_owner();
     let limits = fsl_replay::ReplayLimits::default();
-    let source = fixture_replay(wire.clone(), packages, limits, &mut source_owner, None, cancel);
+    let source = fixture_replay(
+        wire.clone(),
+        packages,
+        limits,
+        &mut source_owner,
+        None,
+        cancel,
+    );
     let mut strict_owner = fixture_output_owner();
-    let strict = fixture_replay(wire, packages, limits, &mut strict_owner, Some(supply), cancel);
+    let strict = fixture_replay(
+        wire,
+        packages,
+        limits,
+        &mut strict_owner,
+        Some(supply),
+        cancel,
+    );
     let (source, strict) = match (source, strict) {
         (Err(source), Err(strict)) => (source, strict),
         (source, strict) => panic!(
@@ -247,7 +269,14 @@ fn replay_source_strict_success_parity(
     )
     .expect("source replay succeeds with an identical repeat");
     let mut strict_owner = fixture_output_owner();
-    let strict = fixture_replay(wire, packages, limits, &mut strict_owner, Some(supply), &cancel)
+    let strict = fixture_replay(
+        wire,
+        packages,
+        limits,
+        &mut strict_owner,
+        Some(supply),
+        &cancel,
+    )
     .expect("strict replay succeeds with an identical repeat");
     let source = fixture_replay_json(&source, &mut source_owner);
     let strict = fixture_replay_json(&strict, &mut strict_owner);
@@ -1638,10 +1667,12 @@ fn replay_fixture_source(source: &str) -> Fixture {
             fixture_name(&exec),
             selected.site.declaration.clone(),
         ),
-        source: std::sync::Arc::new(fsl_replay::ReplaySource::Input(vec![fsl_replay::CanonicalAssignment {
-            parameter: selected.site.parameters[0].1.clone(),
-            value: fsl_replay::WitnessValue::Integer(1),
-        }])),
+        source: std::sync::Arc::new(fsl_replay::ReplaySource::Input(vec![
+            fsl_replay::CanonicalAssignment {
+                parameter: selected.site.parameters[0].1.clone(),
+                value: fsl_replay::WitnessValue::Integer(1),
+            },
+        ])),
         invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
             authority: "test".to_owned(),
             identity: "ix://test/invocation".to_owned(),
@@ -1948,7 +1979,14 @@ fn replay_strict_checked_package_matches_source_parameterized_nullary_and_refusa
         )
         .expect("source replay completes");
         let mut strict_owner = fixture_output_owner();
-        let strict = fixture_replay(wire, &packages, limits, &mut strict_owner, Some(supply), &cancel)
+        let strict = fixture_replay(
+            wire,
+            &packages,
+            limits,
+            &mut strict_owner,
+            Some(supply),
+            &cancel,
+        )
         .expect("strict checked-package replay completes");
         let source = fixture_replay_json(&source, &mut source_owner);
         let strict = fixture_replay_json(&strict, &mut strict_owner);
@@ -2452,18 +2490,23 @@ fn replay_corruption_is_an_attributed_tool_failure() {
 #[test]
 #[trace("TC-875", "FR-350-AC-3", "FR-350-AC-19")]
 fn compiler_limits_preserve_the_stage_setting_and_refusal_partition() {
-    let compiled = fsl_replay::compile_package(fsl_replay::CompileRequest::new(
-        fsl_replay::CompileUnit {
-            source: fsl_foundation::SourceIdentity::new("agent-ix", "inputs/unit.native"),
-            package_name: "qualification".to_owned(),
-            path: "inputs/unit.native",
-            bytes: COUNTER.as_bytes(),
-        },
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &fsl_replay::DependencyInput::default(),
-        fsl_replay::StageLimits::default(),
-        fsl_replay::ReplayLimits::default(),
-    ))
+    let bounds = Bounds::new(fsl_replay::CallerLimits::default().value, Cancel::new());
+    let exec = fixture_exec(&bounds);
+    let compiled = fsl_replay::compile_package(
+        fsl_replay::CompileRequest::new(
+            fsl_replay::CompileUnit {
+                source: fsl_foundation::SourceIdentity::new("agent-ix", "inputs/unit.native"),
+                package_name: "qualification".to_owned(),
+                path: "inputs/unit.native",
+                bytes: COUNTER.as_bytes(),
+            },
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
+            &fsl_replay::DependencyInput::default(),
+            fsl_replay::StageLimits::default(),
+            fsl_replay::ReplayLimits::default(),
+        ),
+        &exec,
+    )
     .unwrap();
     let fixture = Fixture::new(
         "language",

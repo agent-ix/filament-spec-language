@@ -154,17 +154,19 @@ fn with_dense_package(
     let limits = fsl_package::V2ReadLimits::fixture();
     let admitted =
         fsl_package::admit_checked_package(emission.package().bytes(), packages, limits).unwrap();
-    let mut witness_budget = limits.native_join_budget();
-    let identities = fsl_package::identity_rows(&emission, &admitted, &mut witness_budget).unwrap();
+    let (supply_bounds, supply_storage) = limits
+        .execution_resources(&filament_exact::Cancel::new());
+    let identities = fsl_package::identity_rows(&emission, &admitted, &supply_bounds, &supply_storage).unwrap();
     let equality =
-        fsl_package::equality_witness(&emission, &admitted, &mut witness_budget).unwrap();
+        fsl_package::equality_witness(&emission, &admitted, &supply_bounds, &supply_storage).unwrap();
     let bare = BarePackage::new(&admitted)
         .with_supply(
             fsl_package::BareSupply {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut witness_budget,
+            &supply_bounds,
+            &supply_storage,
         )
         .unwrap();
     run(&bare, &checked);
@@ -453,12 +455,12 @@ fn dense_two_original_owners_keep_distinct_limits_and_atomic_publication() {
         let before = type_rows(&model.types);
         let mut world = bare.world(&kernel().0, &kernel().1).unwrap();
         let before_world = type_rows(world.types());
-        let mut native = NativeJoinBudget::new(2, u64::MAX);
-        let result = world.read_dense_model_data(
+        let result = world.read_dense_model_data_bounded(
             &mut model,
             &sources,
             &Default::default(),
-            &mut native,
+            &kernel().0,
+            &kernel().1,
         );
         let Err(fsl_package_read::BareStateObjectFailure::Admission(
             fsl_semantics::model::observation::AdmissionFailure::Refused(record),
@@ -492,11 +494,12 @@ fn dense_two_original_owners_keep_distinct_limits_and_atomic_publication() {
         );
         let before = paid(&model);
         world
-            .read_dense_model_data(
+            .read_dense_model_data_bounded(
                 &mut model,
                 &sources,
                 &Default::default(),
-                &mut NativeJoinBudget::unlimited(),
+                &kernel().0,
+                &kernel().1,
             )
             .unwrap();
         assert_eq!(paid(&model), [before[0] + 1, before[1] + 1]);
@@ -526,14 +529,14 @@ fn dense_repeated_sources_pay_each_pass_and_ownerless_and_empty_stay_typed() {
                 .unwrap(),
             2
         );
-        let mut budget = NativeJoinBudget::new(2, u64::MAX);
         let mut world = bare.world(&kernel().0, &kernel().1).unwrap();
         world
-            .read_dense_model_data(
+            .read_dense_model_data_bounded(
                 &mut model,
                 &repeated,
                 &Default::default(),
-                &mut budget,
+                &kernel().0,
+                &kernel().1,
             )
             .unwrap();
         assert_eq!(paid(&model), [before[0] + 2]);
@@ -552,26 +555,26 @@ fn dense_repeated_sources_pay_each_pass_and_ownerless_and_empty_stay_typed() {
         )
         .unwrap();
         let Err(fsl_package_read::BareStateObjectFailure::Admission(missing)) = world
-            .read_dense_model_data(
+            .read_dense_model_data_bounded(
                 &mut ownerless,
                 &sources,
                 &Default::default(),
-                &mut NativeJoinBudget::unlimited(),
+                &kernel().0,
+                &kernel().1,
             )
         else {
             panic!("a nonempty dense pass requires its original owner");
         };
         ownerless.observation_facts.set(Err(missing)).unwrap();
-        let mut empty_budget = NativeJoinBudget::new(0, u64::MAX);
         world
-            .read_dense_model_data(
+            .read_dense_model_data_bounded(
                 &mut ownerless,
                 &[],
                 &Default::default(),
-                &mut empty_budget,
+                &kernel().0,
+                &kernel().1,
             )
             .unwrap();
-        assert_eq!(empty_budget.visits(), 0);
         assert!(ownerless.observation_facts.get().is_none());
     });
 }
@@ -598,14 +601,14 @@ fn dense_count_and_source_package_parity_preserve_payload_union_and_clock_identi
             3
         );
         let before = paid(&model);
-        let mut native = NativeJoinBudget::new(3, u64::MAX);
         let mut world = bare.world(&kernel().0, &kernel().1).unwrap();
         world
-            .read_dense_model_data(
+            .read_dense_model_data_bounded(
                 &mut model,
                 &sources,
                 &Default::default(),
-                &mut native,
+                &kernel().0,
+                &kernel().1,
             )
             .unwrap();
         assert_eq!(paid(&model), [before[0] + 3]);
@@ -682,12 +685,12 @@ fn dense_selection_and_prior_native_denial_preserve_the_original_error() {
         let mut world = bare.world(&kernel().0, &kernel().1).unwrap();
         let mut invalid = sources[0].checked_copy(&kernel().0, &kernel().1).unwrap();
         invalid.model = "example/absent".to_owned();
-        let mut budget = NativeJoinBudget::new(0, u64::MAX);
-        let result = world.read_dense_model_data(
+        let result = world.read_dense_model_data_bounded(
             &mut model,
             &[invalid.checked_copy(&kernel().0, &kernel().1).unwrap()],
             &Default::default(),
-            &mut budget,
+            &kernel().0,
+            &kernel().1,
         );
         let Err(fsl_package_read::BareStateObjectFailure::Assembly(refusal)) = result else {
             panic!("{result:?}");

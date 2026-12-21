@@ -51,10 +51,6 @@ fn library() -> SuppliedLibrary {
     }
 }
 
-fn native() -> filament_contract_model::NativeJoinBudget {
-    filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000)
-}
-
 fn admit(text: &str, dependencies: &DependencyInput) -> EmittedUnit<AdmittedContext> {
     compile_admitted(
         fsl_replay::CompileRequest::new(
@@ -69,7 +65,7 @@ fn admit(text: &str, dependencies: &DependencyInput) -> EmittedUnit<AdmittedCont
             limits(),
             ReplayLimits::default(),
         ),
-        &native(),
+        &fsl_replay_base::test_support::FixtureContext::new().exec(),
     )
     .expect("the unit compiles")
 }
@@ -94,7 +90,7 @@ fn importing() -> (EmittedUnit<AdmittedContext>, EmittedUnit<AdmittedContext>) {
             limits(),
             ReplayLimits::default(),
         ),
-        &native(),
+        &fsl_replay_base::test_support::FixtureContext::new().exec(),
     )
     .expect("the library compiles");
     let text = format!("{HEADER}import \"test/lib\" as d;\n{UNIT}");

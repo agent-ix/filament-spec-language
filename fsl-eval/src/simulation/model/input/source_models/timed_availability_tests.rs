@@ -39,12 +39,12 @@ fn fixture_with_provenance(
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let original =
         fsl_package::admit_checked_package(emission.package().bytes(), &packages, limits).unwrap();
-    let mut budget = limits.native_join_budget();
-    let identities = fsl_package::identity_rows(&emission, &original, &mut budget)
+    let (bounds, storage) = limits.execution_resources(&filament_exact::Cancel::new());
+    let identities = fsl_package::identity_rows(&emission, &original, &bounds, &storage)
         .unwrap()
         .to_bytes(&original, &kernel().0, &kernel().1)
         .unwrap();
-    let equality = fsl_package::equality_witness(&emission, &original, &mut budget)
+    let equality = fsl_package::equality_witness(&emission, &original, &bounds, &storage)
         .unwrap()
         .to_bytes(&original, &kernel().0, &kernel().1)
         .unwrap();
@@ -58,7 +58,7 @@ fn fixture_with_provenance(
     }
     if ambiguous_imported_source {
         let original_identities =
-            fsl_package::ReadIdentityRows::read(&identities, &original, &mut budget).unwrap();
+            fsl_package::ReadIdentityRows::read(&identities, &original, &bounds, &storage).unwrap();
         let roots =
             fsl_package_read::TimedModelNodes::from_admitted(&original, &kernel().0, &kernel().1)
                 .unwrap();
@@ -90,7 +90,7 @@ fn fixture_with_provenance(
         fsl_package::admit_checked_package(&serde_json::to_vec(&wire).unwrap(), &packages, limits)
             .unwrap();
     let identities =
-        fsl_package::ReadIdentityRows::read(&identities, &admitted, &mut budget).unwrap();
+        fsl_package::ReadIdentityRows::read(&identities, &admitted, &bounds, &storage).unwrap();
     let equality =
         fsl_package::ReadEqualityRows::read(&equality, &admitted, &kernel().0, &kernel().1)
             .unwrap();
@@ -100,7 +100,7 @@ fn fixture_with_provenance(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            &bounds, &storage,
         )
         .unwrap();
     check(&bare, &packages);
@@ -180,7 +180,7 @@ fn unavailable_timed_source_keeps_full_cache_and_distinct_available_model() {
         );
         assert_eq!(owner.timed_models.len(), 1);
         assert_eq!(owner.timed_models[0].model(), "example/config-version");
-        let (_, unprepared) = UnavailableSourceModels::read(bare, true, true, &mut budget, Some(&owner.timed_keys),
+        let (_, unprepared) = UnavailableSourceModels::read_bounded(bare, true, true, budget.bounds(), budget.storage(), Some(&owner.timed_keys),
         )
         .unwrap();
         assert!(
@@ -324,7 +324,7 @@ fn complete_timed_source_retains_ordinary_refusal_without_unavailability() {
     fixture(false, |bare, packages| {
         let mut budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
         let (_, mut available) =
-            UnavailableSourceModels::read(bare, true, true, &mut budget, None)
+            UnavailableSourceModels::read_bounded(bare, true, true, budget.bounds(), budget.storage(), None)
                 .unwrap();
         let original_node = {
             let mut preparation = InputPreparation::of(&budget, locus());
@@ -442,7 +442,7 @@ fn unavailable_timed_source_does_not_suppress_unrelated_unsupported_root() {
         let mut budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
         let claim = bare.package().schedulability_claims().next().unwrap();
         let (_, unavailable) =
-            UnavailableSourceModels::read(bare, true, true, &mut budget, None)
+            UnavailableSourceModels::read_bounded(bare, true, true, budget.bounds(), budget.storage(), None)
                 .unwrap();
         let mut preparation = InputPreparation::of(&budget, locus());
         let fault = unavailable
