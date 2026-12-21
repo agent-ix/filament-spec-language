@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Clause composition and formatter oracles.
 
-use crate::composition_fixture::ComposedUnit;
+use crate::composition_fixture::{ComposedUnit, ComposeFailure};
 use fsl_replay_spine::spine::{DependencyInput, SpineLimits};
 
 // Keep the oracle where the private fixture's actual package input is owned.
@@ -14,7 +14,7 @@ pub(crate) fn compose(
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     dependencies: &DependencyInput,
     limits: SpineLimits,
-) -> Result<ComposedUnit, Box<fsl_replay_spine::spine::CompileRefusal>> {
+) -> Result<ComposedUnit, ComposeFailure> {
     let original = crate::composition_fixture::compose(
         identity.clone(),
         path,
@@ -57,7 +57,6 @@ pub(crate) fn compose(
         packages,
         dependencies,
         formatted_limits,
-    )
-    .unwrap_or_else(|refusal| panic!("{path}: formatted private fixture refuses: {refusal:?}"));
+    )?;
     Ok(original)
 }

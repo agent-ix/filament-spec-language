@@ -12,6 +12,7 @@ mod timed_fixture {
     use fsl_package::{CheckedPackage, EmitLimits, EmitRefusal, UseEmissionBudget};
     use fsl_semantics::check::{
         ContextSourcePreparedCheckRefusal, PackageDeclarations, SourceCheckedGraph,
+        SourcePreparedCheckRefusal,
     };
 
     pub(super) struct Prepared {
@@ -23,10 +24,13 @@ mod timed_fixture {
         pub(super) fn check(
             declarations: PackageDeclarations,
             mode: CheckMode,
-            context: &fsl_eval::context::EvalContext<'_>,
-        ) -> Result<Self, ContextSourcePreparedCheckRefusal<EmitRefusal>> {
+        ) -> Result<Self, SourcePreparedCheckRefusal<EmitRefusal>> {
+            let context = fsl_replay_spine::route::route_ctx(
+                fsl_replay_base::test_support::fixture_bounds(),
+                filament_eval::StorageLimits::default(),
+            );
             let mut owner = UseEmissionBudget::new(EmitLimits::fixture(), context.bounds().cancel());
-            let graph = owner.check_source_with_execution(
+            let graph = match owner.check_source_with_execution(
                 declarations.with_unwritten_timed_members(),
                 mode,
                 CheckingLimits::default(),
@@ -34,7 +38,18 @@ mod timed_fixture {
                 context.bounds(),
                 context.builder(),
                 false,
-            )?;
+            ) {
+                Ok(graph) => graph,
+                Err(ContextSourcePreparedCheckRefusal::Check(refusals)) => {
+                    return Err(SourcePreparedCheckRefusal::Check(refusals));
+                }
+                Err(ContextSourcePreparedCheckRefusal::Source(refusal)) => {
+                    return Err(SourcePreparedCheckRefusal::Source(refusal));
+                }
+                Err(ContextSourcePreparedCheckRefusal::Stopped(stop)) => {
+                    std::panic::panic_any(stop);
+                }
+            };
             Ok(Self { graph, owner })
         }
 

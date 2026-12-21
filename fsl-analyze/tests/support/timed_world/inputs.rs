@@ -381,17 +381,13 @@ pub(crate) fn try_refusals(
     };
     let unit = unit_text(PACKAGE, profiles, body);
     let declarations = unit_declarations(&packages, &unit, true, "fr-239", "package");
-    let context = fixture_context();
-    match Prepared::check(declarations, CheckMode::Linked, &context) {
+    match Prepared::check(declarations, CheckMode::Linked) {
         Ok(_prepared) => Ok(()),
-        Err(fsl_semantics::check::ContextSourcePreparedCheckRefusal::Check(refusals)) => {
+        Err(fsl_semantics::check::SourcePreparedCheckRefusal::Check(refusals)) => {
             Err(refusals)
         }
-        Err(fsl_semantics::check::ContextSourcePreparedCheckRefusal::Source(refusal)) => {
+        Err(fsl_semantics::check::SourcePreparedCheckRefusal::Source(refusal)) => {
             panic!("the fixture source capture is admitted: {refusal:?}")
-        }
-        Err(fsl_semantics::check::ContextSourcePreparedCheckRefusal::Stopped(stop)) => {
-            std::panic::panic_any(stop)
         }
     }
 }
@@ -1022,15 +1018,11 @@ fn refining_from_units(
     .with_unwritten_timed_members()
     .with_unwritten_refinements();
     let regions = declarations.regions();
-    let context = fixture_context();
-    let prepared = Prepared::check(declarations, CheckMode::Linked, &context)
+    let prepared = Prepared::check(declarations, CheckMode::Linked)
         .map_err(|failure| match failure {
-            fsl_semantics::check::ContextSourcePreparedCheckRefusal::Check(refusals) => refusals,
-            fsl_semantics::check::ContextSourcePreparedCheckRefusal::Source(refusal) => {
+            fsl_semantics::check::SourcePreparedCheckRefusal::Check(refusals) => refusals,
+            fsl_semantics::check::SourcePreparedCheckRefusal::Source(refusal) => {
                 panic!("the explicit fixture capture allowance admits source: {refusal:?}")
-            }
-            fsl_semantics::check::ContextSourcePreparedCheckRefusal::Stopped(stop) => {
-                std::panic::panic_any(stop)
             }
         })
         .map_err(|refusals| {

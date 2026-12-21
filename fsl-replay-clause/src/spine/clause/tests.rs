@@ -87,7 +87,7 @@ fn private_clause_source_generators_keep_format_identity() {
             &DependencyInput::default(),
             SpineLimits::default(),
         )
-        .unwrap_or_else(|refusal| panic!("{path}: original fixture refuses: {refusal:?}"));
+        .unwrap_or_else(|failure| std::panic::panic_any(failure));
     }
 }
 
@@ -2522,7 +2522,7 @@ fn config_version_compiled() -> ComposedUnit {
         &DependencyInput::default(),
         SpineLimits::default(),
     )
-    .unwrap_or_else(|refusal| panic!("compile refused: {refusal:?}"))
+    .unwrap_or_else(|failure| std::panic::panic_any(failure))
 }
 
 /// `node`'s body, expecting a `filament.op.state.clause` application, and the
@@ -3623,7 +3623,7 @@ fn compile_config_version_unit(
         &DependencyInput::default(),
         SpineLimits::default(),
     )
-    .unwrap_or_else(|refusal| panic!("compile refused: {refusal:?}\n{unit}"))
+    .unwrap_or_else(|failure| std::panic::panic_any(failure))
 }
 
 /// `unit` with its one occurrence of `from` replaced by `to`.
@@ -4040,16 +4040,19 @@ fn a_refused_dependency_protocol_precedes_the_importing_units_s3_check() {
          model Spec = {PACKAGE_IDENTITY:?};\n\
          refinement CasTwice using inf abstract Spec::Twice concrete Spec {{}}\n"
     );
-    let refusal = compose(
+    let refusal = match compose(
         fsl_foundation::SourceIdentity::new("agent-ix", "test:importer"),
         "importer.native",
         unit.as_bytes(),
         &packages,
         &dependencies,
         SpineLimits::default(),
-    )
-    .expect_err("dependency compilation refuses before the importer is checked");
-    let CompileRefusal::Dependency { path, refusal } = *refusal else {
+    ) {
+        Err(crate::composition_fixture::ComposeFailure::Compile(refusal)) => *refusal,
+        Err(failure) => std::panic::panic_any(failure),
+        Ok(_) => panic!("dependency compilation refuses before the importer is checked"),
+    };
+    let CompileRefusal::Dependency { path, refusal } = refusal else {
         panic!("the library refusal is wrapped as a dependency: {refusal:?}");
     };
     assert_eq!(

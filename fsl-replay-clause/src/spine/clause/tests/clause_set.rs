@@ -358,15 +358,18 @@ fn an_integer_division_clause_is_refused_at_compile_as_ill_typed() {
     let (base, packages) = config_version_unit_and_packages();
     let clause = "invariant Ratio using v on Config::ConfigVersion at current \
         { 6 / (self.versionNumber - self.versionNumber) >= 0 }\n";
-    let refusal = compose(
+    let refusal = match compose(
         source(),
         super::frame_replay::IDENTITY,
         format!("{base}{clause}").as_bytes(),
         &packages,
         &DependencyInput::default(),
         SpineLimits::default(),
-    )
-    .expect_err("integer division has no Rational expected type");
+    ) {
+        Err(crate::composition_fixture::ComposeFailure::Compile(refusal)) => *refusal,
+        Err(failure) => std::panic::panic_any(failure),
+        Ok(_) => panic!("integer division has no Rational expected type"),
+    };
     assert_eq!(refusal.code().as_str(), "ill_typed");
     assert_eq!(refusal.code().category().exit_code(), 20);
 }

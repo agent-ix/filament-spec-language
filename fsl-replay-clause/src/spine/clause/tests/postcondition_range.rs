@@ -1280,16 +1280,19 @@ fn the_node_limit_stops_at_a_later_declared_precondition_before_any_postconditio
         fixture.storage(),
     )
     .unwrap();
-    let refused = compose(
+    let refused = match compose(
         source(),
         "bank.native",
         text.as_bytes(),
         &packages,
         &DependencyInput::default(),
         limits,
-    )
-    .expect_err("the unit is refused");
-    let fsl_replay_spine::spine::CompileRefusal::Limit(limit) = &*refused else {
+    ) {
+        Err(crate::composition_fixture::ComposeFailure::Compile(refusal)) => *refusal,
+        Err(failure) => std::panic::panic_any(failure),
+        Ok(_) => panic!("the unit is refused"),
+    };
+    let fsl_replay_spine::spine::CompileRefusal::Limit(limit) = &refused else {
         panic!("expected the stage limit, got {refused:?}");
     };
     assert!(format!("{limit:?}").contains("S3Nodes"), "{limit:?}");

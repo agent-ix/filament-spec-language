@@ -649,7 +649,10 @@ mod stop_tests;
 
 #[cfg(test)]
 mod tests {
-    use super::{compose, CompileRefusal, DependencyInput, ImportRefusal, SpineStage};
+    use super::{
+        compose, CompileRefusal, ComposeFailure, DependencyInput,
+        ImportRefusal, SpineStage,
+    };
     use crate::limits::spine_limits::SpineLimits;
     use filament_semantic_value::checking::CheckingLimits;
     use filament_semantic_value::location::{
@@ -838,23 +841,26 @@ mod tests {
     /// is reported at the region of `true`, not the whole body.
     #[trace("TC-378", "FR-096-AC-11")]
     #[test]
-    fn a_family_node_stop_is_reported_at_the_node_that_failed() {
+    fn a_family_node_stop_is_reported_at_the_node_that_failed() -> Result<(), ComposeFailure> {
         const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
             profile v = \"filament.value.complete/v1\";\n\
             function g using v(): Boolean pure { true }\n\
             function f using v(): Boolean pure { not not not true }\n";
-        let refusal = compose(
-            SourceIdentity::new("a", "u"),
-            "unit.native",
-            UNIT.as_bytes(),
-            &fsl_semantics::model::intake::ModelPackageInput::new(),
-            &DependencyInput::default(),
-            SpineLimits {
-                checking: CheckingLimits::new(4),
-                ..SpineLimits::default()
-            },
-        )
-        .expect_err("a node limit of 4 stops `f` after `g`");
+        let refusal = match compose(
+                SourceIdentity::new("a", "u"),
+                "unit.native",
+                UNIT.as_bytes(),
+                &fsl_semantics::model::intake::ModelPackageInput::new(),
+                &DependencyInput::default(),
+                SpineLimits {
+                    checking: CheckingLimits::new(4),
+                    ..SpineLimits::default()
+                },
+            ) {
+            Err(ComposeFailure::Compile(refusal)) => refusal,
+            Err(failure) => return Err(failure),
+            Ok(_) => panic!("a node limit of 4 stops `f` after `g`"),
+        };
         assert_eq!(refusal.stage(), SpineStage::Check);
         assert_eq!(refusal.code(), Code::StageLimitExceeded);
         let region = refusal.region().expect("the stop is located");
@@ -862,6 +868,7 @@ mod tests {
         let end = usize::try_from(region.end()).unwrap();
         assert_eq!(&UNIT[start..end], "true");
         assert_eq!(start, UNIT.rfind("true").unwrap());
+        Ok(())
     }
 
     /// SR-761/SR-762 FND-001, extended: a protocol naming an
@@ -876,7 +883,8 @@ mod tests {
     /// anchor pass -- an earlier, stronger catch of the same defect,
     /// not a weaker one.
     #[test]
-    fn a_protocol_naming_an_undeclared_model_does_not_compile_silently() {
+    fn a_protocol_naming_an_undeclared_model_does_not_compile_silently(
+    ) -> Result<(), ComposeFailure> {
         let unit = "language \"ix:native\" edition \"1-draft\";\n\
             profile v = \"filament.value.complete/v1\";\n\
             function f using v(): Boolean pure { true }\n\
@@ -889,15 +897,18 @@ mod tests {
             }\n\
             finish End as (outcome: Boolean) { true };\n\
             }\n";
-        let refusal = compose(
-            SourceIdentity::new("a", "u"),
-            "unit.native",
-            unit.as_bytes(),
-            &fsl_semantics::model::intake::ModelPackageInput::new(),
-            &DependencyInput::default(),
-            SpineLimits::default(),
-        )
-        .expect_err("a protocol naming an undeclared model must not compile to a package");
+        let refusal = match compose(
+                SourceIdentity::new("a", "u"),
+                "unit.native",
+                unit.as_bytes(),
+                &fsl_semantics::model::intake::ModelPackageInput::new(),
+                &DependencyInput::default(),
+                SpineLimits::default(),
+            ) {
+            Err(ComposeFailure::Compile(refusal)) => refusal,
+            Err(failure) => return Err(failure),
+            Ok(_) => panic!("a protocol naming an undeclared model must not compile to a package"),
+        };
         match refusal.as_ref() {
             CompileRefusal::Assembly { refusal } => {
                 assert!(
@@ -910,6 +921,7 @@ mod tests {
             }
             other => panic!("an Assembly refusal, got {other:?}"),
         }
+        Ok(())
     }
 
     /// FR-186-AC-3 (TC-621 step 3), at the CLI's compile: a `probabilistic`
@@ -917,21 +929,24 @@ mod tests {
     /// aggregates as the form for observed statistics.
     #[trace("TC-621", "FR-186-AC-3")]
     #[test]
-    fn a_claim_over_a_trace_subject_names_window_aggregates() {
+    fn a_claim_over_a_trace_subject_names_window_aggregates() -> Result<(), ComposeFailure> {
         let unit = "language \"ix:native\" edition \"1-draft\";\n\
             profile ev = \"filament.temporal.event-position.false-extension/v1\";\n\
             record Reading { level: Integer; }\n\
             probabilistic C using ev on Reading under Steady on origin \
             { probability >= 0.9 [ holds(true) ] }\n";
-        let refusal = compose(
-            SourceIdentity::new("a", "u"),
-            "unit.native",
-            unit.as_bytes(),
-            &fsl_semantics::model::intake::ModelPackageInput::new(),
-            &DependencyInput::default(),
-            SpineLimits::default(),
-        )
-        .expect_err("a trace subject is refused");
+        let refusal = match compose(
+                SourceIdentity::new("a", "u"),
+                "unit.native",
+                unit.as_bytes(),
+                &fsl_semantics::model::intake::ModelPackageInput::new(),
+                &DependencyInput::default(),
+                SpineLimits::default(),
+            ) {
+            Err(ComposeFailure::Compile(refusal)) => refusal,
+            Err(failure) => return Err(failure),
+            Ok(_) => panic!("a trace subject is refused"),
+        };
         assert_eq!(refusal.stage(), SpineStage::Check);
         assert_eq!(refusal.code(), Code::InvalidProbabilisticModel);
         let message = refusal.to_string();
@@ -940,6 +955,7 @@ mod tests {
         let region = refusal.region().expect("the subject is located");
         let (start, end) = (region.start() as usize, region.end() as usize);
         assert_eq!(&unit[start..end], "Reading");
+        Ok(())
     }
 
     /// FR-186-AC-2 (TC-621 step 2), at the CLI's compile: probability
@@ -947,26 +963,30 @@ mod tests {
     /// their equivalent qualitative forms.
     #[trace("TC-621", "FR-186-AC-2")]
     #[test]
-    fn qualitative_threshold_diagnostics_explain_ranges_and_endpoints() {
-        let refusal_for = |threshold: &str| {
+    fn qualitative_threshold_diagnostics_explain_ranges_and_endpoints(
+    ) -> Result<(), ComposeFailure> {
+        let refusal_for = |threshold: &str| -> Result<Box<CompileRefusal>, ComposeFailure> {
             let unit = format!(
                 "language \"ix:native\" edition \"1-draft\";\n\
                  profile ev = \"filament.temporal.event-position.false-extension/v1\";\n\
                  probabilistic C using ev on Service under Steady on origin \
                  {{ probability >= {threshold} [ holds(true) ] }}\n"
             );
-            compose(
-                SourceIdentity::new("a", "u"),
-                "unit.native",
-                unit.as_bytes(),
-                &fsl_semantics::model::intake::ModelPackageInput::new(),
-                &DependencyInput::default(),
-                SpineLimits::default(),
-            )
-            .expect_err("an out-of-range probability threshold is refused")
+            match compose(
+                    SourceIdentity::new("a", "u"),
+                    "unit.native",
+                    unit.as_bytes(),
+                    &fsl_semantics::model::intake::ModelPackageInput::new(),
+                    &DependencyInput::default(),
+                    SpineLimits::default(),
+                ) {
+                Err(ComposeFailure::Compile(refusal)) => Ok(refusal),
+                Err(failure) => Err(failure),
+                Ok(_) => panic!("an out-of-range probability threshold is refused"),
+            }
         };
 
-        let invalid_99 = refusal_for("99");
+        let invalid_99 = refusal_for("99")?;
         assert_eq!(invalid_99.code(), Code::InvalidProbabilisticModel);
         let message_99 = invalid_99.to_string();
         assert!(
@@ -982,7 +1002,7 @@ mod tests {
         assert!(!message_99.contains("`always` claim"), "{message_99}");
         assert!(!contains_adr_number(&message_99), "{message_99}");
 
-        let zero = refusal_for("0");
+        let zero = refusal_for("0")?;
         assert_eq!(zero.code(), Code::InvalidProbabilisticModel);
         let message_zero = zero.to_string();
         assert!(
@@ -992,7 +1012,7 @@ mod tests {
         assert!(!message_zero.contains("`always` claim"), "{message_zero}");
         assert!(!contains_adr_number(&message_zero), "{message_zero}");
 
-        let one = refusal_for("1");
+        let one = refusal_for("1")?;
         assert_eq!(one.code(), Code::InvalidProbabilisticModel);
         let message_one = one.to_string();
         assert!(message_one.contains("`always` claim"), "{message_one}");
@@ -1001,6 +1021,7 @@ mod tests {
             "{message_one}"
         );
         assert!(!contains_adr_number(&message_one), "{message_one}");
+        Ok(())
     }
 
     fn contains_adr_number(message: &str) -> bool {
@@ -1105,7 +1126,8 @@ mod tests {
     /// check, through the whole front-end pipeline, rather than compiling
     /// with the protocol silently missing from the emitted package.
     #[test]
-    fn a_protocol_with_unchecked_garbage_content_does_not_compile_silently() {
+    fn a_protocol_with_unchecked_garbage_content_does_not_compile_silently(
+    ) -> Result<(), ComposeFailure> {
         let unit = "language \"ix:native\" edition \"1-draft\";\n\
             profile v = \"filament.value.complete/v1\";\n\
             function f using v(): Boolean pure { true }\n\
@@ -1116,15 +1138,18 @@ mod tests {
             }\n\
             finish End as (outcome: Boolean) { 1 + true };\n\
             }\n";
-        let refusal = compose(
-            SourceIdentity::new("a", "u"),
-            "unit.native",
-            unit.as_bytes(),
-            &fsl_semantics::model::intake::ModelPackageInput::new(),
-            &DependencyInput::default(),
-            SpineLimits::default(),
-        )
-        .expect_err("a protocol with unchecked content must not compile to a package");
+        let refusal = match compose(
+                SourceIdentity::new("a", "u"),
+                "unit.native",
+                unit.as_bytes(),
+                &fsl_semantics::model::intake::ModelPackageInput::new(),
+                &DependencyInput::default(),
+                SpineLimits::default(),
+            ) {
+            Err(ComposeFailure::Compile(refusal)) => refusal,
+            Err(failure) => return Err(failure),
+            Ok(_) => panic!("a protocol with unchecked content must not compile to a package"),
+        };
         match refusal.as_ref() {
             CompileRefusal::Check { refusals } => {
                 // Every part is checked now: the undeclared input, role and
@@ -1143,10 +1168,13 @@ mod tests {
             }
             other => panic!("a Check refusal, got {other:?}"),
         }
+        Ok(())
     }
 
     /// The unit `header` declares, compiled through the spine's operations.
-    fn compile_header(header: &str) -> Result<super::ComposedUnit, Box<CompileRefusal>> {
+    fn compile_header(
+        header: &str,
+    ) -> Result<super::ComposedUnit, ComposeFailure> {
         let unit = format!(
             "language \"ix:native\" edition \"1-draft\";\n{header}\
              function f using v(): Boolean pure {{ true }}\n"
@@ -1185,12 +1213,13 @@ mod tests {
         "FR-049-AC-10"
     )]
     #[test]
-    fn a_header_profile_resolves_by_identity_against_the_root_row() {
+    fn a_header_profile_resolves_by_identity_against_the_root_row(
+    ) -> Result<(), ComposeFailure> {
         let root = DefinitionRole::Root.reference();
 
         // Step 1 (AC-1): compiles; the lock selects the root row once.
-        let compiled =
-            compile_header(&profile_line("v", &root.identity)).expect("the root identity resolves");
+        let compiled = compile_header(&profile_line("v", &root.identity))
+            .unwrap_or_else(|failure| std::panic::panic_any(failure));
         let wire: serde_json::Value = serde_json::from_slice(compiled.emitted.bytes()).unwrap();
         assert_eq!(wire["lock"]["profile_selections"], serde_json::json!([]));
         let selected: Vec<_> = wire["lock"]["definition_selections"]
@@ -1203,7 +1232,11 @@ mod tests {
 
         // Step 2 (AC-2): an identity in no catalog.
         let header = profile_line("v", "test:unknown-profile");
-        let refusal = compile_header(&header).expect_err("an unknown identity refuses");
+        let refusal = match compile_header(&header) {
+            Err(ComposeFailure::Compile(refusal)) => refusal,
+            Err(failure) => return Err(failure),
+            Ok(_) => panic!("an unknown identity refuses"),
+        };
         assert_eq!(refusal.stage(), SpineStage::Assembly);
         assert_eq!(refusal.code(), Code::UnknownProfile);
         let [first] = profile_refusals(&refusal) else {
@@ -1222,8 +1255,11 @@ mod tests {
         // Step 3 (AC-3): another closed role's identity.
         for role in [DefinitionRole::IeeeProfile, DefinitionRole::Edition] {
             let reference = role.reference();
-            let refusal = compile_header(&profile_line("v", &reference.identity))
-                .expect_err("another row's identity refuses");
+            let refusal = match compile_header(&profile_line("v", &reference.identity)) {
+                Err(ComposeFailure::Compile(refusal)) => refusal,
+                Err(failure) => return Err(failure),
+                Ok(_) => panic!("another row's identity refuses"),
+            };
             assert_eq!(refusal.code(), Code::UnknownProfile);
             let [first] = profile_refusals(&refusal) else {
                 panic!("expected one refusal");
@@ -1241,7 +1277,11 @@ mod tests {
             profile_line("w", &ieee.identity),
             profile_line("x", "test:unknown-profile"),
         );
-        let refusal = compile_header(&header).expect_err("w and x refuse");
+        let refusal = match compile_header(&header) {
+            Err(ComposeFailure::Compile(refusal)) => refusal,
+            Err(failure) => return Err(failure),
+            Ok(_) => panic!("w and x refuse"),
+        };
         let both = profile_refusals(&refusal);
         assert_eq!(
             both.iter()
@@ -1257,7 +1297,8 @@ mod tests {
             profile_line("v", &root.identity),
             profile_line("u", &root.identity)
         ))
-        .expect("two root selections resolve");
+        .unwrap_or_else(|failure| std::panic::panic_any(failure));
+        Ok(())
     }
 
     /// FR-110-AC-5 (TC-490): a header profile is
@@ -1266,14 +1307,19 @@ mod tests {
     /// token, at S1, before E3, and no package is produced.
     #[trace("TC-490", "FR-110-AC-5")]
     #[test]
-    fn a_token_after_a_header_profile_identity_is_a_syntax_error() {
+    fn a_token_after_a_header_profile_identity_is_a_syntax_error(
+    ) -> Result<(), ComposeFailure> {
         for trailing in [
             " version \"1-draft.2\"",
             " digest \"sha256:aaaa\"",
             " \"extra\"",
         ] {
             let header = format!("profile v = \"filament.value.complete/v1\"{trailing};\n");
-            let refusal = compile_header(&header).expect_err("a trailing token refuses");
+            let refusal = match compile_header(&header) {
+                Err(ComposeFailure::Compile(refusal)) => refusal,
+                Err(failure) => return Err(failure),
+                Ok(_) => panic!("a trailing token refuses"),
+            };
             assert_eq!(refusal.stage(), SpineStage::Source, "{trailing}");
             assert_eq!(refusal.code(), Code::InvalidSyntax, "{trailing}");
             let unit = format!("language \"ix:native\" edition \"1-draft\";\n{header}");
@@ -1285,6 +1331,7 @@ mod tests {
                 "{trailing}"
             );
         }
+        Ok(())
     }
 
     /// FR-091-AC-24 (ADR-015 D-1): with no library supplied, the S4 source
@@ -1293,20 +1340,23 @@ mod tests {
     /// rather than drop the import from the package it emits.
     #[trace("TC-405", "FR-091-AC-24")]
     #[test]
-    fn an_import_no_dependency_input_supplies_refuses() {
+    fn an_import_no_dependency_input_supplies_refuses() -> Result<(), ComposeFailure> {
         let unit = "language \"ix:native\" edition \"1-draft\";\n\
              profile v = \"filament.value.complete/v1\";\n\
              import \"test/units\" as u;\n\
              function f using v(): Boolean pure { true }\n";
-        let refusal = compose(
-            SourceIdentity::new("a", "u"),
-            "unit.native",
-            unit.as_bytes(),
-            &fsl_semantics::model::intake::ModelPackageInput::new(),
-            &DependencyInput::default(),
-            SpineLimits::default(),
-        )
-        .expect_err("no dependency input supplies test/units");
+        let refusal = match compose(
+                SourceIdentity::new("a", "u"),
+                "unit.native",
+                unit.as_bytes(),
+                &fsl_semantics::model::intake::ModelPackageInput::new(),
+                &DependencyInput::default(),
+                SpineLimits::default(),
+            ) {
+            Err(ComposeFailure::Compile(refusal)) => refusal,
+            Err(failure) => return Err(failure),
+            Ok(_) => panic!("no dependency input supplies test/units"),
+        };
         assert_eq!(refusal.stage(), SpineStage::Intake);
         assert_eq!(refusal.code(), Code::MissingImport);
         let CompileRefusal::Import {
@@ -1324,24 +1374,28 @@ mod tests {
         let start = usize::try_from(region.start()).unwrap();
         let end = usize::try_from(region.end()).unwrap();
         assert_eq!(&unit[start..end], "\"test/units\"");
+        Ok(())
     }
 
     /// FR-753-AC-2 (QSL-4601): a `verify` step whose claim names nothing is
     /// a located S3 refusal through the spine compile, at the claim's name.
     #[trace("FR-753-AC-2")]
     #[test]
-    fn a_verify_step_missing_claim_refuses_at_the_claim_name() {
+    fn a_verify_step_missing_claim_refuses_at_the_claim_name() -> Result<(), ComposeFailure> {
         let unit = "language \"ix:native\" edition \"1-draft\" ; verify sample using sample \
              { check sample claim sample method sample domain sample ; }";
-        let refusal = compose(
-            SourceIdentity::new("a", "u"),
-            "unit.native",
-            unit.as_bytes(),
-            &fsl_semantics::model::intake::ModelPackageInput::new(),
-            &DependencyInput::default(),
-            SpineLimits::default(),
-        )
-        .expect_err("the claim names nothing");
+        let refusal = match compose(
+                SourceIdentity::new("a", "u"),
+                "unit.native",
+                unit.as_bytes(),
+                &fsl_semantics::model::intake::ModelPackageInput::new(),
+                &DependencyInput::default(),
+                SpineLimits::default(),
+            ) {
+            Err(ComposeFailure::Compile(refusal)) => refusal,
+            Err(failure) => return Err(failure),
+            Ok(_) => panic!("the claim names nothing"),
+        };
         assert_eq!(refusal.code(), Code::MissingDeclaration, "{refusal:?}");
         let region = refusal.region().expect("the refusal is located");
         let start = usize::try_from(region.start()).unwrap();
@@ -1354,6 +1408,7 @@ mod tests {
             ),
             "{refusal:?}"
         );
+        Ok(())
     }
 
     /// FR-027-AC-8 (TC-435 step 6): an emission that would omit part of the
