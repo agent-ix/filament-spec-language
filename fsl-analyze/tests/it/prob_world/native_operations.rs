@@ -22,7 +22,9 @@ pub(crate) struct NativeProbabilityOperations;
 impl fsl_analyze::exact_probabilistic::route::ProbabilityOperations
     for NativeProbabilityOperations
 {
-    type Admission<'a> = NativeProbabilityAdmission<'a>;
+    type Admission<'borrow, 'ctx> = NativeProbabilityAdmission<'borrow, 'ctx>
+    where
+        'ctx: 'borrow;
 
     #[implements("FR-204-AC-45")]
     fn admission<'borrow, 'ctx>(
@@ -112,7 +114,7 @@ impl<'borrow, 'ctx> NativeProbabilityAdmission<'borrow, 'ctx> {
     }
 }
 
-impl filament_canonical::Reservation for NativeProbabilityAdmission<'_> {
+impl filament_canonical::Reservation for NativeProbabilityAdmission<'_, '_> {
     #[implements("FR-204-AC-45")]
     fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
         fsl_analyze::exact_probabilistic::route::ProbabilityFunding::reserve(self, bytes)
