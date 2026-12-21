@@ -206,7 +206,7 @@ fn admitted_task_input_preserves_original_cancellation_and_live_storage() {
         V2ReadLimits::fixture(),
     )
     .expect("admit emitted task package");
-    let mut original = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let original = fsl_replay_base::test_support::FixtureContext::new();
     let identities = fsl_package::identity_rows(&emission, &admitted, original.bounds(), original.storage())
         .expect("admitted identity rows");
     let equality = fsl_package::equality_witness(&emission, &admitted, original.bounds(), original.storage())
@@ -217,7 +217,8 @@ fn admitted_task_input_preserves_original_cancellation_and_live_storage() {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut original,
+            original.bounds(),
+            original.storage(),
         )
         .expect("authentic task identity supply");
     let owner = PackageModelInput::of_bounded(
@@ -244,16 +245,13 @@ fn admitted_task_input_preserves_original_cancellation_and_live_storage() {
             }
             CancelCause::Deadline => FixtureContext::new().with_deadline(),
         };
-        let stopped = V2ReadLimits::fixture()
-            .native_join_budget(fixture.bounds())
-            .with_execution(fixture.bounds(), storage);
         let before = storage.live();
         let refusal = bare.task_product_input_for_claims(
             owner.refinement_model(),
             input.operations,
             &selected,
-            stopped.bounds(),
-            stopped.storage(),
+            fixture.bounds(),
+            storage,
         );
         assert!(
             matches!(refusal, Err(fsl_package::TaskInputRefusal::Preparation(Stop::Cancelled { cause: actual })) if actual == cause)

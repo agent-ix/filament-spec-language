@@ -13,7 +13,7 @@ use fsl_analyze::zone_check::{
     ZoneCheckItem, ZoneCheckLimit, ZoneCheckLimits, ZoneCheckOutcome, ZoneCheckRequest, ZoneStop,
     ZoneUndecided,
 };
-use fsl_eval::simulation::model::{ModelSystem, TimedSystem};
+use fsl_eval::simulation::model::{ModelSystem, ReferenceExecution, TimedSystem};
 use fsl_replay::refinement::open_systems;
 use fsl_replay::{
     replay_free_delay_refinement_trace, replay_timed_refinement_trace, RefinementFailure,
@@ -1234,13 +1234,13 @@ fn an_undetermined_step_is_undecided_whatever_its_post_state() {
 /// The record `analyze` settles for `world`'s one refinement on EN-6,
 /// through `timed_refinement_item` and FR-145's replay over FR-241's delays.
 pub(crate) fn analyzed(world: &Refining) -> fsl_analyze::analyze::AnalyzeRecord {
-    analyzed_with_reference_budget(world, None).0
+    analyzed_with_reference_execution(world, None).0
 }
 
-fn analyzed_with_reference_budget(
+fn analyzed_with_reference_execution(
     world: &Refining,
     reference_budget: Option<(
-        std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>,
+        std::sync::Arc<ReferenceExecution>,
         filament_semantic_value::identity_limits::IdentityLimits,
     )>,
 ) -> (
@@ -1302,11 +1302,13 @@ fn timed_refinement_backend_output_uses_original_runtime_and_caller_policy() {
         .counterexample()
         .expect("native replayed trace")
         .fixture_copy();
-    let budget = std::sync::Arc::new(std::sync::Mutex::new(
-        fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
-    ));
-    let (record, _output_admission) =
-        analyzed_with_reference_budget(&world, Some((budget, IdentityLimits::default())));
+    let bounds = fsl_replay_base::test_support::fixture_bounds();
+    let storage = fsl_replay_base::test_support::fixture_storage();
+    let execution = std::sync::Arc::new(ReferenceExecution::new(&bounds, &storage));
+    let (record, _output_admission) = analyzed_with_reference_execution(
+        &world,
+        Some((execution, IdentityLimits::default())),
+    );
     assert!(matches!(
         record.terminal().expect("settled").value(),
         fsl_replay::TerminalValue::Refuted
@@ -1328,11 +1330,13 @@ fn timed_refinement_backend_output_uses_original_runtime_and_caller_policy() {
             "package": "test/timed", "node": "ix://test/timed/Call"}}),
         "{wire}"
     );
-    let budget = std::sync::Arc::new(std::sync::Mutex::new(
-        fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
-    ));
-    let (limited, _output_admission) =
-        analyzed_with_reference_budget(&world, Some((budget, IdentityLimits { input_bytes: 1 })));
+    let bounds = fsl_replay_base::test_support::fixture_bounds();
+    let storage = fsl_replay_base::test_support::fixture_storage();
+    let execution = std::sync::Arc::new(ReferenceExecution::new(&bounds, &storage));
+    let (limited, _output_admission) = analyzed_with_reference_execution(
+        &world,
+        Some((execution, IdentityLimits { input_bytes: 1 })),
+    );
     assert!(
         limited.reference_output_error.is_some(),
         "original output refusal retained"
