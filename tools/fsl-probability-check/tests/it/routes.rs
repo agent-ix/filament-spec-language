@@ -11,8 +11,10 @@ use ix_trace_rs::trace;
 #[trace("FR-1051-AC-13")]
 #[test]
 fn require_routes_reads_the_real_registrations_by_routes_table_id() {
-    crate::fair_mdp::mutation::cyclic_mdp_fair_certificate_rejects_each_single_mutation();
-    crate::bounded::mutation::finite_horizon_measure_certificate_rejects_each_single_mutation();
+    crate::fair_mdp::mutation::cyclic_mdp_fair_certificate_rejects_each_single_mutation()
+        .unwrap_or_else(|stop| std::panic::panic_any(stop));
+    crate::bounded::mutation::finite_horizon_measure_certificate_rejects_each_single_mutation()
+        .unwrap_or_else(|stop| std::panic::panic_any(stop));
     crate::value_bounds::mutation::value_bounds_certificate_rejects_each_single_mutation();
     crate::timed_product::mutation::timed_product_deadline_certificate_rejects_each_single_mutation(
     );

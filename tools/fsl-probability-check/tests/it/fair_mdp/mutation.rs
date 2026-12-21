@@ -2,7 +2,7 @@
 //! FR-1051 mutation registration for the cyclic-MDP fair route.
 
 use super::*;
-use crate::bounded::{request_with, run, DOMAIN};
+use crate::bounded::{try_request_with, run, DOMAIN};
 use fsl_certificate_mutation::{
     check_document, AllowedMutation, Fixture, MutationCheckVerdict, MutationId, MutationKind,
 };
@@ -14,7 +14,7 @@ use ix_trace_rs::trace;
 pub(crate) fn cyclic_mdp_fair_certificate_rejects_each_single_mutation(
 ) -> Result<(), filament_exact::Stop> {
     let source = fair_w_source();
-    let (request, settlement) = request_with(
+    let (request, settlement) = try_request_with(
         &source,
         include_bytes!("../../fixtures/link.snapshot.json"),
         ExactProbLimits::default(),

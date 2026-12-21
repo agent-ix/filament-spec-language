@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Finite MDP reward evidence checked in an analyzer-free process.
 use super::bounded::{
-    alter_keys, check_kernel_document, document, mutate, replace_kernel_source_and_rebind,
-    request_with, run,
+    alter_keys, check_kernel_document, document, mutate, try_replace_kernel_source_and_rebind,
+    try_request_with, try_replace_source, run,
 };
 use filament_exact::Stop;
 use fsl_analyze::analyze::AnalysisSettlement;
@@ -25,10 +25,9 @@ fn source(wait: bool, a: &str, b: &str, bound: &str, target: &str) -> String {
     format!("language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\nprofile inf = \"filament.temporal.infinite-trace/v1\";\nmodel M = \"test/link\";\npre A using v on M::Msg::send_a {{ self.attempts = 0 }}\npost AD using v on M::Msg::send_a {{ {apost} }}\npre B using v on M::Msg::send_b {{ self.attempts = 0 }}\npost BD using v on M::Msg::send_b {{ {bpost} }}\npre C using v on M::Msg::send_c {{ self.attempts > 0 }}\npost CD using v on M::Msg::send_c {{ self.attempts - (if pre(self.attempts) = 1 then 2 else 1) = 0 and self.delivered }}\nrandom Msg::send_a(lost) ~ {{ true: 1, false: 1 }};\nrandom Msg::send_b(lost) ~ {{ true: 1, false: 1 }};\nrandom Msg::send_c(lost) ~ {{ true: 1, false: 1 }};\nreward cost on Msg::send_a = {a};\nreward cost on Msg::send_b = {b};\nreward cost on Msg::send_c = 100;\nprobabilistic Likely using inf on M over (m: M::Msg) under every scheduler on origin {{ expected accumulate cost until holds({target}) {bound} }}\n")
 }
 fn proof(source: &str) -> Result<Value, Stop> {
-    let (request, settlement) = request_with(source, SNAPSHOT, ExactProbLimits::default(), DOMAIN)?;
+    let (request, settlement) = try_request_with(source, SNAPSHOT, ExactProbLimits::default(), DOMAIN)?;
     Ok(request.unwrap_or_else(|| panic!("expected finite reward proof: {settlement:?}\n{source}")))
 }
-use super::bounded::replace_source;
 fn non_target(doc: &Value) -> Value {
     doc["values"]
         .as_array()
@@ -62,10 +61,10 @@ fn same_distribution_distinct_costs_check_both_extrema_and_thresholds() -> Resul
         assert_eq!(code, 0, "{out}");
         assert_eq!(out["value"], json!({"numerator":value,"denominator":"1"}));
         let mut stricter = request.clone();
-        replace_source(&mut stricter, &source(false, "1", "2", miss, "m.delivered"))?;
+        try_replace_source(&mut stricter, &source(false, "1", "2", miss, "m.delivered"))?;
         assert_eq!(run(&stricter).1["rule"], "threshold-missed");
         let mut changed = request.clone();
-        replace_source(
+        try_replace_source(
             &mut changed,
             &source(
                 false,
@@ -77,7 +76,7 @@ fn same_distribution_distinct_costs_check_both_extrema_and_thresholds() -> Resul
         )?;
         assert_eq!(run(&changed).1["rule"], "inequality-fails");
         let mut post_b = request.clone();
-        replace_kernel_source_and_rebind(
+        try_replace_kernel_source_and_rebind(
             &mut post_b,
             &(source(
                 false,
@@ -127,12 +126,12 @@ fn zero_wait_cannot_justify_tight_minimum_or_universal_maximum_progress() -> Res
     let mut false_max = mutate(&request, |doc| {
         doc["objective"]["optimization"] = json!("maximum")
     });
-    replace_source(
+    try_replace_source(
         &mut false_max,
         &source(true, "0", "1", "<= 1", "m.delivered"),
     )?;
     assert_eq!(run(&false_max).1["rule"], "rank-broken");
-    let (native, settlement) = request_with(
+    let (native, settlement) = try_request_with(
         &source(true, "0", "1", "<= 1", "m.delivered"),
         SNAPSHOT,
         ExactProbLimits::default(),
@@ -201,7 +200,7 @@ fn mixed_infinite_base_stops_at_the_state_edge_visit_limit() -> Result<(), Stop>
         max_state_edge_visits: 1,
         ..ExactProbLimits::default()
     };
-    let (request, settlement) = request_with(&mixed_infinite_base(), SNAPSHOT, limits, DOMAIN)?;
+    let (request, settlement) = try_request_with(&mixed_infinite_base(), SNAPSHOT, limits, DOMAIN)?;
     assert!(request.is_none(), "{settlement:?}");
     let AnalysisSettlement::Terminal(record) = settlement else {
         panic!("the visit-limit stop is terminal: {settlement:?}");
@@ -219,7 +218,7 @@ fn mixed_infinite_base_stops_at_the_state_edge_visit_limit() -> Result<(), Stop>
 }
 
 fn mixed_request(source: &str, _label: &str) -> Result<(Option<Value>, AnalysisSettlement), Stop> {
-    request_with(source, SNAPSHOT, ExactProbLimits::default(), DOMAIN)
+    try_request_with(source, SNAPSHOT, ExactProbLimits::default(), DOMAIN)
 }
 
 fn assert_mixed_native_proof(
@@ -304,7 +303,7 @@ fn mixed_infinite_minimum_and_false_terminal_forgery_never_become_finite_proofs(
                 }
             }
         });
-        replace_source(&mut forged, &src)?;
+        try_replace_source(&mut forged, &src)?;
         let (code, out) = run(&forged);
         assert_eq!(code, 1, "{out}");
         eprintln!(
