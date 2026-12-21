@@ -933,14 +933,15 @@ fn the_item_settles_from_its_liveness_half_once_safety_is_proved() {
         certificate_request(&violated, &provision, abstract_package),
         &obligation(&violated),
         &fsl_replay::read_stored_certificate(certificate, &crate::route::TestRoot::new().exec())
-            .expect("a stored zone matrix"),
+            .unwrap_or_else(std::panic::panic_any),
         fsl_replay::CertificateCheckLimits::default(),
         &mut TestRoot::new().exec(),
     );
-    assert!(
-        matches!(checked, Ok(fsl_replay::ZoneCertificateVerdict::Accepted)),
-        "checker accepts the liveness route's safety certificate: {checked:?}"
-    );
+    match checked {
+        Ok(fsl_replay::ZoneCertificateVerdict::Accepted) => {}
+        Err(error) => std::panic::panic_any(error),
+        Ok(other) => panic!("checker accepts the liveness route's safety certificate: {other:?}"),
+    }
     let record = analyzed(&violated);
     let terminal = record.terminal().expect("a terminal record");
     assert!(

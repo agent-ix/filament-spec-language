@@ -27,7 +27,7 @@ where
 {
     let copied =
         fsl_replay::read_stored_certificate(certificate, &crate::route::TestRoot::new().exec())
-            .expect("fixture certificate fits");
+            .unwrap_or_else(std::panic::panic_any);
     fsl_replay::StoredZoneCertificate {
         obligation: copied.obligation,
         scale: copied.scale,
@@ -68,7 +68,7 @@ pub(crate) fn zone_of(zone: &fsl_replay::StoredZone) -> fsl_replay::Zone {
         }),
         &root.exec(),
     )
-    .expect("a matrix")
+    .unwrap_or_else(std::panic::panic_any)
 }
 
 /// The stored matrix of `zone`.
@@ -77,7 +77,9 @@ pub(crate) fn stored_of(zone: &fsl_replay::Zone) -> fsl_replay::StoredZone {
     let root = crate::route::TestRoot::new();
     let ctx = root.exec();
     let bounds = (0..dim * dim)
-        .map(|at| zone.bound(at / dim, at % dim, &ctx).expect("a clock"))
+        .map(|at| {
+            zone.bound(at / dim, at % dim, &ctx).unwrap_or_else(std::panic::panic_any)
+        })
         .collect();
     fsl_replay::StoredZone::new(dim, bounds).expect("a matrix")
 }

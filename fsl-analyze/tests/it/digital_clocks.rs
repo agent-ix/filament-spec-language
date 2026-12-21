@@ -756,7 +756,7 @@ fn not_markov_evidence_uses_the_actual_filtered_digital_posts() {
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
                     &TestRoot::new().exec(),
                 )
-                .expect("an actual model post-state")
+                .unwrap_or_else(std::panic::panic_any)
                 .1
         })
         .collect::<Vec<_>>();

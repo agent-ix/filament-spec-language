@@ -52,7 +52,8 @@ fn value_free(world: &World, targets: Vec<fsl_replay::ProbabilityProductKey>) ->
     let identity = claim_identity(request(world, CLAIM).claim).expect("original claim");
     let system = world.system();
     let timed =
-        TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("timed race");
+        TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+            .unwrap_or_else(std::panic::panic_any);
     let document = ProbabilityCertificateDocument {
         cyclic_dtmc: false,
         identity,

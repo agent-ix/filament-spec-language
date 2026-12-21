@@ -98,7 +98,8 @@ fn checked(world: &Refining, certificate: &Certificate) -> ZoneCertificateVerdic
     check_zone_certificate(
         certificate_request(world, &provision, abstract_package),
         &obligation(world),
-        &fsl_replay::read_stored_certificate(certificate, &exec).expect("a matrix"),
+        &fsl_replay::read_stored_certificate(certificate, &exec)
+            .unwrap_or_else(std::panic::panic_any),
         CertificateCheckLimits::default(),
         &mut exec,
     )

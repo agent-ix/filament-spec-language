@@ -1562,7 +1562,7 @@ fn a_timed_digital_key_retains_every_clock_and_the_deadline_fact() {
         &claim.subject().alias,
         &crate::route::TestRoot::new().exec(),
     )
-    .expect("a timed subject");
+    .unwrap_or_else(std::panic::panic_any);
     let places: Vec<String> = timed
         .places()
         .iter()
@@ -2552,10 +2552,10 @@ fn elapsed_quantile_checks_every_initial_product_root() {
     assert!(accepted(&world, "AtMostTwo", &doc));
 
     let system = ModelSystem::new(world.request(), &mut crate::route::TestRoot::new().exec())
-        .expect("the timed subject admits");
+        .unwrap_or_else(std::panic::panic_any);
     let initial_semantics = system
         .try_initial(&mut crate::route::TestRoot::new().exec())
-        .expect("the initial states construct")
+        .unwrap_or_else(std::panic::panic_any)
         .into_iter()
         .map(|state| {
             let bytes = system
@@ -2564,7 +2564,7 @@ fn elapsed_quantile_checks_every_initial_product_root() {
                     Default::default(),
                     &crate::route::TestRoot::new().exec(),
                 )
-                .expect("the initial model state has a key")
+                .unwrap_or_else(std::panic::panic_any)
                 .0;
             let value: Value = serde_json::from_slice(&bytes).expect("model key JSON");
             value["semantic"].clone()

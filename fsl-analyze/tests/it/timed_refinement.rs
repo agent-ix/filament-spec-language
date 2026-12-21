@@ -296,16 +296,16 @@ fn an_abstract_clock_guard_refutes_and_replays_the_exact_delay() {
     .expect("the subjects open");
     let timed_abstract =
         TimedSystem::new(&systems.abstract_system, refinement.abstract_model(), &exec)
-            .expect("the abstract model is timed");
+            .unwrap_or_else(std::panic::panic_any);
     let abstract_steps = timed_abstract
         .guarded_steps(
             timed_abstract
                 .initial(&exec)
-                .expect("the fixture native initial domain constructs")[0]
+                .unwrap_or_else(std::panic::panic_any)[0]
                 .discrete(),
             &mut exec,
         )
-        .expect("the abstract initial state expands");
+        .unwrap_or_else(std::panic::panic_any);
     assert!(
         abstract_steps.iter().any(|step| {
             step.operation().contains("/Call/send\"")
@@ -597,7 +597,7 @@ fn clock_reference_selectors_use_the_timed_profile_before_refinement_gates() {
 fn an_untimed_concrete_step_uses_free_delay_against_abstract_clock_time() {
     let world = free_delay_world("self.y >= 1 ms");
     let outcome = check_free_delay_refinement(safety_request(&world), &mut TestRoot::new().exec())
-        .expect("the free-delay refinement is admitted")
+        .unwrap_or_else(std::panic::panic_any)
         .safety;
     let TimedSafetyOutcome::Violated { counterexample, .. } = outcome else {
         panic!("the zero-delay concrete send violates the timed abstract guard: {outcome:?}");
@@ -1079,7 +1079,8 @@ fn time_lock_of(world: &Refining) -> ZoneCheckOutcome<serde_json::Value> {
         &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the system admits");
-    let timed = TimedSystem::new(&system, "M", &TestRoot::new().exec()).expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &TestRoot::new().exec())
+        .unwrap_or_else(std::panic::panic_any);
     check_timed_model(
         ZoneCheckRequest {
             subject: &timed,
@@ -1094,7 +1095,7 @@ fn time_lock_of(world: &Refining) -> ZoneCheckOutcome<serde_json::Value> {
         },
         &mut TestRoot::new().exec(),
     )
-    .expect("EN-6 takes the item")
+    .unwrap_or_else(std::panic::panic_any)
 }
 
 /// FR-430-AC-6 (ADR-026 TV-1 read at the step's post-state): the `undo`
