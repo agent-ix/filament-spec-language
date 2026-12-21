@@ -859,6 +859,7 @@ fn secure_det_package_with_source_owner(
             fsl_package::EmitRefusal::Stopped(stop) => std::panic::panic_any(*stop),
             refusal => panic!("the secure-det source owner links: {refusal:?}"),
         });
+    assert_eq!(package.checked().step_relations().len(), 1, "one relation");
     (package, model, source)
 }
 
