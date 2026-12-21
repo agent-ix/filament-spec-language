@@ -88,9 +88,9 @@ fn copy_edge(edge: &Edge, exec: &ItemExec<'_>) -> Result<Edge, ProbabilityDocume
         to: edge.to.clone(),
         probability: super::arithmetic::owned_copy(exec, &edge.probability)
             .map_err(super::candidate::arithmetic_error)?,
-        action: copy_scheduled_identity(exec, &edge.action)?,
+        action: super::copy_scheduled_identity(exec, &edge.action)?,
         transition: edge.transition.clone(),
-        draw: copy_values(exec, &edge.draw).map_err(super::candidate::arithmetic_error)?,
+        draw: super::copy_values(exec, &edge.draw).map_err(super::candidate::arithmetic_error)?,
     })
 }
 
@@ -1097,10 +1097,11 @@ fn path_of(
                 .map_err(|_| ProbabilityDocumentError::Malformed)?;
             Ok(ProbabilityWitnessStep {
                 choice: ProductAction::Identity(schedule),
-                action: Some(copy_scheduled_identity(exec, &edge.action)?),
+                action: Some(super::copy_scheduled_identity(exec, &edge.action)?),
                 transition: Some(edge.transition.clone()),
                 draw: Some(
-                    copy_values(exec, &edge.draw).map_err(super::candidate::arithmetic_error)?,
+                    super::copy_values(exec, &edge.draw)
+                        .map_err(super::candidate::arithmetic_error)?,
                 ),
                 post: post.clone(),
                 post_key: edge.to.clone(),
