@@ -617,6 +617,17 @@ pub trait PlanRules {
         exec: &mut EvalContext<'_>,
     ) -> Result<Self::StepKey, RuleStop>;
 
+    /// Make an owned copy of a previously admitted step key under the route's
+    /// current bounds and storage owner.
+    ///
+    /// # Errors
+    /// [`RuleStop`] when the copied key cannot be admitted by the route.
+    fn copy_step_key(
+        &self,
+        key: &Self::StepKey,
+        exec: &EvalContext<'_>,
+    ) -> Result<Self::StepKey, RuleStop>;
+
     /// Attach plan-specific transition data, such as a timed delay, after the
     /// source model has produced the discrete invocation and post-state.
     ///
