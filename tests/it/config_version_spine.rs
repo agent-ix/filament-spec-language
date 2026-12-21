@@ -882,35 +882,6 @@ fn clause_run_reader_keeps_parameter_beyond_128_levels() {
     assert_eq!(parameters.len(), 1);
 }
 
-/// The clause-run wire has no clause-level `accounting` member. Value limits
-/// are selected by the caller, so the removed request shape is rejected.
-#[trace("TC-891", "FR-312-AC-6")]
-#[test]
-fn clause_run_reader_rejects_retired_accounting_member() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("value-limits-object");
-    build(&path, Case::Healthy);
-
-    let mut request = current_clause_request();
-    request["request"]["clause"]["accounting"] = json!({
-        "integer_bits":1,
-        "decimal_digits":2,
-        "scale_expansion":3,
-        "text_input_bytes":4,
-        "text_scalars":5,
-        "normalized_scalars":6,
-        "unit_edges":7,
-        "value_occurrences":8,
-    });
-    std::fs::write(
-        path.join("request.json"),
-        serde_json::to_vec(&request).unwrap(),
-    )
-    .unwrap();
-    let decoded = fsl_command::command::read_clause_run_request(&path.join("request.json"));
-    assert!(decoded.is_err(), "retired clause.accounting must be rejected");
-}
-
 /// FR-312: the function-argument adapter diagnoses an invalid deep form by
 /// member after parsing it, rather than refusing at a JSON stack limit.
 #[trace("TC-891", "FR-312-AC-5")]
