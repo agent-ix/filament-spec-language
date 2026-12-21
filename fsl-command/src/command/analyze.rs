@@ -149,7 +149,10 @@ mod dependency_join_cause_tests {
     #[test]
     fn pending_package_form_message_omits_the_internal_node_identity() {
         let fixture = fsl_replay_base::test_support::FixtureContext::new();
-        let route_ctx = fixture.exec();
+        let route_ctx = fsl_replay_spine::route::route_ctx(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+        );
         let route_stop = |stop| super::super::ctx_stop(&route_ctx, stop);
         let cause = package_input_refusal(
             fsl_eval::simulation::model::PendingPackageForm::Form {
@@ -869,7 +872,10 @@ mod package_intake_tests {
     #[test]
     fn package_input_failures_preserve_the_typed_form() {
         let fixture = fsl_replay_base::test_support::FixtureContext::new();
-        let route_ctx = fixture.exec();
+        let route_ctx = fsl_replay_spine::route::route_ctx(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+        );
         let route_stop = |stop| super::super::ctx_stop(&route_ctx, stop);
         let slot = || Box::new(Fault(InternalFault::new("test", "world-invariant")).into());
         let record = || AdmissionRecord {
@@ -941,7 +947,10 @@ mod package_intake_tests {
     #[test]
     fn timed_clause_ambiguities_keep_distinct_typed_causes() {
         let fixture = fsl_replay_base::test_support::FixtureContext::new();
-        let route_ctx = fixture.exec();
+        let route_ctx = fsl_replay_spine::route::route_ctx(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+        );
         let route_stop = |stop| super::super::ctx_stop(&route_ctx, stop);
         let node = || fsl_package::CheckedNodeId {
             package: "test/timed".into(),
@@ -1085,7 +1094,7 @@ mod package_intake_tests {
         }
     }
 
-    /// A bounded value stop remains a stage-limit cause, while cancellation
+    /// A bounded value stop keeps its resource cause, while cancellation
     /// preserves its cancellation cause.
     #[trace("FR-1044-AC-10")]
     #[test]
@@ -1112,7 +1121,7 @@ mod package_intake_tests {
             locus: None,
         };
         let cause = package_composition_cause(&node, refusal);
-        assert_eq!(cause.code().as_str(), "stage_limit_exceeded");
+        assert_eq!(cause.code().as_str(), "resource_exhausted");
         assert_eq!(cause.category().exit_code(), 22);
         let RunCause::AnalyzePackage { message, .. } = cause else {
             panic!("a typed value-limit refusal");

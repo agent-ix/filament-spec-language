@@ -5477,22 +5477,21 @@ fn default_selections(
             // FR-1044: a component composition is a default item; FSpec
             // FR-491 selects an `assume-guarantee` declaration by name only.
             use fsl_package::CompositionViewRefusal;
-            let assume_guarantee = match view
-                .composition(&row.declaration, exec.bounds(), exec.builder())
-            {
-                Ok(composition) => {
-                    fsl_semantics::check::CompositionRule::from_spelling(composition.rule())
-                        == Some(fsl_semantics::check::CompositionRule::AssumeGuarantee)
-                }
-                Err(CompositionViewRefusal::Native(error)) => match error.into_stop() {
-                    Ok(stop) => return Err(super::stopped(exec, stop).into()),
+            let assume_guarantee =
+                match view.composition(&row.declaration, exec.bounds(), exec.builder()) {
+                    Ok(composition) => {
+                        fsl_semantics::check::CompositionRule::from_spelling(composition.rule())
+                            == Some(fsl_semantics::check::CompositionRule::AssumeGuarantee)
+                    }
+                    Err(CompositionViewRefusal::Native(error)) => match error.into_stop() {
+                        Ok(stop) => return Err(super::stopped(exec, stop).into()),
+                        Err(_) => false,
+                    },
+                    Err(CompositionViewRefusal::StructuralKey(
+                        fsl_package_base::wire_id::WireIdError::Stopped(stop),
+                    )) => return Err(super::stopped(exec, stop).into()),
                     Err(_) => false,
-                },
-                Err(CompositionViewRefusal::StructuralKey(
-                    fsl_package_base::wire_id::WireIdError::Stopped(stop),
-                )) => return Err(super::stopped(exec, stop).into()),
-                Err(_) => false,
-            };
+                };
             if assume_guarantee {
                 continue;
             }
@@ -5608,7 +5607,11 @@ fn append_protocol_defaults(
     }
     let mut has_race_candidate = || {
         let input = match PackageModelInput::of_bounded(
-            view, binding.packages, limits.subject.normalization, exec.bounds(), exec.builder(),
+            view,
+            binding.packages,
+            limits.subject.normalization,
+            exec.bounds(),
+            exec.builder(),
         ) {
             Ok(input) => input,
             Err(error) => match error.into_stop() {

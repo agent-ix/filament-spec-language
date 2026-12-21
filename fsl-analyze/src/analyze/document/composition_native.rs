@@ -423,19 +423,22 @@ fn native_record(
         };
         use fsl_replay_base::certificate::subject::vocabulary::SubjectPackage;
         let issued = match subject.0 {
-            SubjectPackage::Source { package, .. } => {
-                settle_source_declared_mismatch(index, backend.clone(), package, claim, exec.bounds(), exec.builder())
-            }
-            SubjectPackage::Package(input) => {
-                settle_package_declared_mismatch(
-                    index,
-                    backend.clone(),
-                    input.package(),
-                    claim,
-                    exec.bounds(),
-                    exec.builder(),
-                )
-            }
+            SubjectPackage::Source { package, .. } => settle_source_declared_mismatch(
+                index,
+                backend.clone(),
+                package,
+                claim,
+                exec.bounds(),
+                exec.builder(),
+            ),
+            SubjectPackage::Package(input) => settle_package_declared_mismatch(
+                index,
+                backend.clone(),
+                input.package(),
+                claim,
+                exec.bounds(),
+                exec.builder(),
+            ),
         };
         let (record, mismatch) = match issued {
             Ok(issued) => issued,
@@ -629,14 +632,12 @@ fn native_record(
             .ok_or(AnalyzeDocumentError::Fault)?;
             TerminalRecord::inconclusive(index, backend, cause)
         }
-        PlannerValue::Unsupported | PlannerValue::Incomplete => {
-            kept_cause(
-                index,
-                backend,
-                deciding,
-                exec.ok_or(AnalyzeDocumentError::Fault)?,
-            )?
-        }
+        PlannerValue::Unsupported | PlannerValue::Incomplete => kept_cause(
+            index,
+            backend,
+            deciding,
+            exec.ok_or(AnalyzeDocumentError::Fault)?,
+        )?,
     };
     Ok((record, members))
 }
@@ -686,17 +687,15 @@ fn kept_cause(
         return Ok(unrestated());
     };
     match record.value() {
-        TerminalValue::Unsupported(_) => {
-            match (record.diagnostic(), record.disposition_detail()) {
-                (Some(diagnostic), detail) => Ok(TerminalRecord::disposition_unsupported_by(
-                    index,
-                    Some(backend),
-                    diagnostic,
-                    detail.cloned().unwrap_or_default(),
-                )),
-                (None, _) => return Ok(unrestated()),
-            }
-        }
+        TerminalValue::Unsupported(_) => match (record.diagnostic(), record.disposition_detail()) {
+            (Some(diagnostic), detail) => Ok(TerminalRecord::disposition_unsupported_by(
+                index,
+                Some(backend),
+                diagnostic,
+                detail.cloned().unwrap_or_default(),
+            )),
+            (None, _) => return Ok(unrestated()),
+        },
         TerminalValue::Incomplete(cause) => {
             let copied = match cause {
                 IncompleteCause::TimedOut => IncompleteCause::TimedOut,

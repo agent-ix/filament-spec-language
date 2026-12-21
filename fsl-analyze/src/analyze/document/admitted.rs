@@ -163,8 +163,10 @@ impl<'a> AnalyzeSelection<'a> {
     /// The original privately retained reference budget.
     fn original(
         &self,
-    ) -> Result<&fsl_eval::simulation::model::ReferenceBudget, fsl_replay::NativeProtocolPrefixRefusal>
-    {
+    ) -> Result<
+        &fsl_eval::simulation::model::ReferenceBudget,
+        fsl_replay::NativeProtocolPrefixRefusal,
+    > {
         self.reference_budget
             .as_ref()
             .ok_or(fsl_replay::NativeProtocolPrefixRefusal::MissingBudget)
@@ -530,8 +532,13 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         let mut graphs = fsl_replay::planner::DependencyGraphs::new();
         graphs.insert(
             package.package().name().to_owned(),
-            fsl_replay::planner::read_context_dependency_graph(bytes, &bounds, &storage, identity_limits)
-                .map_err(|error| self.context_refusal(error))?,
+            fsl_replay::planner::read_context_dependency_graph(
+                bytes,
+                &bounds,
+                &storage,
+                identity_limits,
+            )
+            .map_err(|error| self.context_refusal(error))?,
         );
         for artifact in artifacts {
             graphs.insert(
@@ -650,10 +657,15 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         }
         let node = self.composition_node(request_index)?;
         let (bounds, storage, identity_limits) = self.planner_resources()?;
-        let mut declaration = fsl_replay::planner::PlannerDeclaration::from_package(package, &node)?;
+        let mut declaration =
+            fsl_replay::planner::PlannerDeclaration::from_package(package, &node)?;
         declaration
             .bind_original_requests(
-                self.selection.requests(), dependencies, &bounds, &storage, identity_limits,
+                self.selection.requests(),
+                dependencies,
+                &bounds,
+                &storage,
+                identity_limits,
             )
             .map_err(|refusal| CompositionSettlementRefusal::Request(Box::new(refusal)))?;
         Ok(declaration)
@@ -740,7 +752,11 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         .map_err(CompositionSettlementRefusal::AdmittedDeclaration)?;
         declaration
             .bind_original_requests(
-                self.selection.requests(), dependencies, &bounds, &storage, identity_limits,
+                self.selection.requests(),
+                dependencies,
+                &bounds,
+                &storage,
+                identity_limits,
             )
             .map_err(|refusal| CompositionSettlementRefusal::Request(Box::new(refusal)))?;
         Ok(declaration)
