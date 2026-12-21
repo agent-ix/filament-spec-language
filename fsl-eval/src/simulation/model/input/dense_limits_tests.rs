@@ -436,7 +436,10 @@ fn dense_two_original_owners_keep_distinct_sources_and_atomic_publication() {
                 filament_exact::Stop::Cancelled { cause: CancelCause::Requested }
             ))
         ));
-        assert_eq!(model.shared_normalized_models().unwrap(), &original_owners);
+        assert!(std::sync::Arc::ptr_eq(
+            model.shared_normalized_models().unwrap(),
+            &original_owners,
+        ));
         assert_eq!(type_rows(&model.types), before);
         assert_eq!(type_rows(world.types()), before_world);
         assert_eq!(
