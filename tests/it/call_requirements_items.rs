@@ -67,6 +67,9 @@ fn members(function: &str) -> Vec<(OccurrenceKey, usize)> {
     let dependencies = DependencyInput::default();
     let objects = ObjectEnvironment::default();
     let cancel = Cancel::new();
+    let fixture = FixtureContext::new()
+        .with_limits(call.accounting)
+        .with_cancel(cancel.clone());
     let request = fsl_replay::RunRequest::new(
         fsl_replay::CompileUnit {
             source: SourceIdentity::new("a", "u"),
@@ -81,7 +84,8 @@ fn members(function: &str) -> Vec<(OccurrenceKey, usize)> {
         &objects,
         &cancel,
     );
-    let (result, ()) = run_with_requirements(request, |_, _| ()).expect("the call runs");
+    let (result, ()) =
+        run_with_requirements(request, &fixture.exec(), |_, _| ()).expect("the call runs");
     result
         .requirements()
         .members()
@@ -147,7 +151,6 @@ fn checked_unit(text: &str) -> fsl_replay::spine::CheckedUnit {
     )
     .expect("the unit parses")
     .into_value();
-    let fixture = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
     let models = fsl_replay::spine::select(
         &parsed,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
@@ -236,6 +239,16 @@ fn bare_call_requirements_match_the_compiled_unit_and_strictly_read_all_rows() {
         fsl_package::BarePackage::new(read.admitted()).with_canonical_bytes(read.canonical_bytes());
     assert_eq!(read.admitted().requirement_items().len(), 8);
 
+    let fixture = FixtureContext::new();
+    let exec = fixture.exec();
+    let bare_requirements = |function: &str| {
+        bare.call_requirements(function, fixture.bounds(), fixture.storage())
+            .unwrap_or_else(|stop| panic!("{function}'s bare call requirements read: {stop:?}"))
+    };
+    let node_key = |node: &filament_contract_model::CheckedNodeId| {
+        bare.node_key(node, fixture.bounds(), fixture.storage())
+            .expect("the bare node key is reconstructed within bounds")
+    };
     let request_call = |function: &str| {
         Call::new(
             function.to_owned(),
@@ -246,11 +259,11 @@ fn bare_call_requirements_match_the_compiled_unit_and_strictly_read_all_rows() {
     };
     for (function, expected_count) in [("f", 3), ("f2", 2), ("sq", 3)] {
         let call = request_call(function);
-        let source_members = call_requirements_for(&checked, &call)
+        let source_members = call_requirements_for(&checked, &call, &exec)
             .expect("the compiled unit has valid owned rows")
             .members()
             .to_vec();
-        let bare_members = bare.call_requirements(function);
+        let bare_members = bare_requirements(function);
         assert_eq!(bare_members.len(), expected_count, "{function}");
         assert_eq!(bare_members.len(), source_members.len(), "{function}");
         let requirements = checked.package().checker_record().requirements();
@@ -286,7 +299,7 @@ fn bare_call_requirements_match_the_compiled_unit_and_strictly_read_all_rows() {
                 panic!("{function} has value-validity records")
             };
             assert_eq!(
-                bare.node_key(&record.application),
+                node_key(&record.application),
                 Some(source_member.occurrence().node().clone())
             );
             assert_eq!(
@@ -310,13 +323,12 @@ fn bare_call_requirements_match_the_compiled_unit_and_strictly_read_all_rows() {
                 Some(function)
             );
             assert_eq!(
-                bare.node_key(&record.result_bound),
+                node_key(&record.result_bound),
                 Some(source_record.result_bound().node())
             );
             let converted = record.conversion.as_ref().map(|(node, ordinal)| {
                 filament_semantic_value::provenance::OccurrenceKey::new(
-                    bare.node_key(node)
-                        .expect("the conversion node is admitted"),
+                    node_key(node).expect("the conversion node is admitted"),
                     fsl_replay_base::test_support::fixture_origin("expression", *ordinal),
                 )
             });
@@ -331,8 +343,7 @@ fn bare_call_requirements_match_the_compiled_unit_and_strictly_read_all_rows() {
                     .expect("each path-condition frame is admitted");
                 frames.push((
                     filament_semantic_value::provenance::OccurrenceKey::new(
-                        bare.node_key(&row.guard)
-                            .expect("the guard node is admitted"),
+                        node_key(&row.guard).expect("the guard node is admitted"),
                         fsl_replay_base::test_support::fixture_origin(
                             "expression",
                             row.occurrence,
@@ -352,7 +363,7 @@ fn bare_call_requirements_match_the_compiled_unit_and_strictly_read_all_rows() {
             let roots = record
                 .extent_roots
                 .iter()
-                .map(|root| bare.node_key(root).expect("extent root is admitted"))
+                .map(|root| node_key(root).expect("extent root is admitted"))
                 .collect::<std::collections::BTreeSet<_>>();
             assert_eq!(&roots, source_record.extent_roots());
             assert!(
@@ -369,11 +380,11 @@ fn bare_call_requirements_match_the_compiled_unit_and_strictly_read_all_rows() {
             }
         }
     }
-    assert!(bare.call_requirements("g").is_empty());
+    assert!(bare_requirements("g").is_empty());
 
     let mut removed = serde_json::from_slice::<serde_json::Value>(emitted.package().bytes())
         .expect("emitted canonical package JSON");
-    let f2_members = bare.call_requirements("f2");
+    let f2_members = bare_requirements("f2");
     let f2_second_index = f2_members[1].request_index().get();
     let rows = removed["requirement_items"]
         .as_array_mut()
@@ -512,8 +523,13 @@ fn predicate_calls_from_each_clause_family_share_one_checked_callee() {
     .expect("the four checked call contexts admit and emit");
     let bytes = emitted.package().bytes();
     let mut wire: serde_json::Value = serde_json::from_slice(bytes).expect("checked package JSON");
-    fsl_package::wire_id::resolve_operand_slots(&mut wire)
-        .expect("every operand slot names a row entry");
+    let fixture = FixtureContext::new();
+    fsl_package::wire_id::resolve_operand_slots_bounded(
+        &mut wire,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("every operand slot names a row entry");
     let nodes = wire["semantic_graph"]["nodes"]
         .as_array()
         .expect("semantic nodes");
@@ -1191,11 +1207,20 @@ fn empty_collection_queries_return_their_defined_identity_on_the_spine() {
         ("queryCount", ExpectedValue::Integer(0)),
         ("querySum", ExpectedValue::Integer(0)),
     ] {
+        let name = fsl_foundation::QualifiedName::unqualified(
+            function,
+            value_fixture.bounds(),
+            value_fixture.storage(),
+        )
+        .expect("the fixture function name is an identifier");
+        let input = empty
+            .checked_copy(value_fixture.bounds(), value_fixture.storage())
+            .expect("the empty sequence copies within fixture bounds");
         let evaluation = fsl_eval::simulation::test_route::with_ctx(|ctx| {
             fsl_eval::value::CheckedPackageEvaluation::call(
                 checked.package(),
-                &fsl_foundation::QualifiedName::unqualified(function).unwrap(),
-                vec![empty.clone()],
+                &name,
+                vec![input],
                 &ObjectEnvironment::default(),
                 ctx,
             )
@@ -1306,7 +1331,10 @@ fn nested_predicate_query_preserves_nested_output_on_the_spine() {
             inner_type
                 .checked_copy(fixture.bounds(), fixture.storage())
                 .expect("fixture collection type copies within bounds"),
-        ),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the nested sequence type builds within fixture bounds"),
         Some(filament_exact::CardinalityBound::new(0, 3).unwrap()),
     );
     let first = admitted_collection(
@@ -1325,10 +1353,12 @@ fn nested_predicate_query_preserves_nested_output_on_the_spine() {
     );
     let input = admitted_collection(&outer_type, vec![first, second], &fixture);
     let original_input = format!("{input:?}");
+    let name = QualifiedName::unqualified("nested", fixture.bounds(), fixture.storage())
+        .expect("the fixture function name is an identifier");
     let evaluate = || {
         fsl_eval::simulation::test_route::with_ctx(|ctx| {
             checked.package().call(
-                &QualifiedName::unqualified("nested").unwrap(),
+                &name,
                 vec![input
                     .checked_copy(fixture.bounds(), fixture.storage())
                     .expect("fixture input copies within bounds")],
@@ -1362,7 +1392,6 @@ fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
     use filament_exact::{CollectionKind, CollectionType, IntegerInterval, Value, ValueType};
     use fsl_eval::value::CheckedPackageEvaluation;
     use fsl_foundation::QualifiedName;
-    use num_traits::ToPrimitive;
 
     let unit = concat!(
         "language \"ix:native\" edition \"1-draft\";\n",
@@ -1428,7 +1457,7 @@ fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
         CollectionKind::Sequence,
         int_type
             .checked_copy(fixture.bounds(), fixture.storage())
-            .expect("fixture element type copies within bounds"),
+            .expect("the integer type copies within fixture bounds"),
         Some(filament_exact::CardinalityBound::new(0, 3).unwrap()),
     );
     let input = admitted_collection(
@@ -1440,10 +1469,12 @@ fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
         &fixture,
     );
     let evaluate = |function: &str, value: Value| {
+        let name = QualifiedName::unqualified(function, fixture.bounds(), fixture.storage())
+            .expect("the fixture function name is an identifier");
         fsl_eval::simulation::test_route::with_ctx(|ctx| {
             CheckedPackageEvaluation::call(
                 checked.package(),
-                &QualifiedName::unqualified(function).unwrap(),
+                &name,
                 vec![value],
                 &ObjectEnvironment::default(),
                 ctx,
@@ -1506,8 +1537,12 @@ fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
             .collect(),
         &fixture,
     );
+    let declared_type = ValueType::collection(sequence_type, fixture.bounds(), fixture.storage())
+        .expect("the declared sequence type builds within fixture bounds");
     assert!(
-        !ValueType::collection(sequence_type).admits(&invalid_last_value),
+        !declared_type
+            .admits(&invalid_last_value, fixture.bounds(), fixture.storage())
+            .expect("sequence admission completes within fixture bounds"),
         "the final occurrence is outside the declared scalar bound"
     );
     assert!(
@@ -1531,7 +1566,10 @@ fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
             inner_type
                 .checked_copy(fixture.bounds(), fixture.storage())
                 .expect("fixture collection type copies within bounds"),
-        ),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the nested sequence type builds within fixture bounds"),
         Some(filament_exact::CardinalityBound::new(0, 3).unwrap()),
     );
     let first = admitted_collection(
