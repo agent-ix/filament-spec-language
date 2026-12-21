@@ -112,3 +112,28 @@ fn a_cancelled_context_stops_rational_construction_with_its_original_cause() {
         assert_eq!(storage.live(), 0);
     }
 }
+
+#[trace("FR-226-AC-17")]
+#[test]
+fn a_context_cancelled_after_construction_stops_the_next_rational_with_its_cause() {
+    let (numerator, denominator) = admitted_parts(&format!("rational({BIG}, 97)"));
+    for cause in [CancelCause::Requested, CancelCause::Deadline] {
+        let cancel = Cancel::new();
+        let (bounds, storage) = resources(&cancel, 1 << 20);
+        let value = construct(&numerator, &denominator, &bounds, &storage)
+            .expect("the first construction is not stopped")
+            .expect("the admitted literal has a nonzero denominator");
+        assert_eq!(value.numerator(), &numerator);
+        assert_eq!(value.denominator(), &denominator);
+        assert_eq!(storage.live(), 0, "the first construction releases storage");
+
+        cancel.cancel(cause);
+        let stop = construct(&numerator, &denominator, &bounds, &storage)
+            .expect_err("the cancelled context stops the next construction");
+        assert!(
+            matches!(&stop, Stop::Cancelled { cause: actual } if *actual == cause),
+            "the original cancellation propagates unchanged: {stop:?}"
+        );
+        assert_eq!(storage.live(), 0, "the stopped construction retains no bytes");
+    }
+}
