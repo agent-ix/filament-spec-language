@@ -35,6 +35,7 @@ const SAME_IDENTITY: Clause = Clause {
 const ADVANCES: Clause = Clause {
     name: "VersionAdvances",
 };
+const VALUE_LIMIT: Clause = Clause { name: "ValueLimitProbe" };
 
 #[derive(Clone, Copy)]
 pub(crate) enum Input {
@@ -149,7 +150,19 @@ cases! {
         ..PARENT_CASE
     },
     MissingModel => CaseSpec { id: "missing-model", include_model: false, ..PARENT_CASE },
-    ValueLimit => CaseSpec { id: "value-limit-stop", integer_bits: Some(0), ..PARENT_CASE },
+    ValueLimit => CaseSpec {
+        id: "value-limit-stop",
+        clause: VALUE_LIMIT,
+        input: Input::Current {
+            rows: &[ROOT],
+            self_key: "root",
+            other: None,
+        },
+        // The field and 1023 literal fit in 10 bits; their evaluated sum 1024
+        // needs 11 bits and stops in the selected invariant.
+        integer_bits: Some(10),
+        ..PARENT_CASE
+    },
     Unchanged => CaseSpec {
         id: "unchanged-version", clause: ADVANCES,
         input: Input::Update { pre: HEALTHY, post: HEALTHY, result: false },

@@ -40,20 +40,14 @@ fn check(
     cancel: &Cancel,
 ) -> Result<CheckedUnit, FrontEndFailure> {
     let fixture = FixtureContext::new().with_cancel(cancel.clone());
-    let packages = fsl_model_intake::package_input(
-        std::iter::empty::<&[u8]>(),
-        fsl_replay_base::test_support::fixture_bounds(),
-        fsl_replay_base::test_support::fixture_storage(),
-    )
-    .expect("empty domain provision");
+    let packages = fsl_semantics::model::intake::ModelPackageInput::new();
     let models = spine::select(
         parsed,
         &packages,
         limits.model,
         fixture.bounds(),
         fixture.storage(),
-    )
-    .expect("a pure-value source needs no model")
+    )?
     .into_value();
     spine::check(
         parsed,
