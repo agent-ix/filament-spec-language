@@ -214,7 +214,7 @@ fn complete_tick_policy_searches_every_positive_given_row_beyond_candidate_zero<
     scenario: &mut S,
 ) {
     native_ready(None, scenario, |builder, at, _, trajectory, windows| {
-        let item = builder.item;
+        let item = builder.item();
         let b = windows
             .iter()
             .find(|window| window.identity.operation.contains("Call/b"))
@@ -434,7 +434,7 @@ fn native_policy_move<N: ProbabilityOperations>(
         .find(|window| window.identity.operation.contains("Call/a"))
         .unwrap();
     let support = a.given.as_ref().unwrap();
-    let item = builder.item;
+    let item = builder.item();
     let mut total = item.zero()?;
     for (_, probability) in support {
         total = item.add(&total, probability)?;

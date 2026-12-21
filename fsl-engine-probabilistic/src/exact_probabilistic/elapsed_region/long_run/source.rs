@@ -2212,9 +2212,9 @@ where
             })
             .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
         self.reserve(bytes)?;
-        let item = self.item();
         let mut values = Vec::with_capacity(count);
         for _ in 0..count {
+            let item = self.item();
             values.push(item.kernel(self.zero.checked_copy(item.bounds(), item.storage()))?);
         }
         for (slot, (numerator, denominator)) in
@@ -2234,10 +2234,10 @@ where
                 return Err(ProbabilityDocumentError::MalformedMember("clocks").into());
             }
             // (n / d) / scale = n / (d * scale), the one reduction.
-            let divisor = item.integer_arithmetic(filament_exact::IntegerArithmetic::Multiply(
-                &denominator,
-                &scale,
-            ))?;
+            let divisor = self.item().integer_arithmetic(
+                filament_exact::IntegerArithmetic::Multiply(&denominator, &scale),
+            )?;
+            let item = self.item();
             let value = item.kernel(Rational::from_parts(
                 &numerator,
                 &divisor,
@@ -2252,6 +2252,7 @@ where
         let system = self.system;
         let model = self
             .keyed(|ctx| system.clone_state_with_budget(model, IdentityLimits::default(), ctx))?;
+        let item = self.item();
         let valuation = item.kernel(ClockValuation::new(values, item.bounds(), item.storage()))?;
         Ok(TimedState::new(model, valuation))
     }
@@ -2501,10 +2502,10 @@ where
         physical_locks: Vec::new(),
         continuation: None,
     };
-    let item = admission.item();
-    let one = item.one()?;
-    let zero = item.zero()?;
-    let no_rewards = item.boxed(Vec::new())?;
+    let (one, zero, no_rewards) = {
+        let item = admission.item();
+        (item.one()?, item.zero()?, item.boxed(Vec::new())?)
+    };
     let mut builder = Builder {
         system,
         timed,
@@ -2527,7 +2528,10 @@ where
         pending: VecDeque::new(),
         windows: Vec::new(),
     };
-    let initial_states = timed.initial_with_budget(IdentityLimits::default(), &item.ctx());
+    let initial_states = {
+        let item = builder.admission.item();
+        timed.initial_with_budget(IdentityLimits::default(), &item.ctx())
+    };
     let initial_states = initial_states
         .map_err(|error| Error::Document(builder.admission.expansion_refusal(error)))?;
     for (ordinal, initial) in initial_states.into_iter().enumerate() {

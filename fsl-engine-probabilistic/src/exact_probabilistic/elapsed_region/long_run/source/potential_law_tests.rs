@@ -4,7 +4,7 @@
 use super::*;
 use crate::exact_probabilistic::private_scenarios::Scenario;
 use crate::exact_probabilistic::route::ProbabilityOperations;
-type Admission<'a, O> = <O as ProbabilityOperations>::Admission<'a>;
+type Admission<'a, O> = <O as ProbabilityOperations>::Admission<'a, 'static>;
 use super::tests::{constants, funded, interrupted, storage_stop, storage_stop_at};
 use crate::exact_probabilistic::item::fixture;
 use filament_exact::CancelCause;

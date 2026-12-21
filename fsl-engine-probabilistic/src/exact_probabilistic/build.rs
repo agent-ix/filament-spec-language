@@ -731,9 +731,7 @@ pub(super) fn lower_completion(
     product: &ProbProduct,
     omitted: Vec<(usize, OmittedEdge)>,
     observed_goals: &[usize],
-    one: Q,
-    zero: Q,
-    rewards: Rewards,
+    sink_values: Option<(Q, Q, Rewards)>,
 ) -> Result<ProbProduct, Fail> {
     let mut completed = product.clone();
     if omitted.is_empty() && observed_goals.is_empty() {
@@ -794,7 +792,7 @@ pub(super) fn lower_completion(
     // An unbounded continuation needs its stutter to be a fair end component
     // when no source action is enabled. Bounded sinks already have decided
     // control and keep the acyclic representation used by backward induction.
-    if unbounded {
+    if unbounded && let Some((one, zero, rewards)) = sink_values {
         completed.edges.push(ProbEdge {
             from: ProbStateId(sink),
             choice: ProductAction::TerminalStutter,
@@ -817,7 +815,10 @@ impl Builder<'_, '_, '_, '_> {
             Ok(initial) => {
                 let partial = self.partial;
                 let omitted = std::mem::take(&mut self.omitted);
-                let lower_values = if partial {
+                let lower_values = if partial
+                    && !omitted.is_empty()
+                    && matches!(&self.plan, Plan::Labels)
+                {
                     Some((
                         self.item
                             .one()
@@ -833,8 +834,8 @@ impl Builder<'_, '_, '_, '_> {
                     None
                 };
                 let (product, monitor) = self.finish(initial);
-                let build = if let Some((one, zero, rewards)) = lower_values {
-                    let lower_product = lower_completion(&product, omitted, &[], one, zero, rewards)
+                let build = if partial {
+                    let lower_product = lower_completion(&product, omitted, &[], lower_values)
                         .map_err(|fail| BudgetedProductError::Product(fail.into()))?;
                     ProbBuild::Partial {
                         product,

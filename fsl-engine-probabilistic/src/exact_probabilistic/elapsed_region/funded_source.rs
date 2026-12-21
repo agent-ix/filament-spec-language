@@ -53,7 +53,7 @@ impl SourceGraph {
                 member: fsl_semantics::check::timed_form_member_path(claim.claim()),
             });
         }
-        let timed = TimedSystem::for_subject(system, claim.subject(), &item.ctx())
+        let timed = TimedSystem::for_subject(system, claim.subject(), &admission.item().ctx())
             .map_err(super::subject_refusal)?;
         if timed.carries_clocks() {
             return Err(ProductRefusal::TimedFormShape {
@@ -65,7 +65,10 @@ impl SourceGraph {
         // The existing source cap owner converts every model bound to an
         // unsigned tick count. General's grid can discard negative bounds,
         // but that distinct source-cap premise has not been implemented here.
-        let compared = timed.compared_constraints_with_budget(&item.ctx());
+        let compared = {
+            let item = admission.item();
+            timed.compared_constraints_with_budget(&item.ctx())
+        };
         let constraints = compared
             .map_err(|error| super::super::source_admission_refusal(admission.refusal(error)))?;
         admission
@@ -82,8 +85,10 @@ impl SourceGraph {
             });
         }
         let form = Form::Labels(Vec::new());
-        let (base_scale, model_subdivisions) =
-            super::super::scale_of_in(system, &timed, &form, true, item, Some(&mut admission))?;
+        let (base_scale, model_subdivisions) = {
+            let item = admission.item();
+            super::super::scale_of(system, &timed, &form, true, item)?
+        };
         // The source's one private progress clock takes the same extra joint
         // fractional rank as the elapsed objective clock in the legacy build.
         let subdivisions = model_subdivisions
@@ -92,9 +97,15 @@ impl SourceGraph {
         let scale = base_scale
             .checked_mul(subdivisions)
             .ok_or_else(|| fault("elapsed-source-scale-fits"))?;
-        let caps = super::super::caps_of_in(&timed, &form, &scale, item, Some(&mut admission))?;
+        let caps = {
+            let item = admission.item();
+            super::super::caps_of(&timed, &form, &scale, item)?
+        };
+        admission
+            .poll()
+            .map_err(|_| super::super::source_admission_refusal(admission.denied()))?;
         super::super::region_preflight(
-            item,
+            admission.item(),
             limits,
             &timed,
             &form,
@@ -112,6 +123,8 @@ impl SourceGraph {
                 value: limits.max_clocks,
             }));
         }
+        let admission = Rc::new(RefCell::new(admission));
+        let cancel = admission.borrow().cancel();
         let result = Self::source(
             system,
             timed,
@@ -123,12 +136,11 @@ impl SourceGraph {
             limits.max_clocks,
             limits.model.limits.max_states,
             limits.model.limits.max_transitions,
-            Budget::from_settings(limits, item.cancel()),
-            item,
+            Budget::from_settings(limits, cancel),
             false,
             None,
             limits.document.storage_bytes,
-            Some(admission),
+            admission,
             operations,
         )
         .and_then(Self::finish_source);
@@ -189,21 +201,26 @@ impl SourceGraph {
 
     #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-877-AC-21")]
     pub(super) fn build<N: ProbabilityOperations>(
-        builder: &Builder<'_, '_, '_, '_, '_, N>,
+        builder: &mut Builder<'_, '_, '_, '_, '_, N>,
     ) -> super::super::Step<Self> {
+        builder.ensure_funded()?;
         let timed =
-            TimedSystem::for_subject(builder.system, builder.claim.subject(), &builder.item.ctx())
+            TimedSystem::for_subject(builder.system, builder.claim.subject(), &builder.item().ctx())
                 .map_err(|error| Halt::from(super::subject_refusal(error)))?;
         // Continuation is genuinely dense even for a digitally admitted
         // objective. Its private progress clock needs the joint rank cells,
         // not the objective's integer representative lattice.
         let (base_scale, subdivisions) =
-            super::super::scale_of(builder.system, &timed, &builder.form, true, builder.item)?;
+            super::super::scale_of(builder.system, &timed, &builder.form, true, &builder.item())?;
         let scale = base_scale
             .checked_mul(subdivisions)
             .ok_or_else(|| fault("elapsed-source-scale-fits"))?;
         let form = Form::Labels(Vec::new());
-        let caps = super::super::caps_of(&timed, &form, &scale, builder.item)?;
+        let caps = super::super::caps_of(&timed, &form, &scale, &builder.item())?;
+        let admission = builder
+            .caller_admission()
+            .cloned()
+            .ok_or_else(|| fault("source-caller-admission-exists"))?;
         let source = Self::source(
             builder.system,
             timed,
@@ -216,11 +233,10 @@ impl SourceGraph {
             builder.max_states,
             builder.max_transitions,
             builder.budget.clone(),
-            builder.item,
             builder.lattice_elapsed,
             builder.working_bytes.clone(),
             builder.max_working_bytes,
-            None,
+            admission,
             builder.operations,
         )?;
         Self::finish_source(source)
@@ -243,70 +259,70 @@ impl SourceGraph {
         max_states: usize,
         max_transitions: usize,
         budget: Budget,
-        item: &'borrow mut ItemExec<'ctx>,
         lattice_elapsed: bool,
         working_bytes: Option<Rc<Cell<u64>>>,
         max_working_bytes: u64,
-        admission: Option<N::Admission<'borrow, 'ctx>>,
+        admission: Rc<RefCell<N::Admission<'borrow, 'ctx>>>,
         operations: N,
     ) -> super::super::Step<Builder<'r, 'a, 'c, 'borrow, 'ctx, N>> {
         let scale = base_scale
             .checked_mul(subdivisions)
             .ok_or_else(|| fault("elapsed-source-scale-fits"))?;
         let mut source_clock_identities = Vec::new();
-        let caller_admission = if let Some(mut admission) = admission {
-            admission
-                .reserve_storage(
-                    u64::try_from(caps.len())
-                        .unwrap_or(u64::MAX)
-                        .saturating_mul(
-                            u64::try_from(std::mem::size_of::<Vec<u8>>()).unwrap_or(u64::MAX),
-                        ),
-                )
-                .map_err(|_| super::super::admission_denied(&mut admission))?;
-            source_clock_identities.reserve_exact(caps.len());
-            for at in 0..caps.len() {
-                let identity = timed.ordinary_clock_place_identity_bytes_with_budget(
+        let mut funding = admission.borrow_mut();
+        funding
+            .reserve_storage(
+                u64::try_from(caps.len())
+                    .unwrap_or(u64::MAX)
+                    .saturating_mul(
+                        u64::try_from(std::mem::size_of::<Vec<u8>>()).unwrap_or(u64::MAX),
+                    ),
+            )
+            .map_err(|_| super::super::admission_denied(&mut funding))?;
+        source_clock_identities.reserve_exact(caps.len());
+        for at in 0..caps.len() {
+            let identity = {
+                let item = funding.item();
+                timed.ordinary_clock_place_identity_bytes_with_budget(
                     at,
                     IdentityLimits::default(),
                     &item.ctx(),
-                );
-                source_clock_identities
-                    .push(identity.map_err(|error| {
-                        super::super::admission_error(admission.refusal(error))
-                    })?);
-            }
+                )
+            };
+            source_clock_identities
+                .push(identity.map_err(|error| {
+                    super::super::admission_error(funding.refusal(error))
+                })?);
+        }
             // The ordinary source identity has no collection-slot component.
             // Keep its original distinct-identity premise; do not silently use
             // the General clock-place identity as a replacement.
-            for (at, identity) in source_clock_identities.iter().enumerate() {
-                for earlier in &source_clock_identities[..at] {
-                    admission
-                        .poll()
-                        .map_err(|_| super::super::admission_denied(&mut admission))?;
-                    if identity == earlier {
-                        return Err(ProductRefusal::TimedFormShape {
-                            span: claim.facts().span(),
-                            claim: claim.claim().occurrence().cloned(),
-                            member: fsl_semantics::check::timed_form_member_path(claim.claim()),
-                        }
-                        .into());
+        for (at, identity) in source_clock_identities.iter().enumerate() {
+            for earlier in &source_clock_identities[..at] {
+                funding
+                    .poll()
+                    .map_err(|_| super::super::admission_denied(&mut funding))?;
+                if identity == earlier {
+                    return Err(ProductRefusal::TimedFormShape {
+                        span: claim.facts().span(),
+                        claim: claim.claim().occurrence().cloned(),
+                        member: fsl_semantics::check::timed_form_member_path(claim.claim()),
                     }
+                    .into());
                 }
             }
-            admission
-                .reserve_storage(
-                    u64::try_from(std::mem::size_of::<(
-                        Option<fsl_eval::model_subject::ModelInstance>,
-                        Option<filament_exact::ObjectReference>,
-                    )>())
-                    .unwrap_or(u64::MAX),
-                )
-                .map_err(|_| super::super::admission_denied(&mut admission))?;
-            Some(Rc::new(RefCell::new(admission)))
-        } else {
-            None
-        };
+        }
+        funding
+            .reserve_storage(
+                u64::try_from(std::mem::size_of::<(
+                    Option<fsl_eval::model_subject::ModelInstance>,
+                    Option<filament_exact::ObjectReference>,
+                )>())
+                .unwrap_or(u64::MAX),
+            )
+            .map_err(|_| super::super::admission_denied(&mut funding))?;
+        drop(funding);
+        let cancel = admission.borrow().cancel();
         Ok(Builder {
             operations,
             claim,
@@ -329,12 +345,12 @@ impl SourceGraph {
             max_states,
             max_transitions,
             budget,
-            item,
-            cancel: item.cancel(),
-            locals: SourceMap::new(caller_admission.is_some()),
+            owner: ItemOwner::Funded(admission),
+            cancel,
+            locals: SourceMap::new(true),
             nodes: Vec::new(),
-            index: SourceMap::new(caller_admission.is_some()),
-            pending_keys: SourceSet::new(caller_admission.is_some()),
+            index: SourceMap::new(true),
+            pending_keys: SourceSet::new(true),
             readings: BTreeMap::new(),
             edges: Vec::new(),
             zero_delay: Vec::new(),

@@ -46,11 +46,15 @@ impl<'a> NativeKeys<'a> {
             .reserve_storage(super::super::super::storage_bytes(bytes))
             .map_err(|_| budget.denied())?;
         let mut identities = Vec::with_capacity(caps.len());
-        let item = budget.item();
         for place in 0..caps.len() {
-            let bytes =
-                timed.clock_place_identity_bytes_with_budget(place, identity_limits, &item.ctx());
-            identities.push(bytes.map_err(|error| budget.refusal(error))?);
+            let bytes = {
+                let item = budget.item();
+                timed.clock_place_identity_bytes_with_budget(place, identity_limits, &item.ctx())
+            };
+            identities.push(match bytes {
+                Ok(bytes) => bytes,
+                Err(error) => return Err(budget.refusal(error)),
+            });
         }
         Ok(Self {
             caps,

@@ -29,7 +29,7 @@ fn initial<N: ProbabilityOperations>(
 ) -> DState {
     let initial = builder
         .timed
-        .initial(&builder.item.ctx())
+        .initial(&builder.item().ctx())
         .expect("the fixture initial domain constructs")
         .remove(0);
     DState {

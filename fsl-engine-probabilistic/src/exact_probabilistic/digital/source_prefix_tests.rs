@@ -329,7 +329,7 @@ fn source_intern_denies_node_capacity_before_mutating_the_index_or_queue<
     .unwrap();
     let initial = builder
         .timed
-        .initial(&builder.item.ctx())
+        .initial(&builder.item().ctx())
         .expect("the fixture initial domain constructs")
         .remove(0);
     let (model, clocks) = initial.into_parts();

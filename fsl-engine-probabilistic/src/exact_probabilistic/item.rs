@@ -626,7 +626,7 @@ pub(super) mod fixture {
         cancel: Cancel,
         max_state_edge_visits: u64,
         integer_bits: u64,
-    ) -> &'static ItemExec<'static> {
+    ) -> &'static mut ItemExec<'static> {
         let bounds: &'static Bounds = Box::leak(Box::new(Bounds::new(
             ValueLimits {
                 integer_bits,
@@ -716,7 +716,9 @@ pub(super) mod fixture {
     }
 
     /// A leaked item no scenario exhausts, stopped only by `cancel`.
-    pub(in crate::exact_probabilistic) fn shared(cancel: Cancel) -> &'static ItemExec<'static> {
+    pub(in crate::exact_probabilistic) fn shared(
+        cancel: Cancel,
+    ) -> &'static mut ItemExec<'static> {
         shared_with(cancel, u64::MAX, LIMITS.integer_bits)
     }
 }
