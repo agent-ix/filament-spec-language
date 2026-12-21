@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Live storage admission for an authentic protocol input graph.
 
-use filament_contract_model::{CheckedNativeTraversalBudget, CheckedPackageV2, NativeJoinBudget};
+use filament_contract_model::{CheckedNativeTraversalBudget, CheckedPackageV2};
 use filament_exact::{Bounds, CancelCause, PhysicalStop, Stop, StorageBudget};
 use fsl_eval::simulation::model::{PackageModelInput, PendingPackageForm};
 use fsl_package::{BarePackage, V2ReadLimits};
@@ -36,7 +36,6 @@ fn with_protocol(
         fsl_package::V2ReadLimits::fixture(),
     )
     .expect("the original bytes strictly admit before input preparation");
-    let mut supply_budget = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identities = fsl_package::identity_rows(
         &emission,
         &admitted,
@@ -57,7 +56,8 @@ fn with_protocol(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut supply_budget,
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("the original supply admits before input preparation");
     check(
@@ -102,15 +102,16 @@ fn assert_storage_stop(
 #[trace("FR-255-AC-66")]
 fn small_protocol_input_graph_respects_original_live_storage() {
     with_protocol(|package, _, _, _| {
-        let original = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
-        let storage = original.storage();
+        let fixture = FixtureContext::new();
+        let bounds = fixture.bounds();
+        let storage = fixture.storage();
         let bound = storage.bound();
-        let graph = run(package, original.bounds(), storage)
+        let graph = run(package, bounds, storage)
             .expect("the original graph is admitted within its storage bound");
 
         let held = storage.reserve(bound - storage.live())
             .expect("reserve the owner's remaining live bytes");
-        let failure = run(package, original.bounds(), storage)
+        let failure = run(package, bounds, storage)
             .expect_err("the original graph cannot be constructed while storage is full");
         assert_storage_stop(
             &fsl_package::input_preparation::InputPreparationFailure::Graph(failure),
@@ -119,7 +120,7 @@ fn small_protocol_input_graph_respects_original_live_storage() {
         assert_eq!(storage.live(), bound);
         drop(held);
         assert_eq!(
-            run(package, original.bounds(), storage)
+            run(package, bounds, storage)
                 .expect("releasing the lease admits another graph")
                 .keys(),
             graph.keys(),
@@ -147,7 +148,8 @@ fn small_protocol_input_graph_preserves_original_cancellation_before_work() {
 fn complete_input<'p>(
     bare: &'p BarePackage<'p>,
     packages: &ModelPackageInput,
-    original: &mut NativeJoinBudget,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<PackageModelInput<'p>, PendingPackageForm> {
     PackageModelInput::of_item_inputs_cancellable(
         bare,
@@ -155,20 +157,21 @@ fn complete_input<'p>(
         &[],
         packages,
         Default::default(),
-        original,
+        bounds,
+        storage,
     )
 }
 
 fn assert_input_storage_stop(
     bare: &BarePackage<'_>,
     packages: &ModelPackageInput,
-    original: &mut NativeJoinBudget,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) {
-    let storage = original.storage().clone();
     let bound = storage.bound();
     let held = storage.reserve(bound - storage.live())
         .expect("reserve the owner's remaining live bytes");
-    let result = complete_input(bare, packages, original);
+    let result = complete_input(bare, packages, bounds, storage);
     let Err(PendingPackageForm::Preparation(failure)) = result else {
         panic!("the original preparation reports its live storage stop: {:?}", result.err());
     };
@@ -176,7 +179,7 @@ fn assert_input_storage_stop(
     assert_eq!(storage.live(), bound);
     drop(held);
 
-    let input = complete_input(bare, packages, original)
+    let input = complete_input(bare, packages, bounds, storage)
         .expect("the complete original input is admitted after release");
     assert!(input.input().source_package().is_none());
 }
@@ -185,8 +188,8 @@ fn assert_input_storage_stop(
 #[trace("FR-255-AC-66")]
 fn small_protocol_complete_input_uses_one_original_storage_owner() {
     with_protocol(|_, bare, packages, _| {
-        let mut original = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
-        assert_input_storage_stop(bare, packages, &mut original);
+        let fixture = FixtureContext::new();
+        assert_input_storage_stop(bare, packages, fixture.bounds(), fixture.storage());
     });
 }
 
@@ -218,22 +221,24 @@ impl<'a> ProtocolBytes<'a> {
         &self,
         packages: &ModelPackageInput,
         limits: V2ReadLimits,
-        check: impl FnOnce(&BarePackage<'_>, &mut NativeJoinBudget) -> T,
+        check: impl FnOnce(&BarePackage<'_>, &Bounds, &StorageBudget) -> T,
     ) -> T {
-        let mut original = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
-        let admitted = fsl_package::admit_checked_package_with_budget(
+        let (bounds, storage) = limits.execution_resources(&filament_exact::Cancel::new());
+        let evidence = fsl_package::checked_package_evidence(packages, &Default::default())
+            .expect("the selected package evidence admits");
+        let admitted = fsl_package::admit_checked_package_with_evidence_bounded(
             self.package,
-            packages,
-            &Default::default(),
+            &evidence,
             limits,
-            &mut original,
+            &bounds,
+            &storage,
         )
         .expect("the earlier original strict read is admitted");
         let identities =
-            fsl_package::ReadIdentityRows::read(&self.identities, &admitted, &mut original)
+            fsl_package::ReadIdentityRows::read(&self.identities, &admitted, &bounds, &storage)
                 .expect("the earlier original identity file is admitted");
         let equality = fsl_package::ReadEqualityRows::read(
-            &self.equality, &admitted, original.bounds(), original.storage(),
+            &self.equality, &admitted, &bounds, &storage,
         )
         .expect("the original equality file reads");
         let bare = BarePackage::new(&admitted)
@@ -242,10 +247,11 @@ impl<'a> ProtocolBytes<'a> {
                     identities: &identities,
                     equality: Some(&equality),
                 },
-                &mut original,
+                &bounds,
+                &storage,
             )
             .expect("the earlier original supply join is admitted");
-        check(&bare, &mut original)
+        check(&bare, &bounds, &storage)
     }
 }
 
@@ -254,8 +260,8 @@ impl<'a> ProtocolBytes<'a> {
 fn small_protocol_admission_and_input_keep_the_same_original_storage_owner() {
     with_protocol(|package, supplied, packages, bytes| {
         let bytes = ProtocolBytes::of(package, supplied, bytes);
-        bytes.with_supply(packages, V2ReadLimits::fixture(), |bare, original| {
-            assert_input_storage_stop(bare, packages, original);
+        bytes.with_supply(packages, V2ReadLimits::fixture(), |bare, bounds, storage| {
+            assert_input_storage_stop(bare, packages, bounds, storage);
         });
     });
 }

@@ -51,6 +51,9 @@ pub enum NativeProtocolPrefixRefusal {
         /// Original non-owning first-denial location.
         locus: Option<filament_contract_model::NativeJoinLocus>,
     },
+    /// A requirement evaluation stopped with an admitted portable record.
+    #[error("recording requirement evaluation stopped")]
+    RecordedStop(Box<fsl_foundation::stop_record::StopRecord>),
     /// The original join's discrete visit limit refused a step.
     #[error("native prefix original visit limit refused: {denied:?}")]
     Visits {
@@ -124,11 +127,19 @@ impl NativeProtocolPrefixRefusal {
     /// The exact original cancellation cause, if the prefix was cancelled.
     #[must_use]
     pub fn cancellation(&self) -> Option<filament_exact::CancelCause> {
+        use filament_exact::CancelCause;
+        use fsl_foundation::stop_record::StopCause;
+
         match self {
             Self::Stopped {
                 stop: filament_exact::Stop::Cancelled { cause },
                 ..
             } => Some(*cause),
+            Self::RecordedStop(record) => match record.cause {
+                StopCause::Cancelled => Some(CancelCause::Requested),
+                StopCause::Deadline => Some(CancelCause::Deadline),
+                _ => None,
+            },
             _ => None,
         }
     }

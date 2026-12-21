@@ -107,7 +107,7 @@ pub(super) fn request(kind: &str, corpus: Corpus) -> CheckedHandoffRequest {
         corpus,
         native_join_storage: filament_exact::StorageBudget::new(
             filament_exact::StorageClass::Builder,
-            fsl_package::V2ReadLimits::fixture().native_join_limits().storage,
+            fsl_package::V2ReadLimits::fixture().storage,
         ),
     }
 }
@@ -565,7 +565,7 @@ fn unit_directory(name: &str, text: &str) -> (tempfile::TempDir, BTreeMap<String
         corpus: Corpus::None,
         native_join_storage: filament_exact::StorageBudget::new(
             filament_exact::StorageClass::Builder,
-            fsl_package::V2ReadLimits::fixture().native_join_limits().storage,
+            fsl_package::V2ReadLimits::fixture().storage,
         ),
     };
     let out = dir.path().join("handoff");
@@ -2718,7 +2718,7 @@ fn unit_request(dir: &Path, body: &str) -> CheckedHandoffRequest {
         corpus: Corpus::None,
         native_join_storage: filament_exact::StorageBudget::new(
             filament_exact::StorageClass::Builder,
-            fsl_package::V2ReadLimits::fixture().native_join_limits().storage,
+            fsl_package::V2ReadLimits::fixture().storage,
         ),
     }
 }
@@ -3118,7 +3118,7 @@ fn a_written_directory_compiles_back_and_a_changed_one_refuses() {
         corpus: Corpus::None,
         native_join_storage: filament_exact::StorageBudget::new(
             filament_exact::StorageClass::Builder,
-            fsl_package::V2ReadLimits::fixture().native_join_limits().storage,
+            fsl_package::V2ReadLimits::fixture().storage,
         ),
     };
     let out = holder.path().join("handoff");
@@ -3236,7 +3236,7 @@ fn hyper_request(
         corpus: Corpus::None,
         native_join_storage: filament_exact::StorageBudget::new(
             filament_exact::StorageClass::Builder,
-            fsl_package::V2ReadLimits::fixture().native_join_limits().storage,
+            fsl_package::V2ReadLimits::fixture().storage,
         ),
     }
 }

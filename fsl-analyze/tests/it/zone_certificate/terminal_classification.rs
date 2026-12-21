@@ -196,22 +196,24 @@ fn with_routes(world: &World, inspect: impl Fn(ModelSimulationRequest<'_>)) {
         fsl_replay_base::test_support::fixture_storage(),
     )
         .expect("equality witnesses");
-    let mut budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, witness_storage) = limits.execution_resources(witness_bounds.cancel());
     let bare = fsl_package::BarePackage::new(&admitted)
         .with_supply(
             fsl_package::BareSupply {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            witness_bounds,
+            &witness_storage,
         )
         .expect("the original witnesses join");
     let input = fsl_eval::simulation::model::PackageModelInput::of_bounded(
         &bare,
         &world.documents.packages,
         Default::default(),
-        budget.bounds(),
-        budget.storage(),
+        witness_bounds,
+        &witness_storage,
     )
     .expect("package-native model input");
     let mut simulation = world.request();

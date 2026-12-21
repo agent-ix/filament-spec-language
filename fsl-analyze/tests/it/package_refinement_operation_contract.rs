@@ -918,20 +918,22 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
     let read_limits = fsl_package::V2ReadLimits::fixture();
     let admitted = fsl_package::admit_checked_package(&bytes, compiled.packages(), read_limits)
         .expect("the package bytes admit");
-    let mut budget = read_limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, witness_storage) = read_limits.execution_resources(witness_bounds.cancel());
     let identities = fsl_package::ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json")))
             .expect("identity rows are readable"),
         &admitted,
-        &mut budget,
+        witness_bounds,
+        &witness_storage,
     )
     .expect("identity rows admit");
     let equality = fsl_package::ReadEqualityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/equality.json")))
             .expect("equality rows are readable"),
         &admitted,
-        budget.bounds(),
-        budget.storage(),
+        witness_bounds,
+        &witness_storage,
     )
     .expect("equality rows admit");
     let bare = fsl_package::BarePackage::new(&admitted)
@@ -940,15 +942,16 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            witness_bounds,
+            &witness_storage,
         )
         .expect("identity and equality rows join");
     let input = fsl_eval::simulation::model::PackageModelInput::of_bounded(
         &bare,
         compiled.packages(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-        budget.bounds(),
-        budget.storage(),
+        witness_bounds,
+        &witness_storage,
     )
     .expect("package model input");
 
@@ -1260,20 +1263,22 @@ fn package_refinement_extent_includes_unmapped_concrete_invariant_contexts() {
     let read_limits = fsl_package::V2ReadLimits::fixture();
     let admitted = fsl_package::admit_checked_package(&bytes, compiled.packages(), read_limits)
         .expect("the package bytes admit");
-    let mut budget = read_limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, witness_storage) = read_limits.execution_resources(witness_bounds.cancel());
     let identities = fsl_package::ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json")))
             .expect("identity rows are readable"),
         &admitted,
-        &mut budget,
+        witness_bounds,
+        &witness_storage,
     )
     .expect("identity rows admit");
     let equality = fsl_package::ReadEqualityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/equality.json")))
             .expect("equality rows are readable"),
         &admitted,
-        budget.bounds(),
-        budget.storage(),
+        witness_bounds,
+        &witness_storage,
     )
     .expect("equality rows admit");
     let bare = fsl_package::BarePackage::new(&admitted)
@@ -1282,15 +1287,16 @@ fn package_refinement_extent_includes_unmapped_concrete_invariant_contexts() {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            witness_bounds,
+            &witness_storage,
         )
         .expect("identity and equality rows join");
     let input = fsl_eval::simulation::model::PackageModelInput::of_bounded(
         &bare,
         compiled.packages(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-        budget.bounds(),
-        budget.storage(),
+        witness_bounds,
+        &witness_storage,
     )
     .expect("package model input");
     let refinement_node = admitted

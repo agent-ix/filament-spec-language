@@ -615,11 +615,12 @@ fn operand_slot_numbering_visits_only_identity_paths_in_canonical_order() {
         [7, 2, 7].map(CheckedOperandEntry::Node)
     );
     let (_, emission) = emit_from_text("function f using v(): Integer pure { 1 }\n");
-    let graph = WireGraph::read_package_bytes_accounted(
+    let (bounds, storage) = execution();
+    let graph = WireGraph::read_package_bytes_with_identity_bounds(
         emission.package().bytes(),
-        &filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
-        &filament_exact::Cancel::new(),
+        &bounds,
+        &storage,
     )
     .unwrap();
     let mut nodes = typed_nodes(&emission);
@@ -629,14 +630,15 @@ fn operand_slot_numbering_visits_only_identity_paths_in_canonical_order() {
     };
     nodes[0].body = foreign.clone();
     let foreign_value = serde_json::to_value(&foreign).unwrap();
+    let traversal = filament_contract_model::CheckedNativeTraversalBudget::new(&bounds, &storage);
     assert_eq!(
         graph
             .document_value_in_row(
                 0,
                 &foreign_value,
-                &filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX),
+                &traversal,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
-                &filament_exact::Cancel::new(),
+                bounds.cancel(),
             )
             .unwrap(),
         foreign_value

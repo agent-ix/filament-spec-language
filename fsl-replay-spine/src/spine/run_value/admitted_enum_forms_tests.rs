@@ -4,7 +4,6 @@
 use super::*;
 use filament_contract_model::{
     CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
-    NativeJoinBudget,
 };
 use fsl_package::{BarePackage, BareSupply, ReadIdentityRows};
 
@@ -49,17 +48,17 @@ fn fixture(test: impl FnOnce(&fsl_package::CheckedPackage, &fsl_package::BareWor
         CheckedPackageV2ReadResult::Admitted(package) => *package,
         other => panic!("strict admission of genuine bytes: {other:?}"),
     };
-    let mut joins = NativeJoinBudget::new(10_000_000, 10_000_000);
     let original = fsl_package::identity_rows(&emission, &admitted, &bounds, &storage).unwrap();
     let bytes = original.to_bytes(&admitted, &bounds, &storage).unwrap();
-    let read = ReadIdentityRows::read(&bytes, &admitted, &mut joins).unwrap();
+    let read = ReadIdentityRows::read(&bytes, &admitted, &bounds, &storage).unwrap();
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {
                 identities: &read,
                 equality: None,
             },
-            &mut joins,
+            &bounds,
+            &storage,
         )
         .unwrap();
     let world = bare

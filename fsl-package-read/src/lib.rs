@@ -209,7 +209,7 @@ pub use source_operation::SourceOperationClause;
 
 #[cfg(feature = "std")]
 pub use fsl_package_base::{
-    ClosureProvision, NativeJoinLimits, ObligationIdentity, ObligationIdentityError,
+    ClosureProvision, ObligationIdentity, ObligationIdentityError,
     SourceMapDefect, UnsupportedWire, V2ReadLimits, V2ReadRefusal,
 };
 
@@ -271,8 +271,7 @@ pub mod internal {
     pub mod package_admission {
         #[cfg(any(test, feature = "test-support"))]
         pub use crate::package_admission::{
-            admit_checked_package, admit_checked_package_with_budget,
-            admit_checked_package_with_dependencies, admit_checked_package_with_evidence,
+            admit_checked_package, admit_checked_package_with_dependencies,
         };
         pub use crate::package_admission::{
             admit_checked_package_with_catalog, admit_checked_package_with_evidence_bounded,
@@ -299,8 +298,8 @@ pub mod internal {
         #[cfg(feature = "test-support")]
         pub mod package_admission {
             pub use crate::package_admission::{
-                admit_checked_package, admit_checked_package_with_budget,
-                admit_checked_package_with_dependencies, cause_spelling, CauseSpellingSerializer,
+                admit_checked_package, admit_checked_package_with_dependencies, cause_spelling,
+                CauseSpellingSerializer,
                 PackageDocumentSource,
             };
         }

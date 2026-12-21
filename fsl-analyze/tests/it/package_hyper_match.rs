@@ -524,11 +524,13 @@ fn package_hyper_fairness_refuses_an_unfair_replayed_loop() {
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(&bytes, simulation.packages, limits)
         .expect("package admits");
-    let mut budget = limits.native_join_limits().budget();
+    let witness_bounds = filament_exact::Bounds::new(limits.value_limits(), filament_exact::Cancel::new());
+    let witness_storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, limits.storage);
     let identities = ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).expect("identity rows"),
         &admitted,
-        &mut budget,
+        &witness_bounds,
+        &witness_storage,
     )
     .expect("identity join");
     let equality = std::fs::read(ws.path(&format!("{HANDOFF}/equality.json")))
@@ -543,7 +545,8 @@ fn package_hyper_fairness_refuses_an_unfair_replayed_loop() {
                 identities: &identities,
                 equality: equality.as_ref(),
             },
-            &mut budget,
+            &witness_bounds,
+            &witness_storage,
         )
         .expect("supply joins");
     let row = bare.claim_name("Returns").expect("named claim");
