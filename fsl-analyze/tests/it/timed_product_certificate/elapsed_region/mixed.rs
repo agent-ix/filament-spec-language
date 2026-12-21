@@ -16,6 +16,7 @@ use fsl_replay::{
     ProbabilityCertificateRule, ProbabilityDocumentError, ProbabilityDocumentLimit, ProductAction,
     TerminalValue,
 };
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -418,10 +419,9 @@ fn mixed_elapsed_visit_limits_and_cancellation_cannot_accept_numeric_or_vacuous_
             "{expected:?}: {actual:?}"
         );
     }
-    let cancel = Cancel::new();
-    cancel.cancel(CancelCause::Deadline);
+    let fixture = FixtureContext::new().with_deadline();
     assert!(matches!(
-        run(limits, &cancel),
+        run(limits, fixture.bounds().cancel()),
         Err(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))
     ));
 }

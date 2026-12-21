@@ -105,8 +105,13 @@ fn native_general_analysis_input_certifies_the_carried_package_claim() {
     let mut output = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = analyze_items(
         &Engines::fsl().expect("the original native engines"),
-        vec![exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits())],
+        vec![exact_probabilistic_item(
+            RequestIndex::new(0),
+            request,
+            crate::route::value_limits(),
+        )],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output,
     )
@@ -116,18 +121,15 @@ fn native_general_analysis_input_certifies_the_carried_package_claim() {
     let proof = document(&record);
     assert_general_metadata(&proof);
     assert_eq!(proof["objective"]["timed"]["scale"], "2");
-    let checker = fsl_replay::ProbabilityCheckSubject::from_package(
-        &owner,
-        world.subject_input(),
-        &mut exec,
-    )
-    .expect("the independent checker builds from the same admitted package owner");
+    let checker =
+        fsl_replay::ProbabilityCheckSubject::from_package(&owner, world.subject_input(), &mut exec)
+            .expect("the independent checker builds from the same admitted package owner");
     let checked = checker.check_document(
         claims,
         &identity,
         &serde_json::to_vec(&proof).expect("the producer's candidate bytes"),
         fsl_replay::ProbabilityDocumentLimits::for_exact(&limits),
-        &mut exec,
+        root.bounds().cancel(),
     );
     assert!(
         matches!(checked, Ok(ExactProbabilityCertificateCheck::Accepted(_))),

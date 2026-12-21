@@ -231,6 +231,7 @@ pub(crate) fn settle(world: &World, claim: &str) -> AnalyzeRecord {
         &engines,
         vec![item],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -259,6 +260,7 @@ fn settle_tampered(
         &engines,
         vec![item],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -1156,6 +1158,7 @@ fn cap_two_no_operation_oracle_replays_finite_lower_certificate() {
         &engines,
         vec![item],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -1558,6 +1561,7 @@ fn settle_witness_tampered(
         &engines,
         vec![item],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -2273,6 +2277,7 @@ fn timed_dense_working_bytes_limit_settles_incomplete() {
             &engines,
             vec![item],
             &Cancel::new(),
+            &crate::route::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -2916,6 +2921,7 @@ fn settle_with_rational_bits(world: &World, claim: &str, bits: u64) -> AnalyzeRe
         &engines,
         vec![item],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -3074,6 +3080,7 @@ fn a_cancelled_timed_refutation_settles_incomplete_with_the_cancel_source() {
             &engines,
             vec![item],
             cancel,
+            &crate::route::TestRoot::with_cancel(&cancel).exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -3087,7 +3094,8 @@ fn a_cancelled_timed_refutation_settles_incomplete_with_the_cancel_source() {
     let cause = filament_exact::CancelCause::Requested;
     let cancelled = Cancel::new();
     cancelled.cancel(cause);
-    match run(&cancelled).terminal().expect("a terminal record").value() {
+    let fixture = FixtureContext::new().with_cancel(cancelled);
+    match run(fixture.bounds().cancel()).terminal().expect("a terminal record").value() {
         TerminalValue::Incomplete(fsl_replay::IncompleteCause::Cancelled { source }) => {
             assert_eq!(*source, cause);
         }
@@ -3122,6 +3130,7 @@ fn a_timed_refutation_settles_refuted_or_incomplete_at_every_storage_budget() {
             &engines,
             vec![item],
             &Cancel::new(),
+            &crate::route::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -3378,6 +3387,7 @@ fn settle_limited(world: &World, claim: &str, set: impl Fn(&mut ExactProbLimits)
         &engines,
         vec![item],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -3495,6 +3505,7 @@ fn at_the_bound(label: &str, bound: &str, set: impl Fn(&mut ExactProbLimits)) {
             crate::route::value_limits(),
         )],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -4366,6 +4377,7 @@ fn limits_and_cancellation_keep_their_own_cause() {
             crate::route::value_limits(),
         )],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -4382,6 +4394,8 @@ fn limits_and_cancellation_keep_their_own_cause() {
     assert_eq!(record.region_cause, None);
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Requested);
+    let fixture = FixtureContext::new().with_cancel(cancel);
+    let cancel = fixture.bounds().cancel();
     let analysis_request = request(&world, "Probe");
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
@@ -4395,7 +4409,8 @@ fn limits_and_cancellation_keep_their_own_cause() {
             analysis_request,
             crate::route::value_limits(),
         )],
-        &cancel,
+        cancel,
+        &crate::route::TestRoot::with_cancel(&cancel).exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )

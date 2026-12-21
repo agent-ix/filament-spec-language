@@ -1920,13 +1920,14 @@ fn the_certificate_budgets_and_cancellation_stop_the_task_product_check() {
     );
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Requested);
+    let fixture = FixtureContext::new().with_cancel(cancel);
     assert_task_verdict(
         verdict_with(
             &world,
             "SFp",
             &built.certificate,
             CertificateCheckLimits::default(),
-            &cancel,
+            fixture.bounds().cancel(),
         ),
         Ok(ZoneCertificateVerdict::Stopped(
             fsl_replay::IncompleteCause::Cancelled {

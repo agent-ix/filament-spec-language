@@ -12,8 +12,13 @@ pub(super) type ReplayReferenceBudget = Option<(
 pub(crate) fn packages_for_wire(
     wire: &fsl_replay::ReplayRequestWire,
 ) -> fsl_semantics::model::intake::ModelPackageInput {
-    fsl_model_intake::package_input_from_documents(wire.documents.iter().map(Vec::as_slice))
-        .expect("fixture domain-package documents admit")
+    let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new();
+    fsl_model_intake::package_input_from_documents(
+        wire.documents.iter().map(Vec::as_slice),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("fixture domain-package documents admit")
 }
 
 pub(crate) fn replay_model_trace<P>(

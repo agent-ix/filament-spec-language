@@ -831,6 +831,7 @@ fn probabilistic_witness_replays() {
             crate::route::value_limits(),
         )],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -1000,6 +1001,7 @@ fn kernel_on_each_undefined_document(name: &str, guard: &str, target: &str) -> V
             crate::route::value_limits(),
         )],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -1411,6 +1413,7 @@ fn probabilistic_on_each_product_preserves_multi_initial_keys() {
                 crate::route::value_limits(),
             )],
             &Cancel::new(),
+            &crate::route::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1575,6 +1578,7 @@ fn the_refutation_without_random_has_value_zero() {
             crate::route::value_limits(),
         )],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -1650,6 +1654,7 @@ fn bounded_always_early_refutation_requires_replayed_path_mass() {
             crate::route::value_limits(),
         )],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -1694,6 +1699,7 @@ fn bounded_always_early_refutation_requires_replayed_path_mass() {
             crate::route::value_limits(),
         )],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -1733,6 +1739,7 @@ fn bounded_always_early_refutation_requires_replayed_path_mass() {
             crate::route::value_limits(),
         )],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -1776,6 +1783,7 @@ fn bounded_always_early_refutation_requires_replayed_path_mass() {
             crate::counter::ZERO,
         )],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -2057,22 +2065,15 @@ fn native_probability_reward_admission_cancellation_keeps_its_cause() {
     use fsl_analyze::statistical::StatisticalRequest;
     use fsl_replay::statistical::{StatisticalLimits, StatisticalMethod};
     use fsl_replay::{IncompleteCause, TerminalValue};
-    use std::sync::{Arc, OnceLock};
     let mut model = prob_world::link(&format!("{DELIVERED}\n{EVENTUALLY}"));
     model.body = charged_link_rewards(&model.body);
     let world = World::new(&model);
     let engines = Engines::fsl().unwrap();
     for exact in [false, true] {
-        let slot = Arc::new(OnceLock::<Cancel>::new());
-        let weak = Arc::downgrade(&slot);
-        let cancel = Cancel::observing(move || {
-            weak.upgrade()
-                .unwrap()
-                .get()
-                .unwrap()
-                .cancel(CancelCause::Requested);
-        });
-        slot.set(cancel.clone()).unwrap();
+        let cancel = Cancel::new();
+        cancel.cancel(CancelCause::Requested);
+        let fixture = FixtureContext::new().with_cancel(cancel);
+        let cancel = fixture.bounds().cancel();
         let item = if exact {
             exact_probabilistic_item(
                 RequestIndex::new(0),
@@ -2105,12 +2106,13 @@ fn native_probability_reward_admission_cancellation_keeps_its_cause() {
         let records = analyze_items(
             &engines,
             vec![item],
-            &cancel,
+            cancel,
+            &TestRoot::with_cancel(cancel).exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
         .expect("the explicit analysis request admits its output");
-        assert_eq!(cancel.tripped(), Some(CancelCause::Requested));
+        assert_eq!(cancel.cause(), Some(CancelCause::Requested));
         let terminal = records[0].terminal().expect("native cancellation settles");
         assert!(matches!(
             &(terminal.value()),
@@ -3532,17 +3534,10 @@ fn on_each_statistical_cancellation_keeps_its_cause() {
     use fsl_replay::{IncompleteCause, TerminalValue};
     let world = World::new(&prob_world::link(ON_EACH_SAMPLED));
     let engines = Engines::fsl().unwrap();
-    // Cancelled at the first poll, inside the item's own work.
-    let slot = std::sync::Arc::new(std::sync::OnceLock::<Cancel>::new());
-    let weak = std::sync::Arc::downgrade(&slot);
-    let cancel = Cancel::observing(move || {
-        weak.upgrade()
-            .unwrap()
-            .get()
-            .unwrap()
-            .cancel(CancelCause::Requested);
-    });
-    slot.set(cancel.clone()).unwrap();
+    let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Requested);
+    let fixture = FixtureContext::new().with_cancel(cancel);
+    let cancel = fixture.bounds().cancel();
     let analysis_request = StatisticalRequest {
         workers: 1,
         subject: world.subject(),
@@ -3564,7 +3559,8 @@ fn on_each_statistical_cancellation_keeps_its_cause() {
     let records = analyze_items(
         &engines,
         vec![item],
-        &cancel,
+        cancel,
+        &TestRoot::with_cancel(cancel).exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -3619,6 +3615,7 @@ fn on_each_statistical_evidence_builds_no_product() {
         &engines,
         vec![item],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )

@@ -663,7 +663,9 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
         let handoff = world.handoff();
         let bare = handoff.bare();
         let source = world.subject(&["c"]);
-        let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget()
+            .with_execution(fixture.bounds(), fixture.storage());
         let input = PackageModelInput::of(&bare, source.simulation.packages,
             ModelNormalizationLimits::default(), &mut budget).expect("the package model input");
         let native_budget = std::sync::Arc::new(std::sync::Mutex::new(budget));
@@ -673,17 +675,18 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
         bytes.simulation.input = input.input();
         assert!(bytes.simulation.source_package().is_none());
         let source_system = ModelSystem::new(source.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("source system");
-        let bytes_system = ModelSystem::new(bytes.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("package system");
+        let bytes_root = TestRoot::with_cancel(fixture.bounds().cancel());
+        let mut bytes_exec = bytes_root.exec();
+        let bytes_system = ModelSystem::new(bytes.simulation.clone(), &mut bytes_exec).expect("package system");
         let node = &world.package.checked().temporal_clauses()[0];
         let key = node.identity();
         let claim = OccurrenceKey::new(key.clone(), node.claim().clone());
-        let fixture = fsl_replay_base::test_support::FixtureContext::new();
         let (clause, _) = input.temporal_clause_with_source(&claim,
             filament_semantic_value::checking::CheckingLimits::default().nodes(),
             fixture.bounds(), fixture.storage())
             .expect("package model-check clause with captures");
         let source_letters = source_system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("source letters");
-        let bytes_letters = bytes_system.package_clause_letters_for_use(&clause, &claim, &crate::route::TestRoot::new().exec())
+        let bytes_letters = bytes_system.package_clause_letters_for_use(&clause, &claim, &bytes_exec)
             .expect("package letters");
         assert_eq!(bytes_letters.captured_read(), source_letters.captured_read());
         let expected_reads = source_letters.activation_reads().expect("source reads");
@@ -703,9 +706,9 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
         let mut capture_bytes = capture_source.clone();
         capture_bytes.input = input.input();
         let capture_source_system = ModelSystem::new(capture_source, &mut crate::route::TestRoot::new().exec()).expect("capture source system");
-        let capture_bytes_system = ModelSystem::new(capture_bytes, &mut crate::route::TestRoot::new().exec()).expect("capture package system");
+        let capture_bytes_system = ModelSystem::new(capture_bytes, &mut bytes_exec).expect("capture package system");
         let capture_source_letters = capture_source_system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("capture source letters");
-        let capture_bytes_letters = capture_bytes_system.package_clause_letters_for_use(&clause, &claim, &crate::route::TestRoot::new().exec())
+        let capture_bytes_letters = capture_bytes_system.package_clause_letters_for_use(&clause, &claim, &bytes_exec)
             .expect("capture package letters");
         let read_root = TestRoot::new();
         let mut read_exec = read_root.exec();
@@ -713,8 +716,9 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
         let instance = ModelInstance { key: key.to_owned(), ..instance.clone() };
         let source_read = capture_source_letters.captures(&instance, &capture_source_system.initial_states(&crate::route::TestRoot::new().exec()).expect("the fixture native initial domain constructs")[0],
             &mut read_exec);
-        let bytes_read = capture_bytes_letters.captures(&instance, &capture_bytes_system.initial_states(&crate::route::TestRoot::new().exec()).expect("the fixture native initial domain constructs")[0],
-            &mut read_exec);
+        let bytes_state = &capture_bytes_system.initial_states(&bytes_exec).expect("the fixture native initial domain constructs")[0];
+        let bytes_read = capture_bytes_letters.captures(&instance, bytes_state,
+            &mut bytes_exec);
         if key == "c" {
             assert!(matches!(&source_read, Ok(CaptureReading::Fixed)));
         } else {
@@ -729,7 +733,7 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
         }
         }
         for reduced in [false, true] {
-            let mut run = |simulation: &fsl_eval::simulation::model::ModelSimulationRequest<'_>, clause, letters| check_model(ModelCheckRequest {
+            let run = |simulation: &fsl_eval::simulation::model::ModelSimulationRequest<'_>, clause, letters, exec: &mut fsl_eval::context::EvalContext<'_>| check_model(ModelCheckRequest {
                 workers: 1, temporal_clock_selections: &[],
                 subject: fsl_eval::model_subject::ModelSubject {
                     simulation: simulation.clone(), proof_bounds: Vec::new(),
@@ -739,9 +743,9 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
                 limits: ModelCheckLimits::default(), smt_encoding: Default::default(),
                 smt_run: Default::default(), reductions: fsl_route::reductions::Reductions {
                     partial_order: reduced, ..Default::default() },
-            }, &mut read_exec);
-            let expected = run(&source.simulation, node.clause(), &source_letters);
-            let actual = run(&bytes.simulation, &clause, &bytes_letters);
+            }, exec);
+            let expected = run(&source.simulation, node.clause(), &source_letters, &mut read_exec);
+            let actual = run(&bytes.simulation, &clause, &bytes_letters, &mut bytes_exec);
             // FR-337-AC-12: keyability follows the declared capture type on
             // both routes. An Integer capture stays unkeyable even when its
             // initializer reads a bounded field.
@@ -760,8 +764,8 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
         let storage = native_budget.lock().expect("native budget").storage().clone();
         let bound = storage.bound();
         let held = storage.reserve(bound - storage.live()).expect("hold the remaining native storage");
-        let denied = bytes_letters.captures(&instance, &bytes_system.initial_states(&crate::route::TestRoot::new().exec()).expect("the fixture native initial domain constructs")[0],
-            &mut read_exec);
+        let bytes_state = &bytes_system.initial_states(&bytes_exec).expect("the fixture native initial domain constructs")[0];
+        let denied = bytes_letters.captures(&instance, bytes_state, &mut bytes_exec);
         assert!(denied.is_err(), "capture selection must stop when original native storage is full");
         let failure = bytes_letters.take_use_failure().expect("the native consuming-use refusal survives the letter boundary");
         assert!(matches!(failure.stop(), Some(filament_exact::Stop::Physical(
