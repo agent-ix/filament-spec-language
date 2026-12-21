@@ -827,7 +827,13 @@ impl World {
 
     /// The model system over the world's universe.
     pub(crate) fn system(&self) -> ModelSystem<'_> {
-        ModelSystem::new(self.request(), &mut fixture_context()).expect("the system admits")
+        match ModelSystem::new(self.request(), &mut fixture_context()) {
+            Ok(system) => system,
+            Err(fsl_semantics::model::observation::AdmissionFailure::Stopped(stop)) => {
+                std::panic::panic_any(stop)
+            }
+            Err(failure) => panic!("timed fixture model admission succeeds: {failure}"),
+        }
     }
 
     /// FR-120's request of [`Self::system`].
