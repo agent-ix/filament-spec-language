@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Real bounded EN-5 documents checked by a separate qualified-core process.
 
-use fsl_analyze::analyze::{claim_binding, claim_identity, monitor_context};
+use fsl_analyze::analyze::{claim_identity, monitor_context};
 use std::io::Write;
 use std::process::{Command, Stdio};
 
@@ -56,6 +56,54 @@ pub(crate) fn claim_named<'g>(
         .find(|(claim, _)| claim.name() == name)
         .map(|(claim, facts)| fsl_replay::ClaimRef::new(claim, facts))
         .expect("the named claim")
+}
+
+#[derive(Debug)]
+enum FixtureClaimBindingError {
+    Graph(fsl_replay::ExactProbabilityGraphError),
+    Instances(fsl_eval::simulation::model::NoClaimInstances),
+    Execution(fsl_analyze::exact_probabilistic::Fail),
+}
+
+fn fixture_claim_binding(
+    system: &fsl_eval::simulation::model::ModelSystem<'_>,
+    claim: fsl_replay::ClaimRef<'_>,
+    execution: &fsl_analyze::exact_probabilistic::ItemExec<'_>,
+) -> Result<Option<fsl_replay::ClaimBinding>, FixtureClaimBindingError> {
+    let Some(over) = claim.over() else {
+        return Ok(None);
+    };
+    let filament_exact::ValueType::Reference(object) = over.1 else {
+        return Err(FixtureClaimBindingError::Graph(
+            fsl_replay::ExactProbabilityGraphError::UnsupportedBinding,
+        ));
+    };
+    let instances = system
+        .claim_instances(over.1, execution.bounds(), execution.storage())
+        .map_err(FixtureClaimBindingError::Instances)?;
+    if instances.as_slice().len() != 1 {
+        return Err(FixtureClaimBindingError::Graph(
+            fsl_replay::ExactProbabilityGraphError::UnsupportedBinding,
+        ));
+    }
+    let instance = instances.first();
+    let reference = system
+        .written_reference(
+            object.clone(),
+            instance,
+            execution.bounds(),
+            execution.storage(),
+        )
+        .map_err(|stop| FixtureClaimBindingError::Execution(execution.fail(stop)))?
+        .map_err(|_| {
+            FixtureClaimBindingError::Graph(
+                fsl_replay::ExactProbabilityGraphError::ExpansionRefused,
+            )
+        })?;
+    Ok(Some(fsl_replay::ClaimBinding {
+        instance: instance.clone(),
+        reference,
+    }))
 }
 
 pub(crate) mod mutation;
@@ -403,11 +451,10 @@ fn requests_for(
     .unwrap();
     let subject = checker(package, &simulation);
     let binding = with_item_exec(&cancel, exact.max_state_edge_visits, |execution| {
-        claim_binding(&system, claim, execution)
+        fixture_claim_binding(&system, claim, execution)
             .map(|binding| binding.map(|binding| (binding.reference, binding.instance.key)))
-            .map_err(|_| ())
     })
-    .unwrap_or_else(|_| panic!("the fixture claim binding resolves"));
+    .unwrap_or_else(|error| panic!("the fixture claim binding resolves: {error:?}"));
     if let Some(over) = claim.over() {
         if matches!(
             claim.form(),
@@ -1865,12 +1912,11 @@ fn replace_source_and_rebind_with_mode(
             &cancel,
             fsl_replay::ExactProbLimits::default().max_state_edge_visits,
             |execution| {
-                claim_binding(&system, claim, execution)
+                fixture_claim_binding(&system, claim, execution)
                     .map(|binding| binding.map(|binding| binding.reference))
-                    .map_err(|_| ())
             },
         )
-        .unwrap_or_else(|_| panic!("the fixture claim binding resolves"))
+        .unwrap_or_else(|error| panic!("the fixture claim binding resolves: {error:?}"))
         .unwrap();
         let previous_context = monitor_context(previous_claim, Some(&binding)).unwrap();
         let context = monitor_context(claim, Some(&binding)).unwrap();
