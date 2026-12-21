@@ -716,13 +716,13 @@ fn materialize_inner<'exec>(
             ));
         }
         let mut matched = None;
-        for candidate in system
+        let actions = system
             .actions(&state, &mut exec.ctx_mut())
             .map_err(|stop| {
                 ProbabilityWitnessError::Build(Box::new(ExactProbBuildIssue::Expansion(stop)))
             })?
-            .map_err(|_| ProbabilityWitnessError::Refused)?
-        {
+            .map_err(|_| ProbabilityWitnessError::Refused)?;
+        for candidate in actions {
             if &candidate.identity != &**action {
                 continue;
             }
@@ -778,10 +778,10 @@ fn materialize_inner<'exec>(
                 .map_err(|error| witness_key_failure(&exec.ctx(), error))?
                 .0;
             let mut reached = None;
-            for (guarded, next) in timed
+            let steps = timed
                 .steps(&delayed, &mut exec.ctx_mut())
-                .map_err(|_| ProbabilityWitnessError::Refused)?
-            {
+                .map_err(|_| ProbabilityWitnessError::Refused)?;
+            for (guarded, next) in steps {
                 if guarded.transition() == &transition
                     && system
                         .state_key(

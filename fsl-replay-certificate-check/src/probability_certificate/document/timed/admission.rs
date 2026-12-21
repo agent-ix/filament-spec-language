@@ -177,10 +177,10 @@ fn position_of(
     };
     let binding = claim_binding(system, claim, meter.bounds(), meter.storage())?
         .map(|binding| binding.reference);
-    for initial in timed
+    let initials = timed
         .initial(&meter.ctx())
-        .map_err(|stop| expansion_stop(meter, stop))?
-    {
+        .map_err(|stop| expansion_stop(meter, stop))?;
+    for initial in initials {
         poll(meter.bounds().cancel())?;
         let readings = system
             .state_predicates(
@@ -605,10 +605,10 @@ fn time_lock_reachable(
         states.push((discrete.clone(), region));
         Ok(states.len() - 1)
     };
-    for initial in timed
+    let initials = timed
         .initial(&meter.ctx())
-        .map_err(|stop| expansion_stop(meter, stop))?
-    {
+        .map_err(|stop| expansion_stop(meter, stop))?;
+    for initial in initials {
         let mut values = copies(meter, initial.clocks().values())?;
         values.push(meter.copy(&zero)?);
         visit(
@@ -651,10 +651,10 @@ fn time_lock_reachable(
         }
         if !region.is_unbounded() {
             if let Some(delay) = grid.successor_delay(&region, meter)? {
-                if let Some(delayed) = timed
+                let delayed = timed
                     .delay(&state, &delay, &mut meter.ctx_mut())
-                    .map_err(|stop| timed_stop_error(meter, stop))?
-                {
+                    .map_err(|stop| timed_stop_error(meter, stop))?;
+                if let Some(delayed) = delayed {
                     push(
                         visit(delayed.discrete(), region.successor(), &mut states)?,
                         false,
@@ -662,10 +662,10 @@ fn time_lock_reachable(
                 }
             }
         }
-        for (_, post) in timed
+        let steps = timed
             .steps(&state, &mut meter.ctx_mut())
-            .map_err(|stop| timed_stop_error(meter, stop))?
-        {
+            .map_err(|stop| timed_stop_error(meter, stop))?;
+        for (_, post) in steps {
             let mut after = copies(meter, post.clocks().values())?;
             after.push(meter.copy(tick)?);
             push(

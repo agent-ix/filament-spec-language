@@ -317,7 +317,7 @@ pub(super) fn run<'i>(
     let limits = request.limits;
     let subject = SubjectLimits {
         expansion: simulation.limits.expansion,
-        meter: exec.ctx().bounds().limits(),
+        meter: exec.bounds().limits(),
     };
     let document_limits = ProbabilityDocumentLimits {
         bytes: limits.document.bytes,
