@@ -1060,7 +1060,7 @@ fn refute<'item>(
     claim: fsl_replay::ClaimRef<'_>,
     product: &ProbProduct,
     context: RefutationContext<'_>,
-    exec: &'item ItemExec<'item>,
+    exec: &'item mut ItemExec<'item>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let RefutationContext {
