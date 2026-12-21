@@ -422,7 +422,7 @@ fn load_buffering_warnings_survive_terminal_conversion_and_the_shared_reader() {
             RequestIndex::new(0),
             BackendId::new("en-1"),
             root.bounds(),
-            exec.storage(),
+            exec.builder(),
             |diagnostics| {
                 assert!(
                     diagnostics.is_none(),
@@ -438,7 +438,7 @@ fn load_buffering_warnings_survive_terminal_conversion_and_the_shared_reader() {
         let wire = OutcomeItem::wire_from_terminal_using(
             &terminal,
             &mut output_admission,
-            &fsl_foundation::identity_text::WireLimits::new(root.bounds(), exec.storage()),
+            &fsl_foundation::identity_text::WireLimits::new(root.bounds(), exec.builder()),
         )
         .expect("the terminal outcome writes");
         if model != Ra {
@@ -469,7 +469,7 @@ fn load_buffering_warnings_survive_terminal_conversion_and_the_shared_reader() {
         let combined = OutcomeItem::wire_from_terminal_using(
             &with_cross_check,
             &mut output_admission,
-            &fsl_foundation::identity_text::WireLimits::new(root.bounds(), exec.storage()),
+            &fsl_foundation::identity_text::WireLimits::new(root.bounds(), exec.builder()),
         )
         .expect("combined warnings write");
         assert_eq!(
@@ -584,7 +584,7 @@ fn completed_shapes(
     let item = OutcomeItem::from_terminal_using(
         &mut terminal,
         output_admission,
-        &fsl_foundation::identity_text::WireLimits::new(root.bounds(), exec.storage()),
+        &fsl_foundation::identity_text::WireLimits::new(root.bounds(), exec.builder()),
     )
         .expect("the original outcome projects under its request owner");
     let bytes =
@@ -657,7 +657,8 @@ fn with_strict_package_input<Output>(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            budget.bounds(),
+            budget.storage(),
         )
         .expect("bare package supply");
     let input = PackageModelInput::of_bounded(
@@ -876,7 +877,7 @@ fn load_buffering_warnings_survive_cross_check_disagreement() {
         let wire = OutcomeItem::wire_from_terminal_using(
             &disagreed,
             &mut output_admission,
-            &fsl_foundation::identity_text::WireLimits::new(root.bounds(), exec.storage()),
+            &fsl_foundation::identity_text::WireLimits::new(root.bounds(), exec.builder()),
         )
         .unwrap();
         assert_eq!(
@@ -992,7 +993,7 @@ fn load_buffering_warning_payloads_obey_the_envelope_input_bound() {
         RequestIndex::new(0),
         BackendId::new("en-1"),
         root.bounds(),
-        exec.storage(),
+        exec.builder(),
         |diagnostics| {
             assert!(
                 diagnostics.is_none(),
@@ -1008,7 +1009,7 @@ fn load_buffering_warning_payloads_obey_the_envelope_input_bound() {
         // admitted by the same canonical native retention operation, without
         // replacing fields on the authentic model-check result.
         let (_, returned, value, source) = fsl_replay::RecordWarnings::from(warnings)
-            .try_split_with_value(original_value, root.bounds(), exec.storage())
+            .try_split_with_value(original_value, root.bounds(), exec.builder())
             .expect("the same original owner admits this warning observation");
         original_value = returned;
         let mut terminal = fsl_replay_base::proof_result::TerminalRecord::decoded_observation(

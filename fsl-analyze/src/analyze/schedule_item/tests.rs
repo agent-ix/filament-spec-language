@@ -313,7 +313,7 @@ fn analysed(subject: &ScheduleSubject) -> ClosedFormOutcome {
     crate::schedulability::analyze(
         subject,
         &crate::schedulability::ScheduleLimits::default(),
-        &exec,
+        exec.route(),
     )
 }
 

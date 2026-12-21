@@ -146,7 +146,8 @@ pub(super) fn with_admitted_package<T>(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            budget.bounds(),
+            budget.storage(),
         )
         .expect("the emitted package identities join");
     body(&bare)

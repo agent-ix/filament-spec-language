@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Bounded preparation of a history refinement by the producer, checker and replay.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-use filament_contract_model::NativeJoinBudget;
 use filament_exact::{CancelCause, PhysicalStop, Stop};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::context::EvalContext;
@@ -44,17 +43,19 @@ fn with_input<'a, T>(
 ) -> T {
     let simulation = world.concrete_request();
     let fixture = FixtureContext::new();
-    let mut budget = NativeJoinBudget::new(1_000_000_000, crate::route::STORAGE_BYTES)
-        .with_execution(fixture.bounds(), fixture.storage());
     let input = PackageModelInput::of_protocol_refinements_cancellable(
         package,
         &[],
         simulation.packages,
         simulation.limits.normalization,
-        &mut budget,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the original model input fits before history preparation");
-    let budget = Arc::new(Mutex::new(budget));
+    let budget = Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+        fixture.bounds(),
+        fixture.storage(),
+    ));
     let input = input.with_reference_budget(Arc::clone(&budget), IdentityLimits::default());
     read(&input)
 }
