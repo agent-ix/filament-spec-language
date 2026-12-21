@@ -206,9 +206,11 @@ fn identity_label(
 /// edges (target, valuation and template label), delays and successors agree
 /// with the concrete product's.
 fn cross_check(world: &World, claim: &str, seeds: u64, depth: usize) -> Coverage {
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, claim).expect("checked task product");
+    let timed = TimedSystem::new(&model, "M", &exec).expect("dense timed model");
+    let product = TaskProductSystem::new(timed, claim, &exec).expect("checked task product");
     let automaton = TaskAutomaton::new(&product);
     automaton.certification().expect("fixed-work set");
     let mut coverage = Coverage::default();
@@ -222,7 +224,7 @@ fn cross_check(world: &World, claim: &str, seeds: u64, depth: usize) -> Coverage
                 .expect("small")
         };
         let mut state: TaskProductState = product
-            .initial()
+            .initial(&mut exec)
             .expect("the fixture native initial domain constructs")
             .remove(0);
         for _ in 0..depth {
@@ -295,8 +297,12 @@ fn cross_check(world: &World, claim: &str, seeds: u64, depth: usize) -> Coverage
                 }
             }
             let mut concrete = Vec::new();
-            let scheduler = product.scheduler_steps(&state);
-            let source = product.source_steps(&state).expect("source steps");
+            let scheduler = product
+                .scheduler_steps(&state, &exec)
+                .expect("scheduler steps");
+            let source = product
+                .source_steps(&state, &mut exec)
+                .expect("source steps");
             for step in &scheduler {
                 let (target, next) = automaton.abstract_state(&step.state).expect("abstraction");
                 let label = identity_label(&product, &state, &step.identity, missing);
@@ -332,7 +338,9 @@ fn cross_check(world: &World, claim: &str, seeds: u64, depth: usize) -> Coverage
             }
             let mut admitted = Vec::new();
             for delay in &candidates {
-                let reached = product.delay(&state, delay).expect("source delay");
+                let reached = product
+                    .delay(&state, delay, &mut exec)
+                    .expect("source delay");
                 assert_eq!(
                     reached.is_some(),
                     info.admits_delay(&v, delay),
@@ -452,9 +460,11 @@ fn the_lowering_refuses_successors_past_a_deadline_miss() {
          }\n\
          schedulable MFp on M2 under fixed_priority;\n",
     );
+    let root = crate::route::TestRoot::new();
+    let exec = root.exec();
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, "MFp").expect("checked task product");
+    let timed = TimedSystem::new(&model, "M", &exec).expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "MFp", &exec).expect("checked task product");
     let automaton = TaskAutomaton::new(&product);
     let (mut location, mut v) = automaton.initial().expect("initial").remove(0);
     let take = |location: &mut fsl_eval::simulation::model::TaskLocation,
@@ -530,9 +540,11 @@ fn dual_wcet_mode_switch_is_not_certified() {
          mode D hi on M::Call::fire_command;\n\
          schedulable DFp on D under fixed_priority;\n";
     let world = world_for("D", &["command", "worker"], body_tasks);
+    let root = crate::route::TestRoot::new();
+    let exec = root.exec();
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, "DFp").expect("checked task product");
+    let timed = TimedSystem::new(&model, "M", &exec).expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "DFp", &exec).expect("checked task product");
     let automaton = TaskAutomaton::new(&product);
     assert_eq!(
         automaton.certification(),
@@ -553,9 +565,11 @@ fn dual_wcet_mode_switch_is_not_certified() {
 #[test]
 fn the_automaton_exposes_clocks_subtractions_diagonals_and_templates() {
     let world = set_b(4);
+    let root = crate::route::TestRoot::new();
+    let exec = root.exec();
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, "BEdf").expect("checked task product");
+    let timed = TimedSystem::new(&model, "M", &exec).expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "BEdf", &exec).expect("checked task product");
     let automaton = TaskAutomaton::new(&product);
     let names: Vec<&str> = automaton.clocks().iter().map(|c| c.name.as_str()).collect();
     let aux: Vec<String> = product
@@ -624,9 +638,11 @@ fn jitter_lowers_to_a_pending_phase_and_a_release_edge() {
          }\n\
          schedulable JFp on J under fixed_priority;\n",
     );
+    let root = crate::route::TestRoot::new();
+    let exec = root.exec();
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, "JFp").expect("checked task product");
+    let timed = TimedSystem::new(&model, "M", &exec).expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "JFp", &exec).expect("checked task product");
     let automaton = TaskAutomaton::new_structural_jitter(&product);
     assert_eq!(
         TaskAutomaton::new(&product).certification(),

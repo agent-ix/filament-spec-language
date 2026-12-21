@@ -33,8 +33,7 @@ fn r53_a_miss_forged_for_a_schedulable_task_is_refused_at_the_miss_step() {
     let root = crate::route::TestRoot::new();
     let mut exec = root.exec();
     let timed = TimedSystem::new(&model, "M", &exec).expect("dense timed model");
-    let product =
-        TaskProductSystem::new(timed, "TaskClaim", &exec).expect("checked task product");
+    let product = TaskProductSystem::new(timed, "TaskClaim", &exec).expect("checked task product");
     assert!(
         !matches!(
             check_task_product(
@@ -42,7 +41,7 @@ fn r53_a_miss_forged_for_a_schedulable_task_is_refused_at_the_miss_step() {
                 TaskProductSearchLimits { max_work: 4096 },
                 &mut exec,
             )
-                .expect("the search is admitted"),
+            .expect("the search is admitted"),
             TaskProductSearchOutcome::Refuted(_)
         ),
         "analysis finds no miss"
@@ -90,7 +89,9 @@ fn r53_a_miss_forged_for_a_schedulable_task_is_refused_at_the_miss_step() {
             .map(|(step, state)| fsl_replay::ModelStep {
                 transition: step.transition.clone().into(),
                 post_state: fsl_eval::simulation::StateKey::from_canonical_bytes(
-                    product.state_key(state, &exec).expect("a real task state key"),
+                    product
+                        .state_key(state, &exec)
+                        .expect("a real task state key"),
                 ),
                 delay: Some(step.delay.clone()),
             })
