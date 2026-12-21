@@ -15,6 +15,7 @@ pub(super) fn execute(
     bare: &BarePackage<'_>,
     inputs: ClauseInputs<'_, '_>,
     budget: &mut NativeJoinBudget,
+    value_limits: filament_exact::ValueLimits,
     work: &StateWork,
     cancel: &Cancel,
 ) -> Result<ClauseRunReport> {
@@ -37,7 +38,7 @@ pub(super) fn execute(
                 invocations: &work.invocations,
             },
             observation_limits: work.observation_limits,
-            accounting: work.accounting,
+            accounting: value_limits,
             sources: inputs.sources,
             cancel,
         },
@@ -45,7 +46,16 @@ pub(super) fn execute(
     )
     .map_err(|failure| match failure {
         PackageFrameFailure::Model(failure) => {
-            super::super::analyze::package_input_refusal(*failure, bare.package().name())
+            let bounds = fsl_replay_spine::route::route_bounds(value_limits, cancel);
+            let ctx = fsl_replay_spine::route::route_ctx(
+                &bounds,
+                filament_eval::StorageLimits::default(),
+            );
+            super::super::analyze::package_input_refusal(
+                *failure,
+                bare.package().name(),
+                &ctx,
+            )
         }
         missing @ PackageFrameFailure::MissingContract { .. } => unsupported_over_package(
             "/request/clause/selection",
