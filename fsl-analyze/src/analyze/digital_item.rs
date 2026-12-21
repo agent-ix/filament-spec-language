@@ -30,8 +30,8 @@ use super::clause_item::{clause_name, ReplayInputs, ReplayShape, CLAUSE_TRANSCRI
 use super::items::{admission, BROKEN, CLAUSE_FAMILY, NOT_YET};
 use super::timed_item::{certificate_simulation, subject_refusal, timed_model};
 use super::{
-    AnalyzeItem, AnalyzeLimits, ClauseItemRefusal, EngineReport, Refusal, SourceProvision, SubjectBinding,
-    TemporalItem,
+    AnalyzeItem, AnalyzeLimits, ClauseItemRefusal, EngineReport, Refusal, SourceProvision,
+    SubjectBinding, TemporalItem,
 };
 use crate::model_check::digital::{
     check_digital_with_search, DigitalLimits, DigitalRefusal, DigitalRequest, Strict,
@@ -109,18 +109,18 @@ pub(super) fn digital_clause_item<'a>(
                     let letters = match system.clause_letters(node, &exec) {
                         Ok(letters) => letters,
                         Err(fsl_eval::simulation::model::LettersRefusal::Stopped(stop)) => {
-                            return Ok(EngineReport::Refused(
-                                super::items::kernel_stop_refusal(stop),
-                            ))
+                            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                                stop,
+                            )))
                         }
                         Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
                     };
                     let name = match clause_name(node, exec.bounds(), exec.builder()) {
                         Ok(name) => name,
                         Err(ClauseItemRefusal::Stopped(stop)) => {
-                            return Ok(EngineReport::Refused(
-                                super::items::kernel_stop_refusal(stop),
-                            ));
+                            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                                stop,
+                            )));
                         }
                         Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
                     };
@@ -178,9 +178,9 @@ pub(super) fn digital_clause_item<'a>(
                     {
                         Ok(bounds) => bounds,
                         Err(stop) => {
-                            return Ok(EngineReport::Refused(
-                                super::items::kernel_stop_refusal(stop),
-                            ));
+                            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                                stop,
+                            )));
                         }
                     };
                     let Some(subject) = super::checked_subject(&simulation(), proof_bounds) else {
@@ -234,9 +234,9 @@ pub(super) fn digital_clause_item<'a>(
                     {
                         Ok(over) => over.flatten(),
                         Err(stop) => {
-                            return Ok(EngineReport::Refused(
-                                super::items::kernel_stop_refusal(stop),
-                            ))
+                            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                                stop,
+                            )))
                         }
                     };
                     Ok(super::reference_output::clause(

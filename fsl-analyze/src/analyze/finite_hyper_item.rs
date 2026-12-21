@@ -40,8 +40,8 @@ impl PartialEq for FiniteRecord {
 pub(super) fn item<'a>(
     analysis: &'a RunInput<'a>,
     binding: &SubjectBinding<'a>,
-    item: &ClaimItem,
-    form: &FiniteHyperItem,
+    item: &'a ClaimItem,
+    form: &'a FiniteHyperItem,
     limits: &AnalyzeLimits,
 ) -> AnalyzeItem<'a> {
     let package = analysis.package;

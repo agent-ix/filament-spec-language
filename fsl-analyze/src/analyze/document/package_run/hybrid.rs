@@ -43,7 +43,9 @@ pub(super) fn select(
     }
 }
 
-fn preparation<'a>(exec: &'a EvalContext<'_>) -> fsl_package::input_preparation::InputPreparation<'a> {
+fn preparation<'a>(
+    exec: &'a EvalContext<'_>,
+) -> fsl_package::input_preparation::InputPreparation<'a> {
     fsl_package::input_preparation::InputPreparation::new(
         exec.bounds(),
         exec.builder(),
