@@ -277,7 +277,7 @@ pub(in crate::command) fn preparation_cause(
         None => match failure.stop() {
             Some(InputPreparationStop::Cancelled { cause, .. }) => {
                 return RunCause::SpineRun(Box::new(
-                    fsl_replay::spine::RunRefusal::Cancelled(cause),
+                    fsl_replay::spine::RunRefusal::Cancelled(*cause),
                 ));
             }
             _ => failure.to_string(),
