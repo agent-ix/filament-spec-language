@@ -488,20 +488,24 @@ fn check_target<T: ValueTargetService>(
     let bounds = ctx.bounds();
     let storage = ctx.builder().clone();
     let mut domains = Vec::new();
+    let mut requires_bound = false;
+    let mut unsupported_domain = false;
     for domain in target.parameter_domains() {
         if let Err(stop) = bounds.poll() {
             return halted(Halt::Stop(stop), ctx);
         }
-        if matches!(domain, ParameterDomain::Unbounded) {
-            return Err(ValueRefusal::RequiresBound);
-        }
-        if matches!(domain, ParameterDomain::Unsupported(_)) {
-            return Err(ValueRefusal::Unsupported(
-                form,
-                ValueCheckUnsupported::ParameterDomain,
-            ));
-        }
+        requires_bound |= matches!(domain, ParameterDomain::Unbounded);
+        unsupported_domain |= matches!(domain, ParameterDomain::Unsupported(_));
         domains.push(domain);
+    }
+    if requires_bound {
+        return Err(ValueRefusal::RequiresBound);
+    }
+    if unsupported_domain {
+        return Err(ValueRefusal::Unsupported(
+            form,
+            ValueCheckUnsupported::ParameterDomain,
+        ));
     }
     let mut digits = match Digit::firsts(domains.iter().copied(), bounds, &storage) {
         Ok(Some(digits)) => digits,
