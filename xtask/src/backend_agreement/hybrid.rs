@@ -161,7 +161,7 @@ pub(super) fn recheck_hybrid(item: &Item<'_>, record: &CandidateRecord) -> Reche
 
 #[cfg(test)]
 mod tests {
-    use filament_exact::Cancel;
+    use filament_exact::{Bounds, Cancel};
     use fsl_analyze::analyze::document::{
         resolve_items, ItemSelection, ResolvedItem, SubjectSelection,
     };
@@ -174,7 +174,7 @@ mod tests {
     use serde_json::{json, Map, Value};
     use std::path::Path;
 
-    use super::super::driver::Driver;
+    use super::super::driver::{agreement_context, Driver};
     use super::super::{CandidateRecord, Item, Negotiated, Provider, Recheck, Settlement};
     use super::recheck_hybrid;
 
@@ -284,7 +284,8 @@ mod tests {
         limits: fsl_replay::CallerLimits,
         test: impl FnOnce(&Item<'_>),
     ) {
-        let cancel = Cancel::new();
+        let bounds = Bounds::new(limits.value, Cancel::new());
+        let mut context = agreement_context(&bounds, &limits);
         let text = format!("{HEADER}{source}");
         let identity = SourceIdentity::new("agent-ix", "hybrid.native");
         let parsed = spine::parse(
@@ -294,14 +295,20 @@ mod tests {
                 bytes: text.as_bytes(),
             },
             limits.spine.source,
-            &cancel,
+            bounds.cancel(),
         )
         .unwrap()
         .into_value();
         let packages = ModelPackageInput::default();
-        let models = spine::select(&parsed, &packages, limits.spine.model, &cancel)
-            .unwrap()
-            .into_value();
+        let models = spine::select(
+            &parsed,
+            &packages,
+            limits.spine.model,
+            &bounds,
+            context.builder(),
+        )
+        .unwrap()
+        .into_value();
         let checked = spine::check(
             &parsed,
             fsl_replay::spine::UnitCheckOptions::new(
@@ -309,7 +316,8 @@ mod tests {
                 &models,
                 &DependencyInput::default(),
                 limits.spine,
-                &cancel,
+                &bounds,
+                context.builder(),
             ),
         )
         .unwrap()
@@ -331,6 +339,7 @@ mod tests {
             &[checked.source().reference().clone()],
             &binding,
             &AnalyzeLimits::published(DeadlineSupply::Unbounded),
+            &mut context,
         );
         assert_eq!(resolved.len(), 1, "the request names one hybrid claim");
         let Some(ResolvedItem::Claim(resolved)) = resolved.pop() else {

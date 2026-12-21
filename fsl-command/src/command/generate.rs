@@ -4115,8 +4115,6 @@ mod tests {
             )
             .unwrap();
             let admitted = read.admitted();
-            let limits = fsl_package_base::V2ReadLimits::fixture();
-            let mut budget = limits.native_join_budget().with_execution(bounds, storage);
             let identities = fsl_package::identity_rows(&emitted, admitted, bounds, storage).unwrap();
             let equality = fsl_package::equality_witness(&emitted, admitted, bounds, storage).unwrap();
             let bare = fsl_package::BarePackage::new(admitted)
@@ -4125,8 +4123,8 @@ mod tests {
                         identities: &identities,
                         equality: Some(&equality),
                     },
-                    budget.bounds(),
-                    budget.storage(),
+                    bounds,
+                    storage,
                 )
                 .unwrap();
             let input = fsl_eval::simulation::model::PackageModelInput::of_bounded(
@@ -4151,12 +4149,12 @@ mod tests {
             let subject = fsl_analyze::analyze::document::SubjectSelection::default();
             let unsupplied = GeneratePackageRequirementRows::new(admitted, bounds, storage);
             assert!(
-                matches!(unsupplied.candidate_context(row_index, &subject, Some(&input), None, &mut budget, 1_048_576),
+                matches!(unsupplied.candidate_context(row_index, &subject, Some(&input), None, 1_048_576),
                 Err(GeneratePackageItemError::RouteContextUnavailable { row_index: at,
                     field: "admitted identity rows for refinement selection" }) if at == row_index)
             );
             assert!(
-                matches!(rows.candidate_context(row_index, &subject, None, None, &mut budget, 1_048_576),
+                matches!(rows.candidate_context(row_index, &subject, None, None, 1_048_576),
                 Err(GeneratePackageItemError::RouteContextUnavailable { row_index: at,
                     field: "admitted package model input for refinement selection" }) if at == row_index)
             );
@@ -4165,7 +4163,6 @@ mod tests {
                 &subject,
                 Some(&input),
                 None,
-                &mut budget,
                 1_048_576,
             );
             if open {
@@ -4213,16 +4210,17 @@ mod tests {
                 // A live storage owner that holds no byte refuses the first
                 // reservation of the identity supply.
                 let empty = StorageBudget::new(StorageClass::Workspace, 0);
-                let mut denied = limits.native_join_budget().with_execution(bounds, &empty);
-                let Err(error) = rows.candidate_context(
+                let denied = GeneratePackageRequirementRows::with_supply(
+                    admitted, &identities, Some(&equality), bounds, &empty,
+                );
+                let Err(error) = denied.candidate_context(
                     row_index,
                     &subject,
                     Some(&input),
                     None,
-                    &mut denied,
                     1_048_576,
                 ) else {
-                    panic!("the original native join storage is exhausted");
+                    panic!("the route's storage owner must stop the join");
                 };
                 assert!(
                     matches!(

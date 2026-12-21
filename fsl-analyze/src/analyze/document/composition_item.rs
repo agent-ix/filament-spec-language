@@ -493,11 +493,18 @@ impl CompositionFront for Context<'_> {
         ) {
             Ok(read) => crate::analyze::DocumentGraphs::of_bytes(
                 read.emission().package().bytes(),
-                self.limits.read,
                 super::super::reference_output::identity_limits(self.limits),
-                self.exec.bounds().cancel(),
+                self.exec.bounds(),
+                self.exec.builder(),
             )
-            .map_err(Unavailable::Emission),
+            .map_err(|error| match error {
+                fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => {
+                    Unavailable::Stopped(stop)
+                }
+                fsl_package_base::wire_id::BoundedWireGraphError::Graph(error) => {
+                    Unavailable::Emission(GraphUnavailable::Unreadable(error.to_string()))
+                }
+            }),
             Err(crate::provider::NotAdmitted::Refused(refusal)) => {
                 Err(Unavailable::Refused(refusal))
             }

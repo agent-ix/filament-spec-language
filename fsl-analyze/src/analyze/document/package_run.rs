@@ -1562,6 +1562,35 @@ fn with_package_settlement<R>(
                 }
             }
         }
+        let read_graph = |bytes: &[u8]| {
+            use fsl_package_base::wire_id::BoundedWireGraphError;
+            match super::super::DocumentGraphs::of_bytes(
+                bytes,
+                super::super::reference_output::identity_limits(&limits),
+                exec.bounds(),
+                exec.builder(),
+            ) {
+                Ok(graph) => Ok(Ok(graph)),
+                Err(BoundedWireGraphError::Graph(error)) => Ok(Err(
+                    super::super::GraphUnavailable::Unreadable(error.to_string()),
+                )),
+                Err(BoundedWireGraphError::Stop(stop)) => Err(super::stopped(&exec, stop)),
+            }
+        };
+        let own = match hybrid_reader.wire() {
+            Some(wire) => Ok(std::borrow::Cow::Borrowed(wire)),
+            None => read_graph(package_bytes)?.map(std::borrow::Cow::Owned),
+        };
+        // Only composition items write ids from retained component packages.
+        let dependencies = if facts.is_empty() {
+            BTreeMap::new()
+        } else {
+            supply
+                .dependencies
+                .iter()
+                .map(|artifact| Ok((artifact.identity.clone(), read_graph(&artifact.bytes)?)))
+                .collect::<Result<_, AnalyzeDocumentError>>()?
+        };
         Ok(write_run(
             SettledParts {
                 output_admission,
@@ -1576,42 +1605,9 @@ fn with_package_settlement<R>(
                 protocol_conformance,
                 precomputed_outcomes,
                 graphs: SettlementGraphs {
-                    own: hybrid_reader.wire().map_or_else(
-                        || {
-                            super::super::DocumentGraphs::of_bytes(
-                                package_bytes,
-                                limits.read,
-                                super::super::reference_output::identity_limits(&limits),
-                                exec.bounds().cancel(),
-                            )
-                                .map(std::borrow::Cow::Owned)
-                        },
-                        |wire| Ok(std::borrow::Cow::Borrowed(wire)),
-                    ),
+                    own,
                     unavailable_nodes: BTreeMap::new(),
-                    // FSpec FR-322: an item over a component package, and a
-                    // composition's component slots, index the graph of the
-                    // component's retained admitted bytes. Only a run that selects
-                    // a composition writes such an id, so only it reads them.
-                    dependencies: if facts.is_empty() {
-                        BTreeMap::new()
-                    } else {
-                        supply
-                            .dependencies
-                            .iter()
-                            .map(|artifact| {
-                                (
-                                    artifact.identity.clone(),
-                                    super::super::DocumentGraphs::of_bytes(
-                                        &artifact.bytes,
-                                        limits.read,
-                                        super::super::reference_output::identity_limits(&limits),
-                                        exec.bounds().cancel(),
-                                    ),
-                                )
-                            })
-                            .collect()
-                    },
+                    dependencies,
                 },
             },
             settled,
@@ -5287,11 +5283,20 @@ impl<'r> super::composition_item::CompositionFront for PackageCompositions<'_, '
             .ok_or(super::composition_item::Unavailable::NotDependency)?;
         super::super::DocumentGraphs::of_bytes(
             &artifact.bytes,
-            self.limits.read,
             super::super::reference_output::identity_limits(self.limits),
-            self.exec.bounds().cancel(),
+            self.exec.bounds(),
+            self.exec.builder(),
         )
-            .map_err(super::composition_item::Unavailable::Emission)
+        .map_err(|error| match error {
+            fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => {
+                super::composition_item::Unavailable::Stopped(stop)
+            }
+            fsl_package_base::wire_id::BoundedWireGraphError::Graph(error) => {
+                super::composition_item::Unavailable::Emission(
+                    super::super::GraphUnavailable::Unreadable(error.to_string()),
+                )
+            }
+        })
     }
 
     fn guarantee_item(

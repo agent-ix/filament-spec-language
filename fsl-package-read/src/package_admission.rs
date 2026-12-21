@@ -249,13 +249,12 @@ pub(crate) fn admit_checked_package_with_budget_from_map(
     admit_checked_package_with_evidence(bytes, &evidence, limits, budget)
 }
 
-/// Read against invocation-owned evidence without copying domain documents or
-/// dependency graphs at each package boundary. The strict reader retains only
-/// the dependencies its lock selects.
+/// Exercise shared native read accounting in test fixtures.
 ///
 /// # Errors
 /// Preserves strict-reader refusals and cumulative typed budget denials.
 #[implements("FR-255-AC-16")]
+#[cfg(any(test, feature = "test-support"))]
 pub fn admit_checked_package_with_evidence(
     bytes: &[u8],
     evidence: &CheckedPackageEvidence,

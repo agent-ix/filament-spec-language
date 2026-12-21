@@ -2335,11 +2335,16 @@ fn settle_value_call(
     };
     let mut graph = fsl_analyze::analyze::DocumentGraphs::of_bytes(
         bytes,
-        read_limits,
         identity_limits,
-        settle.cancel,
+        context.bounds(),
+        context.builder(),
     )
-    .map_err(|_| RunCause::AnalyzeFault)?;
+    .map_err(|error| match error {
+        fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => {
+            super::ctx_stop(context, stop)
+        }
+        fsl_package_base::wire_id::BoundedWireGraphError::Graph(_) => RunCause::AnalyzeFault,
+    })?;
     let resolved = super::settle::resolve_held_claims_in(&graph, requirements, context)?;
     let super::settle::ValueCallItems { items, selections } = super::settle::value_call_items(
         bare,
