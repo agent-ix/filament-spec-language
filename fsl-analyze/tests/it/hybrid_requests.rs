@@ -533,7 +533,11 @@ fn package_hybrid_preserves_original_preparation_denial_and_cancellation() {
         );
         let original = match result {
             Err(PackageRunError::Input(PendingPackageForm::Preparation(original))) => original,
-            other => panic!("expected the original preparation stop, got {other:?}"),
+            Err(PackageRunError::Input(other)) => {
+                panic!("expected the original preparation stop, got input refusal {other:?}")
+            }
+            Err(error) => panic!("expected the original preparation stop, got {error:?}"),
+            Ok(_) => panic!("expected the original preparation stop, but the package run settled"),
         };
         assert_eq!(seen.calls(), 0);
         original.stop().expect("preparation retained its stop").clone()
