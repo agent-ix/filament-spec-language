@@ -36,7 +36,7 @@ mod private_probability_scenarios;
 pub(super) struct NativeProbabilityOperations;
 
 impl crate::exact_probabilistic::route::ProbabilityOperations for NativeProbabilityOperations {
-    type Admission<'borrow, 'ctx> = NativeProbabilityAdmission<'borrow, 'ctx>
+    type Admission<'borrow, 'ctx> = NativeProbabilityAdmission<'borrow, 'borrow, 'ctx>
     where
         'ctx: 'borrow;
 
@@ -58,35 +58,53 @@ impl crate::exact_probabilistic::route::ProbabilityOperations for NativeProbabil
 /// `storage_bytes` bound. Recreating the view never resets the count or
 /// changes the context. A denial keeps the refusal behind it, so a stop is
 /// never read as a verdict.
-pub(super) struct NativeProbabilityAdmission<'item, 'exec> {
-    item: &'item mut ItemExec<'exec>,
-    leases: Vec<filament_exact::StorageLease>,
-    stopped: Option<ProbabilityDocumentError>,
-    key_stop: Option<Stop>,
+enum CandidateAccount<'budget> {
+    Owned(CandidateBudget),
+    Borrowed(&'budget mut CandidateBudget),
 }
 
-impl<'item, 'exec> NativeProbabilityAdmission<'item, 'exec> {
+impl CandidateAccount<'_> {
+    fn get_mut(&mut self) -> &mut CandidateBudget {
+        match self {
+            Self::Owned(budget) => budget,
+            Self::Borrowed(budget) => budget,
+        }
+    }
+}
+
+pub(super) struct NativeProbabilityAdmission<'budget, 'item, 'exec> {
+    budget: CandidateAccount<'budget>,
+    item: &'item mut ItemExec<'exec>,
+}
+
+impl<'budget, 'item, 'exec> NativeProbabilityAdmission<'budget, 'item, 'exec> {
     /// Borrow the original item execution context.
     #[implements("FR-204-AC-45")]
     pub(super) fn new(item: &'item mut ItemExec<'exec>) -> Self {
         Self {
+            budget: CandidateAccount::Owned(CandidateBudget::unbounded()),
             item,
-            leases: Vec::new(),
-            stopped: None,
-            key_stop: None,
+        }
+    }
+
+    fn with_budget(
+        budget: &'budget mut CandidateBudget,
+        item: &'item mut ItemExec<'exec>,
+    ) -> Self {
+        Self {
+            budget: CandidateAccount::Borrowed(budget),
+            item,
         }
     }
 
     /// The refusal an admission denial recorded, if one was, taken once.
     pub(super) fn take_stop(&mut self) -> Option<ProbabilityDocumentError> {
-        self.stopped.take()
+        self.budget.get_mut().stopped.take()
     }
 
     /// The refusal an admission denial recorded, or `KeyDenied` when none was.
     pub(super) fn denied(&mut self) -> ProbabilityDocumentError {
-        self.stopped
-            .take()
-            .unwrap_or(ProbabilityDocumentError::KeyDenied)
+        self.take_stop().unwrap_or(ProbabilityDocumentError::KeyDenied)
     }
 
     /// A kernel stop as the error that carries its record.
@@ -97,43 +115,31 @@ impl<'item, 'exec> NativeProbabilityAdmission<'item, 'exec> {
     /// Reserve `bytes` of working storage in this admission's prefix.
     #[implements("FR-204-AC-45")]
     pub(super) fn reserve(&mut self, bytes: usize) -> Result<(), FundingDenied> {
-        let bytes = u64::try_from(bytes)
-            .map_err(|_| self.deny(ProbabilityDocumentError::KeySizeOverflow))?;
-        self.poll()?;
-        let lease = self
-            .item
-            .storage()
-            .reserve(bytes)
-            .map_err(|stop| self.deny(stop_error(&self.item.ctx(), stop)))?;
-        self.leases.push(lease);
-        Ok(())
+        let result = self.budget.get_mut().reserve(self.item, bytes);
+        result.map_err(|error| self.budget.get_mut().deny(error))
     }
 
     /// Apply the route's integer bound before inspecting a constructed scalar.
     #[implements("FR-204-AC-45")]
     pub(super) fn integer(&mut self, value: &filament_exact::Integer) -> Result<(), FundingDenied> {
         self.poll()?;
-        self.item
-            .bounds()
-            .check(
+        let item = &*self.item;
+        item.bounds().check(
                 filament_exact::LimitKind::IntegerBits,
                 value.magnitude_bits(),
             )
             .map_err(|stop| {
-                let error = stop_error(&self.item.ctx(), stop);
+                let error = stop_error(&item.ctx(), stop);
                 self.deny(error)
             })
     }
 
     fn deny(&mut self, error: ProbabilityDocumentError) -> FundingDenied {
-        self.stopped.get_or_insert(error);
-        FundingDenied
+        self.budget.get_mut().deny(error)
     }
 
     fn poll(&mut self) -> Result<(), FundingDenied> {
-        self.item
-            .poll()
-            .map_err(|record| self.deny(ProbabilityDocumentError::Stopped(record)))
+        self.budget.get_mut().poll(self.item)
     }
 }
 
@@ -221,7 +227,7 @@ pub(super) fn expansion_refusal(
     }
 }
 
-impl filament_canonical::Reservation for NativeProbabilityAdmission<'_, '_> {
+impl filament_canonical::Reservation for NativeProbabilityAdmission<'_, '_, '_> {
     #[implements("FR-204-AC-45")]
     fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
         NativeProbabilityAdmission::reserve(self, bytes)
@@ -229,7 +235,7 @@ impl filament_canonical::Reservation for NativeProbabilityAdmission<'_, '_> {
     }
 }
 
-impl ProbabilisticKeyBudget for NativeProbabilityAdmission<'_, '_> {
+impl ProbabilisticKeyBudget for NativeProbabilityAdmission<'_, '_, '_> {
     fn integer_text(&mut self, value: &Integer, max_bytes: u64) -> Result<String, CanonicalError> {
         fsl_foundation::scalar_wire::integer_text(
             value,
@@ -238,7 +244,7 @@ impl ProbabilisticKeyBudget for NativeProbabilityAdmission<'_, '_> {
             self.item.ctx().builder(),
         )
         .map_err(|stop| {
-            self.key_stop.get_or_insert(stop);
+            self.budget.get_mut().key_stop.get_or_insert(stop);
             CanonicalError::ReservationDenied { requested: 0 }
         })
     }
@@ -252,12 +258,12 @@ impl ProbabilisticKeyBudget for NativeProbabilityAdmission<'_, '_> {
     }
 
     fn take_stop(&mut self) -> Option<Stop> {
-        self.key_stop.take()
+        self.budget.get_mut().key_stop.take()
     }
 }
 
-impl<'borrow, 'ctx> crate::exact_probabilistic::route::ProbabilityFunding<'ctx>
-    for NativeProbabilityAdmission<'borrow, 'ctx>
+impl<'budget, 'borrow, 'ctx> crate::exact_probabilistic::route::ProbabilityFunding<'ctx>
+    for NativeProbabilityAdmission<'budget, 'borrow, 'ctx>
 {
     fn item(&self) -> &ItemExec<'ctx> {
         &*self.item
@@ -297,14 +303,8 @@ impl<'borrow, 'ctx> crate::exact_probabilistic::route::ProbabilityFunding<'ctx>
     fn reserve_storage(&mut self, bytes: u64) -> Result<(), FundingDenied> {
         #[cfg(test)]
         native_reservation_observer::record(bytes);
-        self.poll()?;
-        let lease = self
-            .item
-            .storage()
-            .reserve(bytes)
-            .map_err(|stop| self.deny(stop_error(&self.item.ctx(), stop)))?;
-        self.leases.push(lease);
-        Ok(())
+        let result = self.budget.get_mut().reserve_storage(self.item, bytes);
+        result.map_err(|error| self.budget.get_mut().deny(error))
     }
 
     #[implements("FR-204-AC-45")]
@@ -400,8 +400,8 @@ impl<'borrow, 'ctx> crate::exact_probabilistic::route::ProbabilityFunding<'ctx>
     }
 }
 
-impl<'borrow, 'ctx> crate::exact_probabilistic::route::FundedProbability<'ctx>
-    for NativeProbabilityAdmission<'borrow, 'ctx>
+impl<'budget, 'borrow, 'ctx> crate::exact_probabilistic::route::FundedProbability<'ctx>
+    for NativeProbabilityAdmission<'budget, 'borrow, 'ctx>
 {
     #[implements("FR-196-AC-28", "FR-204-AC-45")]
     fn encode_identity(
@@ -479,33 +479,56 @@ pub(super) fn rational_bytes(value: &Rational) -> usize {
 /// The retained-storage account of one candidate document. It holds no
 /// context: every charge runs under the route context retained by its item,
 /// so the route can keep evaluating while the account is open.
-pub(super) struct CandidateBudget<'item, 'exec> {
+pub(super) struct CandidateBudget {
     pub(super) retained: u64,
     storage_bound: u64,
     pub(super) identity: IdentityLimits,
-    admission: NativeProbabilityAdmission<'item, 'exec>,
+    leases: Vec<filament_exact::StorageLease>,
+    stopped: Option<ProbabilityDocumentError>,
+    key_stop: Option<Stop>,
 }
-impl<'item, 'exec> CandidateBudget<'item, 'exec> {
+impl CandidateBudget {
+    fn unbounded() -> Self {
+        Self {
+            retained: 0,
+            storage_bound: u64::MAX,
+            identity: IdentityLimits::default(),
+            leases: Vec::new(),
+            stopped: None,
+            key_stop: None,
+        }
+    }
+
     #[implements("FR-203-AC-29")]
-    pub(super) fn new(limits: ProbabilityDocumentLimits, item: &'item mut ItemExec<'exec>) -> Self {
+    pub(super) fn new(limits: ProbabilityDocumentLimits) -> Self {
         Self {
             retained: 0,
             storage_bound: limits.storage_bytes,
             identity: IdentityLimits::default(),
-            admission: NativeProbabilityAdmission::new(item),
+            leases: Vec::new(),
+            stopped: None,
+            key_stop: None,
         }
     }
-    pub(super) fn admission(&mut self) -> &mut NativeProbabilityAdmission<'item, 'exec> {
-        &mut self.admission
+    pub(super) fn admission<'budget, 'item, 'exec>(
+        &'budget mut self,
+        item: &'item mut ItemExec<'exec>,
+    ) -> NativeProbabilityAdmission<'budget, 'item, 'exec> {
+        NativeProbabilityAdmission::with_budget(self, item)
     }
-    pub(super) fn item(&self) -> &ItemExec<'exec> {
-        &*self.admission.item
+    fn deny(&mut self, error: ProbabilityDocumentError) -> FundingDenied {
+        self.stopped.get_or_insert(error);
+        FundingDenied
     }
-    pub(super) fn item_mut(&mut self) -> &mut ItemExec<'exec> {
-        &mut *self.admission.item
+    pub(super) fn denied(&mut self) -> ProbabilityDocumentError {
+        self.stopped.take().unwrap_or(ProbabilityDocumentError::KeyDenied)
     }
-    pub(super) fn reserve(&mut self, bytes: usize) -> Result<(), ProbabilityDocumentError> {
-        self.poll()?;
+    pub(super) fn reserve(
+        &mut self,
+        item: &mut ItemExec<'_>,
+        bytes: usize,
+    ) -> Result<(), ProbabilityDocumentError> {
+        self.poll(item).map_err(|_| self.denied())?;
         let bytes = u64::try_from(bytes).map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?;
         let actual = self
             .retained
@@ -518,85 +541,58 @@ impl<'item, 'exec> CandidateBudget<'item, 'exec> {
                 actual,
             });
         }
-        self.admission
-            .reserve(usize::try_from(bytes).map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?)
-            .map_err(|_| self.admission.denied())?;
+        let lease = item
+            .storage()
+            .reserve(bytes)
+            .map_err(|stop| self.deny(stop_error(&item.ctx(), stop)))
+            .map_err(|_| self.denied())?;
+        self.leases.push(lease);
         self.retained = actual;
+        Ok(())
+    }
+    fn reserve_storage(
+        &mut self,
+        item: &mut ItemExec<'_>,
+        bytes: u64,
+    ) -> Result<(), ProbabilityDocumentError> {
+        self.poll(item).map_err(|_| self.denied())?;
+        let lease = item
+            .storage()
+            .reserve(bytes)
+            .map_err(|stop| stop_error(&item.ctx(), stop))?;
+        self.leases.push(lease);
         Ok(())
     }
     pub(super) fn key(
         &mut self,
+        item: &mut ItemExec<'_>,
         binding: Option<&ObjectReference>,
         raw: &[u8],
     ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
-        let context = self.admission.item().ctx();
+        let context = item.ctx();
         let key = keys::model_state_key_with_budget(binding, raw, self.identity, &context)
             .map_err(|error| key_refusal(&context, error))?;
         // The key is retained in the certificate rows: it counts against the
         // document's working storage like every other retained row byte.
-        self.reserve(key.as_bytes().len())?;
+        self.reserve(item, key.as_bytes().len())?;
         Ok(key)
     }
     pub(super) fn retain_row(
         &mut self,
+        item: &mut ItemExec<'_>,
         row: &ExactProbabilityValue,
     ) -> Result<(), ProbabilityDocumentError> {
         self.reserve(
+            item,
             std::mem::size_of::<ExactProbabilityValue>()
                 .saturating_add(row.state.as_bytes().len())
                 .saturating_add(rational_bytes(&row.value)),
         )
     }
     /// Poll the route's cancellation and deadline between discrete steps.
-    pub(super) fn poll(&self) -> Result<(), ProbabilityDocumentError> {
-        self.admission.item().poll().map_err(ProbabilityDocumentError::Stopped)
-    }
-}
-
-impl<'item, 'exec> crate::exact_probabilistic::route::ProbabilityFundingCore<'exec>
-    for CandidateBudget<'item, 'exec>
-where
-    'exec: 'item,
-{
-    fn item(&self) -> &ItemExec<'exec> {
-        CandidateBudget::item(self)
-    }
-
-    fn item_mut(&mut self) -> &mut ItemExec<'exec> {
-        CandidateBudget::item_mut(self)
-    }
-
-    fn cancel(&self) -> &'exec Cancel {
-        self.item().cancel()
-    }
-
-    fn visit(&mut self) -> Result<(), FundingDenied> {
-        crate::exact_probabilistic::route::ProbabilityFundingCore::visit(&mut self.admission)
-    }
-
-    fn poll(&mut self) -> Result<(), FundingDenied> {
-        crate::exact_probabilistic::route::ProbabilityFundingCore::poll(&mut self.admission)
-    }
-
-    fn denied(&mut self) -> ProbabilityDocumentError {
-        self.admission.denied()
-    }
-
-    fn refusal(&mut self, error: ModelKeyError) -> ProbabilityDocumentError {
-        crate::exact_probabilistic::route::ProbabilityFundingCore::refusal(
-            &mut self.admission,
-            error,
-        )
-    }
-
-    fn expansion_refusal(
-        &mut self,
-        error: ModelKeyExpansionError,
-    ) -> ProbabilityDocumentError {
-        crate::exact_probabilistic::route::ProbabilityFundingCore::expansion_refusal(
-            &mut self.admission,
-            error,
-        )
+    pub(super) fn poll(&mut self, item: &mut ItemExec<'_>) -> Result<(), FundingDenied> {
+        item.poll()
+            .map_err(|record| self.deny(ProbabilityDocumentError::Stopped(record)))
     }
 }
 
