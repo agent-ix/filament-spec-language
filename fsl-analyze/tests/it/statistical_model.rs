@@ -6150,13 +6150,15 @@ mod time_window_exact {
         let context = fsl_replay_base::test_support::prelude::FixtureContext::new();
         let numerator = part("numerator")?;
         let denominator = part("denominator")?;
-        Rational::from_parts(
-            &numerator,
-            &denominator,
-            context.bounds(),
-            context.storage(),
+        Some(
+            Rational::from_parts(
+                &numerator,
+                &denominator,
+                context.bounds(),
+                context.storage(),
+            )
+            .unwrap_or_else(|stop| std::panic::panic_any(stop)),
         )
-        .ok()
     }
 
     /// The exact route's outcome word for `Probe` and the value it settles

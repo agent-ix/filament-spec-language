@@ -1445,7 +1445,7 @@ fn bounded_cends(
     Option<Vec<(ProtocolTransition, ProtocolState<Sc>)>>,
     fsl_eval::simulation::ExpansionStop,
 > {
-    use fsl_eval::simulation::TransitionSystem;
+    use fsl_eval::simulation::{StateKeyError, TransitionSystem};
 
     const MAX_STATES: usize = 256;
     let root = crate::route::TestRoot::new();
@@ -1457,7 +1457,13 @@ fn bounded_cends(
         .collect();
     let mut seen = BTreeSet::new();
     while let Some(state) = queue.pop_front() {
-        let (key, _) = SubjectSystem::state_key(system, &state, &exec)?;
+        let (key, _) = match SubjectSystem::state_key(system, &state, &exec) {
+            Ok(key) => key,
+            Err(StateKeyError::Stopped(stop)) => return Err(stop.into()),
+            Err(StateKeyError::Encoding(refusal)) => {
+                panic!("the reached state has no admitted key: {refusal:?}");
+            }
+        };
         if !seen.insert(key) {
             continue;
         }
