@@ -590,8 +590,8 @@ fn symmetry_admission_is_judged_before_the_search() {
     assert!(
         matches!(
             deadlock_result(&world, &unknown),
-            Err(ZoneCheckRefusal::Symmetry(
-                SymmetryRefusal::UnknownKey { .. }
+            Err(crate::zone_search::ZoneFixtureFailure::Check(
+                ZoneCheckRefusal::Symmetry(SymmetryRefusal::UnknownKey { .. })
             ))
         ),
         "{:?}",
