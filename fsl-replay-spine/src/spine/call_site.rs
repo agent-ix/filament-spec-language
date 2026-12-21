@@ -554,6 +554,7 @@ impl sealed::Locate for ImportedFunctionName {
 /// The [`FunctionSite`] of `callable`, a function of `package`: its node,
 /// declaration occurrence and obligation identity, each parameter paired with
 /// its node key, and its value parity.
+#[implements("FR-277-AC-4")]
 fn function_site(
     package: &CheckedPackage,
     callable: &CallableFunction<'_>,
@@ -774,6 +775,7 @@ fn clause_site(
 
 /// A declared name as an `Identifier`; a checked declaration's name always
 /// is one, so a refusal is the broken `invariant`.
+#[implements("FR-277-AC-4")]
 fn identifier(name: &str, exec: &Exec) -> Result<Identifier, Box<CallSiteRefusal>> {
     Identifier::construct(name.to_owned(), exec.bounds(), exec.storage().budget())
         .map_err(|stop| stopped(exec, stop))
@@ -781,7 +783,7 @@ fn identifier(name: &str, exec: &Exec) -> Result<Identifier, Box<CallSiteRefusal
 
 /// A kernel stop met while locating: use the route record when the kernel
 /// stop has one, and otherwise carry the original kernel stop unchanged.
-#[implements("FR-121-AC-17")]
+#[implements("FR-121-AC-17", "FR-277-AC-4")]
 fn stopped(exec: &Exec, stop: filament_exact::Stop) -> Box<CallSiteRefusal> {
     match exec.stop_record(stop) {
         Ok(record) => Box::new(CallSiteRefusal::Stopped(record)),
@@ -799,7 +801,7 @@ mod tests {
 
     use super::{stopped, CallSiteRefusal};
 
-    #[trace("FR-121-AC-17")]
+    #[trace("FR-277-AC-4")]
     #[test]
     fn call_site_keeps_an_unrecordable_physical_stop() {
         let bounds = crate::route::route_bounds(crate::route::test_limits(), &Cancel::new());

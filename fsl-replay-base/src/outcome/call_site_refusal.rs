@@ -320,7 +320,7 @@ impl CallSiteRefusal {
     /// gives the same refusal. A compile, intake, import or library refusal
     /// keeps the code of the refusal it was built from, as
     /// `ReplayRefusal::Recompile` does.
-    #[implements("FR-121-AC-17")]
+    #[implements("FR-121-AC-17", "FR-277-AC-4")]
     pub fn code(&self) -> Code {
         match self {
             Self::Compile { code, .. }
@@ -345,7 +345,7 @@ impl CallSiteRefusal {
     }
 
     /// The catalog cause under [`Self::code`], where the refusal names one.
-    #[implements("FR-121-AC-17")]
+    #[implements("FR-121-AC-17", "FR-277-AC-4")]
     pub fn cause(&self) -> Option<&'static str> {
         match self {
             Self::DependencyInput(refusal) => refusal.cause(),
@@ -463,7 +463,7 @@ fn display_path(path: &[LibraryName]) -> String {
 /// [`TerminalValue::Failed`], so a defect stays a tool failure. A stop settles
 /// `incomplete` with its stop record: no verdict.
 impl From<&CallSiteRefusal> for TerminalValue {
-    #[implements("FR-121-AC-17")]
+    #[implements("FR-121-AC-17", "FR-277-AC-4")]
     fn from(refusal: &CallSiteRefusal) -> Self {
         match refusal {
             CallSiteRefusal::Fault(_) => Self::Failed,
@@ -506,7 +506,7 @@ mod tests {
     use crate::proof_result::TerminalValue;
     use crate::result::terminal_data::IncompleteCause;
 
-    #[trace("FR-121-AC-17")]
+    #[trace("FR-277-AC-4")]
     #[test]
     fn physical_call_site_stop_survives_terminal_conversion() {
         let stop = Stop::Physical(PhysicalStop::Capacity {

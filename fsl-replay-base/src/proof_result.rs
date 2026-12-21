@@ -622,7 +622,7 @@ impl IncompleteCause {
     }
 
     /// The cause's FR-331 wire spelling.
-    #[implements("FSpec-FR-331-AC-74")]
+    #[implements("FSpec-FR-331-AC-74", "FR-277-AC-4")]
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::FamilySemanticIncomplete(_)

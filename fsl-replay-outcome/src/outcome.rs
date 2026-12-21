@@ -2109,7 +2109,7 @@ impl RecordingHeaderStorage {
 
     /// Move the original closed native family's cause and diagnostic metadata
     /// from its pre-funded header. This establishes no terminal or eligibility.
-    #[implements("FR-621-AC-42", "FR-990-AC-19", "FR-895-AC-58")]
+    #[implements("FR-621-AC-42", "FR-990-AC-19", "FR-895-AC-58", "FR-277-AC-4")]
     fn into_terminal_metadata<A>(
         mut self,
         record: &fsl_replay_base::proof_result::TerminalStorage<A>,
@@ -5032,7 +5032,7 @@ fn fill_stop(item: &mut ItemCause, stop: &StopRecord) {
 }
 
 /// The item cause of an FR-331 incomplete cause.
-#[implements("FSpec-FR-331-AC-74")]
+#[implements("FSpec-FR-331-AC-74", "FR-277-AC-4")]
 fn incomplete_item_cause(cause: &IncompleteCause) -> ItemCause {
     let mut item = ItemCause::kind(cause.as_str());
     match cause {

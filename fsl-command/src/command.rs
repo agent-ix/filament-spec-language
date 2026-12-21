@@ -5825,6 +5825,7 @@ enum Units<'a> {
 /// Shared request, dependency, parsing, and emission pipeline for one source
 /// and an ordered source-unit list. Only the spine's single-unit versus
 /// multi-unit entry points vary by the operand.
+#[implements("FR-277-AC-4")]
 fn complete_sources(
     request: &wire::CompileRequest,
     request_operand: &str,
