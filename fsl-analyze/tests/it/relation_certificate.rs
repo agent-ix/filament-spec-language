@@ -1057,22 +1057,33 @@ fn hp1_checker_state_transition_and_cancellation_stops_never_certify() {
     }
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Requested);
+    let cancelled_root = TestRoot::with_cancel(&cancel);
     let result = check_product_closure(
         &ProductClosureRequest {
             subject: fixture.checked_subject(),
         },
         &proof,
         &ModelCheckLimits::default(),
-        &mut TestRoot::with_cancel(&cancel).exec(),
+        &mut cancelled_root.exec(),
     )
     .expect("cancellation result");
-    assert!(matches!(
-        result,
-        ProductClosureCheck::Stopped {
-            cause: IncompleteCause::Cancelled { .. },
-            tuple: None
-        }
-    ));
+    let ProductClosureCheck::Stopped {
+        cause: IncompleteCause::Stopped { stop },
+        tuple,
+    } = result
+    else {
+        panic!("cancellation must not certify the product closure");
+    };
+    assert_eq!(
+        stop.cause,
+        fsl_foundation::stop_record::StopCause::Cancelled
+    );
+    assert!(tuple.is_none(), "cancellation has no partially checked tuple");
+    assert_eq!(
+        cancelled_root.bounds().cancel().cause(),
+        Some(filament_exact::CancelCause::Requested),
+        "the stop retains the caller's cancellation provenance"
+    );
 }
 
 /// The source adapter and the source-free request enter the same EN-1 search.
