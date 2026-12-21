@@ -851,9 +851,23 @@ fn claim_construction_resolves_the_complete_checked_occurrence() {
             .claim,
         claim
     );
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let wrong_role = filament_exact::Role::construct(
+        "claim".to_owned(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the fixture role fits");
+    let wrong_origin = filament_exact::Origin::construct(wrong_role, 99, fixture.bounds(), fixture.storage())
+        .expect("the fixture origin fits");
     let wrong = OccurrenceKey::new(
-        clause.identity().clone(),
-        fsl_replay_base::test_support::fixture_origin("claim", 99),
+        fsl_foundation::node_wire::node_key_from_view(
+            clause.identity().view(),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the fixture clause identity fits"),
+        wrong_origin,
     );
     assert!(matches!(build(wrong), Err(ClaimRefusal::UnknownClaim)));
     let (other, _) = crate::value_validity_support::package_with_source(
@@ -861,16 +875,16 @@ fn claim_construction_resolves_the_complete_checked_occurrence() {
     );
     let (node, origin, _) = other
         .checker_record()
-        .occurrences(fixture_bounds(), fixture_storage())
-        .expect("producer occurrences fit fixture bounds")
+        .occurrences(fixture.bounds(), fixture.storage())
+        .expect("the fixture occurrence table fits")
         .next()
         .expect("producer-owned occurrence");
     let absent = OccurrenceKey::new(node, origin);
     assert!(!world
         .package
         .checker_record()
-        .occurrences(fixture_bounds(), fixture_storage())
-        .expect("the checked occurrences fit fixture bounds")
+        .occurrences(fixture.bounds(), fixture.storage())
+        .expect("the checked occurrence table fits")
         .any(|(node, _, _)| node == *absent.node()));
     assert!(matches!(build(absent), Err(ClaimRefusal::UnknownClaim)));
 }
@@ -923,11 +937,16 @@ fn a_call_item_fault_is_settled_by_disposition() {
     let node = &world.package.checked().temporal_clauses()[0];
     let call_item = CallItem {
         claim: OccurrenceKey::generated(
-            node.identity().clone(),
+            fsl_foundation::node_wire::node_key_from_view(
+                node.identity().view(),
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .expect("the generated call identity fits"),
             fixture_bounds(),
             fixture_storage(),
         )
-        .expect("the generated occurrence fits fixture bounds"),
+        .expect("the generated occurrence fits"),
         request_index: RequestIndex::new(0),
         backend: None,
         options: std::collections::BTreeMap::new(),
