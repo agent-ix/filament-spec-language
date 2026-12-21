@@ -157,18 +157,28 @@ fn generated_replay_valuation_checks_live_counts_before_value_evaluation() {
             request.input = owned.input();
         }
         let system = ModelSystem::new(request).unwrap();
+        let bounds = Bounds::new(value_limits, Cancel::new());
+        let mut context = EvalContext::route_root(
+            &bounds,
+            filament_eval::StorageLimits::default(),
+            StorageSettings {
+                builder: "test.builder_bytes",
+                pending: "test.pending_bytes",
+            },
+        );
         let (formula, letters) = if strict {
             (
                 &package_clause,
                 system
-                    .package_clause_letters(&package_clause, clause.identity())
+                    .package_clause_letters(&package_clause, clause.identity(), &context)
                     .unwrap(),
             )
         } else {
-            (clause.clause(), system.clause_letters(clause).unwrap())
+            (
+                clause.clause(),
+                system.clause_letters(clause, &context).unwrap(),
+            )
         };
-        let fixture = FixtureContext::new().with_limits(value_limits);
-        let mut context = fixture.exec();
         fsl_replay::behaviour_valuations(
             &system,
             formula,

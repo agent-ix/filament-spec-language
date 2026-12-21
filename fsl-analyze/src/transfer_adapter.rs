@@ -775,7 +775,7 @@ pub enum TransferExecutionFailure {
 }
 
 struct ResolvedTransferPremise {
-    resolved: ResolvedItem,
+    resolved: Option<ResolvedItem>,
     key: ItemKey,
     wire: Value,
 }
@@ -884,7 +884,7 @@ pub fn execute_transfer(
         }),
         ..Default::default()
     }];
-    let [refinement_premise] = <[ResolvedTransferPremise; 1]>::try_from(resolve(
+    let [mut refinement_premise] = <[ResolvedTransferPremise; 1]>::try_from(resolve(
         concrete_subject,
         &concrete_binding,
         &refinement_selection,
@@ -910,7 +910,7 @@ pub fn execute_transfer(
             }
         })
         .collect::<Vec<_>>();
-    let claim_premises = resolve(abstract_subject, &abstract_binding, &claim_selections)?;
+    let mut claim_premises = resolve(abstract_subject, &abstract_binding, &claim_selections)?;
 
     let supplied_refinement = supplied_refinement
         .map(|supplied| {
@@ -954,7 +954,7 @@ pub fn execute_transfer(
             let analyzed = analyze_transfer_items(
                 (checked, package),
                 concrete_binding.clone(),
-                vec![clone_transfer_claim(&refinement_premise.resolved)?],
+                vec![take_transfer_claim(&mut refinement_premise)?],
                 engines,
                 limits,
                 certification,
@@ -981,9 +981,9 @@ pub fn execute_transfer(
             .iter()
             .map(|index| {
                 let premise = claim_premises
-                    .get(*index)
+                    .get_mut(*index)
                     .ok_or(TransferExecutionFailure::Fault)?;
-                clone_transfer_claim(&premise.resolved)
+                take_transfer_claim(premise)
             })
             .collect::<Result<Vec<_>, _>>()?;
         analyze_transfer_items(
@@ -1089,15 +1089,17 @@ fn transfer_premise(
         })?;
     let item = read_premise_item(&wire).map_err(|_| TransferExecutionFailure::Fault)?;
     Ok(ResolvedTransferPremise {
-        resolved,
+        resolved: Some(resolved),
         key: item.key,
         wire,
     })
 }
 
-fn clone_transfer_claim(item: &ResolvedItem) -> Result<ResolvedItem, TransferExecutionFailure> {
-    match item {
-        ResolvedItem::Claim(claim) => Ok(ResolvedItem::Claim(Box::new((**claim).clone()))),
+fn take_transfer_claim(
+    premise: &mut ResolvedTransferPremise,
+) -> Result<ResolvedItem, TransferExecutionFailure> {
+    match premise.resolved.take() {
+        Some(item @ ResolvedItem::Claim(_)) => Ok(item),
         _ => Err(TransferExecutionFailure::Fault),
     }
 }

@@ -15,21 +15,22 @@ use fsl_replay::{
 use ix_trace_rs::trace;
 
 pub(super) fn known_roots(world: &World, name: &str) -> Vec<ProbabilityProductKey> {
+    let mut exec = crate::route::TestRoot::new().exec();
     let system = ModelSystem::new(
         world.subject().simulation,
-        &mut crate::route::TestRoot::new().exec(),
+        &mut exec,
     )
     .expect("admitted subject");
     let binding = claim_binding(&system, world.claim(name))
         .expect("admitted binding")
         .map(|binding| binding.reference);
     system
-        .try_initial()
+        .try_initial(&mut exec)
         .expect("authored initials")
         .iter()
         .map(|state| {
             let model = system
-                .state_key(state, Default::default())
+                .state_key(state, Default::default(), &exec)
                 .expect("complete state key")
                 .0;
             fsl_replay::model_state_product_key(binding.as_ref(), &model)

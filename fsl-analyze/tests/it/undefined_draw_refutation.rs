@@ -27,10 +27,13 @@ fn an_undefined_draw_with_multiple_post_states_refutes_the_item() {
     )
     .unwrap();
     let initial = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    let actions = system.actions(&initial).unwrap().unwrap();
+    let actions = system
+        .actions(&initial, &mut crate::route::TestRoot::new().exec())
+        .unwrap()
+        .unwrap();
     let toss = actions
         .iter()
         .find(|action| action.identity.operation.contains("toss"))

@@ -79,8 +79,12 @@ fn scripted_orbits(
     let world = orbits_world(shape, atom, keys, armed);
     let transition = {
         let system = world.system();
-        let initial = system.try_initial().expect("an initial state");
-        let expansion = system.successors(&initial[0]).expect("expands");
+        let initial = system
+            .try_initial(&mut crate::route::TestRoot::new().exec())
+            .expect("an initial state");
+        let expansion = system
+            .successors(&initial[0], &mut crate::route::TestRoot::new().exec())
+            .expect("expands");
         expansion.successors[0].0.clone()
     };
     let evaluation = std::sync::Arc::new(evaluation);
