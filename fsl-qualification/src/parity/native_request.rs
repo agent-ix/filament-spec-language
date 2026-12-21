@@ -315,6 +315,7 @@ pub(super) fn build(
         .map_err(|stop| match stop {
             CompileStop::Refused => UnbuildableCause::Uncompilable,
             CompileStop::Fault => UnbuildableCause::Fault,
+            CompileStop::Stopped(stop) => UnbuildableCause::Stopped(stop),
         })?;
     let signature = compiled
         .checked
@@ -323,6 +324,14 @@ pub(super) fn build(
         .functions()
         .callable(function)
         .ok_or_else(|| UnbuildableCause::UnknownFunction(function.to_owned()))?;
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        cancel,
+    );
+    let route_ctx = fsl_replay_spine::route::route_ctx(
+        &bounds,
+        filament_eval::StorageLimits::default(),
+    );
     let arguments = request["call"]
         .get("arguments")
         .and_then(Value::as_array)
@@ -359,7 +368,13 @@ pub(super) fn build(
         let value = by_name
             .get(name.as_str())
             .ok_or(UnbuildableCause::UndecodableArgument(index))?;
-        let mapped_value = native_argument_value(value, &compiled, index)?;
+        let mapped_value = native_argument_value(
+            value,
+            &compiled,
+            index,
+            route_ctx.bounds(),
+            route_ctx.builder(),
+        )?;
         if !schemas.admits_argument(&mapped_value) {
             return Err(UnbuildableCause::UndecodableArgument(index));
         }
@@ -390,7 +405,7 @@ fn run_incomplete_outcome(
     let mut call = Call::new(
         function.to_owned(),
         Vec::new(),
-        fsl_replay::spine::default_accounting(),
+        fsl_replay_base::limits::default_value_limits(),
         filament_semantic_value::supplied_stop::SuppliedLimits::default(),
     );
     call.wire_arguments = raw_arguments
@@ -436,8 +451,25 @@ fn run_incomplete_outcome(
         .iter()
         .map(|model| read(&model["source"]["file"]).map(|(_, bytes)| bytes))
         .collect::<Result<Vec<_>, _>>()?;
-    let packages = fsl_model_intake::package_input(model_bytes.iter().map(Vec::as_slice))
-        .map_err(|_| UnbuildableCause::InvalidCall(request_path.to_owned()))?;
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        cancel,
+    );
+    let route_ctx = fsl_replay_spine::route::route_ctx(
+        &bounds,
+        filament_eval::StorageLimits::default(),
+    );
+    let packages = fsl_model_intake::package_input(
+        model_bytes.iter().map(Vec::as_slice),
+        route_ctx.bounds(),
+        route_ctx.builder(),
+    )
+    .map_err(|failure| match failure {
+        fsl_model_intake::ReadFailure::Refused(_) => {
+            UnbuildableCause::InvalidCall(request_path.to_owned())
+        }
+        fsl_model_intake::ReadFailure::Stopped(stop) => UnbuildableCause::Stopped(stop),
+    })?;
     let identity = fsl_foundation::SourceIdentity::new("agent-ix", source_path);
     let outcome = fsl_replay::spine::run(fsl_replay::RunRequest::new(
         fsl_replay::CompileUnit {
@@ -504,6 +536,8 @@ fn native_argument_value(
     value: &Value,
     compiled: &super::CompiledSources,
     index: usize,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<Value, UnbuildableCause> {
     let undecodable = || UnbuildableCause::UndecodableArgument(index);
     let object = value.as_object().ok_or_else(undecodable)?;
@@ -516,9 +550,11 @@ fn native_argument_value(
             "kind": "boolean",
             "value": value.get("value").and_then(Value::as_bool).ok_or_else(undecodable)?
         })),
-        Some("reference") if object.len() == 4 => native_reference_value(value, compiled, index),
+        Some("reference") if object.len() == 4 => {
+            native_reference_value(value, compiled, index, bounds, storage)
+        }
         None if object.len() == 3 && object.contains_key("identity") => {
-            native_reference_value(value, compiled, index)
+            native_reference_value(value, compiled, index, bounds, storage)
         }
         None if object.len() == 1 => {
             let name = value
@@ -536,6 +572,8 @@ fn native_reference_value(
     value: &Value,
     compiled: &super::CompiledSources,
     index: usize,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<Value, UnbuildableCause> {
     let undecodable = || UnbuildableCause::UndecodableArgument(index);
     let object = value.as_object().ok_or_else(undecodable)?;
@@ -575,8 +613,15 @@ fn native_reference_value(
         .get("node")
         .and_then(Value::as_str)
         .ok_or_else(undecodable)?;
-    let key = fsl_semantics::model::key::model_node_key(package, "model", "object_type", node)
-        .map_err(|_| undecodable())?;
+    let key = fsl_semantics::model::key::model_node_key(
+        package,
+        "model",
+        "object_type",
+        node,
+        bounds,
+        storage,
+    )
+    .map_err(UnbuildableCause::Stopped)?;
     let object_type = compiled
         .wire_graph
         .wire_value(&key)
