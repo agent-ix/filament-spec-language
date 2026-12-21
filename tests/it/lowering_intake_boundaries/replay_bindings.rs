@@ -44,7 +44,6 @@ fn locate(name: &str, text: &str) -> fsl_replay::CallSite<fsl_replay::FunctionSi
     )
     .unwrap()
 }
-
 fn request(function: &str, supplied: &[(&str, WitnessValue)]) -> ReplayRequestWire {
     let text = source(PROGRAM);
     let selected = qualified(function);
@@ -84,7 +83,7 @@ fn request(function: &str, supplied: &[(&str, WitnessValue)]) -> ReplayRequestWi
             .unwrap(),
         dependencies: Vec::new(),
         replay_target: RequestTargetWire::function(selected, located.site.declaration.clone()),
-        source: EnvelopeSource::Input(assignments).into(),
+        source: std::sync::Arc::new(EnvelopeSource::Input(assignments).into()),
         invocation: Some(invocation.clone()),
         observation: Some(observation),
         source_invocation: Some(invocation),
@@ -211,11 +210,10 @@ fn another_declared_functions_parameter_cannot_bind_the_selected_predicate() {
     let foreign = locate("foreign", &text);
     let foreign_parameter = foreign.site.parameters[0].1.clone();
     let mut wire = request("positive", &[("x", WitnessValue::Integer(0))]);
-    wire.source = EnvelopeSource::Input(vec![CanonicalAssignment {
+    wire.source = std::sync::Arc::new(EnvelopeSource::Input(vec![CanonicalAssignment {
         parameter: foreign_parameter.clone(),
         value: WitnessValue::Integer(0),
-    }])
-    .into();
+    }]).into());
     let refusal =
         crate::support::replay_with_model_input(wire, ReplayLimits::default()).unwrap_err();
     assert!(

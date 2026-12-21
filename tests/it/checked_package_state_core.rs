@@ -58,7 +58,7 @@ fn state_core_refuses_each_division_as_one_function_declaration() {
         use fsl_foundation::QualifiedName;
         let evaluated = fsl_eval::simulation::test_route::with_ctx(|ctx| {
             checked.package().call(
-                &QualifiedName::unqualified("f").unwrap(),
+                &QualifiedName::unqualified("f", ctx.bounds(), ctx.builder()).unwrap(),
                 vec![filament_exact::Value::Integer(fixture_integer_value(8))],
                 &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
                 ctx,
@@ -210,7 +210,7 @@ fn complete_value_div17_preserves_results_and_operator_spans() {
             assert_eq!(operators, 1, "{law}, {body}: one division operator");
             let evaluation = fsl_eval::simulation::test_route::with_ctx(|ctx| {
                 checked.package().call(
-                    &QualifiedName::unqualified("f").unwrap(),
+                    &QualifiedName::unqualified("f", ctx.bounds(), ctx.builder()).unwrap(),
                     Vec::new(),
                     &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
                     ctx,

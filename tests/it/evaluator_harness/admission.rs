@@ -206,7 +206,12 @@ fn check(source: &Source, dependencies: &[Dependency]) -> Result<CheckedUnit, Fr
 /// corpus carries `Boolean` and `Integer` arguments only.
 fn argument(wire: &serde_json::Value) -> Option<Value> {
     let bytes = serde_json::to_vec(wire).ok()?;
-    let decoded = WitnessValue::from_wire_bytes(&bytes).ok()?;
+    let decoded = WitnessValue::from_wire_bytes(
+        &bytes,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .ok()?;
     match &decoded {
         WitnessValue::Boolean(value) => Some(Value::Boolean(*value)),
         WitnessValue::Integer(value) => Some(Value::Integer(fixture_integer_value(*value))),
@@ -227,7 +232,10 @@ pub(crate) fn boolean_argument(value: bool) -> serde_json::Value {
 
 fn wire(value: &WitnessValue) -> serde_json::Value {
     let text = value
-        .to_value_text()
+        .to_value_text(
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
         .expect("an integer or boolean encodes");
     serde_json::from_str(&text).expect("the witness text is JSON")
 }

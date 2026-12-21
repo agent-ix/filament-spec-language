@@ -315,18 +315,16 @@ fn parent_order_decision_path(
                 if !selected {
                     return None;
                 }
-                let semantic_key = key
-                    .checked_copy(occurrence_fixture.bounds(), occurrence_fixture.storage())
-                    .expect("the semantic-node lookup key copies within fixture bounds");
+                let node = semantic.node(key)?;
                 matches!(
-                    semantic.node(semantic_key).map(|node| node.body()),
-                    Some(BodyTerm::Application(ApplicationTerm {
+                    node.body(),
+                    BodyTerm::Application(ApplicationTerm {
                         operator: Operator::Binary,
                         ..
-                    }))
+                    })
                 )
                 .then(|| {
-                    filament_semantic_value::provenance::OccurrenceKey::new(key, origin)
+                    filament_semantic_value::provenance::OccurrenceKey::new(node.key(), origin)
                 })
             })
             .unwrap_or_else(|| panic!("ParentOrder has an authored binary node at {path:?}"))

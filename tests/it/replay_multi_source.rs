@@ -154,7 +154,7 @@ fn request(source_order: Vec<&str>, documents: Vec<Vec<u8>>) -> ReplayRequestWir
         &fsl_cst::ParserContext::new(),
         first_identity,
         fsl_replay::CallSiteUnit::new("fixture".to_owned(), FIRST_ID, CALL_SITE_SEED.as_bytes()),
-        CallSiteInputs {
+        fsl_replay::CallSiteInputs {
             packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
             dependencies: &DependencyInput::default(),
             clocks: &fsl_replay::RequestClocks::default(),
@@ -191,7 +191,7 @@ fn request(source_order: Vec<&str>, documents: Vec<Vec<u8>>) -> ReplayRequestWir
         profile_selections: Vec::new(),
         dependencies: Vec::new(),
         replay_target: target,
-        source: ReplaySource::Input(Vec::new().into()).into(),
+        source: std::sync::Arc::new(ReplaySource::Input(Vec::new())),
         observation: Some(observation),
         invocation: Some(invocation.clone()),
         source_invocation: Some(invocation),
@@ -545,7 +545,7 @@ fn d10_replay(reverse: bool) -> (fsl_replay::StateClauseReplayResult, Vec<u8>) {
         profile_selections: Vec::new(),
         dependencies: Vec::new(),
         replay_target: RequestTargetWire::state_clause(target),
-        source: ReplaySource::Input(Vec::new().into()).into(),
+        source: std::sync::Arc::new(ReplaySource::Input(Vec::new())),
         observation: None,
         invocation: None,
         source_invocation: None,
@@ -566,7 +566,7 @@ fn d10_replay(reverse: bool) -> (fsl_replay::StateClauseReplayResult, Vec<u8>) {
         &packages,
         &envelope,
         ReplayLimits::default(),
-        fixture.bounds().cancel(),
+        &Cancel::new(),
     )
     .expect("D10 state clause replays from either reference order");
     (replayed, package_bytes)
@@ -603,7 +603,7 @@ fn multi_source_dependency_request(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new(AUTHORITY, FIRST_ID),
         fsl_replay::CallSiteUnit::new("fixture".to_owned(), FIRST_ID, LIBRARY_CALLER.as_bytes()),
-        CallSiteInputs {
+        fsl_replay::CallSiteInputs {
             packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
             dependencies: &dependencies,
             clocks: &fsl_replay::RequestClocks::default(),
@@ -663,7 +663,7 @@ fn multi_source_dependency_request(
         profile_selections: Vec::new(),
         dependencies: vec![dependency],
         replay_target: target,
-        source: ReplaySource::Input(Vec::new().into()).into(),
+        source: std::sync::Arc::new(ReplaySource::Input(Vec::new())),
         observation: Some(observation),
         invocation: Some(invocation.clone()),
         source_invocation: Some(invocation),
