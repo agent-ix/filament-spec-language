@@ -20,7 +20,6 @@ use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::UnaryTemporal;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
 use filament_checked::model::probabilistic::Bound;
@@ -160,13 +159,14 @@ where
     'ctx: 'owner,
     'owner: 'call,
 {
+    let mut setup_item = admission.item_mut();
     let mut builder = configured_with_owner(
         system,
         timed,
         claim,
         super::ExactProbabilityControls {
             limits,
-            item: admission.item_mut(),
+            item: &mut *setup_item,
         },
         decided,
         StartSeed::default(),
@@ -178,6 +178,7 @@ where
         return Err(fault("temporary-item-owner-is-plain"));
     }
     drop(old_owner);
+    drop(setup_item);
     builder.owner = ItemOwner::Funded(Rc::new(RefCell::new(AdmissionOwner::Borrowed(
         admission,
     ))));
@@ -237,13 +238,14 @@ where
         }
         Err(_) => return Ok(None),
     };
+    let mut setup_item = admission.item_mut();
     let mut builder = match configured_with_owner(
         system,
         timed,
         claim,
         super::ExactProbabilityControls {
             limits,
-            item: admission.item_mut(),
+            item: &mut *setup_item,
         },
         decided,
         StartSeed::default(),
@@ -259,6 +261,7 @@ where
         return Err(fault("temporary-item-owner-is-plain"));
     }
     drop(old_owner);
+    drop(setup_item);
     builder.owner = ItemOwner::Funded(Rc::new(RefCell::new(AdmissionOwner::Borrowed(
         admission,
     ))));
@@ -3704,6 +3707,21 @@ where
         item_owner_mut(&mut self.owner)
     }
 
+    fn with_admission_owner<T>(
+        &mut self,
+        apply: impl FnOnce(
+            &mut AdmissionOwner<'setup, 'call, 'owner, 'ctx, N>,
+        ) -> Result<T, KeyFailure>,
+    ) -> Step<T> {
+        self.ensure_funded()?;
+        let admission = item_owner_admission(&self.owner)
+            .cloned()
+            .ok_or_else(|| fault("key-caller-admission-exists"))?;
+        let mut admission = admission.borrow_mut();
+        apply(&mut *admission)
+            .map_err(|failure| admission_error(key_refusal(&mut *admission, failure)))
+    }
+
     pub(super) fn ensure_funded(&mut self) -> Result<(), ProductRefusal> {
         let owner = std::mem::replace(&mut self.owner, ItemOwner::Vacant);
         self.owner = match owner {
@@ -3774,17 +3792,29 @@ where
                 return Ok(ProbBuild::Undefined(*path));
             }
         };
-        let roots = self
+        let root_count = self
             .nodes
             .iter()
-            .enumerate()
-            .filter(|(_, node)| node.state.window.is_some())
-            .map(|(index, node)| {
+            .filter(|node| node.state.window.is_some())
+            .count();
+        let mut root_indices = self.source_buffer(root_count)?;
+        root_indices.extend(
+            self.nodes
+                .iter()
+                .enumerate()
+                .filter(|(_, node)| node.state.window.is_some())
+                .map(|(index, _)| index),
+        );
+        let roots = root_indices
+            .into_iter()
+            .map(|index| {
+                let initial = self.nodes[index].initial;
+                let state = self.nodes[index].state.clone();
                 let binding = self.binding_of(index).map_err(|halt| match halt {
                     Halt::Refusal(refusal) => refusal,
                     Halt::Undefined(_) => fault("activation-root-binding-exists"),
                 })?;
-                let mut prefix_state = node.state.clone();
+                let mut prefix_state = state.clone();
                 prefix_state.deadline = None;
                 prefix_state.window = None;
                 let key = self
@@ -3794,10 +3824,10 @@ where
                         Halt::Undefined(_) => fault("activation-root-certificate-key-exists"),
                     })?;
                 Ok(crate::exact_probabilistic::TimedActivationRoot {
-                    initial: node.initial,
+                    initial,
                     state: TimedState::new(
-                        node.state.model.clone(),
-                        self.valuation(&node.state.clocks)
+                        state.model.clone(),
+                        self.valuation(&state.clocks)
                             .map_err(|halt| match halt {
                                 Halt::Refusal(refusal) => refusal,
                                 Halt::Undefined(_) => {
@@ -5116,10 +5146,13 @@ where
                 drop(admission);
                 result.map_err(|stop| self.source_timed_refusal(stop, &&self.item()))
             }
-            None => self
-                .timed
-                .invariants(model, self.item_mut().ctx_mut())
-                .map_err(timed_refusal),
+            None => {
+                let timed = &self.timed;
+                let mut item = item_owner_mut(&mut self.owner);
+                timed
+                    .invariants(model, item.ctx_mut())
+                    .map_err(timed_refusal)
+            }
         }
     }
 
@@ -5502,11 +5535,15 @@ where
                             valuation.clone(),
                         ),
                         &predicates,
-                        self.item_mut().ctx_mut(),
+                        item_owner_mut(&mut self.owner).ctx_mut(),
                     )
                 } else {
                     self.system
-                        .state_predicates_bound(state, &predicates, self.item_mut().ctx_mut())
+                        .state_predicates_bound(
+                            state,
+                            &predicates,
+                            item_owner_mut(&mut self.owner).ctx_mut(),
+                        )
                         .map(|readings| {
                             readings
                                 .into_iter()
@@ -5590,13 +5627,11 @@ where
         let Some(guard) = self.claim.activation().guard() else {
             return Ok(Ok(true));
         };
-        let readings = self
-            .system
-            .state_predicates_bound(
-                state,
-                &[(guard, over, vec![Value::Reference(instance.clone())])],
-                self.item_mut().ctx_mut(),
-            )
+        let readings = self.system.state_predicates_bound(
+            state,
+            &[(guard, over, vec![Value::Reference(instance.clone())])],
+            item_owner_mut(&mut self.owner).ctx_mut(),
+        )
             .map_err(|stop| Halt::Refusal(ProductRefusal::Expansion(stop)))?;
         match readings.as_slice() {
             [PredicateReading::True] => Ok(Ok(true)),
@@ -7608,7 +7643,8 @@ where
         {
             self.running_delays(at, state, local, planned)?;
             for action in enabled {
-                self.identity_edges(at, state, action, self.item().one()?, planned)?;
+                let one = self.item().one()?;
+                self.identity_edges(at, state, action, one, planned)?;
             }
             return Ok(());
         }
@@ -7648,7 +7684,8 @@ where
             self.running_delays(at, state, local, planned)?;
             for action in enabled {
                 if self.given_values(&action.identity.operation).is_none() {
-                    self.identity_edges(at, state, action, self.item().one()?, planned)?;
+                    let one = self.item().one()?;
+                    self.identity_edges(at, state, action, one, planned)?;
                 }
             }
             return Ok(());
@@ -7808,7 +7845,8 @@ where
         }
         for action in enabled {
             if self.given_values(&action.identity.operation).is_none() {
-                self.identity_edges(at, state, action, self.item().one()?, planned)?;
+                let one = self.item().one()?;
+                self.identity_edges(at, state, action, one, planned)?;
             }
         }
         Ok(())
@@ -7848,10 +7886,11 @@ where
         planned: &mut Vec<Planned>,
     ) -> Step<()> {
         let choice = ProductAction::Identity(self.copy_schedule(&action.identity)?);
+        let one = self.item().one()?;
         self.picked_edges_scaled(
             at,
             (state, action),
-            self.item().one()?,
+            one,
             rest,
             (&choice, true),
             planned,
@@ -8029,14 +8068,23 @@ where
             if !rest.is_empty() {
                 return self.refuse_enabled_draw_posts(&state.model, &action.identity, draw);
             }
-            let identity_bytes = self.with_key_budget(|_| {
-                Ok(self.system.pending_drawn_transition_key_bytes_with_budget(
+            self.ensure_funded()?;
+            let system = self.system;
+            let admission = item_owner_admission(&self.owner)
+                .cloned()
+                .ok_or_else(|| fault("key-caller-admission-exists"))?;
+            let mut admission = admission.borrow_mut();
+            let identity_bytes = system
+                .pending_drawn_transition_key_bytes_with_budget(
                     draw.transition,
                     &draw.random,
                     IdentityLimits::default(),
-                    &self.item().ctx(),
-                )?)
-            })?;
+                    &admission.item().ctx(),
+                )
+                .map_err(|error| {
+                    admission_error(key_refusal(&mut *admission, KeyFailure::from(error)))
+                })?;
+            drop(admission);
             let successors = draw
                 .posts
                 .iter()
@@ -8167,7 +8215,7 @@ where
                         ProbabilityDocumentError::KeySizeOverflow,
                     ))
                 })?);
-                builder.with_key_budget(|budget| {
+                builder.with_admission_owner(|budget| {
                     budget.integer(&count)?;
                     Ok(())
                 })?;
@@ -9168,6 +9216,7 @@ where
         identities: &[Sid],
     ) -> Step<bool> {
         let mut fired = true;
+        let one = self.item().one()?;
         let complete = self.due_episode(
             (start, original_ready),
             (
@@ -9175,7 +9224,7 @@ where
                     identities,
                     factors: &[],
                 },
-                self.item().one()?,
+                one,
             ),
             FrontierView {
                 state_of: |state: &DState| state,
@@ -9930,7 +9979,7 @@ where
     /// Poll only the item's cancellation and deadline, without taking a
     /// state/edge visit from its finite visit allowance.
     fn poll_bounds(&self) -> Result<(), ProductRefusal> {
-        self.item
+        self.item()
             .poll()
             .map_err(|record| ProductRefusal::Stopped(ProductStop::Record(record)))
     }
