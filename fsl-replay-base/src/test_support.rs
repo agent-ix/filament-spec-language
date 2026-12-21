@@ -1,6 +1,33 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Fixtures and finite scalar limits shared by the replay unit tests. It names
 //! only rank-0 items (ADR-039).
+//!
+//! Cancellation fixtures cover the live, already-cancelled, and Nth-poll cases:
+//!
+//! ```
+//! use fsl_replay_base::test_support::prelude::*;
+//! fn main() -> Result<(), &'static str> {
+//!     let live = FixtureContext::new();
+//!     let stopped = FixtureContext::new().with_deadline();
+//!     let on_second_poll = FixtureContext::new().with_cancel_at_poll(
+//!         NonZeroUsize::new(2).ok_or("poll count must be nonzero")?,
+//!         CancelCause::Requested,
+//!     );
+//!     assert_eq!(live.bounds().cancel().cause(), None);
+//!     assert_eq!(stopped.bounds().cancel().cause(), Some(CancelCause::Deadline));
+//!     assert!(on_second_poll.bounds().poll().is_ok());
+//!     assert!(matches!(
+//!         on_second_poll.bounds().poll(),
+//!         Err(Stop::Cancelled {
+//!             cause: CancelCause::Requested
+//!         })
+//!     ));
+//!     Ok(())
+//! }
+//! ```
+//!
+//! Inspect cancellation through `fixture.bounds().cancel()`. Operations poll
+//! through `Bounds::poll` or their execution context.
 
 use filament_exact::{
     Bounds, Cancel, CancelCause, Integer, IntegerArithmetic, Outcome, Rational, RationalArithmetic,
@@ -10,6 +37,9 @@ use filament_semantic_value::value_path::{
     InvocationDocumentRef, ObservationIdentity, RuntimeValuePath,
 };
 use fsl_foundation::budget::OutputAdmission;
+use std::num::NonZeroUsize;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 
 /// A bounded fixture context for tests of exact values and route admission.
 ///
@@ -24,6 +54,7 @@ use fsl_foundation::budget::OutputAdmission;
 pub struct FixtureContext {
     bounds: Bounds,
     storage: StorageBudget,
+    cancel_poll_slot: Option<Arc<OnceLock<Cancel>>>,
 }
 
 impl FixtureContext {
@@ -48,7 +79,10 @@ impl FixtureContext {
     /// ```
     #[must_use]
     pub fn with_limits(self, limits: ValueLimits) -> Self {
-        Self::build(limits, self.bounds.cancel().clone())
+        let cancel_poll_slot = self.cancel_poll_slot;
+        let mut context = Self::build(limits, self.bounds.cancel().clone());
+        context.cancel_poll_slot = cancel_poll_slot;
+        context
     }
 
     /// A fixture context sharing a caller-owned cancellation handle.
@@ -65,10 +99,41 @@ impl FixtureContext {
         Self::build(*self.bounds.limits(), cancel)
     }
 
+    /// A fixture cancelled before the `poll`th call to `Cancel::poll` reads
+    /// the cancellation state.
+    ///
+    /// ```
+    /// use fsl_replay_base::test_support::prelude::*;
+    /// let context = FixtureContext::new().with_cancel_at_poll(
+    ///     NonZeroUsize::new(1).expect("nonzero poll"),
+    ///     CancelCause::Requested,
+    /// );
+    /// assert!(context.bounds().cancel().poll());
+    /// assert_eq!(context.bounds().cancel().cause(), Some(CancelCause::Requested));
+    /// ```
+    #[must_use]
+    pub fn with_cancel_at_poll(self, poll: NonZeroUsize, cause: CancelCause) -> Self {
+        let slot: Arc<OnceLock<Cancel>> = Arc::new(OnceLock::new());
+        let observed_slot = Arc::downgrade(&slot);
+        let polls = AtomicUsize::new(0);
+        let cancel = Cancel::observing(move || {
+            if polls.fetch_add(1, Ordering::Relaxed) == poll.get() - 1 {
+                if let Some(cancel) = observed_slot.upgrade().and_then(|slot| slot.get().cloned()) {
+                    cancel.cancel(cause);
+                }
+            }
+        });
+        assert!(slot.set(cancel.clone()).is_ok());
+        let mut context = Self::build(*self.bounds.limits(), cancel);
+        context.cancel_poll_slot = Some(slot);
+        context
+    }
+
     fn build(limits: ValueLimits, cancel: Cancel) -> Self {
         Self {
             bounds: Bounds::new(limits, cancel),
             storage: StorageBudget::new(StorageClass::Builder, 1 << 32),
+            cancel_poll_slot: None,
         }
     }
 
@@ -589,7 +654,8 @@ pub mod prelude {
         fixture_less, fixture_mul, fixture_neg, fixture_path_equal, fixture_rational, fixture_sub,
         fixture_value_equal, scalar_limits, FixtureCheckedCopy, FixtureContext, FixtureNumberExt,
     };
-    pub use filament_exact::{Cancel, CancelCause, ValueLimits};
+    pub use filament_exact::{Cancel, CancelCause, Stop, ValueLimits};
+    pub use std::num::NonZeroUsize;
 }
 
 /// Finite scalar budgets used by the shared replay test fixtures.

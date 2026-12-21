@@ -22,7 +22,9 @@ use fsl_replay::{
     ProbabilityCertificateLocus, ProbabilityCertificateRejection, ProbabilityCertificateRule,
     ProbabilityProductKey, ProofBasis, TerminalRecord, TerminalValue,
 };
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use ix_trace_rs::trace;
+use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 
@@ -2250,10 +2252,23 @@ fn a_refutation_settles_refuted_or_incomplete_at_every_storage_budget_and_cancel
             ),
             "{what}: {record:#?}"
         );
+        assert!(
+            record.exact_probabilistic.is_none(),
+            "{what}: a stopped refutation has no exact proof evidence"
+        );
+        if matches!(
+            record.terminal().expect("a terminal record").value(),
+            TerminalValue::Incomplete(_)
+        ) {
+            assert!(
+                record.probabilistic_counterexample.is_none(),
+                "{what}: a stopped run cannot expose partial witness evidence"
+            );
+        }
     };
-    let live = Cancel::new();
-    let _counting = live.count_charges();
-    let control = run(None, &live);
+    let live = FixtureContext::new();
+    let _counting = live.bounds().cancel().count_charges();
+    let control = run(None, live.bounds().cancel());
     assert!(
         matches!(
             control.terminal().expect("a terminal record").value(),
@@ -2261,7 +2276,8 @@ fn a_refutation_settles_refuted_or_incomplete_at_every_storage_budget_and_cancel
         ),
         "the positive control refutes"
     );
-    let total = live.charges();
+    let total = live.bounds().cancel().charges();
+    assert!(total > 0, "the live run must poll cancellation");
     let mut stopped = 0_u32;
     for bytes in [0_u64, 1, 16, 64, 256, 1024, 4096, 16_384, 65_536] {
         let record = run(Some(bytes), &Cancel::new());
@@ -2272,25 +2288,42 @@ fn a_refutation_settles_refuted_or_incomplete_at_every_storage_budget_and_cancel
         ));
     }
     assert!(stopped > 0, "some storage budget must stop the replay");
+    let deadline = FixtureContext::new().with_deadline();
+    let pre_cancelled = run(None, deadline.bounds().cancel());
+    assert!(matches!(
+        pre_cancelled
+            .terminal()
+            .expect("pre-cancelled terminal")
+            .value(),
+        TerminalValue::Incomplete(IncompleteCause::Cancelled {
+            source: CancelCause::Deadline
+        })
+    ));
+    assert!(pre_cancelled.probabilistic_counterexample.is_none());
+    assert!(pre_cancelled.exact_probabilistic.is_none());
     let stride = (total / 6).max(1);
     for at in (1..=total).step_by(stride as usize) {
-        let slot = Arc::new(OnceLock::<Cancel>::new());
-        let weak = Arc::downgrade(&slot);
-        let polls = Arc::new(AtomicU32::new(0));
-        let seen = Arc::clone(&polls);
-        let cancel = Cancel::observing(move || {
-            if seen.fetch_add(1, Ordering::Relaxed) + 1 == at {
-                weak.upgrade()
-                    .expect("the run owns the slot")
-                    .get()
-                    .expect("the slot is initialized")
-                    .cancel(CancelCause::Requested);
-            }
-        });
-        slot.set(cancel.clone()).expect("initialized once");
-        settled_or_stopped(
-            &run(None, &cancel),
-            &format!("cancel at poll {at} of {total}"),
+        let context = FixtureContext::new().with_cancel_at_poll(
+            NonZeroUsize::new(at as usize).expect("poll numbers are one-based"),
+            CancelCause::Requested,
+        );
+        let record = run(None, context.bounds().cancel());
+        assert!(
+            matches!(
+                record.terminal().expect("cancelled terminal").value(),
+                TerminalValue::Incomplete(IncompleteCause::Cancelled {
+                    source: CancelCause::Requested
+                })
+            ),
+            "cancel at poll {at} of {total}: {record:#?}"
+        );
+        assert!(
+            record.probabilistic_counterexample.is_none(),
+            "cancel at poll {at} of {total}: no partial witness may escape"
+        );
+        assert!(
+            record.exact_probabilistic.is_none(),
+            "cancel at poll {at} of {total}: no exact proof evidence may escape"
         );
     }
 }
