@@ -419,6 +419,7 @@ impl<'a> AnalyzeCompute<'a> {
             Some(
                 crate::command::output::PreparedAnalyzeDocument::prepare(
                     &self.selection,
+                    &ctx,
                     filament_contract_model::NativeJoinLocus {
                         source: filament_contract_model::NativeJoinLocusSource::Package,
                         form: "recording_result_owner",

@@ -738,17 +738,14 @@ pub(super) fn run_bytes(
                     None,
                     None,
                 ) => {
-                    use filament_contract_model::CheckedTraversalBudgetError as Budget;
                     use fsl_replay::spine::ValueInvariantsBatchFailure::Funding;
                     let result = result.map_err(|failure| *failure);
-                    // The table read is item work. A refusal of the program's
-                    // strict read-back still stops the request before execution.
-                    let item_limit = matches!(
-                        &result,
-                        Err(Funding(fsl_package::BareFundingFailure::Budget(
-                            Budget::Exhausted { .. } | Budget::ReadStorageExhausted { .. }
-                        )))
-                    );
+                    // A bounded table-read Stop ends the request before an
+                    // item result is produced.
+                    let result = match result {
+                        Err(Funding(failure)) => return Err(funding_cause(failure)),
+                        result => result,
+                    };
                     let item = value_invariant_items(
                         result,
                         batch.package_id.as_ref(),
@@ -759,7 +756,7 @@ pub(super) fn run_bytes(
                         &route_ctx,
                     );
                     match item {
-                        Err(cause) if !item_limit => return Err(cause),
+                        Err(cause) => return Err(cause),
                         item => ItemExecution::ValueInvariants(item),
                     }
                 }
@@ -1129,9 +1126,7 @@ fn value_invariant_items(
                 "a value_invariants selection is not run over a package: the package holds no type-invariant rows",
             ))
         }
-        Err(fsl_replay::spine::ValueInvariantsBatchFailure::Funding(failure)) => {
-            Err(funding_cause(&failure))
-        }
+        Err(fsl_replay::spine::ValueInvariantsBatchFailure::Funding(failure)) => Err(funding_cause(failure)),
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Supply(refusal)) => {
             Err(super::settle::supply_cause(refusal))
         }
@@ -1144,12 +1139,8 @@ fn value_invariant_items(
             )),
         ),
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Preparation(original)) => {
-            use filament_contract_model::CheckedTraversalBudgetError;
-            use fsl_package::input_preparation::InputPreparationStop;
             match original.stop() {
-                Some(InputPreparationStop::Cancelled(cause)
-                    | InputPreparationStop::Native(CheckedTraversalBudgetError::Cancelled { cause, .. })) =>
-                    Err(cancelled_cause(cause)),
+                Some(filament_exact::Stop::Cancelled { cause }) => Err(cancelled_cause(*cause)),
                 _ => Err(super::analyze::preparation_cause(original)),
             }
         }
@@ -1189,45 +1180,11 @@ fn cancelled_cause(cause: filament_exact::CancelCause) -> RunCause {
 /// table (FR-940-AC-65): a denied native charge is its `i2.*` stage limit
 /// with the first unpaid charge, a cancel is the request's cancellation.
 #[implements("FR-255-AC-66")]
-fn funding_cause(failure: &fsl_package::BareFundingFailure) -> RunCause {
-    use filament_contract_model::{
-        CheckedReferenceTraversalError as Traversal, CheckedTraversalBudgetError as Budget,
-        NativeJoinChargeKind,
-    };
-    let stage_limit = |setting: fsl_foundation::Setting| RunCause::AnalyzePackage {
-        code: fsl_foundation::Code::StageLimitExceeded,
-        cause: None,
-        pointer: None,
-        message: format!("stage_limit_exceeded: {setting}: type invariant table read: {failure}"),
-    };
-    let native_join_limit = |setting, bound, actual| RunCause::NativeJoinLimit {
-        limit: Box::new(fsl_foundation::diagnostic::LimitExceeded::new(
-            setting, bound, actual,
-        )),
-        message: format!("stage_limit_exceeded: {setting}: type invariant table read: {failure}"),
-    };
+fn funding_cause(failure: fsl_package::BareFundingFailure) -> RunCause {
+    use filament_contract_model::CheckedReferenceTraversalError as Traversal;
     match failure {
-        Traversal::Budget(Budget::Cancelled { cause, .. }) => cancelled_cause(*cause),
-        Traversal::Budget(Budget::Exhausted {
-            denied,
-            bound,
-            paid,
-            ..
-        }) => {
-            let (setting, attempted_total) = match denied.kind {
-                NativeJoinChargeKind::Work => (
-                    fsl_foundation::Setting::I2WorkUnits,
-                    u128::from(paid.work).saturating_add(denied.amount),
-                ),
-                NativeJoinChargeKind::Storage => (
-                    fsl_foundation::Setting::I2NativeJoinStorage,
-                    u128::from(paid.storage).saturating_add(denied.amount),
-                ),
-            };
-            native_join_limit(setting, *bound, attempted_total)
-        }
-        Traversal::Budget(Budget::ReadStorageExhausted { .. }) => {
-            stage_limit(fsl_foundation::Setting::I2ReadStorageBytes)
+        Traversal::Budget(stop) => {
+            RunCause::AnalyzeOutcomeRead(super::analyze::AnalyzeReadError::Stopped(stop))
         }
         Traversal::Allocation { .. } => RunCause::AnalyzePackage {
             code: fsl_foundation::Code::ResourceExhausted,
