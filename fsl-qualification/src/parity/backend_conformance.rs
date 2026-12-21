@@ -30,7 +30,11 @@ function collection using v(): Integer pure { let s: Sequence<Int[0, 3]>[3, 3] =
 "#;
 
 fn name(text: &str) -> QualifiedName {
-    QualifiedName::unqualified(text).expect("contract fixture identifier")
+    let cancel = Cancel::new();
+    let bounds = route_bounds(PARITY_VALUES, &cancel);
+    let ctx = route_ctx(&bounds, StorageLimits::default());
+    QualifiedName::unqualified(text, ctx.bounds(), ctx.builder())
+        .expect("contract fixture identifier")
 }
 
 fn checked_scalar() -> fsl_replay::spine::CheckedUnit {
@@ -38,6 +42,8 @@ fn checked_scalar() -> fsl_replay::spine::CheckedUnit {
         check, parse, select, DependencyInput, ParseRequest, SpineLimits, UnitCheckOptions,
     };
     let cancel = Cancel::new();
+    let bounds = route_bounds(PARITY_VALUES, &cancel);
+    let ctx = route_ctx(&bounds, StorageLimits::default());
     let source = fsl_foundation::SourceIdentity::new("backend-contract", "scalar");
     let parsed = parse(
         &ParseRequest {
@@ -54,7 +60,8 @@ fn checked_scalar() -> fsl_replay::spine::CheckedUnit {
         &parsed,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         Default::default(),
-        &cancel,
+        ctx.bounds(),
+        ctx.builder(),
     )
     .expect("scalar fixture selects")
     .into_value();
@@ -65,7 +72,8 @@ fn checked_scalar() -> fsl_replay::spine::CheckedUnit {
             &models,
             &DependencyInput::default(),
             SpineLimits::default(),
-            &cancel,
+            ctx.bounds(),
+            ctx.builder(),
         ),
     )
     .expect("scalar fixture checks")
@@ -96,10 +104,14 @@ fn call(
     session: SessionLimits,
 ) -> Result<Executed, CallFailure> {
     let cancel = Cancel::new();
-    let mut run =
-        SuppliedRun::new(SuppliedLimits::default(), cancel.clone()).expect("contract run");
     let bounds = route_bounds(accounting, &cancel);
     let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let mut run = SuppliedRun::new(
+        SuppliedLimits::default(),
+        bounds.clone(),
+        ctx.builder().clone(),
+    )
+    .map_err(CallFailure::Supplied)?;
     execute(
         package,
         &ExecuteRequest {
@@ -181,10 +193,14 @@ pub fn operational(choice: ExecutionBackendChoice, backend: &dyn SuppliedBackend
     let prepared = backend
         .prepare_entries(package, &entries, &PrepareLimits::default(), &Cancel::new())
         .expect("backend prepares");
-    let mut run =
-        SuppliedRun::new(SuppliedLimits::default(), cancelled.clone()).expect("contract run");
     let cancelled_bounds = route_bounds(PARITY_VALUES, &cancelled);
     let mut cancelled_ctx = route_ctx(&cancelled_bounds, StorageLimits::default());
+    let mut run = SuppliedRun::new(
+        SuppliedLimits::default(),
+        cancelled_bounds.clone(),
+        cancelled_ctx.builder().clone(),
+    )
+    .expect("contract run");
     let cancelled_call = prepared.call(fsl_eval::execution::PreparedCall {
         entry: &name("seven"),
         arguments: &[],
@@ -250,8 +266,15 @@ pub fn operational(choice: ExecutionBackendChoice, backend: &dyn SuppliedBackend
         live.evaluation.outcome
     );
     nested_bounds(package, choice, backend);
-    let missing_bounds = route_bounds(PARITY_VALUES, &Cancel::new());
+    let missing_cancel = Cancel::new();
+    let missing_bounds = route_bounds(PARITY_VALUES, &missing_cancel);
     let mut missing_ctx = route_ctx(&missing_bounds, StorageLimits::default());
+    let mut missing_run = SuppliedRun::new(
+        SuppliedLimits::default(),
+        missing_bounds.clone(),
+        missing_ctx.builder().clone(),
+    )
+    .expect("contract run");
     let missing = execute(
         package,
         &ExecuteRequest {
@@ -268,8 +291,8 @@ pub fn operational(choice: ExecutionBackendChoice, backend: &dyn SuppliedBackend
             session: SessionLimits::default(),
         },
         &mut missing_ctx,
-        &mut SuppliedRun::new(SuppliedLimits::default(), Cancel::new()).expect("contract run"),
-        &Cancel::new(),
+        &mut missing_run,
+        &missing_cancel,
     );
     assert!(
         matches!(missing, Err(CallFailure::Unsupported(ref entry)) if entry.backend == ExecutionBackendChoice::Aot && entry.cause == UnsupportedCause::NotSupplied)
@@ -373,6 +396,12 @@ invariant Code using v on M::Widget at current { self.code = 7 }
         let cancel = Cancel::new();
         let bounds = route_bounds(PARITY_VALUES, &cancel);
         let mut ctx = route_ctx(&bounds, StorageLimits::default());
+        let mut run = SuppliedRun::new(
+            SuppliedLimits::default(),
+            bounds.clone(),
+            ctx.builder().clone(),
+        )
+        .expect("contract run");
         let result = execute(
             package,
             &ExecuteRequest {
@@ -388,7 +417,7 @@ invariant Code using v on M::Widget at current { self.code = 7 }
                 session: SessionLimits::default(),
             },
             &mut ctx,
-            &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone()).expect("contract run"),
+            &mut run,
             &cancel,
         );
         match result {
