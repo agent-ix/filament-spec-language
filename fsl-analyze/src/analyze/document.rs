@@ -6364,17 +6364,19 @@ fn with_settlement<'a, R>(
             )
         },
     )
-    .map_err(analysis_failure)
+    .map_err(|failure| analysis_failure(&exec, failure))
 }
 
 #[implements("FR-620-AC-21")]
 fn analysis_failure(
+    exec: &EvalContext<'_>,
     failure: fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal>,
 ) -> AnalyzeDocumentError {
     match failure {
         fsl_foundation::diagnostic::StageFailure::Refused(refusal) => {
             AnalyzeDocumentError::from(refusal)
         }
+        fsl_foundation::diagnostic::StageFailure::Stopped(stop) => stopped(exec, stop),
         _ => AnalyzeDocumentError::Fault,
     }
 }

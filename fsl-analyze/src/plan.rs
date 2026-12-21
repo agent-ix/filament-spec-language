@@ -1111,6 +1111,7 @@ impl Execution<'_> {
                     result: Some(PlanResult::AnalyzeRefused(refusal)),
                 });
             }
+            Err(StageFailure::Stopped(stop)) => return Err(StageFailure::Stopped(stop)),
             Err(_) => return Err(plan_fault("analyze-adapter")),
         };
         let mut record = outcome
@@ -1427,7 +1428,7 @@ fn types_consume_value_bits(
         .into_iter()
         .map(|value_type| value_type.checked_copy(exec.bounds(), exec.builder()))
         .collect::<Result<Vec<_>, _>>()
-        .map_err(|stop| StageFailure::Refused(PlanRefusal::Stopped(stop)))?;
+        .map_err(StageFailure::Stopped)?;
     fsl_eval::simulation::model::model_based_test_types_need_value_bits(
         roots,
         types,
