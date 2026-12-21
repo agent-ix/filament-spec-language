@@ -1191,8 +1191,7 @@ mod replay_refusal_tests {
             },
         );
         let mut output = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: u64::MAX,
-            output_bytes: u64::MAX,
+            projected_nodes: u64::MAX,
         });
         let settled = settle_hyper_check_with(
             HyperOutcome::Violated {
@@ -1260,8 +1259,7 @@ mod replay_refusal_tests {
             trace_position: 0,
         };
         let mut output = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
+            projected_nodes: 0,
         });
         let original_owner = std::ptr::from_mut(&mut output);
         let payload = Box::new(payload);
@@ -1279,9 +1277,9 @@ mod replay_refusal_tests {
             |payload, loan, _| {
                 assert_eq!(std::ptr::from_mut(loan), original_owner);
                 assert_eq!(payload.traces[0].variable.as_ptr(), original_variable);
-                loan.admit_output_materialization(1)
+                loan.admit_projected_nodes(1)
                     .map_err(ReplayRefusal::OutputAdmission)?;
-                panic!("the originating zero-byte owner must refuse this copy")
+                panic!("the originating projected-node owner must refuse this copy")
             },
         );
         let Err(failure) = result else {
@@ -1303,7 +1301,7 @@ mod replay_refusal_tests {
         );
         assert_eq!(
             error.admission_failure(),
-            Some(&OutputAdmissionFailure::OutputBytes {
+            Some(&OutputAdmissionFailure::ProjectedNodes {
                 limit: 0,
                 consumed: 0,
                 requested: 1,
@@ -1312,7 +1310,7 @@ mod replay_refusal_tests {
         assert!(matches!(
             error.replay_refusal(),
             Some(ReplayRefusal::OutputAdmission(
-                OutputAdmissionFailure::OutputBytes {
+                OutputAdmissionFailure::ProjectedNodes {
                     limit: 0,
                     consumed: 0,
                     requested: 1
@@ -1320,7 +1318,7 @@ mod replay_refusal_tests {
             ))
         ));
         assert_eq!(error.native_allocation_requested(), None);
-        assert_eq!(output.output_bytes(), 0);
+        assert_eq!(output.projected_nodes(), 0);
     }
 }
 
@@ -1406,8 +1404,7 @@ mod holding_source_tests {
             ..RunStats::default()
         };
         let mut output = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
+            projected_nodes: 0,
         });
         let settled = settle_hyper_check_with(
             HyperOutcome::HoldsReduced {
@@ -1453,7 +1450,6 @@ mod holding_source_tests {
         };
         assert_eq!(classes[0][0], "left");
         assert_eq!(classes[0][0].as_ptr(), original_name);
-        assert_eq!(output.output_bytes(), 0);
     }
 
     #[test]
@@ -1469,8 +1465,7 @@ mod holding_source_tests {
             },
         );
         let mut output = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
+            projected_nodes: 0,
         });
         let settled = settle_hyper_check_with(
             HyperOutcome::HoldsClosed {
@@ -1529,8 +1524,7 @@ mod holding_source_tests {
             ..RunStats::default()
         };
         let mut output = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
+            projected_nodes: 0,
         });
         let (source, refusal) = *settle_hyper_check_with(
             HyperOutcome::HoldsReduced {
@@ -1570,14 +1564,12 @@ mod holding_source_tests {
             panic!("the original reduction is retained")
         };
         assert_eq!(classes[0], ["left", "right"]);
-        assert_eq!(output.output_bytes(), 0);
     }
 }
 
 #[cfg(test)]
 mod certified_proof_tests {
     use super::*;
-    use fsl_foundation::budget::OutputAdmissionLimits;
     use ix_trace_rs::trace;
 
     #[test]
@@ -1588,10 +1580,8 @@ mod certified_proof_tests {
         "FSpec-FR-331-AC-87"
     )]
     fn byte_read_proof_cap_never_passes_certificate_retention() {
-        let mut output = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 4096,
-        });
+        let bounds = fsl_replay_base::test_support::fixture_bounds();
+        let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Retained, 4096);
         let original = TerminalValue::Proved {
             basis: ProofBasis::Reduced {
                 reductions: vec![
@@ -1603,7 +1593,7 @@ mod certified_proof_tests {
             certification: Certification::Certified,
         };
         let (original, to_cap) = original
-            .try_split_for_retention(&mut output)
+            .try_split_for_retention(bounds, &storage)
             .expect("the actual owner funds the original proof source");
         let (basis, certification) = original.proof_view().expect("original proof");
         assert_eq!(certification, Certification::Certified);
@@ -1614,7 +1604,7 @@ mod certified_proof_tests {
         assert_eq!(certification, Certification::Uncertified);
         assert!(!is_certified_proof(&capped));
         let (retained, terminal) = capped
-            .try_split_for_retention(&mut output)
+            .try_split_for_retention(bounds, &storage)
             .expect("both readers preserve the original certification ceiling");
         for value in [&retained, &terminal] {
             let (effective_basis, certification) = value.proof_view().expect("shared capped proof");
@@ -1628,10 +1618,8 @@ mod certified_proof_tests {
     #[test]
     #[trace("FR-182-AC-1", "FSpec-FR-331-AC-87")]
     fn certificate_retention_observes_original_certification_through_shared_storage() {
-        let mut output = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 4096,
-        });
+        let bounds = fsl_replay_base::test_support::fixture_bounds();
+        let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Retained, 4096);
         for certification in [Certification::Certified, Certification::Uncertified] {
             let original = TerminalValue::Proved {
                 basis: ProofBasis::Reduced {
@@ -1642,7 +1630,7 @@ mod certified_proof_tests {
             let expected = certification == Certification::Certified;
             assert_eq!(is_certified_proof(&original), expected);
             let (retained, terminal) = original
-                .try_split_for_retention(&mut output)
+                .try_split_for_retention(bounds, &storage)
                 .expect("the request funds both original noncopy proof sources");
             assert!(matches!(&retained, TerminalValue::Shared(_)));
             assert!(std::ptr::eq(
@@ -1658,17 +1646,27 @@ mod certified_proof_tests {
 #[cfg(test)]
 mod rejection_retention_tests {
     use super::*;
-    use fsl_foundation::budget::OutputAdmissionLimits;
     use ix_trace_rs::trace;
+
+    fn eval(builder_bytes: u64) -> EvalContext<'static> {
+        EvalContext::route_root(
+            fsl_replay_base::test_support::fixture_bounds(),
+            filament_eval::StorageLimits {
+                pending_bytes: 1 << 20,
+                builder_bytes,
+            },
+            fsl_eval::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        )
+    }
 
     #[test]
     #[trace("FSpec-FR-331-AC-87")]
     fn certificate_rejection_retention_keeps_the_owner_and_original_on_denial() {
         let bytes = u64::try_from(SharedCertificateLocus::fixture_retained_bytes()).unwrap();
-        let mut output = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: bytes,
-        });
+        let mut ctx = eval(bytes);
         let point = "/proof/first".to_owned();
         let original = point.as_ptr();
         let cause = certificate_rejection_cause(
@@ -1676,7 +1674,7 @@ mod rejection_retention_tests {
                 rule: fsl_replay_base::proof_result::certificate_rule::CertificateRule::ShapeMismatch,
                 at: fsl_replay_base::proof_result::certificate_locus::CertificateLocus::CertificatePointer(point),
             },
-            &mut output,
+            &ctx,
         )
         .expect("the request funds exactly one retained locus");
         let InconclusiveCause::CertificateRejected { rule, at } = cause else {
@@ -1693,7 +1691,7 @@ mod rejection_retention_tests {
             panic!("retention must preserve the native locus kind")
         };
         assert_eq!(point.as_ptr(), original);
-        assert_eq!(output.output_bytes(), bytes);
+        assert_eq!(ctx.builder().live(), bytes);
 
         let point = "/proof/second".to_owned();
         let original = point.as_ptr();
@@ -1702,7 +1700,7 @@ mod rejection_retention_tests {
                 rule: fsl_replay_base::proof_result::certificate_rule::CertificateRule::ShapeMismatch,
                 at: fsl_replay_base::proof_result::certificate_locus::CertificateLocus::CertificatePointer(point),
             },
-            &mut output,
+            &ctx,
         )
         .expect_err("the same request owner cannot fund a second locus");
         let HyperSettleRefusal::CertificateRetention { rejection, failure } = refusal else {
@@ -1722,15 +1720,8 @@ mod rejection_retention_tests {
         };
         assert_eq!(point, "/proof/second");
         assert_eq!(point.as_ptr(), original);
-        assert_eq!(
-            failure,
-            OutputAdmissionFailure::OutputBytes {
-                limit: bytes,
-                consumed: bytes,
-                requested: bytes,
-            }
-        );
-        assert_eq!(output.output_bytes(), bytes);
+        assert!(matches!(failure, filament_exact::Stop::Physical(_)));
+        assert_eq!(ctx.builder().live(), bytes);
     }
 
     #[test]

@@ -170,7 +170,6 @@ fn handoff_corpus<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<Handof
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct NativeJoin {
-    pub work_units: u64,
     pub storage: u64,
 }
 

@@ -534,7 +534,7 @@ const REPLAY: &[Entry] = &[
     required(crate::replay_request::MEMBERS[6], Shape::Leaf("\"fsl\"")),
     required(crate::replay_request::MEMBERS[7], Shape::Leaf("[]")),
     required(crate::replay_request::MEMBERS[8], Shape::Leaf("{}")),
-    required(crate::replay_request::MEMBERS[9], Shape::Leaf("{}")),
+    required(crate::replay_request::MEMBERS[9], Shape::Leaf("null")),
     required(crate::replay_request::MEMBERS[10], Shape::Leaf("null")),
     required(crate::replay_request::MEMBERS[11], Shape::Leaf("[]")),
     required(

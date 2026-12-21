@@ -3,7 +3,6 @@
 
 use super::*;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_replay_base::proof_result::transfer_context::TransferOwner;
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 
 #[test]
@@ -40,19 +39,21 @@ fn the_private_fold_checks_its_own_invariants_before_steps_rejections_and_other_
             .find(|clause| clause.identity() == node)
             .unwrap();
         let occurrence = OccurrenceKey::new(node.clone(), clause.claim().clone());
-        let mut owner = output_owner();
-        crate::settling::admit_transfer_context(
+        let storage = crate::settling::reserve_transfer_context(
             selected.package.checked().package_name(),
             &occurrence,
             &selected.concrete,
             Some(&selected.abstract_.initial),
-            &mut owner,
+            fixture.bounds(),
+            eval.builder(),
         )
         .unwrap();
         // This is conditional folding DATA, never installed into a native
         // invariant record or passed to the public input-binding entry.
         let context = crate::settling::transfer_context(
-            TransferOwner::Source(selected.package.shared_graph()),
+            fsl_replay_base::proof_result::transfer_context::TransferOwner::Source(
+                selected.package.shared_graph(),
+            ),
             crate::settling::TransferSubject {
                 claim: &occurrence,
                 binding: &selected.concrete,
@@ -63,6 +64,7 @@ fn the_private_fold_checks_its_own_invariants_before_steps_rejections_and_other_
             filament_checked::model::capability::Capability::OperationContract,
             None,
             None,
+            storage,
         );
         for initial_counterexample in [false, true] {
             let mut checked = certify_step_records(
@@ -151,10 +153,6 @@ fn the_private_fold_preserves_stopped_source_identity_and_fault_and_other_row_or
             let source = if fault {
                 None
             } else {
-                checked
-                    .output_owner
-                    .admit_output_materialization(shared_cause_layout_bytes())
-                    .unwrap();
                 Some(Arc::new(IncompleteCause::LimitReached {
                     limit: ModelCheckLimit::CertificateMaxBytes,
                     value: 1,
@@ -201,10 +199,6 @@ fn the_private_fold_preserves_stopped_source_identity_and_fault_and_other_row_or
                 output_owner(),
             )
             .unwrap();
-            checked
-                .output_owner
-                .admit_output_materialization(shared_cause_layout_bytes())
-                .unwrap();
             checked.standing =
                 BackendCertificate::StoppedShared(Arc::new(IncompleteCause::TimedOut));
             let mut effective = vec![EffectiveStepDecision::Holds; checked.entries.len()];

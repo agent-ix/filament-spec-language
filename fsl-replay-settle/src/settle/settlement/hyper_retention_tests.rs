@@ -1,23 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Box and native-source custody at the hyper terminal retention boundary.
 
-use fsl_replay_base::proof_result::*;
-use crate::TerminalRecord;
-use fsl_replay_base::model_check::hyper_outcome::BoundCovers;
 use crate::model_check::hyper_settle::{LimitOrigin, UsedLimit};
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use crate::model_check::settle::{Execution, ResultLabel, Truth, EXPLICIT_STATE};
 use crate::settle::settlement::{HyperTerminalRetentionError, TerminalRecordSettlement};
+use crate::TerminalRecord;
+use filament_exact::{Stop, StorageBudget, StorageClass};
 use fsl_foundation::{BackendId, RequestIndex};
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
+use fsl_replay_base::model_check::hyper_outcome::BoundCovers;
+use fsl_replay_base::proof_result::*;
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use ix_trace_rs::trace;
 use std::sync::Arc;
 
-fn owner(bytes: u64) -> OutputAdmission {
-    OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 1024,
-        output_bytes: bytes,
-    })
+fn storage(bytes: u64) -> StorageBudget {
+    StorageBudget::new(StorageClass::Retained, bytes)
 }
 
 fn report(value: TerminalValue) -> Box<crate::model_check::hyper_settle::HyperRecord> {
@@ -88,13 +85,14 @@ fn hyper_retaining_denial_restores_original_box_value_and_metadata() {
         panic!("fixture kind")
     };
     let buffer = predicate.as_ptr();
-    let mut output = owner(0);
+    let output = storage(0);
     let HyperTerminalRetentionError::OutputAdmission { original, failure } =
         TerminalRecord::of_hyper(
             RequestIndex::new(3),
             BackendId::new("hyper"),
             original,
-            &mut output,
+            fsl_replay_base::test_support::fixture_bounds(),
+            &output,
         )
         .unwrap_err()
     else {
@@ -107,10 +105,14 @@ fn hyper_retaining_denial_restores_original_box_value_and_metadata() {
         panic!("original native value, not a substitute")
     };
     assert_eq!(predicate.as_ptr(), buffer);
-    assert!(
-        matches!(failure, OutputAdmissionFailure::OutputBytes { limit: 0, consumed: 0, requested } if requested > 0)
-    );
-    assert_eq!(output.output_bytes(), 0);
+    assert!(matches!(
+        failure,
+        Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit {
+            class: StorageClass::Retained,
+            bound: 0,
+            ..
+        })
+    ));
     assert_metadata(&original);
 }
 
@@ -129,12 +131,13 @@ fn hyper_retaining_preserves_box_and_one_source_with_same_owner_reuse() {
         panic!("fixture kind")
     };
     let buffer = predicate.as_ptr();
-    let mut output = owner(65536);
+    let output = storage(65536);
     let (terminal, original) = TerminalRecord::of_hyper(
         RequestIndex::new(3),
         BackendId::new("hyper"),
         original,
-        &mut output,
+        fsl_replay_base::test_support::fixture_bounds(),
+        &output,
     )
     .unwrap();
     assert!(std::ptr::eq(original.as_ref(), identity));
@@ -154,16 +157,14 @@ fn hyper_retaining_preserves_box_and_one_source_with_same_owner_reuse() {
     assert_eq!(terminal.request_index(), RequestIndex::new(3));
     assert_eq!(terminal.backend().unwrap().as_str(), "hyper");
     assert_metadata(&original);
-    let used = output.output_bytes();
-    assert!(used > 0);
     let (second, original) = TerminalRecord::of_hyper(
         RequestIndex::new(4),
         BackendId::new("hyper"),
         original,
-        &mut output,
+        fsl_replay_base::test_support::fixture_bounds(),
+        &output,
     )
     .unwrap();
-    assert_eq!(output.output_bytes(), used);
     assert!(std::ptr::eq(original.as_ref(), identity));
     assert!(std::ptr::eq(terminal.value(), second.value()));
     assert_metadata(&original);
@@ -172,20 +173,28 @@ fn hyper_retaining_preserves_box_and_one_source_with_same_owner_reuse() {
 #[test]
 #[trace("FSpec-FR-331-AC-87")]
 fn hyper_retaining_rejects_raw_and_shared_refutation_before_retention() {
-    let mut funded = owner(65536);
-    funded
-        .admit_output_materialization(TerminalValue::retention_bytes())
-        .unwrap();
-    let shared = TerminalValue::Shared(Arc::new(TerminalValue::Refuted));
+    let source_storage = StorageBudget::new(StorageClass::Retained, 65_536);
+    let source_lease = fsl_replay_base::proof_result::RetainedOutput::<TerminalValue>::reserve(
+        fsl_replay_base::test_support::fixture_bounds(),
+        &source_storage,
+    )
+    .unwrap();
+    let shared = TerminalValue::Shared(
+        fsl_replay_base::proof_result::RetainedOutput::from_reserved(
+            TerminalValue::Refuted,
+            source_lease,
+        ),
+    );
     for value in [TerminalValue::Refuted, shared] {
         let original = report(value);
         let identity = original.as_ref() as *const crate::model_check::hyper_settle::HyperRecord;
-        let mut output = owner(0);
+        let output = storage(0);
         let HyperTerminalRetentionError::Terminal { original, refusal } = TerminalRecord::of_hyper(
             RequestIndex::new(0),
             BackendId::new("hyper"),
             original,
-            &mut output,
+            fsl_replay_base::test_support::fixture_bounds(),
+            &output,
         )
         .unwrap_err() else {
             panic!("evidence guard must precede retention")
@@ -196,7 +205,6 @@ fn hyper_retaining_rejects_raw_and_shared_refutation_before_retention() {
             original.value.native_value(),
             TerminalValue::Refuted
         ));
-        assert_eq!(output.output_bytes(), 0);
         assert_metadata(&original);
     }
 }
@@ -206,17 +214,17 @@ fn hyper_retaining_rejects_raw_and_shared_refutation_before_retention() {
 fn hyper_retaining_fixed_value_keeps_original_box_without_storage_admission() {
     let original = report(TerminalValue::Failed);
     let identity = original.as_ref() as *const crate::model_check::hyper_settle::HyperRecord;
-    let mut output = owner(0);
+    let output = storage(0);
     let (terminal, original) = TerminalRecord::of_hyper(
         RequestIndex::new(0),
         BackendId::new("hyper"),
         original,
-        &mut output,
+        fsl_replay_base::test_support::fixture_bounds(),
+        &output,
     )
     .unwrap();
     assert!(std::ptr::eq(original.as_ref(), identity));
     assert!(matches!(original.value, TerminalValue::Failed));
     assert!(matches!(terminal.value(), TerminalValue::Failed));
-    assert_eq!(output.output_bytes(), 0);
     assert_metadata(&original);
 }

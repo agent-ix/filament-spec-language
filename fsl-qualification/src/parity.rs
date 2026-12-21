@@ -44,7 +44,7 @@ use ix_trace_rs::implements;
 pub const DEFAULT_PARITY_SEED: u64 = 0x5153_4C2D_4A49_5431;
 
 /// The generator input and the corpus read in place by [`run_parity`].
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ParityInputs {
     /// The corpus directory containing `complete-v1.json` and vector inputs.
     pub corpus: PathBuf,
@@ -73,7 +73,7 @@ impl ParityInputs {
 
 /// One test-only, already checked state-clause parity case.
 #[cfg(feature = "test-support")]
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ParityClauseCase {
     /// Reproducibility identifier.
     pub id: String,
@@ -2765,8 +2765,13 @@ mod generator_tests {
     #[trace("TC-1387", "FR-563-AC-5")]
     #[test]
     fn unsupported_entry_labels_keep_double_colon_spelling() {
+        let cancel = Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(PARITY_VALUES, &cancel);
+        let route_ctx =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         let selection = EntrySelection::function(
-            QualifiedName::parse("Domain::entry").expect("qualified entry name"),
+            QualifiedName::parse("Domain::entry", route_ctx.bounds(), route_ctx.builder())
+                .expect("qualified entry name"),
         );
 
         assert_eq!(unsupported_entry_label(&selection), "Domain::entry");
@@ -3109,8 +3114,14 @@ mod generator_tests {
                         else {
                             continue;
                         };
-                        assert!(matches!(first.to_string().as_str(), "-9" | "0" | "1"));
-                        assert!(matches!(last.to_string().as_str(), "1" | "9"));
+                        let first = first
+                            .to_decimal_text(route_ctx.bounds(), route_ctx.builder())
+                            .expect("generated integer renders within bounds");
+                        let last = last
+                            .to_decimal_text(route_ctx.bounds(), route_ctx.builder())
+                            .expect("generated integer renders within bounds");
+                        assert!(matches!(first.as_str(), "-9" | "0" | "1"));
+                        assert!(matches!(last.as_str(), "1" | "9"));
                     }
                 }
             }
@@ -3126,6 +3137,12 @@ mod generator_tests {
 
         let mut other_seed = ProgramGenerator::new(DEFAULT_PARITY_SEED.wrapping_add(1));
         let mut default_seed = ProgramGenerator::new(DEFAULT_PARITY_SEED);
-        assert_ne!(other_seed.unit(0).0, default_seed.unit(0).0);
+        let other = other_seed
+            .unit(0, route_ctx.bounds(), route_ctx.builder())
+            .expect("other seed generation stays within bounds");
+        let default = default_seed
+            .unit(0, route_ctx.bounds(), route_ctx.builder())
+            .expect("default seed generation stays within bounds");
+        assert_ne!(other.0, default.0);
     }
 }

@@ -7,7 +7,7 @@ use std::process::{Command, Stdio};
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use filament_checked::key::DeclarationKey;
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::Cancel;
 use fsl_analyze::analyze::{
     analyze_items, exact_probabilistic_item, exact_probabilistic_item_tampered, AnalysisSettlement,
     Engines,
@@ -21,6 +21,26 @@ use fsl_replay::spine::{self, DependencyInput, ParseRequest, SpineLimits};
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
+
+fn fixture_rational_order(
+    left: &filament_exact::Rational,
+    right: &filament_exact::Rational,
+) -> filament_exact::Outcome<std::cmp::Ordering> {
+    super::fixture_compare_rationals(left, right)
+}
+
+macro_rules! assert_fixture_rational_order {
+    ($left:expr, $right:expr, $predicate:ident) => {{
+        let outcome = fixture_rational_order($left, $right);
+        assert!(
+            matches!(
+                &outcome,
+                filament_exact::Outcome::Completed(order) if order.$predicate()
+            ),
+            "rational comparison outcome: {outcome:?}"
+        );
+    }};
+}
 
 /// The claim named `name` with the facts the graph keeps beside it.
 pub(crate) fn claim_named<'g>(
@@ -181,10 +201,10 @@ pub(super) fn node_id_json(key: &filament_exact::NodeKey) -> Value {
 pub(super) fn with_item_exec<R>(
     cancel: &Cancel,
     max_state_edge_visits: u64,
-    body: impl FnOnce(&fsl_engine_probabilistic::exact_probabilistic::ItemExec<'_>) -> R,
+    body: impl FnOnce(&fsl_analyze::exact_probabilistic::ItemExec<'_>) -> R,
 ) -> R {
     with_route(cancel, |ctx| {
-        let execution = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(
+        let execution = fsl_analyze::exact_probabilistic::ItemExec::new(
             fsl_replay_spine::route::route_ctx(
                 ctx.bounds(),
                 filament_eval::StorageLimits {
@@ -612,9 +632,9 @@ fn fraction_mean_documents_are_accepted_by_the_separate_checker() {
     };
     let expected = super::fixture_rational(5, 12);
     let two_fifths = super::fixture_rational(2, 5);
-    assert!(super::fixture_compare_rationals(lower_end.value(), &expected).is_le());
-    assert!(super::fixture_compare_rationals(&expected, upper_end.value()).is_le());
-    assert!(super::fixture_compare_rationals(lower_end.value(), &two_fifths).is_ge());
+    assert_fixture_rational_order!(lower_end.value(), &expected, is_le);
+    assert_fixture_rational_order!(&expected, upper_end.value(), is_le);
+    assert_fixture_rational_order!(lower_end.value(), &two_fifths, is_ge);
     assert_eq!(document(lower)["kind"], "lower");
     assert_eq!(document(upper)["kind"], "upper");
     for request in [lower, upper] {
@@ -668,10 +688,10 @@ fn shifted_quantile_documents_are_accepted_by_the_separate_checker() {
     };
     let exact = super::fixture_rational(3, 80);
     let zero = super::fixture_rational(0, 1);
-    assert!(super::fixture_compare_rationals(lower_end.value(), &zero).is_ge());
-    assert!(super::fixture_compare_rationals(lower_end.value(), &exact).is_le());
-    assert!(super::fixture_compare_rationals(&exact, upper_end.value()).is_le());
-    assert!(super::fixture_compare_rationals(lower_end.value(), upper_end.value()).is_le());
+    assert_fixture_rational_order!(lower_end.value(), &zero, is_ge);
+    assert_fixture_rational_order!(lower_end.value(), &exact, is_le);
+    assert_fixture_rational_order!(&exact, upper_end.value(), is_le);
+    assert_fixture_rational_order!(lower_end.value(), upper_end.value(), is_le);
     let [lower, upper] = requests.as_slice() else {
         panic!("quantile interval emits exactly two lower and upper documents");
     };

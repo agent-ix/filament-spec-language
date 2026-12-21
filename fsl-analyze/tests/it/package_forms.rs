@@ -1182,15 +1182,15 @@ fn package_holds_equals_source_holds_where_undefined() {
         fixture_storage(),
     )
         .expect("identity rows join the package");
-    let equality =
-        fsl_package::equality_witness(
-            &read.emission(),
-            read.admitted(),
-            fixture_bounds(),
-            fixture_storage(),
-        )
-        .expect("the emission writes its equality witness");
-    let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let equality = fsl_package::equality_witness(
+        &read.emission(),
+        read.admitted(),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("the emission writes its equality witness");
+    let mut budget = fsl_package::V2ReadLimits::fixture()
+        .native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let bare = BarePackage::new(read.admitted())
         .with_supply(
             BareSupply {
