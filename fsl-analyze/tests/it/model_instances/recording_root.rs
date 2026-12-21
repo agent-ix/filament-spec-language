@@ -5,12 +5,13 @@ use super::*;
 use crate::fill::CellStarts as _;
 use crate::route::TestRoot;
 use filament_contract_model::NativeJoinBudget;
-use filament_exact::{ObjectReference, Stop};
+use filament_exact::{Cancel, CancelCause, ObjectReference, Stop};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelKeyError, PackageModelInput};
 use fsl_package::{BarePackage, BareSupply, EmitLimits};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::FixtureContext};
 
-const WORK: u64 = 1_000_000_000;
+const VISITS: u64 = 1_000_000_000;
 const STORAGE: u64 = 1_000_000_000;
 
 fn identity() -> IdentityLimits {
@@ -69,7 +70,7 @@ fn with_models(inspect: impl Fn(&str, &ModelSystem<'_>, &Cancel)) {
         .expect("actual source model with split member types");
     inspect("source", &source_system, &source_cancel);
 
-    let mut native = NativeJoinBudget::new(WORK, STORAGE);
+    let mut native = NativeJoinBudget::new(VISITS, STORAGE);
     let package_cancel = Cancel::new();
     let emission = fsl_package::emit(
         compiled.checked(),
@@ -122,9 +123,10 @@ fn held(system: &ModelSystem<'_>, population: &str, object_type: &str) -> Object
                 population: key(population),
                 key: "shared".to_owned(),
             },
-            TestRoot::new().bounds(),
-            TestRoot::new().exec().builder(),
+            fixture_bounds(),
+            fixture_storage(),
         )
+        .expect("the fixture reference fits")
         .unwrap()
 }
 
@@ -148,9 +150,10 @@ fn foreign_root() -> ObjectReference {
                 population: crate::fill::key("cells"),
                 key: "shared".to_owned(),
             },
-            TestRoot::new().bounds(),
-            TestRoot::new().exec().builder(),
+            fixture_bounds(),
+            fixture_storage(),
         )
+        .expect("the fixture reference fits")
         .unwrap()
 }
 
@@ -174,20 +177,37 @@ fn recording_root_membership_disambiguates_actual_split_types_and_rejects_foreig
         assert_eq!(member(system, cancel, &lamp), Ok(true), "{route}");
         assert_eq!(member(system, cancel, &switch), Ok(true), "{route}");
         let actual = system.reference_model();
-        let outside = actual.object_reference(&key("Other"), "outside").unwrap();
-        let base = actual.object_reference(&key("Thing"), "shared").unwrap();
+        let outside = actual
+            .object_reference(
+                &key("Other"),
+                "outside",
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .unwrap();
+        let base = actual
+            .object_reference(&key("Thing"), "shared", fixture_bounds(), fixture_storage())
+            .unwrap();
         let foreign = foreign_root();
-        let wrong_universe = ObjectReference::new(
+        let wrong_universe = ObjectReference::construct(
             foreign.universe().clone(),
             lamp.object_type().clone(),
             lamp.object().clone(),
-        );
-        let wrong_type = ObjectReference::new(
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("the fixture wrong universe fits");
+        let wrong_type = ObjectReference::construct(
             lamp.universe().clone(),
             foreign.object_type().clone(),
             lamp.object().clone(),
-        );
-        let wrong_key = actual.object_reference(&key("Lamp"), "absent").unwrap();
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("the fixture wrong type fits");
+        let wrong_key = actual
+            .object_reference(&key("Lamp"), "absent", fixture_bounds(), fixture_storage())
+            .unwrap();
         for reference in [
             &outside,
             &base,
@@ -208,15 +228,19 @@ fn recording_root_membership_disambiguates_actual_split_types_and_rejects_foreig
 #[test]
 #[trace("FR-896-AC-12", "FR-895-AC-57")]
 fn recording_root_membership_preserves_requested_and_deadline_sources() {
-    for cause in [
-        filament_exact::CancelCause::Requested,
-        filament_exact::CancelCause::Deadline,
-    ] {
-        with_models(|route, system, cancel| {
+    for cause in [CancelCause::Requested, CancelCause::Deadline] {
+        with_models(|route, system, _| {
             let reference = held(system, "lamps", "Lamp");
-            cancel.cancel(cause);
+            let fixture = match cause {
+                CancelCause::Requested => {
+                    let cancel = Cancel::new();
+                    cancel.cancel(cause);
+                    FixtureContext::new().with_cancel(cancel)
+                }
+                CancelCause::Deadline => FixtureContext::new().with_deadline(),
+            };
             assert_eq!(
-                member(system, cancel, &reference),
+                member(system, fixture.bounds().cancel(), &reference),
                 Err(ModelKeyError::Stopped(Stop::Cancelled { cause })),
                 "{route}"
             );

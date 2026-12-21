@@ -14,17 +14,19 @@
 //! The vectors place a clause at occurrence role `claim`; the tests build
 //! that key on the function's node, as the vector states it.
 
+use crate::provider_test_support::{answers, copy_verdict};
 use crate::route::TestRoot;
-use crate::provider_test_support::answers;
 use crate::value_validity_support::{package_of, package_with_source_mode};
 use filament_semantic_value::checking::CheckMode;
+use fsl_replay_base::test_support::{
+    fixture_bounds, fixture_integer_value, fixture_origin, fixture_storage, FixtureNumberExt,
+};
 use fsl_semantics::check::capability_wire;
-use fsl_replay_base::test_support::fixture_integer_value;
 use std::collections::{BTreeMap, HashMap};
 use std::num::NonZeroU64;
 
 use filament_checked::model::capability::Capability;
-use filament_exact::{Cancel, Integer, IntegerInterval, Origin, Role, Value};
+use filament_exact::{Cancel, IntegerInterval, Value};
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as LocationOrigin,
 };
@@ -387,8 +389,8 @@ fn wire_of(package: &CheckedPackage, function: &str) -> filament_exact::NodeKey 
 fn key_of(package: &CheckedPackage, function: &str, occurrence: &Json) -> OccurrenceKey {
     OccurrenceKey::new(
         wire_of(package, function),
-        Origin::new(
-            Role::new(occurrence["role"].as_str().unwrap()),
+        fixture_origin(
+            occurrence["role"].as_str().unwrap(),
             occurrence["ordinal"].as_u64().unwrap(),
         ),
     )
@@ -413,6 +415,17 @@ fn index() -> RequestIndex {
 
 fn integer(n: i128) -> Value {
     Value::Integer(fixture_integer_value(i128::from(n)))
+}
+
+fn copy_assignment(assignment: &[Value]) -> Vec<Value> {
+    assignment
+        .iter()
+        .map(|value| {
+            value
+                .checked_copy(fixture_bounds(), fixture_storage())
+                .expect("bounded fixture assignment")
+        })
+        .collect()
 }
 
 fn engines_with(max_cases: u64) -> Engines {
@@ -444,20 +457,29 @@ fn run_in(
     function: &str,
     ask: Ask,
 ) -> (AnalyzeRecord, fsl_foundation::budget::OutputAdmission) {
-    let request = ValueTarget::select(package, function, key, TestRoot::new().bounds(), TestRoot::new().exec().builder()).map(|target| ValueRequest {
-        target: NativeValueTarget::new(target),
-        max_cases: ask.max_cases.and_then(NonZeroU64::new),
-        reported: ask.reported,
-    });
+    let request = ValueTarget::select(package, function, key, fixture_bounds(), fixture_storage())
+        .map(|target| ValueRequest {
+            target: NativeValueTarget::new(target),
+            max_cases: ask.max_cases.and_then(NonZeroU64::new),
+            reported: ask.reported,
+        });
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let analysis_root = TestRoot::with_cancel(&guarded());
     let record = analyze_items(
         engines,
-        vec![value_item(index(), package, key, request)],
-        &guarded(),
+        vec![value_item(
+            index(),
+            package,
+            key,
+            request,
+            crate::route::value_limits(),
+        )],
+        analysis_root.bounds().cancel(),
+        &analysis_root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -498,7 +520,7 @@ fn item_of(
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> OutcomeItem {
     record
-        .outcome_item(package, output_owner)
+        .outcome_item(package, &TestRoot::new().exec(), output_owner)
         .expect("a terminal item")
         .expect("the counterexample is spelled")
 }
@@ -510,7 +532,7 @@ fn label(
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> String {
     let item = record
-        .outcome_item(package, output_owner)
+        .outcome_item(package, &TestRoot::new().exec(), output_owner)
         .expect("a terminal item")
         .expect("the counterexample is spelled");
     serde_json::to_value(&item).unwrap()["result"]
@@ -531,7 +553,7 @@ fn named(model: &Json, assignment: &[Value]) -> Vars {
             };
             (
                 v["name"].as_str().unwrap().to_owned(),
-                n.to_string().parse().unwrap(),
+                n.fixture_to_string().parse().unwrap(),
             )
         })
         .collect()
@@ -737,7 +759,7 @@ fn the_clause_vectors_settle_as_the_vectors_state() {
                 "subject",
                 Ask {
                     max_cases: item_limit,
-                    reported: Some(candidate.clone()),
+                    reported: Some(copy_assignment(&candidate)),
                 },
             );
             if candidate_violates {
@@ -831,7 +853,7 @@ fn scalar_operation_vectors_use_occurrence_reach_and_undefinedness() {
                 let candidate = candidate_of(model, &case["candidate"]);
                 assert!(matches!(
                     candidate.as_slice(),
-                    [Value::Integer(value)] if value.to_string() == "0"
+                    [Value::Integer(value)] if value.fixture_to_string() == "0"
                 ));
                 let (replayed, mut _replayed_output_owner) = run_in(
                     &Engines::fsl().unwrap(),
@@ -899,7 +921,7 @@ fn a_case_clause_enumerates_union_members_and_replays_the_payload() {
         panic!("the counterexample must preserve the active union member")
     };
     assert_eq!(union.member().identifier(), "Circle");
-    assert!(matches!(union.payload(), [Value::Integer(n)] if n.to_string() == "0"));
+    assert!(matches!(union.payload(), [Value::Integer(n)] if n.fixture_to_string() == "0"));
 }
 
 #[trace("FSpec-TC-973", "FSpec-FR-483-AC-4")]
@@ -939,20 +961,31 @@ fn recursive_function_body_evaluations_consume_the_item_case_budget() {
         "subject",
         &serde_json::json!({"role": "claim", "ordinal": 0}),
     );
-    let target = ValueTarget::select(&package, "subject", &key, TestRoot::new().bounds(), TestRoot::new().exec().builder()).unwrap();
+    let target = ValueTarget::select(
+        &package,
+        "subject",
+        &key,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .unwrap();
     let node = target.parameters()[0].node();
-    let only_deep_input =
-        IntegerInterval::new(
-            fixture_integer_value(i128::from(20_i64)),
-            fixture_integer_value(i128::from(20_i64)),
-        )
+    let only_deep_input = IntegerInterval::construct(
+        fixture_integer_value(i128::from(20_i64)),
+        fixture_integer_value(i128::from(20_i64)),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .unwrap();
+    let target = target
+        .bounded(node, &only_deep_input, fixture_bounds(), fixture_storage())
         .unwrap();
-    let target = target.bounded(node, &only_deep_input, TestRoot::new().bounds(), TestRoot::new().exec().builder()).unwrap();
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let analysis_root = TestRoot::with_cancel(&guarded());
     let record = analyze_items(
         &Engines::fsl().unwrap(),
         vec![value_item(
@@ -964,8 +997,10 @@ fn recursive_function_body_evaluations_consume_the_item_case_budget() {
                 max_cases: NonZeroU64::new(5),
                 reported: None,
             }),
+            crate::route::value_limits(),
         )],
-        &guarded(),
+        analysis_root.bounds().cancel(),
+        &analysis_root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -1018,7 +1053,9 @@ fn an_undefined_subexpression_is_located_at_its_own_occurrence() {
     // The assignment is the first violating one in enumeration order.
     let first = [integer(-1), integer(0)];
     assert_eq!(found.reproduced.assignment().len(), first.len());
-    assert!(matches!(&found.reproduced.assignment()[1], Value::Integer(b) if b.to_string() == "0"));
+    assert!(
+        matches!(&found.reproduced.assignment()[1], Value::Integer(b) if b.fixture_to_string() == "0")
+    );
     let written = serde_json::to_value(item_of(record, &package, &mut _record_output_owner))
         .expect("the item has a wire representation");
     assert_eq!(written["cause"]["kind"], "undefined-evaluation");
@@ -1069,14 +1106,25 @@ fn an_unsatisfiable_domain_is_inconclusive_with_the_value_check_vacuity_cause() 
         "subject",
         &serde_json::json!({"role": "claim", "ordinal": 0}),
     );
-    let target = ValueTarget::select(&package, "subject", &key, TestRoot::new().bounds(), TestRoot::new().exec().builder()).unwrap();
-    let node = target.parameters()[0].node();
-    let outside = IntegerInterval::new(
-        fixture_integer_value(i128::from(10_i64)),
-        fixture_integer_value(i128::from(20_i64)),
+    let target = ValueTarget::select(
+        &package,
+        "subject",
+        &key,
+        fixture_bounds(),
+        fixture_storage(),
     )
     .unwrap();
-    let target = target.bounded(node, &outside, TestRoot::new().bounds(), TestRoot::new().exec().builder()).unwrap();
+    let node = target.parameters()[0].node();
+    let outside = IntegerInterval::construct(
+        fixture_integer_value(i128::from(10_i64)),
+        fixture_integer_value(i128::from(20_i64)),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .unwrap();
+    let target = target
+        .bounded(node, &outside, fixture_bounds(), fixture_storage())
+        .unwrap();
     assert!(matches!(
         target.parameters()[0].domain(),
         ParameterDomain::Integers(None)
@@ -1086,6 +1134,7 @@ fn an_unsatisfiable_domain_is_inconclusive_with_the_value_check_vacuity_cause() 
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let analysis_root = TestRoot::with_cancel(&guarded());
     let record = analyze_items(
         &Engines::fsl().unwrap(),
         vec![value_item(
@@ -1097,8 +1146,10 @@ fn an_unsatisfiable_domain_is_inconclusive_with_the_value_check_vacuity_cause() 
                 max_cases: None,
                 reported: None,
             }),
+            crate::route::value_limits(),
         )],
-        &guarded(),
+        analysis_root.bounds().cancel(),
+        &analysis_root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -1133,20 +1184,33 @@ fn a_value_evaluation_over_its_case_budget_reports_the_case_limit() {
         "subject",
         &serde_json::json!({"role": "claim", "ordinal": 0}),
     );
-    let target = ValueTarget::select(&package, "subject", &key, TestRoot::new().bounds(), TestRoot::new().exec().builder()).unwrap();
+    let target = ValueTarget::select(
+        &package,
+        "subject",
+        &key,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .unwrap();
     let at = [integer(1)];
     let cancel = Cancel::new();
     assert_eq!(fsl_replay::value_check::DEFAULT_MAX_CASES, 1_048_576);
     assert!(matches!(
-        target.evaluate(&at, &mut TestRoot::with_cancel(&cancel).exec()).unwrap(),
+        target
+            .evaluate(&at, &mut TestRoot::with_cancel(&cancel).exec())
+            .unwrap(),
         ValueCheckVerdict::Holds
     ));
     assert!(matches!(
-        target.evaluate_with_case_budget(&at, &mut TestRoot::with_cancel(&cancel).exec(), 0).unwrap(),
+        target
+            .evaluate_with_case_budget(&at, &mut TestRoot::with_cancel(&cancel).exec(), 0)
+            .unwrap(),
         (ValueCheckVerdict::CaseLimit, 0)
     ));
     assert!(matches!(
-        target.evaluate_with_case_budget(&at, &mut TestRoot::with_cancel(&cancel).exec(), 1).unwrap(),
+        target
+            .evaluate_with_case_budget(&at, &mut TestRoot::with_cancel(&cancel).exec(), 1)
+            .unwrap(),
         (ValueCheckVerdict::Holds, 1)
     ));
 }
@@ -1165,9 +1229,18 @@ fn a_replay_confirms_the_violation_it_was_asked_about_and_no_other() {
         "subject",
         &serde_json::json!({"role": "claim", "ordinal": 0}),
     );
-    let target = ValueTarget::select(&package, "subject", &key, TestRoot::new().bounds(), TestRoot::new().exec().builder()).unwrap();
+    let target = ValueTarget::select(
+        &package,
+        "subject",
+        &key,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .unwrap();
     let at = [integer(1), integer(0)];
-    let ValueCheckVerdict::Violated(actual) = target.evaluate(&at, &mut TestRoot::new().exec()).unwrap() else {
+    let ValueCheckVerdict::Violated(actual) =
+        target.evaluate(&at, &mut TestRoot::new().exec()).unwrap()
+    else {
         panic!("undefined at b = 0")
     };
     assert!(target
@@ -1215,7 +1288,14 @@ fn a_replay_confirms_the_violation_it_was_asked_about_and_no_other() {
         "subject",
         &serde_json::json!({"role": "claim", "ordinal": 0}),
     );
-    let target = ValueTarget::select(&false_goal, "subject", &key, TestRoot::new().bounds(), TestRoot::new().exec().builder()).unwrap();
+    let target = ValueTarget::select(
+        &false_goal,
+        "subject",
+        &key,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .unwrap();
     let three = [integer(3)];
     assert!(target
         .replay(&three, &claimed_false, &mut TestRoot::new().exec())
@@ -1239,27 +1319,32 @@ fn a_claim_that_selects_no_form_is_declined_without_a_check() {
     );
     let none = OccurrenceKey::new(
         crate::fixture_ids::node_key([7]),
-        Origin::new(Role::new("claim"), 0),
+        fixture_origin("claim", 0),
     );
     assert!(matches!(
-        ValueTarget::select(&package, "f", &none, TestRoot::new().bounds(), TestRoot::new().exec().builder()),
+        ValueTarget::select(&package, "f", &none, fixture_bounds(), fixture_storage()),
         Err(ValueCheckSelection::NoForm)
     ));
     // A non-Boolean function is not a clause, by either role.
     for role in ["declaration", "claim"] {
-        let key = OccurrenceKey::new(wire_of(&package, "f"), Origin::new(Role::new(role), 0));
+        let key = OccurrenceKey::new(wire_of(&package, "f"), fixture_origin(role, 0));
         assert!(matches!(
-            ValueTarget::select(&package, "f", &key, TestRoot::new().bounds(), TestRoot::new().exec().builder()),
+            ValueTarget::select(&package, "f", &key, fixture_bounds(), fixture_storage()),
             Err(ValueCheckSelection::NoForm)
         ));
     }
     // A node the package does not hold has no family, so FR-507 refuses it
     // before the arm; the clause of `a` is a `value` claim that selects no
     // form of the function `b`.
-    let clause_of_a =
-        OccurrenceKey::new(wire_of(&package, "a"), Origin::new(Role::new("claim"), 0));
+    let clause_of_a = OccurrenceKey::new(wire_of(&package, "a"), fixture_origin("claim", 0));
     assert!(matches!(
-        ValueTarget::select(&package, "b", &clause_of_a, TestRoot::new().bounds(), TestRoot::new().exec().builder()),
+        ValueTarget::select(
+            &package,
+            "b",
+            &clause_of_a,
+            fixture_bounds(),
+            fixture_storage()
+        ),
         Err(ValueCheckSelection::NoForm)
     ));
     let (record, mut _record_output_owner) = run(&package, &clause_of_a, "b", None);
@@ -1365,7 +1450,14 @@ fn a_huge_domain_and_a_huge_budget_are_enumerated_lazily() {
         &serde_json::json!({"role": "claim", "ordinal": 0}),
     );
     let cancel = guarded();
-    let request = ValueTarget::select(&package, "breaks", &breaks, TestRoot::new().bounds(), TestRoot::new().exec().builder()).map(|target| ValueRequest {
+    let request = ValueTarget::select(
+        &package,
+        "breaks",
+        &breaks,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .map(|target| ValueRequest {
         target: NativeValueTarget::new(target),
         max_cases: NonZeroU64::new(u64::MAX),
         reported: None,
@@ -1375,10 +1467,18 @@ fn a_huge_domain_and_a_huge_budget_are_enumerated_lazily() {
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let analysis_root = TestRoot::with_cancel(&cancel);
     let huge = analyze_items(
         &Engines::fsl().unwrap(),
-        vec![value_item(index(), &package, &breaks, request)],
-        &cancel,
+        vec![value_item(
+            index(),
+            &package,
+            &breaks,
+            request,
+            crate::route::value_limits(),
+        )],
+        analysis_root.bounds().cancel(),
+        &analysis_root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -1390,7 +1490,9 @@ fn a_huge_domain_and_a_huge_budget_are_enumerated_lazily() {
         huge.settlement
     );
     let found = huge.value_check.as_ref().unwrap();
-    assert!(matches!(&found.reproduced.assignment()[0], Value::Integer(x) if x.to_string() == "5"));
+    assert!(
+        matches!(&found.reproduced.assignment()[0], Value::Integer(x) if x.fixture_to_string() == "5")
+    );
 }
 
 #[trace("FSpec-TC-972", "FSpec-FR-483-AC-4")]
@@ -1402,9 +1504,16 @@ fn a_cancelled_run_is_incomplete_cancelled_and_evaluates_nothing() {
         "subject",
         &serde_json::json!({"role": "claim", "ordinal": 0}),
     );
-    let cancel = Cancel::new();
-    cancel.cancel(filament_exact::CancelCause::Deadline);
-    let request = ValueTarget::select(&package, "subject", &key, TestRoot::new().bounds(), TestRoot::new().exec().builder()).map(|target| ValueRequest {
+    let fixture = fsl_replay_base::test_support::FixtureContext::new().with_deadline();
+    let cancel = fixture.bounds().cancel();
+    let request = ValueTarget::select(
+        &package,
+        "subject",
+        &key,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .map(|target| ValueRequest {
         target: NativeValueTarget::new(target),
         max_cases: None,
         reported: None,
@@ -1414,10 +1523,18 @@ fn a_cancelled_run_is_incomplete_cancelled_and_evaluates_nothing() {
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let analysis_root = TestRoot::with_cancel(cancel);
     let records = analyze_items(
         &Engines::fsl().unwrap(),
-        vec![value_item(index(), &package, &key, request)],
-        &cancel,
+        vec![value_item(
+            index(),
+            &package,
+            &key,
+            request,
+            crate::route::value_limits(),
+        )],
+        analysis_root.bounds().cancel(),
+        &analysis_root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -1445,14 +1562,25 @@ fn an_unbounded_integer_parameter_needs_a_bound_and_a_bound_makes_it_bounded() {
         panic!("a disposition, not {:?}", record.settlement)
     };
     assert_eq!(disposed.kind, DispositionKind::Unsupported);
-    let target = ValueTarget::select(&package, "subject", &key, TestRoot::new().bounds(), TestRoot::new().exec().builder()).unwrap();
-    let node = target.parameters()[0].node();
-    let bound = IntegerInterval::new(
-        fixture_integer_value(i128::from(-3_i64)),
-        fixture_integer_value(i128::from(3_i64)),
+    let target = ValueTarget::select(
+        &package,
+        "subject",
+        &key,
+        fixture_bounds(),
+        fixture_storage(),
     )
     .unwrap();
-    let target = target.bounded(node, &bound, TestRoot::new().bounds(), TestRoot::new().exec().builder()).unwrap();
+    let node = target.parameters()[0].node();
+    let bound = IntegerInterval::construct(
+        fixture_integer_value(i128::from(-3_i64)),
+        fixture_integer_value(i128::from(3_i64)),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .unwrap();
+    let target = target
+        .bounded(node, &bound, fixture_bounds(), fixture_storage())
+        .unwrap();
     assert!(matches!(
         target.parameters()[0].domain(),
         ParameterDomain::Integers(Some(_))
@@ -1462,6 +1590,7 @@ fn an_unbounded_integer_parameter_needs_a_bound_and_a_bound_makes_it_bounded() {
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let analysis_root = TestRoot::with_cancel(&guarded());
     let record = analyze_items(
         &Engines::fsl().unwrap(),
         vec![value_item(
@@ -1473,8 +1602,10 @@ fn an_unbounded_integer_parameter_needs_a_bound_and_a_bound_makes_it_bounded() {
                 max_cases: None,
                 reported: None,
             }),
+            crate::route::value_limits(),
         )],
-        &guarded(),
+        analysis_root.bounds().cancel(),
+        &analysis_root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -1526,7 +1657,14 @@ fn the_production_registry_holds_the_arm_and_an_absent_provider_is_refused() {
         "subject",
         &serde_json::json!({"role": "claim", "ordinal": 0}),
     );
-    let request = ValueTarget::select(&package, "subject", &key, TestRoot::new().bounds(), TestRoot::new().exec().builder()).map(|target| ValueRequest {
+    let request = ValueTarget::select(
+        &package,
+        "subject",
+        &key,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .map(|target| ValueRequest {
         target: NativeValueTarget::new(target),
         max_cases: None,
         reported: None,
@@ -1536,10 +1674,18 @@ fn the_production_registry_holds_the_arm_and_an_absent_provider_is_refused() {
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let analysis_root = TestRoot::new();
     let records = analyze_items(
         &Engines::default(),
-        vec![value_item(index(), &package, &key, request)],
-        &Cancel::new(),
+        vec![value_item(
+            index(),
+            &package,
+            &key,
+            request,
+            crate::route::value_limits(),
+        )],
+        analysis_root.bounds().cancel(),
+        &analysis_root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -1637,22 +1783,37 @@ fn negotiated_refusals_run_no_arm() {
             DispositionKind::InvalidRequest,
         ),
     ] {
-        let request = ValueTarget::select(&package, "subject", &key, TestRoot::new().bounds(), TestRoot::new().exec().builder()).map(|target| ValueRequest {
+        let request = ValueTarget::select(
+            &package,
+            "subject",
+            &key,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .map(|target| ValueRequest {
             target: NativeValueTarget::new(target),
             max_cases: None,
             reported: None,
         });
-        let item: AnalyzeItem<'_> =
-            value_item(index(), &package, &key, request).disposed(disposition, None);
+        let item: AnalyzeItem<'_> = value_item(
+            index(),
+            &package,
+            &key,
+            request,
+            crate::route::value_limits(),
+        )
+        .disposed(disposition, None);
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
             fsl_analyze::analyze::DeadlineSupply::Unbounded,
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = TestRoot::with_cancel(&guarded());
         let records = analyze_items(
             &Engines::fsl().unwrap(),
             vec![item],
-            &guarded(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1786,23 +1947,37 @@ fn missing_division_bound_is_negotiated_and_skips_value_evaluation() {
     );
 
     let occurrence = division.occurrence().clone();
-    let target = ValueTarget::select(&package, "q", &occurrence, TestRoot::new().bounds(), TestRoot::new().exec().builder());
+    let target = ValueTarget::select(
+        &package,
+        "q",
+        &occurrence,
+        fixture_bounds(),
+        fixture_storage(),
+    );
     let request = target.map(|target| ValueRequest {
         target: NativeValueTarget::new(target),
         max_cases: None,
         reported: None,
     });
-    let item: AnalyzeItem<'_> =
-        value_item(index(), &package, &occurrence, request).disposed(disposition, None);
+    let item: AnalyzeItem<'_> = value_item(
+        index(),
+        &package,
+        &occurrence,
+        request,
+        crate::route::value_limits(),
+    )
+    .disposed(disposition, None);
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let analysis_root = TestRoot::with_cancel(&guarded());
     let records = analyze_items(
         &Engines::fsl().unwrap(),
         vec![item],
-        &guarded(),
+        analysis_root.bounds().cancel(),
+        &analysis_root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -1839,7 +2014,10 @@ fn a_location_holds_one_candidate_expression_occurrence() {
     for package in &packages {
         let graph = package.checker_record();
         let mut seen: HashMap<String, (String, u64)> = HashMap::new();
-        for (node, origin, location) in graph.occurrences() {
+        for (node, origin, location) in graph
+            .occurrences(fixture_bounds(), fixture_storage())
+            .expect("bounded occurrences")
+        {
             if origin.role().as_str() != "expression" {
                 continue;
             }
@@ -1892,7 +2070,7 @@ fn a_reported_candidate_outside_the_domain_is_replay_parity_not_a_failure() {
             "subject",
             Ask {
                 max_cases: None,
-                reported: Some(candidate.clone()),
+                reported: Some(copy_assignment(&candidate)),
             },
         );
         assert!(
@@ -1946,14 +2124,17 @@ fn a_mathematical_integer_division_counterexample_replays_to_the_violation() {
     );
     let key = only_scalar_key(&violated, "q");
     let key_of_violated = key.clone();
-    let target = ValueTarget::select(&violated, "q", &key, TestRoot::new().bounds(), TestRoot::new().exec().builder()).unwrap();
+    let target =
+        ValueTarget::select(&violated, "q", &key, fixture_bounds(), fixture_storage()).unwrap();
     assert!(target
         .parameters()
         .iter()
         .all(|p| matches!(p.domain(), ParameterDomain::Unbounded)));
     let at = [integer(1_i128 << 100), integer(0)];
     assert!(target.admits(&at), "an Integer counterexample is admitted");
-    let ValueCheckVerdict::Violated(found) = target.evaluate(&at, &mut TestRoot::new().exec()).unwrap() else {
+    let ValueCheckVerdict::Violated(found) =
+        target.evaluate(&at, &mut TestRoot::new().exec()).unwrap()
+    else {
         panic!("a / 0 is undefined")
     };
     let undefined = found.undefined.as_ref().expect("undefined, not false");
@@ -1969,7 +2150,9 @@ fn a_mathematical_integer_division_counterexample_replays_to_the_violation() {
     // assignment of the wrong type reproduce nothing.
     let defined = [integer(7), integer(2)];
     assert_eq!(
-        target.evaluate(&defined, &mut TestRoot::new().exec()).unwrap(),
+        target
+            .evaluate(&defined, &mut TestRoot::new().exec())
+            .unwrap(),
         ValueCheckVerdict::Holds
     );
     assert!(target
@@ -1993,7 +2176,8 @@ fn a_mathematical_integer_division_counterexample_replays_to_the_violation() {
         CheckMode::Kernel,
     );
     let key = only_scalar_key(&holding, "q");
-    let target = ValueTarget::select(&holding, "q", &key, TestRoot::new().bounds(), TestRoot::new().exec().builder()).unwrap();
+    let target =
+        ValueTarget::select(&holding, "q", &key, fixture_bounds(), fixture_storage()).unwrap();
     for at in [
         [integer(7), integer(2)],
         [integer(7), integer(0)],
@@ -2009,7 +2193,11 @@ fn a_mathematical_integer_division_counterexample_replays_to_the_violation() {
         );
     }
     assert!(target
-        .replay(&[integer(7), integer(0)], &found, &mut TestRoot::new().exec())
+        .replay(
+            &[integer(7), integer(0)],
+            &found,
+            &mut TestRoot::new().exec()
+        )
         .unwrap()
         .unwrap()
         .is_none());
@@ -2031,8 +2219,8 @@ fn a_mathematical_integer_division_counterexample_replays_to_the_violation() {
             },
         )
     };
-    for candidate in [at.to_vec(), vec![integer(7), integer(2)]] {
-        let (record, mut _record_output_owner) = reported(candidate.clone());
+    for candidate in [copy_assignment(&at), vec![integer(7), integer(2)]] {
+        let (record, mut _record_output_owner) = reported(copy_assignment(&candidate));
         let fsl_analyze::analyze::AnalysisSettlement::Disposed(disposed) = &record.settlement
         else {
             panic!("{candidate:?}: a disposition, not {:?}", record.settlement)
@@ -2081,9 +2269,14 @@ impl ExternalProvider for Fake {
         Ok({
             let verdict = {
                 self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                self.verdict.clone()
+                copy_verdict(&self.verdict)
             };
-            answers(request, vec![verdict; request.items().len()])
+            answers(
+                request,
+                (0..request.items().len())
+                    .map(|_| copy_verdict(&verdict))
+                    .collect(),
+            )
         })
     }
 }
@@ -2171,12 +2364,13 @@ fn provider_run(
     package: &CheckedPackage,
     key: &OccurrenceKey,
 ) -> (AnalyzeRecord, fsl_foundation::budget::OutputAdmission) {
-    let target = ValueTarget::select(package, "q", key, TestRoot::new().bounds(), TestRoot::new().exec().builder());
+    let target = ValueTarget::select(package, "q", key, fixture_bounds(), fixture_storage());
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let analysis_root = TestRoot::with_cancel(&guarded());
     let record = analyze_items(
         engines,
         vec![provider_item(
@@ -2192,13 +2386,18 @@ fn provider_run(
                     index(),
                     key,
                     Some(&fsl_foundation::BackendId::new(SMT)),
-                ),
+                    fixture_bounds(),
+                    fixture_storage(),
+                )
+                .expect("bounded routing"),
+                value: crate::route::value_limits(),
                 emit: fsl_package::EmitLimits::new(u64::MAX),
                 read: fsl_package::V2ReadLimits::bounded(0),
                 selection: target,
             },
         )],
-        &guarded(),
+        analysis_root.bounds().cancel(),
+        &analysis_root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -2223,6 +2422,7 @@ fn a_provider_item_over_a_package_that_does_not_emit_settles_unsupported() {
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let analysis_root = TestRoot::with_cancel(&guarded());
     let record = analyze_items(
         &engines,
         vec![provider_item(
@@ -2238,13 +2438,24 @@ fn a_provider_item_over_a_package_that_does_not_emit_settles_unsupported() {
                     index(),
                     &key,
                     Some(&backend),
-                ),
+                    fixture_bounds(),
+                    fixture_storage(),
+                )
+                .expect("bounded routing"),
+                value: crate::route::value_limits(),
                 emit: fsl_package::EmitLimits::new(0),
                 read: fsl_package::V2ReadLimits::bounded(0),
-                selection: ValueTarget::select(&package, "q", &key, TestRoot::new().bounds(), TestRoot::new().exec().builder()),
+                selection: ValueTarget::select(
+                    &package,
+                    "q",
+                    &key,
+                    fixture_bounds(),
+                    fixture_storage(),
+                ),
             },
         )],
-        &guarded(),
+        analysis_root.bounds().cancel(),
+        &analysis_root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -2372,6 +2583,7 @@ fn an_unnamed_single_candidate_item_is_sent_without_backend_at_its_request_posit
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let analysis_root = TestRoot::new();
     let records = analyze_items(
         &engines,
         vec![provider_item(
@@ -2387,13 +2599,24 @@ fn an_unnamed_single_candidate_item_is_sent_without_backend_at_its_request_posit
                     at,
                     &key,
                     None,
-                ),
+                    fixture_bounds(),
+                    fixture_storage(),
+                )
+                .expect("bounded routing"),
+                value: crate::route::value_limits(),
                 emit: fsl_package::EmitLimits::new(u64::MAX),
                 read: fsl_package::V2ReadLimits::bounded(0),
-                selection: ValueTarget::select(&package, "q", &key, TestRoot::new().bounds(), TestRoot::new().exec().builder()),
+                selection: ValueTarget::select(
+                    &package,
+                    "q",
+                    &key,
+                    fixture_bounds(),
+                    fixture_storage(),
+                ),
             },
         )],
-        &Cancel::new(),
+        analysis_root.bounds().cancel(),
+        &analysis_root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -2434,7 +2657,7 @@ fn a_provider_counterexample_that_replays_settles_refuted_and_a_proof_settles_pr
     let key = only_scalar_key(&package, "q");
     let at = vec![integer(1_i128 << 100), integer(0)];
     let (engines, calls) = engines_with_provider(ProviderVerdict::Refuted {
-        counterexample: at.clone(),
+        counterexample: copy_assignment(&at),
     });
     let (record, mut _record_output_owner) = provider_run(&engines, &package, &key);
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
@@ -2490,7 +2713,7 @@ fn a_provider_counterexample_that_does_not_replay_is_not_refuted() {
         vec![Value::Boolean(true), integer(0)],
     ] {
         let (engines, calls) = engines_with_provider(ProviderVerdict::Refuted {
-            counterexample: counterexample.clone(),
+            counterexample: copy_assignment(&counterexample),
         });
         let (record, mut _record_output_owner) = provider_run(&engines, &package, &key);
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
@@ -2636,9 +2859,14 @@ impl ExternalProvider for Cancelling {
         Ok({
             let verdict = {
                 cancel.cancel(filament_exact::CancelCause::Deadline);
-                self.0.clone()
+                copy_verdict(&self.0)
             };
-            answers(request, vec![verdict; request.items().len()])
+            answers(
+                request,
+                (0..request.items().len())
+                    .map(|_| copy_verdict(&verdict))
+                    .collect(),
+            )
         })
     }
 }
@@ -2652,11 +2880,11 @@ fn a_provider_item_stopped_by_the_case_budget_or_cancellation_is_incomplete() {
     let key = only_scalar_key(&package, "q");
     let at = vec![integer(1_i128 << 100), integer(0)];
     let refuted = ProviderVerdict::Refuted {
-        counterexample: at.clone(),
+        counterexample: copy_assignment(&at),
     };
 
     let (engines, _) = engines_under(
-        refuted.clone(),
+        copy_verdict(&refuted),
         smt_descriptor_of(
             Mode::Unbounded,
             fsl_route::ProviderOrigin::Linked,
@@ -2678,15 +2906,16 @@ fn a_provider_item_stopped_by_the_case_budget_or_cancellation_is_incomplete() {
     );
     assert!(record.value_check.is_none());
 
-    let (engines, calls) = engines_with_provider(refuted.clone());
-    let cancel = Cancel::new();
-    cancel.cancel(filament_exact::CancelCause::Deadline);
-    let target = ValueTarget::select(&package, "q", &key, TestRoot::new().bounds(), TestRoot::new().exec().builder());
+    let (engines, calls) = engines_with_provider(copy_verdict(&refuted));
+    let fixture = fsl_replay_base::test_support::FixtureContext::new().with_deadline();
+    let cancel = fixture.bounds().cancel();
+    let target = ValueTarget::select(&package, "q", &key, fixture_bounds(), fixture_storage());
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let analysis_root = TestRoot::with_cancel(cancel);
     let record = analyze_items(
         &engines,
         vec![provider_item(
@@ -2702,13 +2931,18 @@ fn a_provider_item_stopped_by_the_case_budget_or_cancellation_is_incomplete() {
                     index(),
                     &key,
                     Some(&fsl_foundation::BackendId::new(SMT)),
-                ),
+                    fixture_bounds(),
+                    fixture_storage(),
+                )
+                .expect("bounded routing"),
+                value: crate::route::value_limits(),
                 emit: fsl_package::EmitLimits::new(u64::MAX),
                 read: fsl_package::V2ReadLimits::bounded(0),
                 selection: target,
             },
         )],
-        &cancel,
+        analysis_root.bounds().cancel(),
+        &analysis_root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )

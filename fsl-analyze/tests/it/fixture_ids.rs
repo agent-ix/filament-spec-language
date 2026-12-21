@@ -5,33 +5,45 @@
 use filament_exact::{
     EffectiveId, NodeKey, OriginalDeclarationKey, PathSegment, UniverseId, VariantId,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_key, fixture_storage};
 
 /// A structural fixture node identity named by `seed`.
 pub(crate) fn node_key(seed: impl AsRef<[u8]>) -> NodeKey {
-    NodeKey::new(
+    fixture_key(
         "fixture",
         vec![PathSegment::Text(format!("{:?}", seed.as_ref()))],
         0,
     )
-    .expect("a fixture node identity is well formed")
 }
 
 /// A structural fixture effective declaration identity named by `seed`.
 pub(crate) fn effective_id(seed: impl AsRef<[u8]>) -> EffectiveId {
-    EffectiveId::new(
-        None,
-        OriginalDeclarationKey::new("fixture", format!("{:?}", seed.as_ref())),
+    let original = OriginalDeclarationKey::construct(
+        "fixture".to_owned(),
+        format!("{:?}", seed.as_ref()),
+        fixture_bounds(),
+        fixture_storage(),
     )
+    .expect("bounded declaration identity");
+    EffectiveId::construct(None, original, fixture_bounds(), fixture_storage())
+        .expect("bounded effective identity")
 }
 
 /// A structural fixture universe identity named by `seed`.
 pub(crate) fn universe_id(seed: impl AsRef<[u8]>) -> UniverseId {
-    UniverseId::new(node_key(seed))
+    UniverseId::construct(node_key(seed), fixture_bounds(), fixture_storage())
+        .expect("bounded universe identity")
 }
 
 /// A structural fixture variant identity of `seed`'s node.
 pub(crate) fn variant_id(seed: impl AsRef<[u8]>) -> VariantId {
-    VariantId::new(node_key(seed), "case").expect("a fixture variant case is non-empty")
+    VariantId::construct(
+        node_key(seed),
+        "case".to_owned(),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("a fixture variant case is non-empty")
 }
 
 /// A structural fixture obligation identity.
@@ -56,7 +68,13 @@ pub(crate) fn evidence_document(
     let over = match (parameter, evidence.over().first()) {
         (Some(parameter), Some(instance)) => Some(
             system
-                .written_reference(parameter.object().clone(), instance)
+                .written_reference(
+                    parameter.object().clone(),
+                    instance,
+                    fixture_bounds(),
+                    fixture_storage(),
+                )
+                .expect("bounded instance reference")
                 .expect("the instance has a reference"),
         ),
         _ => None,

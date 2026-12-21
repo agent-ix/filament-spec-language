@@ -347,23 +347,25 @@ fn a_constrained_store_buffer_run_settles_constraint_reached() {
         "{accounting}"
     );
     assert_eq!(accounting["limits"]["max_store_buffer"], 2, "{accounting}");
-    let cancellation_slot =
-        std::sync::Arc::new(std::sync::Mutex::new(None::<filament_exact::Cancel>));
-    let cancellation_polls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let observer_slot = cancellation_slot.clone();
-    let observed_polls = cancellation_polls.clone();
-    let cancelled = filament_exact::Cancel::observing(move || {
-        if observed_polls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= 16 {
-            if let Some(cancel) = observer_slot
-                .lock()
-                .expect("cancellation slot lock")
-                .as_ref()
-            {
-                cancel.cancel(filament_exact::CancelCause::Requested);
-            }
+    struct CancelAfterNegotiation<'a>(&'a filament_exact::Cancel);
+
+    impl fsl_analyze::analyze::document::Negotiate for CancelAfterNegotiation<'_> {
+        fn negotiate(
+            &self,
+            item: &fsl_analyze::analyze::ClaimItem,
+            candidates: &fsl_route::CandidateOutcome,
+        ) -> (
+            fsl_route::routing::RouteDisposition,
+            Option<fsl_analyze::analyze::DispositionDiagnostic>,
+        ) {
+            let negotiated = fsl_analyze::analyze::document::Negotiate::negotiate(
+                &crate::analyze_cli_support::Fr290, item, candidates,
+            );
+            self.0.cancel(filament_exact::CancelCause::Requested);
+            negotiated
         }
-    });
-    *cancellation_slot.lock().expect("cancellation slot lock") = Some(cancelled.clone());
+    }
+    let cancelled = fsl_replay_base::test_support::prelude::FixtureContext::new();
     let (cancelled_ws, cancelled_path) = native_workspace("protocol-constraint-cancelled");
     let mut cancelled_request: Value = serde_json::from_slice(
         &std::fs::read(&cancelled_path).expect("copied native cancellation request"),
@@ -385,9 +387,10 @@ fn a_constrained_store_buffer_run_settles_constraint_reached() {
         &cancelled_path,
         None,
         Some(1024),
-        &cancelled,
+        cancelled.bounds().cancel(),
+        &CancelAfterNegotiation(cancelled.bounds().cancel()),
     );
-    assert!(cancellation_polls.load(std::sync::atomic::Ordering::Relaxed) > 16);
+    assert_eq!(cancelled.bounds().cancel().cause(), Some(filament_exact::CancelCause::Requested));
     let cancelled_item = &cancelled_document["items"][0];
     assert_eq!(
         cancelled_item["record"]["result"], "incomplete",

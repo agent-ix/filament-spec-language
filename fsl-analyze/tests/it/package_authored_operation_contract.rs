@@ -419,7 +419,7 @@ fn package_bound_contracts_preserve_missing_abstraction_provenance() {
                 owner, &claim, fixture.bounds(), fixture.storage(),
             ).expect("the package selection fits fixture limits");
             if typed && population_bound {
-                assert_eq!(package.unwrap(), source.clone().unwrap());
+                assert_eq!(package.as_ref().unwrap(), source.as_ref().unwrap());
                 assert!(source.as_ref().unwrap().bound());
             } else {
                 assert!(matches!(
@@ -518,7 +518,10 @@ fn package_replay_recomputes_a_preserved_invariant_instead_of_trusting_a_forged_
                         fsl_replay::contract_check::ContractExecution {
                             operation: execution.operation.clone(),
                             transition: execution.transition.clone(),
-                            subject: execution.subject.clone(),
+                            subject: execution.subject.as_ref().map(|subject| {
+                                subject.checked_copy(ctx.bounds(), ctx.builder())
+                                    .expect("the fixture subject copies within limits")
+                            }),
                             context: execution.context.clone(),
                             abstract_arguments: execution.abstract_arguments.as_ref().map(
                                 |(declaration, values)| (
@@ -631,15 +634,24 @@ fn authored_requests_authenticate_the_full_selection_before_check_and_received_r
                 .expect("the original selection fits fixture bounds")
                 .unwrap()
             };
-            let low = selected("Low");
-            let small = selected("Small");
-            let mut wrong_target = low.clone();
-            wrong_target.target = small.target;
-            let mut wrong_bound = low.clone();
-            wrong_bound.bound = !low.bound;
-            let mut wrong_form = low.clone();
-            wrong_form.form = fsl_replay::contract_check::ContractForm::Clause;
-            for claim in [wrong_target, wrong_bound, wrong_form] {
+            let wrong_target = || {
+                let mut wrong = selected("Low");
+                wrong.target = selected("Small").target;
+                wrong
+            };
+            let wrong_bound = || {
+                let mut wrong = selected("Low");
+                wrong.bound = !wrong.bound;
+                wrong
+            };
+            let wrong_form = || {
+                let mut wrong = selected("Low");
+                wrong.form = fsl_replay::contract_check::ContractForm::Clause;
+                wrong
+            };
+            let forgeries: [&dyn Fn() -> fsl_replay::contract_check::ContractClaim; 3] =
+                [&wrong_target, &wrong_bound, &wrong_form];
+            for forged_claim in forgeries {
                 let request = || {
                     let mut subject = world.subject(&["a"]).simulation;
                     if let Some(owner) = owner {
@@ -648,7 +660,7 @@ fn authored_requests_authenticate_the_full_selection_before_check_and_received_r
                     ContractRequest {
                         package: owner.is_none().then_some(&world.package),
                         input: None,
-                        claim: claim.clone(),
+                        claim: forged_claim(),
                         subject,
                         abstract_subject: None,
                         max_cases: None,
@@ -877,12 +889,14 @@ fn foreign_source_owners_cannot_answer_a_bound_request_before_subject_authentica
         clause.claim().clone(),
     );
     let fixture = FixtureContext::new();
-    let claim = fsl_engine_kernel::contract_selection::select_contract(
-        &foreign.package, &occurrence, fixture.bounds(), fixture.storage(),
-    )
-    .expect("the foreign selection fits fixture bounds")
-    .unwrap();
-    assert!(claim.bound());
+    let foreign_claim = || {
+        fsl_engine_kernel::contract_selection::select_contract(
+            &foreign.package, &occurrence, fixture.bounds(), fixture.storage(),
+        )
+        .expect("the foreign selection fits fixture bounds")
+        .unwrap()
+    };
+    assert!(foreign_claim().bound());
     with_owner(&foreign, |foreign_owner| {
         for owner in [None, Some(foreign_owner)] {
             assert_eq!(
@@ -897,7 +911,7 @@ fn foreign_source_owners_cannot_answer_a_bound_request_before_subject_authentica
             let request = ContractRequest {
                 package: owner.is_none().then_some(&foreign.package),
                 input: None,
-                claim: claim.clone(),
+                claim: foreign_claim(),
                 subject,
                 abstract_subject: None,
                 max_cases: None,
@@ -930,7 +944,7 @@ fn foreign_source_owners_cannot_answer_a_bound_request_before_subject_authentica
                         package: (!explicit_input).then_some(&foreign.package),
                         input: explicit_input
                             .then_some(ContractInput::SourcePackage(&foreign.package)),
-                        claim: claim.clone(),
+                        claim: foreign_claim(),
                         subject,
                         abstract_subject: None,
                         max_cases: None,

@@ -62,8 +62,8 @@ pub(crate) type Certificate = ZoneCertificate<OccurrenceKey>;
 pub(crate) type Stored = fsl_replay::StoredZoneCertificate<OccurrenceKey>;
 
 /// The checker's reading of a stored certificate.
-pub(crate) fn checked(stored: Stored) -> Certificate {
-    fsl_replay::read_stored_certificate(&stored, &TestRoot::new().exec()).expect("a matrix")
+pub(crate) fn checked(stored: &Stored) -> Certificate {
+    fsl_replay::read_stored_certificate(stored, &TestRoot::new().exec()).expect("a matrix")
 }
 
 pub(crate) fn claim_of<'a>(
@@ -80,6 +80,16 @@ pub(crate) fn claim_of<'a>(
         .expect("the claim")
 }
 
+pub(crate) fn occurrence_of(world: &World, name: &str) -> OccurrenceKey {
+    fsl_semantics::source::schedule_claim_occurrence(
+        claim_of(world, name),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("bounded occurrence")
+    .expect("the claim's occurrence")
+}
+
 /// The entrywise upper bound of two canonical zones: a convex zone holding
 /// both.
 fn hull(left: &Zone, right: &Zone) -> Zone {
@@ -92,8 +102,13 @@ fn hull(left: &Zone, right: &Zone) -> Zone {
             let a = left.bound(i, j, &exec).expect("bound");
             let b = right.bound(i, j, &exec).expect("bound");
             cells.push(match (a, b) {
-                (Some(a), Some(b)) => Some(if fixture_integer_less(&b.0, &a.0)
-                    || (a.0 == b.0 && (!a.1 || b.1)) { a } else { b }),
+                (Some(a), Some(b)) => Some(
+                    if fixture_integer_less(&b.0, &a.0) || (a.0 == b.0 && (!a.1 || b.1)) {
+                        a
+                    } else {
+                        b
+                    },
+                ),
                 _ => None,
             });
         }
@@ -124,13 +139,19 @@ fn producer_zone(zone: &fsl_analyze::zone_check::Dbm) -> Zone {
     }
     let transported = Zone::from_matrix(
         zone.dim(),
-        cells.iter().map(|cell| cell.as_ref().map(|(value, strict)| (value.fixture_copy(), *strict))),
+        cells.iter().map(|cell| {
+            cell.as_ref()
+                .map(|(value, strict)| (value.fixture_copy(), *strict))
+        }),
         &exec,
-    ).expect("producer DBM has canonical shape");
+    )
+    .expect("producer DBM has canonical shape");
     for row in 0..zone.dim() {
         for column in 0..zone.dim() {
             assert_eq!(
-                transported.bound(row, column, &exec).expect("transported cell"),
+                transported
+                    .bound(row, column, &exec)
+                    .expect("transported cell"),
                 cells[row * zone.dim() + column],
                 "transport must not normalize a producer cell"
             );
@@ -221,8 +242,10 @@ fn producer_member(
     let root = TestRoot::new();
     let exec = root.exec();
     let rows = fsl_analyze::task_admission::product::queue_bounds(
-        automaton.product().plan().task_set, exec.route(),
-    ).expect("the queue bounds fit")?;
+        automaton.product().plan().task_set,
+        exec.route(),
+    )
+    .expect("the queue bounds fit")?;
     let clocks = automaton.clocks();
     let ceilings = clocks
         .iter()
@@ -242,7 +265,8 @@ fn producer_member(
         &fixture_integer_value(1),
         fixture_bounds(),
         fixture_storage(),
-    ).expect("a bounded fixture scale");
+    )
+    .expect("a bounded fixture scale");
     let diagonals = automaton
         .diagonals()
         .iter()
@@ -304,14 +328,13 @@ fn build_with_expected_refusal(
     let written = fsl_analyze::zone_check::task_product_certificate(
         &automaton,
         &graph,
-        fsl_semantics::source::schedule_claim_occurrence(claim_of(world, claim_name), TestRoot::new().bounds(), TestRoot::new().exec().builder())
-            .expect("authored claim occurrence"),
+        occurrence_of(world, claim_name),
         &exec,
     );
     let Some(expected) = expected_refusal else {
         return Built {
             certificate: checked(
-                written.expect("the honest independent producer writes the certificate"),
+                &written.expect("the honest independent producer writes the certificate"),
             ),
             quotient,
             edges: BTreeMap::new(),
@@ -394,8 +417,7 @@ fn build_with_expected_refusal(
         .map(|initial| node_of_key[&initial.key])
         .collect();
     let member = producer_member(&automaton, &graph).expect("a finite product");
-    let occurrence = fsl_semantics::source::schedule_claim_occurrence(claim_of(world, claim_name), TestRoot::new().bounds(), TestRoot::new().exec().builder())
-        .expect("the claim's occurrence");
+    let occurrence = occurrence_of(world, claim_name);
     let certificate = ZoneCertificate {
         obligation: occurrence,
         scale,
@@ -555,7 +577,9 @@ pub(crate) fn accounted_verdict(
         },
         &certificate.obligation,
         certificate,
-        limits, &mut TestRoot::with_cancel(&cancel).exec())
+        limits,
+        &mut TestRoot::with_cancel(&cancel).exec(),
+    )
 }
 
 fn verdict_with(
@@ -582,7 +606,9 @@ fn verdict_with(
         },
         &certificate.obligation,
         certificate,
-        limits, &mut TestRoot::with_cancel(&cancel).exec())
+        limits,
+        &mut TestRoot::with_cancel(&cancel).exec(),
+    )
 }
 
 fn assert_task_rejection(
@@ -956,7 +982,10 @@ fn the_certificate_is_the_reachable_closure() {
         let copy = CertNode {
             state_key: first.state_key.clone(),
             automaton_state: first.automaton_state,
-            zone: first.zone.copy(&TestRoot::new().exec()).expect("the fixture zone copies"),
+            zone: first
+                .zone
+                .copy(&TestRoot::new().exec())
+                .expect("the fixture zone copies"),
             locked: first.locked,
             product: first.product,
         };
@@ -1052,8 +1081,14 @@ fn a_node_that_does_not_cover_is_rejected() {
     let initial = built.certificate.initials[0];
     let result = edit(&world, "SFp", |c| {
         let zone = &mut c.nodes[initial].zone;
-        zone.constrain(0, 1, &fixture_integer_value(-1), false, &TestRoot::new().exec())
-            .expect("constrain");
+        zone.constrain(
+            0,
+            1,
+            &fixture_integer_value(-1),
+            false,
+            &TestRoot::new().exec(),
+        )
+        .expect("constrain");
     });
     assert_task_rejection(
         rejected(result),
@@ -1090,7 +1125,8 @@ fn a_node_that_does_not_cover_is_rejected() {
                 cells.push(zone.bound(i, j, &TestRoot::new().exec()).expect("bound"));
             }
         }
-        c.nodes[last].zone = Zone::from_matrix(dim, cells, &TestRoot::new().exec()).expect("matrix");
+        c.nodes[last].zone =
+            Zone::from_matrix(dim, cells, &TestRoot::new().exec()).expect("matrix");
     });
     assert_task_rejection(
         rejected(swapped),
@@ -1201,7 +1237,9 @@ fn an_edf_tie_dispatches_the_canonically_first_task() {
     wire.as_object_mut()
         .unwrap()
         .insert("policy".to_owned(), serde_json::json!("fixed-priority"));
-    assert!(fsl_replay::task_product_from_wire(&wire).expect("the fixture wire fits").is_err());
+    assert!(fsl_replay::task_product_from_wire(&wire)
+        .expect("the fixture wire fits")
+        .is_err());
 }
 
 /// ADR-026 TD-6 on the quotient: a `locked` node that reaches time
@@ -1256,9 +1294,7 @@ fn a_mixed_criticality_set_is_certificate_unchecked() {
          schedulable DFp on D under fixed_priority;\n",
     );
     let mut certificate = build(&solo(), "SFp").certificate;
-    certificate.obligation =
-        fsl_semantics::source::schedule_claim_occurrence(claim_of(&world, "DFp"), TestRoot::new().bounds(), TestRoot::new().exec().builder())
-            .expect("occurrence");
+    certificate.obligation = occurrence_of(&world, "DFp");
     assert_task_verdict(
         verdict(
             &world,
@@ -1299,12 +1335,12 @@ fn no_release_certificate(world: &World, claim_name: &str) -> Certificate {
     let product = TaskProductSystem::new(timed, claim_name, &exec).expect("checked task product");
     fsl_analyze::zone_check::no_release_task_product_certificate(
         &product,
-        fsl_semantics::source::schedule_claim_occurrence(claim_of(world, claim_name), TestRoot::new().bounds(), TestRoot::new().exec().builder())
-            .expect("authored claim occurrence"),
+        occurrence_of(world, claim_name),
         fsl_analyze::zone_check::ZoneCheckLimits::default(),
         &mut exec,
     )
     .expect("the independent producer closes the source")
+    .as_ref()
     .map(checked)
     .expect("the honest no-release proof is available")
 }
@@ -1318,8 +1354,7 @@ fn forged_no_release_certificate(world: &World, claim_name: &str) -> Certificate
     assert!(
         fsl_analyze::zone_check::no_release_task_product_certificate(
             &product,
-            fsl_semantics::source::schedule_claim_occurrence(claim_of(world, claim_name), TestRoot::new().bounds(), TestRoot::new().exec().builder())
-                .expect("authored claim occurrence"),
+            occurrence_of(world, claim_name),
             fsl_analyze::zone_check::ZoneCheckLimits::default(),
             &mut exec,
         )
@@ -1329,14 +1364,14 @@ fn forged_no_release_certificate(world: &World, claim_name: &str) -> Certificate
     );
     let automaton = TaskAutomaton::new(&product, &exec).expect("checked task automaton");
     let (location, _) = automaton.initial(&mut exec).expect("initial").remove(0);
-    let rows = fsl_analyze::task_admission::product::queue_bounds(product.plan().task_set, exec.route())
-        .expect("the queue bounds fit")
-        .expect("queue bounds");
+    let rows =
+        fsl_analyze::task_admission::product::queue_bounds(product.plan().task_set, exec.route())
+            .expect("the queue bounds fit")
+            .expect("queue bounds");
     let source_clocks = automaton.source_clocks();
     let dim = source_clocks + 1;
     ZoneCertificate {
-        obligation: fsl_semantics::source::schedule_claim_occurrence(claim_of(world, claim_name), TestRoot::new().bounds(), TestRoot::new().exec().builder())
-            .expect("occurrence"),
+        obligation: occurrence_of(world, claim_name),
         scale: fixture_integer_value(1),
         lu_bounds: fsl_replay::LuBounds {
             lower: vec![None; source_clocks],
@@ -1411,8 +1446,18 @@ fn a_no_release_closure_is_accepted_only_when_no_release_is_reachable() {
         malformed_member(),
         format_args!("ZC-27"),
     );
-    certificate.task_product.as_mut().unwrap().time_progress.live_job_cap = 0;
-    certificate.task_product.as_mut().unwrap().queue_bounds.clear();
+    certificate
+        .task_product
+        .as_mut()
+        .unwrap()
+        .time_progress
+        .live_job_cap = 0;
+    certificate
+        .task_product
+        .as_mut()
+        .unwrap()
+        .queue_bounds
+        .clear();
     assert_task_rejection(
         rejected(verdict(
             &world,
@@ -1498,7 +1543,9 @@ pub(crate) fn forged_deadline_miss_certificate(world: &World, claim_name: &str) 
     let [(location, _)] = initial.as_slice() else {
         panic!("the fixture has one source state");
     };
-    let successors = automaton.successors(location, &mut exec).expect("the release");
+    let successors = automaton
+        .successors(location, &mut exec)
+        .expect("the release");
     let [release] = successors.edges.as_slice() else {
         panic!("the fixture has one release operation");
     };
@@ -1578,7 +1625,8 @@ pub(crate) fn forged_deadline_miss_certificate(world: &World, claim_name: &str) 
         .map(|key| CertNode {
             state_key: fsl_eval::simulation::StateKey::from_canonical_bytes(key.into_bytes()),
             automaton_state: 0,
-            zone: Zone::universe(automaton.clocks().len() + 1, &exec).expect("the fixture zone fits"),
+            zone: Zone::universe(automaton.clocks().len() + 1, &exec)
+                .expect("the fixture zone fits"),
             locked: false,
             product: None,
         })
@@ -1648,8 +1696,7 @@ pub(crate) fn forged_deadline_miss_certificate(world: &World, claim_name: &str) 
     )
     .expect("singleton fixed work");
     ZoneCertificate {
-        obligation: fsl_semantics::source::schedule_claim_occurrence(claim_of(world, claim_name), TestRoot::new().bounds(), TestRoot::new().exec().builder())
-            .expect("claim occurrence"),
+        obligation: occurrence_of(world, claim_name),
         scale: fixture_integer_value(1),
         lu_bounds: fsl_replay::LuBounds {
             lower: Vec::new(),
@@ -1996,7 +2043,9 @@ fn a_union_of_two_regions_covers_a_successor_in_either_and_one_region_does_not()
         format_args!("task-product certificate"),
     );
     let reduced = edit(&world, claim, |c| {
-        c.nodes[node].zone = first.copy(&TestRoot::new().exec()).expect("the fixture zone copies");
+        c.nodes[node].zone = first
+            .copy(&TestRoot::new().exec())
+            .expect("the fixture zone copies");
     });
     let (rule, at) = rejected(reduced);
     assert_eq!(rule, CertificateRule::SuccessorMissing);
@@ -2156,7 +2205,10 @@ fn a_node_not_closed_under_delay_is_successor_missing_at_itself() {
         })
         .expect("a node with one entry region and delay successors");
     let narrowed = edit(&world, "SFp", |c| {
-        c.nodes[node].zone = quotient.vertices[entry].zone.copy(&TestRoot::new().exec()).expect("the fixture zone copies");
+        c.nodes[node].zone = quotient.vertices[entry]
+            .zone
+            .copy(&TestRoot::new().exec())
+            .expect("the fixture zone copies");
     });
     assert_task_rejection(
         rejected(narrowed),

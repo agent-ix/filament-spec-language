@@ -4,6 +4,7 @@
 //! undefined `terminal when` as one declaration on the source route and on
 //! the package route, which agree.
 
+use crate::route::TestRoot;
 use filament_exact::Cancel;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -13,7 +14,6 @@ use fsl_analyze::analyze::{
     TemporalItem,
 };
 use fsl_analyze::model_check::{check_state_graph, StateGraphItem, StateGraphRequest};
-use crate::route::TestRoot;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem, PackageModelInput,
@@ -21,19 +21,19 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::RequestIndex;
-use fsl_model_intake::package_input;
 use fsl_package::{BarePackage, BareSupply, CheckedPackage, EmitLimits, V2ReadLimits};
 use fsl_replay::ModelCheckLimits;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use fsl_route::request::ItemKind;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, ObservationLimits};
 use ix_trace_rs::trace;
 
-use crate::model_settle_support::{handoff_package, Handoff};
 use crate::hyper_world::{
     declarations, document, key, other_document, other_key, snapshot, unit_text_with_functions,
     Vault,
 };
+use crate::model_settle_support::{handoff_package, Handoff};
 
 /// Each vault steps once to `l = i` while `l = 0`, so it is terminal at `l = 1`.
 const CONTRACTS: &str = "pre Fresh using v on V::Vault::step { self.l = 0 }\n\
@@ -105,7 +105,12 @@ fn two_models(terminals: &str) -> Two {
         text,
         source,
         package: CheckedPackage::link(graph),
-        packages: fsl_model_intake::package_input(documents.iter().copied()).unwrap(),
+        packages: fsl_model_intake::package_input(
+            documents.iter().copied(),
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .unwrap(),
         snapshots,
         initial: vec![start],
         reads_other: true,
@@ -214,7 +219,12 @@ fn one_identity_with(
         text,
         source,
         package: CheckedPackage::link(graph),
-        packages: fsl_model_intake::package_input(documents.iter().copied()).unwrap(),
+        packages: fsl_model_intake::package_input(
+            documents.iter().copied(),
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .unwrap(),
         snapshots,
         initial: vec![start],
         vault_keys: vaults.iter().map(|(key, _)| (*key).to_owned()).collect(),
@@ -277,16 +287,24 @@ fn classes(system: &ModelSystem<'_>) -> Vec<(Vec<u8>, TerminalClass)> {
         let key = system
             .state_key(
                 &state,
-                filament_semantic_value::identity_limits::IdentityLimits::default(), &TestRoot::new().exec())
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &TestRoot::new().exec(),
+            )
             .expect("a state key")
             .0;
         if seen.contains(&key) {
             continue;
         }
         seen.push(key.clone());
-        let expansion = system.successors(&state, &mut TestRoot::new().exec()).expect("expands");
+        let expansion = system
+            .successors(&state, &mut TestRoot::new().exec())
+            .expect("expands");
         let class = system
-            .terminal_class(&state, !expansion.successors.is_empty(), &mut TestRoot::new().exec())
+            .terminal_class(
+                &state,
+                !expansion.successors.is_empty(),
+                &mut TestRoot::new().exec(),
+            )
             .expect("the class reads");
         classes.push((key, class));
         queue.extend(expansion.successors.into_iter().map(|(_, next)| next));
@@ -312,8 +330,13 @@ fn package_state_graph_value(
     assert_eq!(selections.len(), 2, "two selected model identities");
     assert_ne!(selections[0].identity, selections[1].identity);
     let bare = handoff.bare();
-    let input = PackageModelInput::of(&bare, &world.packages, ModelNormalizationLimits::default())
-        .expect("the strict package read reconstructs model and claim inputs");
+    let input = PackageModelInput::of(
+        &bare,
+        &world.packages,
+        ModelNormalizationLimits::default(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("the strict package read reconstructs model and claim inputs");
     let checked = world
         .package
         .checked()
@@ -323,7 +346,12 @@ fn package_state_graph_value(
         .expect("source claim is checked");
     let occurrence = checked.occurrence().expect("claim occurrence");
     let package_claim = input
-        .state_graph_claim(occurrence, CheckingLimits::default().nodes())
+        .state_graph_claim(
+            occurrence,
+            CheckingLimits::default().nodes(),
+            fixture_bounds(),
+            fixture_storage(),
+        )
         .expect("package claim reconstructs from the checked occurrence");
     assert_eq!(package_claim.occurrence(), checked.occurrence());
     assert_eq!(input.input().model_selections.len(), 2);
@@ -353,7 +381,6 @@ fn package_state_graph_value(
             retained: None,
         },
         output_owner,
-        &Cancel::new(),
         &mut TestRoot::new().exec(),
     )
     .unwrap_or_else(|error| panic!("direct package state-graph check failed: {error:?}"));
@@ -364,6 +391,8 @@ fn package_state_graph_value(
         world.binding(),
         AnalyzeLimits::published(DeadlineSupply::Unbounded),
         occurrence,
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the package route rebuilds this claim")
     .configured(TemporalItem {
@@ -371,10 +400,12 @@ fn package_state_graph_value(
         ..TemporalItem::default()
     })
     .item(RequestIndex::new(0));
+    let analysis_root = TestRoot::new();
     let record = analyze_items(
         &Engines::fsl().expect("the linked engines admit"),
         vec![item],
-        &Cancel::new(),
+        analysis_root.bounds().cancel(),
+        &analysis_root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         output_owner,
     )
@@ -438,13 +469,8 @@ fn source_state_graph_run(
         seed: None,
         retained: None,
     };
-    check_state_graph(
-        request,
-        output_owner,
-        &Cancel::new(),
-        &mut TestRoot::new().exec(),
-    )
-    .expect("the source state graph runs")
+    check_state_graph(request, output_owner, &mut TestRoot::new().exec())
+        .expect("the source state graph runs")
 }
 
 /// The one unknown terminal is discovered by the fixture's one transition;
@@ -457,7 +483,7 @@ fn assert_terminal_node_is_the_only_open_successor(
         world.simulation(ModelCheckInput::source(&world.package)),
         &mut TestRoot::new().exec(),
     )
-        .expect("the source model system admits");
+    .expect("the source model system admits");
     let unknown_terminal = classes(&system)
         .into_iter()
         .filter(|(_, class)| matches!(class, TerminalClass::Undecided { .. }))
@@ -587,7 +613,9 @@ fn terminal_state_graph_settlements_match_strict_package_claim_route() {
                 );
                 assert_eq!(package_record.method(), "explicit-state");
                 crate::state_graph::assert_end_fields(
-                    package_record.end().expect("the completed native run has an end"),
+                    package_record
+                        .end()
+                        .expect("the completed native run has an end"),
                     &fsl_replay::RunEnd::Completed,
                     &mut graph_output_owner,
                 );
@@ -718,15 +746,23 @@ fn two_models_read_their_terminals_in_selection_identity_order_on_both_routes() 
         let world = two_models(&terminals);
         let handoff = handoff(&world);
         let bare = handoff.bare();
-        let input =
-            PackageModelInput::of(&bare, &world.packages, ModelNormalizationLimits::default())
-                .expect("the package route reads both terminals");
-        let over_source = ModelSystem::new(world.simulation(
-            fsl_eval::simulation::model::ModelCheckInput::source(&world.package),
-        ), &mut TestRoot::new().exec())
+        let input = PackageModelInput::of(
+            &bare,
+            &world.packages,
+            ModelNormalizationLimits::default(),
+            &mut V2ReadLimits::fixture().native_join_budget(),
+        )
+        .expect("the package route reads both terminals");
+        let over_source = ModelSystem::new(
+            world.simulation(fsl_eval::simulation::model::ModelCheckInput::source(
+                &world.package,
+            )),
+            &mut TestRoot::new().exec(),
+        )
         .expect("the source admits");
         let over_bytes =
-            ModelSystem::new(world.simulation(input.input()), &mut TestRoot::new().exec()).expect("the package admits");
+            ModelSystem::new(world.simulation(input.input()), &mut TestRoot::new().exec())
+                .expect("the package admits");
         let (from_source, from_bytes) = (classes(&over_source), classes(&over_bytes));
         assert_eq!(from_bytes, from_source, "{terminals}");
         assert!(
@@ -770,7 +806,8 @@ fn an_undefined_terminal_of_two_models_runs_and_replays_as_on_the_source_route()
         .expect("a selection")
         .clone();
     let claim = OccurrenceKey::generated(
-        fsl_semantics::check::model_root_key(&selection).expect("the model root"),
+        fsl_semantics::check::model_root_key(&selection, fixture_bounds(), fixture_storage())
+            .expect("the model root"),
     );
     let form = TemporalItem {
         item_kind: ItemKind::DeadlockFreedom,
@@ -785,13 +822,20 @@ fn an_undefined_terminal_of_two_models_runs_and_replays_as_on_the_source_route()
             &world.source,
             &claim,
             &form,
+            &TestRoot::new().exec(),
         )
+        .expect("bounded deadlock selection")
         .expect("the derived target is formed")
     };
     let handoff = handoff(&world);
     let bare = handoff.bare();
-    let input = PackageModelInput::of(&bare, &world.packages, ModelNormalizationLimits::default())
-        .expect("the package route reads both terminals");
+    let input = PackageModelInput::of(
+        &bare,
+        &world.packages,
+        ModelNormalizationLimits::default(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("the package route reads both terminals");
     let package_item = || {
         PackageDeadlockSubject::new(
             &input,
@@ -801,12 +845,14 @@ fn an_undefined_terminal_of_two_models_runs_and_replays_as_on_the_source_route()
             AnalyzeLimits::published(DeadlineSupply::Unbounded),
             &claim,
             &form,
+            &TestRoot::new().exec(),
         )
+        .expect("bounded package deadlock selection")
         .model_item()
     };
     let check = |item: fsl_analyze::analyze::ModelItem<'_>| {
         let root = TestRoot::with_limits(item.value, &Cancel::new());
-        fsl_analyze::model_check::check_model(item.request, &Cancel::new(), &mut root.exec())
+        fsl_analyze::model_check::check_model(item.request, &mut root.exec())
     };
     let from_source = check(source_item()).expect("the source checks");
     let from_package = check(package_item()).expect("the package checks");
@@ -889,7 +935,12 @@ fn two_aliases(
         .unwrap_or_else(|refusals| panic!("{text}: the unit checks: {refusals:?}"));
     (
         CheckedPackage::link(graph),
-        fsl_model_intake::package_input(documents.iter().copied()).unwrap(),
+        fsl_model_intake::package_input(
+            documents.iter().copied(),
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .unwrap(),
     )
 }
 
@@ -1001,7 +1052,12 @@ fn two_aliases_of_one_identity_keep_their_terminals_apart() {
         V2ReadLimits::fixture(),
     );
     let admitted = admitted.expect("a package carries two terminal nodes on one model node");
-    let rows = fsl_package::read_terminals(&admitted, TestRoot::new().bounds(), TestRoot::new().exec().builder()).expect("the terminal rows read");
+    let rows = fsl_package::read_terminals(
+        &admitted,
+        TestRoot::new().bounds(),
+        TestRoot::new().exec().builder(),
+    )
+    .expect("the terminal rows read");
     let [first_row, second_row] = &rows[..] else {
         panic!("two terminal rows: {rows:?}");
     };
@@ -1010,7 +1066,13 @@ fn two_aliases_of_one_identity_keep_their_terminals_apart() {
     assert!(first_row.node < second_row.node);
     assert_ne!(first_row.node, second_row.node);
     assert_eq!(
-        fsl_package::read_terminal(&admitted, &second_row.model, 1, TestRoot::new().bounds(), TestRoot::new().exec().builder()),
+        fsl_package::read_terminal(
+            &admitted,
+            &second_row.model,
+            1,
+            TestRoot::new().bounds(),
+            TestRoot::new().exec().builder()
+        ),
         Ok(second_row.declaration.clone())
     );
     assert_ne!(first_row.declaration, second_row.declaration);
@@ -1071,7 +1133,8 @@ fn one_identity_undefined_terminal_keeps_key_and_source_label_across_routes() {
             .expect("the shared model identity is selected")
             .clone();
         let claim = OccurrenceKey::generated(
-            fsl_semantics::check::model_root_key(&selection).expect("the model root"),
+            fsl_semantics::check::model_root_key(&selection, fixture_bounds(), fixture_storage())
+                .expect("the model root"),
         );
         let form = TemporalItem {
             item_kind: ItemKind::DeadlockFreedom,
@@ -1086,14 +1149,20 @@ fn one_identity_undefined_terminal_keeps_key_and_source_label_across_routes() {
                 &world.source,
                 &claim,
                 &form,
+                &TestRoot::new().exec(),
             )
+            .expect("bounded deadlock selection")
             .expect("the derived target is formed")
         };
         let handoff = handoff_package(&world.package, &world.packages);
         let bare = handoff.bare();
-        let input =
-            PackageModelInput::of(&bare, &world.packages, ModelNormalizationLimits::default())
-                .expect("the package route reads both terminal nodes");
+        let input = PackageModelInput::of(
+            &bare,
+            &world.packages,
+            ModelNormalizationLimits::default(),
+            &mut V2ReadLimits::fixture().native_join_budget(),
+        )
+        .expect("the package route reads both terminal nodes");
         let package_item = || {
             PackageDeadlockSubject::new(
                 &input,
@@ -1103,12 +1172,14 @@ fn one_identity_undefined_terminal_keeps_key_and_source_label_across_routes() {
                 AnalyzeLimits::published(DeadlineSupply::Unbounded),
                 &claim,
                 &form,
+                &TestRoot::new().exec(),
             )
+            .expect("bounded package deadlock selection")
             .model_item()
         };
         let check = |item: fsl_analyze::analyze::ModelItem<'_>| {
             let root = TestRoot::with_limits(item.value, &Cancel::new());
-            fsl_analyze::model_check::check_model(item.request, &Cancel::new(), &mut root.exec())
+            fsl_analyze::model_check::check_model(item.request, &mut root.exec())
         };
         let from_source = check(source_item()).expect("the source checks");
         let from_package = check(package_item()).expect("the package checks");
@@ -1156,7 +1227,8 @@ fn one_identity_refused_terminal_is_inconclusive_and_names_done() {
         .expect("the shared model identity is selected")
         .clone();
     let claim = OccurrenceKey::generated(
-        fsl_semantics::check::model_root_key(&selection).expect("the model root"),
+        fsl_semantics::check::model_root_key(&selection, fixture_bounds(), fixture_storage())
+            .expect("the model root"),
     );
     let form = TemporalItem {
         item_kind: ItemKind::DeadlockFreedom,
@@ -1171,13 +1243,20 @@ fn one_identity_refused_terminal_is_inconclusive_and_names_done() {
             &world.source,
             &claim,
             &form,
+            &TestRoot::new().exec(),
         )
+        .expect("bounded deadlock selection")
         .expect("the derived target is formed")
     };
     let handoff = handoff_package(&world.package, &world.packages);
     let bare = handoff.bare();
-    let input = PackageModelInput::of(&bare, &world.packages, ModelNormalizationLimits::default())
-        .expect("the package route reads both terminal nodes");
+    let input = PackageModelInput::of(
+        &bare,
+        &world.packages,
+        ModelNormalizationLimits::default(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("the package route reads both terminal nodes");
     let package_item = || {
         PackageDeadlockSubject::new(
             &input,
@@ -1187,12 +1266,14 @@ fn one_identity_refused_terminal_is_inconclusive_and_names_done() {
             AnalyzeLimits::published(DeadlineSupply::Unbounded),
             &claim,
             &form,
+            &TestRoot::new().exec(),
         )
+        .expect("bounded package deadlock selection")
         .model_item()
     };
     let check = |item: fsl_analyze::analyze::ModelItem<'_>| {
         let root = TestRoot::with_limits(item.value, &Cancel::new());
-        fsl_analyze::model_check::check_model(item.request, &Cancel::new(), &mut root.exec())
+        fsl_analyze::model_check::check_model(item.request, &mut root.exec())
     };
     let from_source = check(source_item()).expect("the source check completes");
     let from_package = check(package_item()).expect("the package check completes");
@@ -1205,12 +1286,16 @@ fn one_identity_refused_terminal_is_inconclusive_and_names_done() {
         }
     ));
 
-    let source_system = ModelSystem::new(world.simulation(
-        fsl_eval::simulation::model::ModelCheckInput::source(&world.package),
-    ), &mut TestRoot::new().exec())
+    let source_system = ModelSystem::new(
+        world.simulation(fsl_eval::simulation::model::ModelCheckInput::source(
+            &world.package,
+        )),
+        &mut TestRoot::new().exec(),
+    )
     .expect("the source admits");
     let package_system =
-        ModelSystem::new(world.simulation(input.input()), &mut TestRoot::new().exec()).expect("the package admits");
+        ModelSystem::new(world.simulation(input.input()), &mut TestRoot::new().exec())
+            .expect("the package admits");
     let classify = |system: &ModelSystem<'_>| {
         let state = system
             .try_initial(&mut TestRoot::new().exec())
@@ -1218,9 +1303,15 @@ fn one_identity_refused_terminal_is_inconclusive_and_names_done() {
             .into_iter()
             .next()
             .expect("initial state");
-        let expansion = system.successors(&state, &mut TestRoot::new().exec()).expect("expands");
+        let expansion = system
+            .successors(&state, &mut TestRoot::new().exec())
+            .expect("expands");
         system
-            .terminal_class(&state, !expansion.successors.is_empty(), &mut TestRoot::new().exec())
+            .terminal_class(
+                &state,
+                !expansion.successors.is_empty(),
+                &mut TestRoot::new().exec(),
+            )
             .expect("the terminal predicates read")
     };
     let fsl_eval::simulation::model::TerminalClass::Undecided {
@@ -1265,7 +1356,8 @@ fn deadlock_outcome<'w>(
         .expect("the identity is selected")
         .clone();
     let claim = OccurrenceKey::generated(
-        fsl_semantics::check::model_root_key(&selection).expect("the model root"),
+        fsl_semantics::check::model_root_key(&selection, fixture_bounds(), fixture_storage())
+            .expect("the model root"),
     );
     let form = TemporalItem {
         item_kind: ItemKind::DeadlockFreedom,
@@ -1279,12 +1371,19 @@ fn deadlock_outcome<'w>(
         source,
         &claim,
         &form,
+        &TestRoot::new().exec(),
     )
+    .expect("bounded deadlock selection")
     .expect("the derived target is formed");
     let handoff = handoff_package(package, packages);
     let bare = handoff.bare();
-    let input = PackageModelInput::of(&bare, packages, ModelNormalizationLimits::default())
-        .expect("the package route reads the terminal nodes");
+    let input = PackageModelInput::of(
+        &bare,
+        packages,
+        ModelNormalizationLimits::default(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("the package route reads the terminal nodes");
     let package_item = PackageDeadlockSubject::new(
         &input,
         &handoff.bytes,
@@ -1293,11 +1392,13 @@ fn deadlock_outcome<'w>(
         AnalyzeLimits::published(DeadlineSupply::Unbounded),
         &claim,
         &form,
+        &TestRoot::new().exec(),
     )
+    .expect("bounded package deadlock selection")
     .model_item();
     let check = |item: fsl_analyze::analyze::ModelItem<'_>| {
         let root = TestRoot::with_limits(item.value, &Cancel::new());
-        fsl_analyze::model_check::check_model(item.request, &Cancel::new(), &mut root.exec())
+        fsl_analyze::model_check::check_model(item.request, &mut root.exec())
             .expect("the item completes")
     };
     let from_source = check(source_item);
@@ -1328,9 +1429,12 @@ fn undefined_terminal(outcome: &fsl_replay::ModelCheckOutcome) -> (String, usize
 /// The class of the one terminal state of `world` read by a subject whose
 /// universes are `world`'s, over the source route.
 fn terminal_class_of(world: &Two) -> TerminalClass {
-    let system = ModelSystem::new(world.simulation(
-        fsl_eval::simulation::model::ModelCheckInput::source(&world.package),
-    ), &mut TestRoot::new().exec())
+    let system = ModelSystem::new(
+        world.simulation(fsl_eval::simulation::model::ModelCheckInput::source(
+            &world.package,
+        )),
+        &mut TestRoot::new().exec(),
+    )
     .expect("the source admits");
     classes(&system)
         .into_iter()
@@ -1518,7 +1622,8 @@ fn settled_records(
         .expect("the identity is selected")
         .clone();
     let claim = OccurrenceKey::generated(
-        fsl_semantics::check::model_root_key(&selection).expect("the model root"),
+        fsl_semantics::check::model_root_key(&selection, fixture_bounds(), fixture_storage())
+            .expect("the model root"),
     );
     let form = TemporalItem {
         item_kind: ItemKind::DeadlockFreedom,
@@ -1526,8 +1631,13 @@ fn settled_records(
     };
     let handoff = handoff_package(&world.package, &world.packages);
     let bare = handoff.bare();
-    let input = PackageModelInput::of(&bare, &world.packages, ModelNormalizationLimits::default())
-        .expect("the package route reads the terminal nodes");
+    let input = PackageModelInput::of(
+        &bare,
+        &world.packages,
+        ModelNormalizationLimits::default(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("the package route reads the terminal nodes");
     let items = [
         deadlock_model_item(
             &RunInput::source(&world.package),
@@ -1536,7 +1646,9 @@ fn settled_records(
             &world.source,
             &claim,
             &form,
+            &TestRoot::new().exec(),
         )
+        .expect("bounded deadlock selection")
         .expect("the derived target is formed"),
         PackageDeadlockSubject::new(
             &input,
@@ -1546,11 +1658,18 @@ fn settled_records(
             AnalyzeLimits::published(DeadlineSupply::Unbounded),
             &claim,
             &form,
+            &TestRoot::new().exec(),
         )
+        .expect("bounded package deadlock selection")
         .model_item(),
     ];
     items.map(|item| {
-        let identity = fsl_replay::SubjectIdentity::of(&item.request.subject);
+        let identity = fsl_replay::SubjectIdentity::of(
+            &item.request.subject,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("bounded subject identity");
         let derived = crate::derived_request_support::derived_items(
             &[],
             &[],
@@ -1565,10 +1684,12 @@ fn settled_records(
             .find(|(request, _)| request.item_kind() == Some(ItemKind::DeadlockFreedom))
             .expect("a subject that reads one identity has its deadlock item");
         let run = derived_model_item(request, obligation, item).expect("the deadlock-freedom run");
+        let analysis_root = TestRoot::new();
         analyze_items(
             &Engines::fsl().expect("the layer-A manifests register"),
             vec![run],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             output_owner,
         )
@@ -1689,7 +1810,6 @@ fn an_uncovered_identitys_invariant_is_refused_and_its_snapshot_admitted() {
             smt_run: Default::default(),
             reductions: Default::default(),
         },
-        &Cancel::new(),
         &mut TestRoot::new().exec(),
     );
     assert!(
@@ -1723,6 +1843,7 @@ fn settled_items(
         &units,
         &binding,
         &AnalyzeLimits::published(DeadlineSupply::Unbounded),
+        &mut TestRoot::new().exec(),
     );
     settle_run(
         AnalyzeRun {

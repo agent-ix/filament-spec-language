@@ -17,8 +17,8 @@ use filament_exact::Cancel;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::{
-    analyze_items, derived_zone_item, AnalyzeItem, AnalyzeRecord,
-    DerivedItemMismatch, Engines, TimedItem,
+    analyze_items, derived_zone_item, AnalyzeItem, AnalyzeRecord, DerivedItemMismatch, Engines,
+    TimedItem,
 };
 use fsl_analyze::model_check::manifest as en1;
 use fsl_analyze::zone_check::manifest as en6;
@@ -143,7 +143,11 @@ fn zone_run<'w>(
     let obligation = fsl_route::deadlock::ItemObligation {
         subject: native
             .subject
-            .to_settlement_scope(output_owner, TestRoot::new().bounds(), TestRoot::new().exec().builder())
+            .to_settlement_scope(
+                output_owner,
+                TestRoot::new().bounds(),
+                TestRoot::new().exec().builder(),
+            )
             .expect("the original request owner funds its scope metadata"),
         kind: native.kind.clone(),
         reductions: native.reductions.clone(),
@@ -192,10 +196,12 @@ fn analyzed(
     items: Vec<AnalyzeItem<'_>>,
     output_admission: &mut OutputAdmission,
 ) -> Vec<AnalyzeRecord> {
+    let root = crate::route::TestRoot::new();
     analyze_items(
         &Engines::fsl().expect("the layer-A manifests register"),
         items,
-        &Cancel::new(),
+        root.bounds().cancel(),
+        &root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         output_admission,
     )
@@ -389,8 +395,8 @@ fn a_derived_items_caller_limits_reach_en6() {
     let reductions = Reductions::default();
     let deadlock = |written: &WrittenRequest<SubjectIdentity>, max_clocks: NonZeroU64| {
         let mut output_owner = output_owner();
-        let timed =
-            TimedSystem::with_max_clocks(&system, "M", max_clocks, &TestRoot::new().exec()).expect("a timed subject");
+        let timed = TimedSystem::with_max_clocks(&system, "M", max_clocks, &TestRoot::new().exec())
+            .expect("a timed subject");
         let run = zone_run(
             &world,
             written,
@@ -479,11 +485,13 @@ fn an_untimed_subjects_deadlock_item_settles_on_en1() {
             );
             let mut output_admission =
                 crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+            let root = crate::route::TestRoot::new();
             analyze_items(
                 &Engines::fsl().expect("the layer-A manifests register"),
                 vec![derived_model_item(derived, obligation, item)
                     .expect("the deadlock-freedom run")],
-                &Cancel::new(),
+                root.bounds().cancel(),
+                &root.exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -683,10 +691,12 @@ fn a_deadlock_verdict_is_joined_on_the_terminal_declaration() {
             );
             let mut output_admission =
                 crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+            let root = crate::route::TestRoot::new();
             analyze_items(
                 &engines,
                 vec![item],
-                &Cancel::new(),
+                root.bounds().cancel(),
+                &root.exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -762,7 +772,11 @@ fn a_derived_run_settles_only_through_its_joined_adapter() {
             obligation: fsl_route::deadlock::ItemObligation {
                 subject: native
                     .subject
-                    .to_settlement_scope(&mut output_owner, TestRoot::new().bounds(), TestRoot::new().exec().builder())
+                    .to_settlement_scope(
+                        &mut output_owner,
+                        TestRoot::new().bounds(),
+                        TestRoot::new().exec().builder(),
+                    )
                     .expect("the original owner funds its scope"),
                 kind: native.kind.clone(),
                 reductions: native.reductions.clone(),
@@ -897,9 +911,12 @@ fn a_timed_deadlock_verdict_is_joined_on_the_run_and_check_packages() {
         &serde_json::json!({}),
     );
     let elsewhere_system = elsewhere.system();
-    let elsewhere_timed =
-        TimedSystem::new(&elsewhere_system, "M", &crate::route::TestRoot::new().exec())
-            .expect("a timed subject");
+    let elsewhere_timed = TimedSystem::new(
+        &elsewhere_system,
+        "M",
+        &crate::route::TestRoot::new().exec(),
+    )
+    .expect("a timed subject");
     assert_eq!(
         deadlock(
             &written_none,
@@ -1086,7 +1103,17 @@ fn a_protocol_subject_over_a_timed_model_gains_no_time_lock_freedom_item() {
         },
         &record,
     );
-    let written = request.derived(&registry(), None, &DerivedLimits::default());
+    let written = request
+        .derived(
+            &registry(),
+            None,
+            &DerivedLimits::default(),
+            (
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            ),
+        )
+        .expect("bounded request derivation");
     let items: Vec<_> = written
         .items()
         .iter()
