@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+use fsl_foundation::exec::{Exec, StorageOwner};
 use fsl_foundation::stop_record::{StopCause, StopRecord};
+use filament_exact::{Needed, PhysicalStop, Stop, StorageBudget, StorageClass};
 use filament_semantic_value::catalog::Category::{self, Inconclusive, Success, Violation};
 use fsl_eval::temporal::{TemporalOutcome, TemporalPosition};
 use fsl_replay_base::hybrid_replay::counterexample::{
@@ -39,6 +41,40 @@ fn bound_stop() -> StopRecord {
         position: None,
         steps: None,
     }
+}
+
+fn physical_storage_stop() -> StopRecord {
+    let bounds = fsl_replay_base::test_support::fixture_bounds();
+    let storage = StorageBudget::new(StorageClass::Builder, 1);
+    let exec = Exec::route_root(
+        &bounds,
+        StorageOwner::new(storage, "storage.builder_bytes"),
+    );
+    *exec
+        .stop_record(Stop::Physical(PhysicalStop::WorkspaceLimit {
+            class: StorageClass::Builder,
+            bound: 1,
+            requested: Needed::Exact(2),
+        }))
+        .expect("a physical workspace bound becomes an incomplete stop record")
+}
+
+#[test]
+#[trace("FR-276-AC-5", "FR-285-AC-3")]
+fn raw_kernel_stop_is_incomplete_and_keeps_its_catalog_cause() {
+    let stop = Stop::Physical(PhysicalStop::Allocation {
+        requested_bytes: 37,
+    });
+    let document = OutcomeDocument::from_stopped(
+        Operation::Check,
+        fsl_foundation::diagnostic::Stopped::Kernel(stop),
+    );
+
+    assert_eq!(document.category(), Category::Incomplete);
+    assert_eq!(document.last_stage(), None);
+    assert_eq!(document.diagnostics().len(), 1);
+    assert_eq!(document.diagnostics()[0].code(), "resource_exhausted");
+    assert_eq!(document.diagnostics()[0].cause(), Some("allocation-failed"));
 }
 
 const REPRODUCED: &str = "reproduced-with-evaluated-witness";
@@ -266,6 +302,25 @@ fn other_replay_settlements_keep_their_categories_and_exits() {
         assert_eq!(row["category"], category.as_str(), "{arm} {settlement}");
         assert_documents(result, &row, category, exit);
     }
+}
+
+#[test]
+#[trace("FR-862-AC-16")]
+fn physical_storage_stop_settles_as_incomplete_without_a_limit_verdict() {
+    let stop = physical_storage_stop();
+    assert_eq!(stop.cause, StopCause::StorageLimit);
+    assert_eq!(stop.setting, Some("storage.builder_bytes"));
+    assert_eq!(stop.bound, Some(1));
+
+    let result = ReplayResult::Hybrid(hybrid_result(
+        HybridReplaySettlement::Incomplete { stop },
+        None,
+    ));
+    let row = encoded_row(&result);
+    assert_eq!(row["settlement"], "incomplete");
+    assert_eq!(row["category"], Category::Incomplete.as_str());
+    assert_ne!(row["settlement"], "limit-reached");
+    assert_documents(result, &row, Category::Incomplete, 22);
 }
 
 fn hybrid_settlements() -> (

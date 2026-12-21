@@ -205,6 +205,9 @@ fn cause_of(failure: StageFailure<MonitorRefusal>) -> RunCause {
         StageFailure::Cancelled(cause) => {
             RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Cancelled(cause)))
         }
+        StageFailure::Stopped(stop) => {
+            RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::KernelStop(stop)))
+        }
         StageFailure::Fault(_) => RunCause::MonitorFault,
         StageFailure::Limit(limit) | StageFailure::LimitWithPayload(limit, _) => {
             invalid("limits", format!("{limit:?}"))

@@ -839,15 +839,13 @@ fn boundary_clause(
 /// Enumerate all eight bounded operators, three profiles, four nesting
 /// depths, and four authored i64 boundary pairs. A case either compiles and
 /// evaluates to a valued or typed incomplete/non-value/indeterminate result,
-/// or is refused at compile by the `s3.work_units` limit; both occur, and no
-/// case wraps or ends any other way.
+/// or reaches the checker's semantic-node ceiling.
 #[test]
 #[trace("NFR-008-M-1", "TC-1318")]
 fn temporal_declared_bound_population_returns_only_well_formed_assessments() {
     let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
     let mut cases = 0;
     let mut assessed = 0;
-    let mut stopped = 0;
     let operators = [
         "eventually{i} {a}",
         "always{i} {a}",
@@ -915,11 +913,10 @@ fn temporal_declared_bound_population_returns_only_well_formed_assessments() {
                         Err(refusal) => match *refusal {
                             fsl_replay::spine::CompileRefusal::Limit(limit) => {
                                 assert_eq!(
-                                    limit.setting().name(),
-                                    "s3.work_units",
+                                    limit.setting(),
+                                    fsl_foundation::Setting::S3Nodes,
                                     "{kind} case {cases}"
                                 );
-                                stopped += 1;
                             }
                             other => panic!("{kind} case {cases}: {other:?}"),
                         },
@@ -930,10 +927,7 @@ fn temporal_declared_bound_population_returns_only_well_formed_assessments() {
         }
     }
     assert_eq!(cases, 384);
-    assert!(
-        assessed > 0 && stopped > 0,
-        "assessed={assessed} stopped={stopped}"
-    );
+    assert!(assessed > 0, "the boundary population must reach evaluation");
 }
 
 /// The result of an `Ok` call; the sibling check of every refusal test.

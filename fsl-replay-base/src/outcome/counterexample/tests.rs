@@ -279,6 +279,54 @@ fn owned_protocol_step_preserves_cancellation_cause_on_final_poll() {
     }
 }
 
+#[trace("FR-277-AC-4", "FR-895-AC-57")]
+#[test]
+fn owned_protocol_step_preserves_non_cancellation_kernel_stop_on_final_poll() {
+    let stop = filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
+        requested: filament_exact::Needed::Exact(43),
+    });
+    let bounds = filament_exact::Bounds::new(
+        crate::test_support::scalar_limits(),
+        filament_exact::Cancel::new(),
+    );
+    let ctx = route_ctx(&bounds);
+    let mut work = |_: usize| Ok::<(), crate::NativeProtocolPrefixRefusal>(());
+    let mut join = |parts: &[&str], token: Option<&str>| {
+        Ok::<_, crate::NativeProtocolPrefixRefusal>(format!(
+            "{}{}",
+            parts.join(""),
+            token.unwrap_or_default()
+        ))
+    };
+    let result = read_protocol_step_owned_with_budget(
+        json!({
+            "transition":{"type":"protocol-transition"},
+            "post_state":{"key":"WzAsW11d"}
+        }),
+        "/prefix/0".to_owned(),
+        ProtocolStepReadContext {
+            identity: filament_semantic_value::identity_limits::IdentityLimits::default(),
+            ctx: &ctx,
+        },
+        &mut work,
+        &mut join,
+        &mut || {
+            Err(crate::NativeProtocolPrefixRefusal::Stopped {
+                stop: stop.clone(),
+                locus: None,
+            })
+        },
+    );
+
+    assert!(matches!(
+        result,
+        Err(crate::NativeProtocolPrefixRefusal::Stopped {
+            stop: actual,
+            locus: None,
+        }) if actual == stop
+    ));
+}
+
 #[trace("FR-217-AC-11")]
 #[test]
 fn protocol_counterexample_uses_the_same_raw_step_reader_and_numeric_selector() {

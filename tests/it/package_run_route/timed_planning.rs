@@ -540,7 +540,7 @@ fn an_independent_package_plan_check_binds_its_actual_declaration_and_policy_occ
                 fixture.bounds(),
                 fixture.storage(),
             )
-            .unwrap();
+            .expect("the bounded policy node key remains available");
         (
             &row.declaration,
             OccurrenceKey::new(key, fsl_replay_base::test_support::fixture_origin("claim", row.occurrence)),
@@ -1720,7 +1720,7 @@ fn directly_check_policy_admission(
                 fixture.bounds(),
                 fixture.storage(),
             )
-            .unwrap(),
+            .expect("the bounded policy node key remains available"),
         fsl_replay_base::test_support::fixture_origin("claim", policy.occurrence),
     );
     let snapshot = read("initial.json");

@@ -1005,7 +1005,7 @@ mod tests {
                     Err(StageFailure::Refused(_))
                         | Err(StageFailure::RefusedWithPayload(_, _))
                 ),
-                "the parameter mismatch is a semantic refusal, not a stop: {refusal:?}"
+                "the parameter mismatch is a semantic refusal, not a stop"
             );
         }
     }

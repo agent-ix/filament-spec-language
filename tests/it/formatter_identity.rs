@@ -842,6 +842,7 @@ fn subtype_fixture_diagnostics(graph: &fsl_semantics::check::SourceCheckedGraph,
         ExpressionLocation as Location, ExpressionOwner as Origin,
     };
 
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
     eprintln!("state fixture 13: original S3 succeeded; source={source:?}");
     for node in graph.semantic_graph().nodes() {
         // The public structural terms retain the actual links, including
@@ -858,21 +859,19 @@ fn subtype_fixture_diagnostics(graph: &fsl_semantics::check::SourceCheckedGraph,
     }
     let mut unresolved_generated = 0;
     for (key, origin, location) in graph
-        .occurrences(
-            fsl_replay_base::test_support::fixture_bounds(),
-            fsl_replay_base::test_support::fixture_storage(),
-        )
-        .expect("bounded occurrence ordering")
+        .occurrences(fixture.bounds(), fixture.storage())
+        .expect("checked occurrences fit fixture bounds")
     {
         let node = graph
             .semantic_graph()
-            .node(key.clone())
+            .node(key)
             .expect("the original subtype occurrence names a checked node");
+        let key = node.key();
         assert_eq!(
-            graph.checked().occurrences().resolve(&key.clone(), &origin),
+            graph.checked().occurrences().resolve(&key, &origin),
             Some(location)
         );
-        let region = graph.occurrence_region(key.clone(), &origin);
+        let region = graph.occurrence_region(node.key(), &origin);
         eprintln!(
             "state fixture 13: occurrence={key:?}/{origin:?} location={location:?} region={region:?}"
         );
@@ -937,8 +936,12 @@ fn subtype_fixture_diagnostics(graph: &fsl_semantics::check::SourceCheckedGraph,
     let filament_semantic_value::bound::DomainKey::Population { member_type, .. } = domain else {
         panic!("the requirement names its population's own member type");
     };
-    let member = member_type.clone();
-    let node = graph.semantic_graph().node(member.clone()).unwrap();
+    let member = member_type;
+    let node = graph
+        .semantic_graph()
+        .nodes()
+        .find(|node| node.key() == *member)
+        .expect("the population member key names a checked node");
     let Some(fsl_semantics::check::Owner::Model(owner)) = node.owner() else {
         panic!("the population member is the original model-owned type");
     };
@@ -946,19 +949,16 @@ fn subtype_fixture_diagnostics(graph: &fsl_semantics::check::SourceCheckedGraph,
     assert_eq!(owner.node(), "ix://example/config-version/ConfigVersion");
     assert_eq!(node.semantic_form(), "object_type");
     let occurrences: Vec<_> = graph
-        .occurrences(
-            fsl_replay_base::test_support::fixture_bounds(),
-            fsl_replay_base::test_support::fixture_storage(),
-        )
-        .expect("bounded occurrence ordering")
-        .filter(|(key, origin, _)| *key == member && origin.role().as_str() == "type")
+        .occurrences(fixture.bounds(), fixture.storage())
+        .expect("checked occurrences fit fixture bounds")
+        .filter(|(key, origin, _)| key == member && origin.role().as_str() == "type")
         .collect();
     assert_eq!(
         occurrences.len(),
         1,
         "one population member type occurrence"
     );
-    let (_, origin, location) = &occurrences[0];
+    let (member_key, origin, location) = occurrences.into_iter().next().unwrap();
     assert_eq!(
         origin.role().as_str(),
         "type",
@@ -972,7 +972,10 @@ fn subtype_fixture_diagnostics(graph: &fsl_semantics::check::SourceCheckedGraph,
     assert_eq!(*index, 0);
     assert_eq!(location.depth(), 0);
     let region = graph
-        .occurrence_region(member.clone(), origin)
+        .occurrence_region(
+            member_key,
+            &origin,
+        )
         .expect("the population type has its real clause body region");
     assert_eq!(region.source(), graph.source());
     let start = source.find("{ true }").expect("original subtype body") + 2;
@@ -981,12 +984,9 @@ fn subtype_fixture_diagnostics(graph: &fsl_semantics::check::SourceCheckedGraph,
     assert_eq!(&source[start..start + "true".len()], "true");
 
     let generated_roots: Vec<_> = graph
-        .occurrences(
-            fsl_replay_base::test_support::fixture_bounds(),
-            fsl_replay_base::test_support::fixture_storage(),
-        )
-        .expect("bounded occurrence ordering")
-        .filter(|(key, origin, _)| *key == member && origin.role().as_str() == "generated")
+        .occurrences(fixture.bounds(), fixture.storage())
+        .expect("checked occurrences fit fixture bounds")
+        .filter(|(key, origin, _)| key == member && origin.role().as_str() == "generated")
         .collect();
     assert_eq!(generated_roots.len(), 1, "one selected-model object root");
     let (_, root_origin, root_location) = &generated_roots[0];
@@ -1036,6 +1036,7 @@ state_identity_tests! {
 fn state_generated_occurrences_have_authored_regions() {
     use filament_semantic_value::location::ExpressionOwner as Origin;
 
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
     let (document, body) = state_fixture(0);
     let (source, _) = semantic_models::config_unit_with_body(&document, &body);
     let graph = semantic_models::admit_and_assemble_with_body(&document, &body)
@@ -1055,11 +1056,8 @@ fn state_generated_occurrences_have_authored_regions() {
     let mut operation_references = 0;
     let mut selected_model_roots = 0;
     for (key, origin, location) in graph
-        .occurrences(
-            fsl_replay_base::test_support::fixture_bounds(),
-            fsl_replay_base::test_support::fixture_storage(),
-        )
-        .expect("bounded occurrence ordering")
+        .occurrences(fixture.bounds(), fixture.storage())
+        .expect("checked occurrences fit fixture bounds")
     {
         if origin.role().as_str() != "generated" {
             continue;

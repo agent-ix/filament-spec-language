@@ -4880,7 +4880,7 @@ fn package_window_adapter_controls(
         .expect("the bounded temporal key lookup does not stop")
         .expect("the admitted temporal declaration has a key");
     let claim = OccurrenceKey::new(
-        key.clone(),
+        key,
         fsl_replay_base::test_support::fixture_origin("claim", row.occurrence),
     );
     let (source_clause, clause) = model
