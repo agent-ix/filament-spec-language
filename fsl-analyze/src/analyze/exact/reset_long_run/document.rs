@@ -16,7 +16,7 @@ pub(super) fn document(
     parts: &[Part],
     system: &ModelSystem<'_>,
     unit: filament_exact::NodeKey,
-    candidate: &mut CandidateBudget<'_>,
+    candidate: &mut CandidateBudget<'_, '_>,
     exec: &ItemExec<'_>,
 ) -> Result<ResetLongRunDocument, BuildError> {
     let mut values = Vec::new();
@@ -31,7 +31,7 @@ pub(super) fn document(
             return Err(ProbabilityDocumentError::Malformed.into());
         }
         for state in product.ids() {
-            candidate.poll(&exec.ctx())?;
+            candidate.poll()?;
             let ExtRational::Finite(value) = &part.solution.values[state.index()] else {
                 return Err(ProbabilityDocumentError::Malformed.into());
             };
@@ -39,7 +39,7 @@ pub(super) fn document(
                 state: wire_key(&product.states[state.index()])?.clone(),
                 value: super::arithmetic::owned_copy(exec, value).map_err(arithmetic_error)?,
             };
-            candidate.retain_row(&exec.ctx(), &row)?;
+            candidate.retain_row(&row)?;
             if product.labels[state.index()][0] {
                 predicate_states.push(row.state.clone());
             }
@@ -68,7 +68,7 @@ pub(super) fn document(
                     })
                 })
                 .collect::<Result<Vec<_>, ProbabilityDocumentError>>()?;
-            sort(&mut bias, |row| &row.state, candidate.cancel)?;
+            sort(&mut bias, |row| &row.state, exec.cancel())?;
             let first = bias.first().ok_or(ProbabilityDocumentError::Malformed)?;
             let first_state = first.state.clone();
             let first_value =
@@ -78,7 +78,7 @@ pub(super) fn document(
                     .map_err(arithmetic_error)?;
                 row.value =
                     super::arithmetic::owned_copy(exec, &difference).map_err(arithmetic_error)?;
-                candidate.retain_row(&exec.ctx(), row)?;
+                candidate.retain_row(row)?;
             }
             let scope = ResetLongRunScope::Component(first_state);
             let commits = component.states.iter().all(|state| {
@@ -86,7 +86,7 @@ pub(super) fn document(
             });
             let mut component_policy = Vec::new();
             for state in &component.states {
-                candidate.poll(&exec.ctx())?;
+                candidate.poll()?;
                 committed[state.index()] = commits;
                 let choice = policy_action(product, *state, selected, exec)
                     .map_err(witness_error)?
@@ -112,7 +112,7 @@ pub(super) fn document(
                 )?;
                 component_policy.push(row);
             }
-            sort(&mut component_policy, |row| &row.state, candidate.cancel)?;
+            sort(&mut component_policy, |row| &row.state, exec.cancel())?;
             components.push(LongRunProbabilityComponent {
                 zero_weight: None,
                 value: super::arithmetic::owned_copy(exec, &component.rho)
@@ -138,7 +138,7 @@ pub(super) fn document(
             {
                 continue;
             }
-            candidate.poll(&exec.ctx())?;
+            candidate.poll()?;
             let choice = policy_action(product, state, selected, exec)
                 .map_err(witness_error)?
                 .ok_or(ProbabilityDocumentError::Malformed)?;
@@ -168,11 +168,11 @@ pub(super) fn document(
             policy.push(row);
         }
     }
-    sort(&mut values, |row| &row.state, candidate.cancel)?;
-    sort(&mut predicate_states, |row| row, candidate.cancel)?;
-    sort(&mut ranking, |row| &row.0, candidate.cancel)?;
-    sort(&mut policy, |row| &row.state, candidate.cancel)?;
-    sort(&mut components, |row| &row.bias[0].state, candidate.cancel)?;
+    sort(&mut values, |row| &row.state, exec.cancel())?;
+    sort(&mut predicate_states, |row| row, exec.cancel())?;
+    sort(&mut ranking, |row| &row.0, exec.cancel())?;
+    sort(&mut policy, |row| &row.state, exec.cancel())?;
+    sort(&mut components, |row| &row.bias[0].state, exec.cancel())?;
     // One deterministic selection per scoped R means the state order also
     // establishes the action-byte tie order required by the wire.
     anchors.sort_by(|left, right| {

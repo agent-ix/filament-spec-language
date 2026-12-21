@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Selected task preparation keeps the original paid prefix and cancellation.
+//! Selected task preparation keeps the original occurrence, storage owner and cancellation.
 
-use filament_contract_model::{
-    CheckedTraversalBudgetError, NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus,
-    NativeJoinLocusSource,
-};
-use filament_exact::{Cancel, CancelCause, Origin, Role};
+use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
+use filament_exact::{Cancel, CancelCause, PhysicalStop, Stop};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::PackageModelInput;
 use fsl_package::input_preparation::InputPreparationStop;
 use fsl_package::{BarePackage, BareSupply, EmitLimits, TaskInputRefusal, V2ReadLimits};
+use fsl_replay_base::test_support::{fixture_origin, FixtureContext};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
 use std::sync::{
@@ -47,7 +45,7 @@ fn with_input(body: &str, run: impl FnOnce(&BarePackage<'_>, &PackageModelInput<
             &mut original,
         )
         .expect("genuine admitted task supply");
-    let owner = PackageModelInput::of(&bare, source.packages, ModelNormalizationLimits::default())
+    let owner = PackageModelInput::of(&bare, source.packages, ModelNormalizationLimits::default(), &mut original)
         .expect("original retained task input");
     run(&bare, &owner);
 }
@@ -61,7 +59,7 @@ fn locus() -> NativeJoinLocus {
 
 #[trace("FR-940-AC-76", "FR-940-AC-67")]
 #[test]
-fn one_selected_task_occurrence_keeps_its_original_exact_paid_prefix() {
+fn one_selected_task_occurrence_respects_the_original_live_storage() {
     with_input(&super::fixture::body(1, 2), |bare, owner| {
         let row = bare
             .package()
@@ -72,17 +70,13 @@ fn one_selected_task_occurrence_keeps_its_original_exact_paid_prefix() {
             .expect("selected original task occurrence");
         let selected = [(&row.declaration, row.occurrence.ordinal)];
         let input = owner.input();
-        let mut original = V2ReadLimits::fixture().native_join_budget();
-        original
-            .accounted_charge(NativeJoinChargeKind::Work, 7, locus())
-            .unwrap();
+        let original = V2ReadLimits::fixture().native_join_budget();
         let (tasks, faults, identities) = bare
             .task_product_inputs_for_occurrences(
                 owner.refinement_model(),
                 input.operations,
                 &selected,
-                Some(&mut original),
-                &Cancel::new(),
+                &original,
             )
             .expect("selected-only original task join");
         assert_eq!(tasks.len(), 1);
@@ -91,68 +85,37 @@ fn one_selected_task_occurrence_keeps_its_original_exact_paid_prefix() {
         assert_eq!(tasks[0].claims()[0].name(), "TaskClaim");
         assert_eq!(tasks[0].task_sets()[0].tasks().len(), 1);
         assert_eq!(tasks[0].task_sets()[0].tasks()[0].name(), "command");
-        let need = original.consumed();
-        for (work, storage, denied_kind) in [
-            (need.work, need.storage, None),
-            (
-                need.work - 1,
-                need.storage,
-                Some(NativeJoinChargeKind::Work),
-            ),
-            (
-                need.work,
-                need.storage - 1,
-                Some(NativeJoinChargeKind::Storage),
-            ),
-        ] {
-            let mut original = NativeJoinBudget::new(work, storage);
-            original
-                .accounted_charge(NativeJoinChargeKind::Work, 7, locus())
-                .unwrap();
-            let result = bare.task_product_inputs_for_occurrences(
+        let storage = original.storage();
+        let bound = storage.bound();
+        let held = storage.reserve(bound - storage.live()).unwrap();
+        let result = bare.task_product_inputs_for_occurrences(
+            owner.refinement_model(),
+            input.operations,
+            &selected,
+            &original,
+        );
+        assert!(matches!(result, Err(TaskInputRefusal::Preparation(
+            Stop::Physical(PhysicalStop::WorkspaceLimit { bound: actual, .. }),
+        )) if actual == bound));
+        assert_eq!(storage.live(), bound);
+        drop(held);
+        let (retried, faults, identities) = bare
+            .task_product_inputs_for_occurrences(
                 owner.refinement_model(),
                 input.operations,
                 &selected,
-                Some(&mut original),
-                &Cancel::new(),
-            );
-            if let Some(kind) = denied_kind {
-                let Err(TaskInputRefusal::Preparation(InputPreparationStop::Native(
-                    CheckedTraversalBudgetError::Exhausted {
-                        denied,
-                        bound: actual,
-                        paid,
-                        locus,
-                    },
-                ))) = result
-                else {
-                    panic!("the first unpaid selected task operation must stop preparation");
-                };
-                assert_eq!(denied.kind, kind);
-                assert_eq!(original.first_unpaid(), Some(denied));
-                // IndependentClaim has the same ordinal. Comparing its node
-                // after TaskClaim uses the graph reader's work and storage.
-                assert_eq!(locus.source, NativeJoinLocusSource::Package);
-                assert_eq!(locus.form, "model-input-graph");
-                assert_eq!(original.first_unpaid_locus(), Some(locus));
-                assert_eq!(original.consumed(), paid);
-                let (bound, consumed) = match kind {
-                    NativeJoinChargeKind::Work => (work, paid.work),
-                    NativeJoinChargeKind::Storage => (storage, paid.storage),
-                };
-                assert_eq!(actual, bound);
-                assert_eq!(u128::from(consumed) + denied.amount, u128::from(bound) + 1);
-            } else {
-                assert_eq!(result.unwrap().0, tasks);
-                assert_eq!(original.consumed(), need);
-            }
-        }
+                &original,
+            )
+            .expect("released storage admits the same selected occurrence");
+        assert_eq!(retried, tasks);
+        assert!(faults.is_empty());
+        assert_eq!(identities, selected);
     });
 }
 
 #[trace("FR-940-AC-76", "FR-940-AC-67")]
 #[test]
-fn task_occurrence_lookup_funds_unmatched_collections_before_the_matched_slice() {
+fn task_occurrence_lookup_matches_the_original_occurrence_only() {
     with_input(&super::fixture::body(1, 2), |bare, owner| {
         let row = bare
             .package()
@@ -161,58 +124,19 @@ fn task_occurrence_lookup_funds_unmatched_collections_before_the_matched_slice()
             .iter()
             .find(|row| row.name.as_ref() == "TaskClaim")
             .unwrap();
+        let fixture = FixtureContext::new();
         let occurrence = OccurrenceKey::new(
-            bare.node_key(&row.declaration).unwrap(),
-            Origin::new(Role::new("claim"), row.occurrence.ordinal),
+            bare.node_key(&row.declaration, fixture.bounds(), fixture.storage()).unwrap().unwrap(),
+            fixture_origin("claim", row.occurrence.ordinal),
         );
         let input = owner.input();
-        let mut used = 0;
-        let selected = input
-            .task_sets_for_funded(
-                &occurrence,
-                &mut |units| {
-                    used += units;
-                    Ok::<_, ()>(())
-                },
-                &mut |left, right| Ok(left == right),
-            )
-            .unwrap();
-        assert!(selected.is_some());
-        assert!(
-            used >= 4,
-            "both original task collections are independently visited"
-        );
-        let mut paid = 0;
-        let result = input.task_sets_for_funded(
-            &occurrence,
-            &mut |units| {
-                if paid + units > used - 1 {
-                    return Err("first-unpaid-lookup");
-                }
-                paid += units;
-                Ok(())
-            },
-            &mut |left, right| Ok(left == right),
-        );
-        assert_eq!(result, Err("first-unpaid-lookup"));
-        assert!(paid <= used - 1);
+        let selected = input.task_sets_for(&occurrence).expect("the original task occurrence");
+        assert_eq!(selected.claims()[0].name(), "TaskClaim");
         let missing = OccurrenceKey::new(
             occurrence.node().clone(),
-            Origin::new(Role::new("claim"), row.occurrence.ordinal + 1),
+            fixture_origin("claim", row.occurrence.ordinal + 1),
         );
-        let mut first = true;
-        assert_eq!(
-            input.task_sets_for_funded(
-                &missing,
-                &mut |_| {
-                    assert!(first);
-                    first = false;
-                    Err::<(), _>("unpaid-before-miss")
-                },
-                &mut |left, right| Ok(left == right)
-            ),
-            Err("unpaid-before-miss")
-        );
+        assert!(input.task_sets_for(&missing).is_none());
     });
 }
 
@@ -227,13 +151,14 @@ fn single_selected_task_input_observes_mid_read_cancellation() {
         let selected = [(claim.declaration(), claim.occurrence().ordinal)];
         let live = Cancel::new();
         let counting = live.count_charges();
-        let mut baseline = V2ReadLimits::fixture().native_join_budget();
+        let fixture = FixtureContext::new().with_cancel(live.clone());
+        let baseline = V2ReadLimits::fixture().native_join_budget()
+            .with_execution(fixture.bounds(), fixture.storage());
         bare.task_product_inputs_for_occurrences(
             owner.refinement_model(),
             owner.input().operations,
             &selected,
-            Some(&mut baseline),
-            &live,
+            &baseline,
         )
         .unwrap();
         let stop_at = live.charges() / 2;
@@ -253,32 +178,28 @@ fn single_selected_task_input_observes_mid_read_cancellation() {
             }
         });
         slot.set(cancel.clone()).unwrap();
-        let mut original = V2ReadLimits::fixture().native_join_budget();
+        let fixture = FixtureContext::new().with_cancel(cancel.clone());
+        let original = V2ReadLimits::fixture().native_join_budget()
+            .with_execution(fixture.bounds(), fixture.storage());
         let result = bare.task_product_inputs_for_occurrences(
             owner.refinement_model(),
             owner.input().operations,
             &selected,
-            Some(&mut original),
-            &cancel,
+            &original,
         );
         assert!(matches!(
             result,
-            Err(TaskInputRefusal::Preparation(InputPreparationStop::Native(
-                CheckedTraversalBudgetError::Cancelled {
-                    cause: CancelCause::Deadline,
-                    ..
-                }
-            )))
+            Err(TaskInputRefusal::Preparation(InputPreparationStop::Cancelled {
+                cause: CancelCause::Deadline,
+            }))
         ));
         assert_eq!(observed.load(Ordering::Relaxed), stop_at);
-        assert!(original.consumed().work > 0);
-        assert!(original.consumed().work < baseline.consumed().work);
     });
 }
 
 #[trace("FR-940-AC-76", "FR-940-AC-67")]
 #[test]
-fn direct_source_task_selection_keeps_original_prefix_and_observes_cancellation() {
+fn direct_source_task_selection_keeps_original_occurrence_and_observes_cancellation() {
     let world = crate::timed_world::world(
         &crate::zone_search::rpc_document(),
         crate::zone_search::TIMED,
@@ -293,53 +214,30 @@ fn direct_source_task_selection_keeps_original_prefix_and_observes_cancellation(
         .iter()
         .find(|claim| claim.name() == "TaskClaim")
         .unwrap();
-    let occurrence = fsl_semantics::source::schedule_claim_occurrence(claim).unwrap();
-    let run = |budget: &mut NativeJoinBudget, cancel: &Cancel| {
+    let fixture = FixtureContext::new();
+    let occurrence = fsl_semantics::source::schedule_claim_occurrence(
+        claim,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .unwrap()
+    .unwrap();
+    let run = |budget: &NativeJoinBudget| {
         let mut context =
-            fsl_package::input_preparation::InputPreparation::new(Some(budget), cancel, locus());
+            fsl_package::input_preparation::InputPreparation::of(budget, locus());
         input.prepare_task_occurrence(&occurrence, &mut context)
     };
-    let mut baseline = V2ReadLimits::fixture().native_join_budget();
-    baseline
-        .accounted_charge(NativeJoinChargeKind::Work, 7, locus())
-        .unwrap();
     let live = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(live.clone());
+    let baseline = V2ReadLimits::fixture().native_join_budget()
+        .with_execution(fixture.bounds(), fixture.storage());
     let counting = live.count_charges();
-    let selected = run(&mut baseline, &live).unwrap().unwrap();
+    let selected = run(&baseline).unwrap().unwrap();
     assert!(std::ptr::eq(selected.1, claim));
     assert_eq!(selected.2.name(), claim.task_set());
     let stop_at = live.charges() / 2;
     assert!(stop_at > 1);
     drop(counting);
-    let work = baseline.consumed().work;
-    for bound in [work, work - 1] {
-        let mut original = NativeJoinBudget::new(bound, baseline.storage_limit());
-        original
-            .accounted_charge(NativeJoinChargeKind::Work, 7, locus())
-            .unwrap();
-        let result = run(&mut original, &Cancel::new());
-        if bound == work {
-            assert!(std::ptr::eq(result.unwrap().unwrap().1, claim));
-            assert_eq!(original.consumed().work, work);
-        } else {
-            let failure =
-                result.expect_err("direct source selection must retain the first unpaid event");
-            let Some(InputPreparationStop::Native(CheckedTraversalBudgetError::Exhausted {
-                paid,
-                denied,
-                bound: actual,
-                ..
-            })) = failure.stop()
-            else {
-                panic!(
-                    "direct source selection must retain the original exhausted cause: {failure:?}"
-                );
-            };
-            assert_eq!(actual, bound);
-            assert_eq!(paid, original.consumed());
-            assert!(u128::from(paid.work) + denied.amount > u128::from(bound));
-        }
-    }
     let slot = Arc::new(OnceLock::<Cancel>::new());
     let weak = Arc::downgrade(&slot);
     let observed = Arc::new(AtomicU32::new(0));
@@ -354,25 +252,19 @@ fn direct_source_task_selection_keeps_original_prefix_and_observes_cancellation(
         }
     });
     slot.set(cancel.clone()).unwrap();
-    let mut original = V2ReadLimits::fixture().native_join_budget();
-    original
-        .accounted_charge(NativeJoinChargeKind::Work, 7, locus())
-        .unwrap();
-    let result = run(&mut original, &cancel);
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
+    let original = V2ReadLimits::fixture().native_join_budget()
+        .with_execution(fixture.bounds(), fixture.storage());
+    let result = run(&original);
     let failure = result.expect_err("direct source selection observes the original cancellation");
     assert!(
         matches!(
             failure.stop(),
-            Some(InputPreparationStop::Native(
-                CheckedTraversalBudgetError::Cancelled {
-                    cause: CancelCause::Deadline,
-                    ..
-                }
-            ))
+            Some(InputPreparationStop::Cancelled {
+                cause: CancelCause::Deadline,
+            })
         ),
         "{failure:?}"
     );
     assert_eq!(observed.load(Ordering::Relaxed), stop_at);
-    assert!(original.consumed().work >= 7);
-    assert!(original.consumed().work < work);
 }

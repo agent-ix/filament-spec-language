@@ -14,6 +14,8 @@
 //! cyclic-DTMC profile of the producer's reward admission.
 
 #[cfg(feature = "test-support")]
+use crate::exact_probabilistic::ItemExec;
+#[cfg(feature = "test-support")]
 #[cfg(feature = "test-support")]
 use filament_checked::model::probabilistic::ProbForm;
 #[cfg(feature = "test-support")]
@@ -27,8 +29,6 @@ use filament_exact::{Cancel, ObjectReference};
 use filament_semantic_value::identity_limits::IdentityLimits;
 #[cfg(feature = "test-support")]
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
-#[cfg(feature = "test-support")]
-use fsl_eval::context::EvalContext;
 use fsl_replay::{
     ExactProbabilityGraphError, ProbabilityDocumentError, ProbabilityDocumentLimit,
     ProbabilityDocumentLimits,
@@ -52,7 +52,7 @@ pub fn admit_cyclic_eventual_subject(
     claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &mut EvalContext<'_>,
+    exec: &ItemExec<'_>,
 ) -> Result<(), ProbabilityDocumentError> {
     admit_cyclic_eventual_subject_with_identity(
         system,
@@ -75,7 +75,7 @@ pub fn admit_cyclic_eventual_subject_with_identity(
     claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &mut EvalContext<'_>,
+    exec: &ItemExec<'_>,
     identity: IdentityLimits,
 ) -> Result<(), ProbabilityDocumentError> {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
@@ -83,15 +83,17 @@ pub fn admit_cyclic_eventual_subject_with_identity(
     let infinite = fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
         == Some(TemporalProfile::InfiniteTrace);
     let untimed = matches!(
-        TimedSystem::for_subject(system, claim.subject(), exec),
+        TimedSystem::for_subject(system, claim.subject(), &exec.ctx()),
         Err(TimedSubjectRefusal::NoTimedModel { .. })
     );
     if !infinite || !untimed || !claim.fairness().is_empty() {
         return Err(ProbabilityDocumentError::Unsupported);
     }
     let mut storage = 0_u64;
+    let mut context = exec.ctx_mut();
     let mut scope = Scope {
-        exec,
+        item: exec,
+        exec: &mut context,
         storage: &mut storage,
     };
     let predicate = match &claim.form() {
@@ -101,7 +103,7 @@ pub fn admit_cyclic_eventual_subject_with_identity(
         } => predicate,
         ProbForm::ExpectedReward { .. } => {
             return super::reward_admission::admit_cyclic_dtmc_reward_subject(
-                system, claim, limits, cancel, identity, &mut scope,
+                system, claim, limits, cancel, exec, identity, &mut scope,
             );
         }
         _ => return Err(ProbabilityDocumentError::Unsupported),

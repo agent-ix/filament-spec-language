@@ -14,9 +14,9 @@ use crate::prob_world::{self, World};
 use crate::probability_forgery_support::{
     accepted, check, proof, rational, rejected_rule, retarget, settled,
 };
-use filament_exact::{Integer, Rational};
 use fsl_analyze::analyze::claim_identity;
 use fsl_replay::{ProbabilityCertificateRule, TerminalValue};
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 /// Claim `truth` is proved and its certificate accepted; that certificate
@@ -110,7 +110,6 @@ fn r11_a_fair_eventual_above_its_hand_minimum_is_rejected_threshold_missed() {
 #[trace("FR-1051-AC-16")]
 #[test]
 fn r12_a_quantile_above_its_hand_mass_is_rejected_threshold_missed() {
-    use filament_exact::{Integer, Rational};
     let world = World::new(&prob_world::link(
         "probabilistic TrueQuantile using ev on M over (m: M::Msg) under every scheduler on origin { quantile 0.8 of (steps from holds(true) until holds(m.delivered) within 4) <= 1 }\n\
          probabilistic FalseQuantile using ev on M over (m: M::Msg) under every scheduler on origin { quantile 0.85 of (steps from holds(true) until holds(m.delivered) within 4) <= 1 }\n",
@@ -125,19 +124,18 @@ fn r12_a_quantile_above_its_hand_mass_is_rejected_threshold_missed() {
     );
     forged["objective"]["measure"]["level"] = rational(17, 20);
     let part = |value: &serde_json::Value, name: &str| {
-        Integer::from(value[name].as_str().unwrap().parse::<i64>().unwrap())
+        value[name].as_str().unwrap().parse::<i64>().unwrap()
     };
-    let shift = Rational::new(Integer::from(-1_i64), Integer::from(20_i64)).unwrap();
+    let shift = fixture_rational(-1, 20);
     for row in forged["values"].as_array_mut().unwrap() {
-        let value = Rational::new(
+        let original = fixture_rational(
             part(&row["value"], "numerator"),
             part(&row["value"], "denominator"),
-        )
-        .unwrap()
-        .add(&shift);
+        );
+        let value = fixture_add(&original, &shift);
         row["value"] = serde_json::json!({
-            "numerator": value.numerator().to_string(),
-            "denominator": value.denominator().to_string()
+            "numerator": value.numerator().fixture_to_string(),
+            "denominator": value.denominator().fixture_to_string()
         });
     }
     let checked = check(&world, "FalseQuantile", &forged);
@@ -161,8 +159,8 @@ fn r12_a_quantile_above_its_hand_mass_is_rejected_threshold_missed() {
 #[trace("FR-1051-AC-16", "FR-1042-AC-36", "FR-203-AC-23")]
 #[test]
 fn r1_a_reachability_a_later_initial_state_misses_is_rejected_threshold_missed() {
-    let half = Rational::new(Integer::from(1_i64), Integer::from(2_i64)).unwrap();
-    let three_quarters = Rational::new(Integer::from(3_i64), Integer::from(4_i64)).unwrap();
+    let half = fixture_rational(1, 2);
+    let three_quarters = fixture_rational(3, 4);
     let mut wrong = Vec::new();
     for order in [[0, 2], [2, 0]] {
         let world = crate::several_initial_bounds::reachability(&order);
@@ -321,42 +319,10 @@ fn r21_an_on_each_refutation_forged_for_a_true_claim_is_not_reproduced() {
     use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item_witness_tampered, Engines};
     use fsl_foundation::RequestIndex;
     use fsl_replay::{ModelCheckLimits, ProbabilityWitnessReplay};
-    use std::sync::{Arc, Mutex};
+    use std::cell::Cell;
 
     let world = World::new(&prob_world::link(EACH));
-    let captured = Arc::new(Mutex::new(None));
-    let sink = Arc::clone(&captured);
-    let record = {
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        analyze_items(
-            &Engines::fsl().expect("the analyzer engines are available"),
-            vec![exact_probabilistic_item_witness_tampered(
-                RequestIndex::new(0),
-                world.request("FalseEach", ModelCheckLimits::default()),
-                move |witness| *sink.lock().unwrap() = Some(witness.clone()),
-            )],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    }
-    .remove(0);
-    assert!(matches!(
-        record
-            .terminal()
-            .map(|terminal| terminal.value().native_value()),
-        Some(TerminalValue::Refuted)
-    ));
-    let mut evidence = captured
-        .lock()
-        .unwrap()
-        .take()
-        .expect("the refutation carries a witness");
+    let checked = Cell::new(false);
     let subject = world.checker();
     let claims = world.package.checked().probabilistic_model().claims();
     let replay = |evidence: &fsl_replay::ProbabilisticCounterexample, name: &str| {
@@ -371,15 +337,49 @@ fn r21_an_on_each_refutation_forged_for_a_true_claim_is_not_reproduced() {
             )
             .expect("the replay completes")
     };
+    let record = {
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        analyze_items(
+            &Engines::fsl().expect("the analyzer engines are available"),
+            vec![exact_probabilistic_item_witness_tampered(
+                RequestIndex::new(0),
+                world.request("FalseEach", ModelCheckLimits::default()),
+                |witness| {
+                    assert!(matches!(
+                        replay(witness, "FalseEach"),
+                        ProbabilityWitnessReplay::Reproduced(_)
+                    ));
+                    let original = std::mem::replace(
+                        &mut witness.item,
+                        claim_identity(world.claim("TrueEach")).unwrap(),
+                    );
+                    assert!(matches!(
+                        replay(witness, "TrueEach"),
+                        ProbabilityWitnessReplay::Parity
+                    ));
+                    witness.item = original;
+                    checked.set(true);
+                },
+                crate::route::value_limits(),
+            )],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    }
+    .remove(0);
     assert!(matches!(
-        replay(&evidence, "FalseEach"),
-        ProbabilityWitnessReplay::Reproduced(_)
+        record
+            .terminal()
+            .map(|terminal| terminal.value().native_value()),
+        Some(TerminalValue::Refuted)
     ));
-    evidence.item = claim_identity(world.claim("TrueEach")).unwrap();
-    assert!(matches!(
-        replay(&evidence, "TrueEach"),
-        ProbabilityWitnessReplay::Parity
-    ));
+    assert!(checked.get(), "the refutation carries a witness");
     assert!(matches!(
         settled(&world, "TrueEach"),
         TerminalValue::Proved { .. }

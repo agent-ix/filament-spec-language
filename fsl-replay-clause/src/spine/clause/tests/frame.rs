@@ -664,11 +664,14 @@ fn an_inherited_operation_selects_its_declaring_frame_through_the_resolver() {
     );
     assert_eq!(via_sub.operation().as_str(), "attemptUpdate");
 
+    let fixture = FixtureContext::new();
     let (sub, sub_frame) = graph
-        .operation_frame(&via_sub)
+        .operation_frame(&via_sub, fixture.bounds(), fixture.storage())
+        .expect("Sub operation lookup completes")
         .expect("Sub inherits attemptUpdate's frame");
     let (config_version, declaring_frame) = graph
-        .operation_frame(&via_config_version)
+        .operation_frame(&via_config_version, fixture.bounds(), fixture.storage())
+        .expect("ConfigVersion operation lookup completes")
         .expect("ConfigVersion declares attemptUpdate");
     assert_ne!(sub, config_version, "the context is Sub itself");
     assert_eq!(sub_frame, declaring_frame);
@@ -689,7 +692,13 @@ fn each_model_alias_resolves_its_own_packages_object_type() {
         .replace(CONFIG_VERSION_PACKAGE_IDENTITY, COPY_PACKAGE_IDENTITY)
         .into_bytes();
     let (unit, mut packages) = config_version_unit_and_packages_for(original);
-    let copy_packages = fsl_model_intake::package_input([copy.as_slice()]).unwrap();
+    let fixture = FixtureContext::new();
+    let copy_packages = fsl_model_intake::package_input(
+        [copy.as_slice()],
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .unwrap();
     assert_eq!(copy_packages.iter().count(), 1, "one supplied document");
     let (header, declarations) = unit
         .split_once("invariant ParentOrder")
@@ -727,7 +736,8 @@ fn each_model_alias_resolves_its_own_packages_object_type() {
             "{alias} resolves in its own package"
         );
         let (_, frame) = graph
-            .operation_frame(&selection)
+            .operation_frame(&selection, fixture.bounds(), fixture.storage())
+            .expect("operation lookup completes")
             .unwrap_or_else(|| panic!("{alias}'s attemptUpdate has a frame"));
         frames.push(frame.frame());
     }

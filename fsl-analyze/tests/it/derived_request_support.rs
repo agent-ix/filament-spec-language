@@ -8,7 +8,10 @@
 use crate::counter::{clause_text, CONTRACT};
 use crate::dense_route_support::registry;
 use filament_checked::model::capability::Capability;
-use fsl_analyze::analyze::{derived_model_item, AnalyzeItem, AnalyzeRecord, ModelItem};
+use fsl_analyze::analyze::{
+    derived_model_item as derived_model_item_with_exec, AnalyzeItem, AnalyzeRecord,
+    DerivedItemMismatch, ModelItem,
+};
 use fsl_analyze::model_check::SubjectContext;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_replay::SubjectIdentity;
@@ -22,6 +25,17 @@ use fsl_route::request::{AbstractSubject, DerivedLimits, ItemKind, RequestItem};
 use fsl_semantics::family::{ClaimExtent, Requirements};
 use fsl_semantics::library::LibraryName;
 use std::collections::BTreeSet;
+
+/// Run the derived adapter under the fixture's existing bounded route.
+pub(crate) fn derived_model_item<'a>(
+    derived: &RequestItem,
+    obligation: &ItemObligation<SubjectIdentity>,
+    item: ModelItem<'a>,
+) -> Result<AnalyzeItem<'a>, DerivedItemMismatch> {
+    let root = crate::route::TestRoot::new();
+    let exec = root.exec();
+    derived_model_item_with_exec(derived, obligation, item, &exec)
+}
 
 /// The derived items, each with its obligation, that
 /// `ModelRequest::derived` writes, with EN-1 and EN-6 registered, after

@@ -1306,7 +1306,7 @@ fn probabilistic_on_each_product_preserves_multi_initial_keys() {
         panic!("E is an on-each claim");
     };
     let instances = system
-        .instances(value_type, exec.bounds(), exec.storage().budget())
+        .instances(value_type, exec.bounds(), exec.builder())
         .expect("the Msg instances");
     let reference = |key: &str| {
         let instance = instances
@@ -1316,8 +1316,18 @@ fn probabilistic_on_each_product_preserves_multi_initial_keys() {
         let filament_exact::ValueType::Reference(over) = value_type else {
             panic!("the activation is over a reference type");
         };
+        let owner = over
+            .checked_owner_effective_type(exec.bounds(), exec.builder())
+            .expect("the original type owner fits the fixture bounds");
+        let declared = filament_exact::EffectiveId::construct(
+            owner.as_ref(),
+            over.owner_chain().last().expect("effective declaration").clone(),
+            exec.bounds(),
+            exec.builder(),
+        )
+        .expect("the original reference type fits the fixture bounds");
         system
-            .written_reference(over.clone(), instance, exec.bounds(), exec.storage().budget())
+            .written_reference(declared, instance, exec.bounds(), exec.builder())
             .expect("the instance has its checked reference")
             .expect("the reference is a checked fault-free reference")
     };

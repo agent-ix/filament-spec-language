@@ -19,8 +19,9 @@ use filament_checked::model::probabilistic::ReachTarget;
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::model::temporal::UnaryTemporal;
-use filament_exact::{Cancel, Identifier, NodeKey, NodePathIter};
+use filament_exact::{Identifier, NodeKey, NodePathIter};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
+use crate::exact_probabilistic::ItemExec;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_foundation::node_wire::{project_node_key, NodeIdentitySink};
 use fsl_replay::{
@@ -29,8 +30,6 @@ use fsl_replay::{
 use ix_trace_rs::implements;
 
 use super::candidate::NativeProbabilityAdmission;
-use super::model_graph::poll;
-use crate::exact_probabilistic::ItemExec;
 
 test_support_public!(pub(super),
 /// Whether `claim` is one of the fair profiles a fairness set may ride on:
@@ -99,14 +98,13 @@ fn admit_fair_profile(
 /// As `fair_records`.
 #[cfg(feature = "test-support")]
 #[implements("FR-201-AC-48")]
-pub fn fairness_records(
+pub fn fairness_records<'item, 'exec>(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    exec: &ItemExec<'_>,
+    exec: &'item ItemExec<'exec>,
 ) -> Result<Vec<Vec<u8>>, ProbabilityDocumentError> {
-    Ok(rows(system, claim, limits, cancel, exec)?
+    Ok(rows(system, claim, limits, exec)?
         .into_iter()
         .map(|(octets, _)| octets)
         .collect())
@@ -121,14 +119,13 @@ pub fn fairness_records(
 /// owner's storage or stop refusal; the byte ceiling; or the cancellation
 /// cause.
 #[implements("FR-201-AC-48")]
-pub(super) fn fair_records(
+pub(super) fn fair_records<'item, 'exec>(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    exec: &ItemExec<'_>,
+    exec: &'item ItemExec<'exec>,
 ) -> Result<Vec<FairnessRecord>, ProbabilityDocumentError> {
-    Ok(rows(system, claim, limits, cancel, exec)?
+    Ok(rows(system, claim, limits, exec)?
         .into_iter()
         .map(|(_, record)| record)
         .collect())
@@ -138,18 +135,17 @@ pub(super) fn fair_records(
 /// octets, ascending by those octets. The derivation polls cancellation per
 /// constraint, declaration-key, identity and encoding step and per row
 /// comparison, and charges the retained rows' and records' storage.
-fn rows(
+fn rows<'item, 'exec>(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    exec: &ItemExec<'_>,
+    exec: &'item ItemExec<'exec>,
 ) -> Result<Vec<(Vec<u8>, FairnessRecord)>, ProbabilityDocumentError> {
+    let admission = NativeProbabilityAdmission::new(exec);
     let mut cx = Charges {
         limits,
-        cancel,
         exec,
-        admission: NativeProbabilityAdmission::new(exec),
+        admission,
         retained: 0,
     };
     let mut rows: Vec<(Vec<u8>, FairnessRecord)> = Vec::new();
@@ -220,13 +216,12 @@ test_support_public!(pub(super),
 /// or a claim with no fairness; `Unsupported` for a claim outside the fair
 /// profiles; the records' refusal; or the writer's refusal.
 #[implements("FR-201-AC-48")]
-fn write_timed_fair_document(
+fn write_timed_fair_document<'item, 'exec>(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     document: &fsl_replay::ProbabilityCertificateDocument,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    exec: &ItemExec<'_>,
+    exec: &'item ItemExec<'exec>,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     if !matches!(
         document.timed.as_ref().map(|timed| timed.form),
@@ -236,8 +231,8 @@ fn write_timed_fair_document(
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
     admit_fair_profile(claim)?;
-    let records = fair_records(system, claim, limits, cancel, exec)?;
-    fsl_replay::write_fair_probability_certificate(document, &records, limits, cancel)
+    let records = fair_records(system, claim, limits, exec)?;
+    fsl_replay::write_fair_probability_certificate(document, &records, limits, exec.cancel())
 }
 );
 
@@ -280,21 +275,15 @@ impl Encode for RecordOctets<'_> {
 }
 
 /// The item's storage, admitted under the route's execution context.
-struct Charges<'a, 'e> {
+struct Charges<'item, 'exec> {
     limits: ProbabilityDocumentLimits,
-    cancel: &'a Cancel,
-    exec: &'a ItemExec<'e>,
-    admission: NativeProbabilityAdmission<'a, 'e>,
+    exec: &'item ItemExec<'exec>,
+    admission: NativeProbabilityAdmission<'item, 'exec>,
     retained: u64,
 }
 
 impl Charges<'_, '_> {
-    fn admission(&mut self) -> &mut NativeProbabilityAdmission<'_, '_> {
-        &mut self.admission
-    }
-
     fn poll(&mut self) -> Result<(), ProbabilityDocumentError> {
-        poll(self.cancel)?;
         self.exec
             .poll()
             .map_err(ProbabilityDocumentError::Stopped)
@@ -313,10 +302,9 @@ impl Charges<'_, '_> {
                 actual,
             });
         }
-        let admission = self.admission();
-        admission
+        self.admission
             .reserve(usize::try_from(bytes).map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?)
-            .map_err(|_| admission.denied())?;
+            .map_err(|_| self.admission.denied())?;
         self.retained = actual;
         Ok(())
     }
@@ -363,10 +351,9 @@ impl Charges<'_, '_> {
     /// storage.
     fn encoded(&mut self, value: &impl Encode) -> Result<Vec<u8>, ProbabilityDocumentError> {
         let bytes = self.limits.bytes;
-        let admission = self.admission();
-        super::keys::encode_charged(value, bytes, admission).map_err(|error| {
+        super::keys::encode_charged(value, bytes, &mut self.admission).map_err(|error| {
             match error {
-                filament_canonical::Error::ReservationDenied { .. } => admission.denied(),
+                filament_canonical::Error::ReservationDenied { .. } => self.admission.denied(),
                 filament_canonical::Error::Limit(limit) => ProbabilityDocumentError::Limit {
                     limit: ProbabilityDocumentLimit::Bytes,
                     bound: limit.bound,

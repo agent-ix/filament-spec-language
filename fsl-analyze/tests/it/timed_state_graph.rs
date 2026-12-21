@@ -6,11 +6,26 @@
 
 use fsl_analyze::analyze::document::ItemSelection;
 use fsl_eval::simulation::TransitionSystem;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{analyze, label, request_over, Run, Workspace};
 use crate::analyze_family_support::{rpc_snapshot, rpc_unit};
+
+/// The actual declared identity under the fixture's bounded storage owner.
+fn fixture_declared_type(object: &filament_exact::EffectiveId) -> filament_exact::EffectiveId {
+    let owner = object
+        .checked_owner_effective_type(fixture_bounds(), fixture_storage())
+        .expect("the fixture's owning type fits");
+    filament_exact::EffectiveId::construct(
+        owner.as_ref(),
+        object.original().clone(),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("the fixture's declared type fits")
+}
 
 const CLAIMS: &str = "possible ReplyPossible using v over (c: M::Call) { c.phase = 2 }\n\
     possible LatePossible using v over (c: M::Call) { c.phase = 3 }\n\
@@ -188,10 +203,6 @@ fn a_timed_possible_claim_proves_on_zones_and_refutes() {
     }
     let checker = fsl_replay::CertificateCheckLimits::default();
     assert_eq!(
-        proved["accounting"]["limits"]["max_check_work"],
-        checker.max_check_work
-    );
-    assert_eq!(
         proved["accounting"]["limits"]["max_certificate_bytes"],
         checker.max_certificate_bytes
     );
@@ -321,7 +332,9 @@ fn en_1_is_no_candidate_and_a_budget_stops_the_zone_search() {
     assert_eq!(item["accounting"]["limits"]["max_states"], 1);
     assert_eq!(item["accounting"]["reached"], json!(["max_states"]));
     assert!(
-        item["accounting"]["limits"].get("max_check_work").is_none(),
+        item["accounting"]["limits"]
+            .get("max_certificate_bytes")
+            .is_none(),
         "no proof checker ran after search stopped: {item}"
     );
 }
@@ -540,8 +553,12 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
         String::from_utf8_lossy(&world.extra.unit)
     );
     let system = world.system();
-    let timed = fsl_eval::simulation::model::TimedSystem::new(&system, "M")
-        .expect("the source selects a timed model");
+    let timed = fsl_eval::simulation::model::TimedSystem::new(
+        &system,
+        "M",
+        &crate::route::TestRoot::new().exec(),
+    )
+    .expect("the source selects a timed model");
     let zones = fsl_analyze::zone_check::explore_timed_state_graph(
         &timed,
         fsl_analyze::zone_check::ZoneCheckLimits::default(),
@@ -567,15 +584,23 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
         .expect("the source package has the state-graph claim");
     let parameter = claim.over().expect("the claim is over a call");
     let instance = system
-        .instances(&filament_exact::ValueType::Reference(
-            parameter.object().clone(),
-        ))
+        .instances(
+            &filament_exact::ValueType::Reference(fixture_declared_type(parameter.object())),
+            fixture_bounds(),
+            fixture_storage(),
+        )
         .expect("enumerate claim instances")
         .into_iter()
         .next()
         .expect("one call instance");
     let over = system
-        .bound_reference(parameter.object().clone(), &instance)
+        .bound_reference(
+            fixture_declared_type(parameter.object()),
+            &instance,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("the bound reference fits")
         .expect("bind the claim instance");
     let decision = fsl_analyze::zone_check::decide_timed_state_graph(
         &timed,
@@ -603,7 +628,13 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
             .unwrap_or_else(|| panic!("the source package has the {name} claim"));
         let parameter = claim.over().expect("the claim is over a call");
         let over = system
-            .bound_reference(parameter.object().clone(), &instance)
+            .bound_reference(
+                fixture_declared_type(parameter.object()),
+                &instance,
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .expect("the bound reference fits")
             .expect("bind the claim instance");
         let decision = fsl_analyze::zone_check::decide_timed_state_graph(
             &timed,
@@ -631,7 +662,13 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
         .expect("the fixture has an earlier trap claim");
     let never_parameter = never.over().expect("the claim is over a call");
     let never_over = system
-        .bound_reference(never_parameter.object().clone(), &instance)
+        .bound_reference(
+            fixture_declared_type(never_parameter.object()),
+            &instance,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("the bound reference fits")
         .expect("bind the never claim instance");
     let never_decision = fsl_analyze::zone_check::decide_timed_state_graph(
         &timed,
@@ -658,7 +695,13 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
         .expect("the fixture has a claim predicate undefined at the same node");
     let target_parameter = undefined_target.over().expect("the claim is over a call");
     let target_over = system
-        .bound_reference(target_parameter.object().clone(), &instance)
+        .bound_reference(
+            fixture_declared_type(target_parameter.object()),
+            &instance,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("the bound reference fits")
         .expect("bind the undefined target instance");
     let target_decision = fsl_analyze::zone_check::decide_timed_state_graph(
         &timed,
@@ -686,23 +729,27 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
                 .values()
                 .flat_map(|objects| objects.values())
                 .flat_map(|object| object.fields.values())
-                .any(|value| matches!(value, filament_exact::Value::Integer(value) if value.to_string() == "2"))
+                .any(|value| matches!(value, filament_exact::Value::Integer(value) if value.fixture_to_string() == "2"))
         })
         .expect("phase 2 is explored");
-    let clocks = fsl_eval::simulation::model::ClockValuation::new(vec![
-            filament_exact::Rational::from_integer(filament_exact::Integer::zero());
-            timed.places().len()
-        ]);
+    let clocks = fsl_eval::simulation::model::ClockValuation::new(
+        (0..timed.places().len())
+            .map(|_| fixture_rational(0, 1))
+            .collect(),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("the zero clock valuation fits");
     let phase_two_timed =
         fsl_eval::simulation::model::TimedState::new(phase_two.state.clone(), clocks);
     let expansion = system
-        .successors(&phase_two.state)
+        .successors(&phase_two.state, &mut crate::route::TestRoot::new().exec())
         .expect("expand phase two");
     assert!(expansion
         .findings
         .iter()
         .any(|finding| finding.undefined_contract().is_some()));
-    let phase_two_steps = timed.steps(&phase_two_timed);
+    let phase_two_steps = timed.steps(&phase_two_timed, &mut crate::route::TestRoot::new().exec());
     assert!(
         matches!(
             phase_two_steps,
@@ -718,7 +765,7 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
                 .values()
                 .flat_map(|objects| objects.values())
                 .flat_map(|object| object.fields.values())
-                .any(|value| matches!(value, filament_exact::Value::Integer(value) if value.to_string() == "2"))
+                .any(|value| matches!(value, filament_exact::Value::Integer(value) if value.fixture_to_string() == "2"))
         }),
         "phase 2 is explored: {zones:?}"
     );
@@ -742,7 +789,7 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
                 .values()
                 .flat_map(|objects| objects.values())
                 .flat_map(|object| object.fields.values())
-                .any(|value| matches!(value, filament_exact::Value::Integer(value) if value.to_string() == "2"))
+                .any(|value| matches!(value, filament_exact::Value::Integer(value) if value.fixture_to_string() == "2"))
         }),
         "phase 2 is explored: {digital:?}"
     );
@@ -773,8 +820,12 @@ fn timed_state_graph_routes_retain_undefined_terminal_readings() {
         filament_semantic_value::checking::CheckMode::Kernel,
     );
     let system = world.system();
-    let timed = fsl_eval::simulation::model::TimedSystem::new(&system, "M")
-        .expect("the source selects a timed model");
+    let timed = fsl_eval::simulation::model::TimedSystem::new(
+        &system,
+        "M",
+        &crate::route::TestRoot::new().exec(),
+    )
+    .expect("the source selects a timed model");
     let zones = fsl_analyze::zone_check::explore_timed_state_graph(
         &timed,
         fsl_analyze::zone_check::ZoneCheckLimits::default(),
@@ -800,15 +851,23 @@ fn timed_state_graph_routes_retain_undefined_terminal_readings() {
         .expect("the source package has the state-graph claim");
     let parameter = claim.over().expect("the claim is over a call");
     let instance = system
-        .instances(&filament_exact::ValueType::Reference(
-            parameter.object().clone(),
-        ))
+        .instances(
+            &filament_exact::ValueType::Reference(fixture_declared_type(parameter.object())),
+            fixture_bounds(),
+            fixture_storage(),
+        )
         .expect("enumerate claim instances")
         .into_iter()
         .next()
         .expect("one call instance");
     let over = system
-        .bound_reference(parameter.object().clone(), &instance)
+        .bound_reference(
+            fixture_declared_type(parameter.object()),
+            &instance,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("the bound reference fits")
         .expect("bind the claim instance");
     let decision = fsl_analyze::zone_check::decide_timed_state_graph(
         &timed,
@@ -870,8 +929,12 @@ fn timed_state_graph_routes_refute_an_undefined_state_constraint() {
         filament_semantic_value::checking::CheckMode::Kernel,
     );
     let system = world.system();
-    let timed = fsl_eval::simulation::model::TimedSystem::new(&system, "M")
-        .expect("the source selects a timed model");
+    let timed = fsl_eval::simulation::model::TimedSystem::new(
+        &system,
+        "M",
+        &crate::route::TestRoot::new().exec(),
+    )
+    .expect("the source selects a timed model");
     let zones = fsl_analyze::zone_check::explore_timed_state_graph(
         &timed,
         fsl_analyze::zone_check::ZoneCheckLimits::default(),
@@ -887,15 +950,23 @@ fn timed_state_graph_routes_refute_an_undefined_state_constraint() {
         .expect("the source package has the state-graph claim");
     let parameter = claim.over().expect("the claim is over a call");
     let instance = system
-        .instances(&filament_exact::ValueType::Reference(
-            parameter.object().clone(),
-        ))
+        .instances(
+            &filament_exact::ValueType::Reference(fixture_declared_type(parameter.object())),
+            fixture_bounds(),
+            fixture_storage(),
+        )
         .expect("enumerate claim instances")
         .into_iter()
         .next()
         .expect("one call instance");
     let over = system
-        .bound_reference(parameter.object().clone(), &instance)
+        .bound_reference(
+            fixture_declared_type(parameter.object()),
+            &instance,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("the bound reference fits")
         .expect("bind the claim instance");
     let decision = fsl_analyze::zone_check::decide_timed_state_graph_with_constraint(
         &timed,
@@ -1822,7 +1893,8 @@ fn decide_listing(
         &trap_body(one_guard, claim),
     );
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("timed subject");
     let graph = explore_timed_state_graph(&timed, ZoneCheckLimits::default(), &Cancel::new())
         .expect("closed graph");
     // Phase 0 holds every time up to 1 ms, in units of 1 ms.
@@ -1841,7 +1913,7 @@ fn decide_listing(
                 for j in 0..3 {
                     bounds.push(match node.zone.bound(i, j).expect("a clock") {
                         Bound::Finite { value, strict } => {
-                            Some((Integer::from_big(value.clone()), *strict))
+                            Some((fixture_integer(&value.to_string()), *strict))
                         }
                         Bound::Infinite => None,
                     });
@@ -1853,12 +1925,18 @@ fn decide_listing(
                         .state_key(
                             &node.state,
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            &crate::route::TestRoot::new().exec(),
                         )
                         .expect("state key")
                         .0,
                 ),
                 automaton_state: 0,
-                zone: fsl_replay::Zone::from_matrix(3, bounds).expect("a node zone"),
+                zone: fsl_replay::Zone::from_matrix(
+                    3,
+                    bounds,
+                    &crate::route::TestRoot::new().exec(),
+                )
+                .expect("a node zone"),
                 locked: false,
                 product: None,
             }
@@ -1889,7 +1967,13 @@ fn decide_listing(
         key: "c".to_owned(),
     };
     let over = system
-        .bound_reference(claim.over().expect("over").object().clone(), &instance)
+        .bound_reference(
+            fixture_declared_type(claim.over().expect("over").object()),
+            &instance,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("the bound reference fits")
         .expect("bound c");
     let mut certificate = fsl_replay::ZoneCertificate {
         obligation: ItemObligation {
@@ -1901,8 +1985,14 @@ fn decide_listing(
         },
         scale: Integer::one(),
         lu_bounds: fsl_replay::LuBounds {
-            lower: vec![Some(Integer::from_big(10.into())); 2],
-            upper: vec![Some(Integer::from_big(10.into())); 2],
+            lower: vec![
+                Some(fixture_integer_value(10)),
+                Some(fixture_integer_value(10)),
+            ],
+            upper: vec![
+                Some(fixture_integer_value(10)),
+                Some(fixture_integer_value(10)),
+            ],
         },
         nodes,
         edges,
@@ -2065,7 +2155,8 @@ fn the_decision_lists_whole_nodes_of_e_p_and_a_trapped_node() {
         &trap_body("false", ALWAYS_DONE),
     );
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("timed subject");
     let graph = explore_timed_state_graph(&timed, ZoneCheckLimits::default(), &Cancel::new())
         .expect("closed graph");
     assert_eq!((graph.nodes.len(), graph.edges.len()), (3, 2));
@@ -2081,7 +2172,13 @@ fn the_decision_lists_whole_nodes_of_e_p_and_a_trapped_node() {
         key: "c".to_owned(),
     };
     let over = system
-        .bound_reference(claim.over().expect("over").object().clone(), &instance)
+        .bound_reference(
+            fixture_declared_type(claim.over().expect("over").object()),
+            &instance,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("the bound reference fits")
         .expect("bound c");
     let decision = decide_timed_state_graph(
         &timed,
@@ -2109,7 +2206,7 @@ fn the_decision_lists_whole_nodes_of_e_p_and_a_trapped_node() {
         stem.steps[0]
             .delay
             .as_ref()
-            .is_some_and(|delay| delay != &filament_exact::Rational::from_integer(0_i64.into())),
+            .is_some_and(|delay| delay != &fixture_rational(0, 1)),
         "{stem:?}"
     );
     assert_eq!(paths, None);
@@ -2134,7 +2231,8 @@ fn a_budget_the_graph_fills_stops_the_decision() {
         &trap_body("false", ALWAYS_DONE),
     );
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("timed subject");
     let claim = world
         .package
         .checked()
@@ -2147,7 +2245,13 @@ fn a_budget_the_graph_fills_stops_the_decision() {
         key: "c".to_owned(),
     };
     let over = system
-        .bound_reference(claim.over().expect("over").object().clone(), &instance)
+        .bound_reference(
+            fixture_declared_type(claim.over().expect("over").object()),
+            &instance,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("the bound reference fits")
         .expect("bound c");
     // The graph holds three nodes and two edges.
     for (limits, limit) in [
@@ -2210,7 +2314,8 @@ fn the_producer_charges_each_pair_a_subtraction_reads() {
         &trap_body("false", ALWAYS_DONE),
     );
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("timed subject");
     let graph = explore_timed_state_graph(&timed, ZoneCheckLimits::default(), &Cancel::new())
         .expect("closed graph");
     let claim = world
@@ -2225,7 +2330,13 @@ fn the_producer_charges_each_pair_a_subtraction_reads() {
         key: "c".to_owned(),
     };
     let over = system
-        .bound_reference(claim.over().expect("over").object().clone(), &instance)
+        .bound_reference(
+            fixture_declared_type(claim.over().expect("over").object()),
+            &instance,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("the bound reference fits")
         .expect("bound c");
     let decide = |budget: u64| {
         let limits = ZoneCheckLimits {
@@ -2284,8 +2395,12 @@ fn trap_and_pair_decision(guard: &str) -> fsl_analyze::zone_check::TimedStateGra
         filament_semantic_value::checking::CheckMode::Kernel,
     );
     let system = world.system();
-    let timed = fsl_eval::simulation::model::TimedSystem::new(&system, "M")
-        .expect("the source selects a timed model");
+    let timed = fsl_eval::simulation::model::TimedSystem::new(
+        &system,
+        "M",
+        &crate::route::TestRoot::new().exec(),
+    )
+    .expect("the source selects a timed model");
     let limits = fsl_analyze::zone_check::ZoneCheckLimits::default();
     let graph = fsl_analyze::zone_check::explore_timed_state_graph(
         &timed,
@@ -2302,15 +2417,23 @@ fn trap_and_pair_decision(guard: &str) -> fsl_analyze::zone_check::TimedStateGra
         .expect("the source package has the claim");
     let parameter = claim.over().expect("the claim is over a call");
     let instance = system
-        .instances(&filament_exact::ValueType::Reference(
-            parameter.object().clone(),
-        ))
+        .instances(
+            &filament_exact::ValueType::Reference(fixture_declared_type(parameter.object())),
+            fixture_bounds(),
+            fixture_storage(),
+        )
         .expect("enumerate claim instances")
         .into_iter()
         .next()
         .expect("one call instance");
     let over = system
-        .bound_reference(parameter.object().clone(), &instance)
+        .bound_reference(
+            fixture_declared_type(parameter.object()),
+            &instance,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("the bound reference fits")
         .expect("bind the claim instance");
     fsl_analyze::zone_check::decide_timed_state_graph(
         &timed,
@@ -2402,8 +2525,12 @@ fn pair_order_decision(
         filament_semantic_value::checking::CheckMode::Kernel,
     );
     let system = world.system();
-    let timed = fsl_eval::simulation::model::TimedSystem::new(&system, "M")
-        .expect("the source selects a timed model");
+    let timed = fsl_eval::simulation::model::TimedSystem::new(
+        &system,
+        "M",
+        &crate::route::TestRoot::new().exec(),
+    )
+    .expect("the source selects a timed model");
     let limits = fsl_analyze::zone_check::ZoneCheckLimits::default();
     let graph = fsl_analyze::zone_check::explore_timed_state_graph(
         &timed,
@@ -2420,15 +2547,23 @@ fn pair_order_decision(
         .expect("the source package has the claim");
     let parameter = claim.over().expect("the claim is over a call");
     let instance = system
-        .instances(&filament_exact::ValueType::Reference(
-            parameter.object().clone(),
-        ))
+        .instances(
+            &filament_exact::ValueType::Reference(fixture_declared_type(parameter.object())),
+            fixture_bounds(),
+            fixture_storage(),
+        )
         .expect("enumerate claim instances")
         .into_iter()
         .next()
         .expect("one call instance");
     let over = system
-        .bound_reference(parameter.object().clone(), &instance)
+        .bound_reference(
+            fixture_declared_type(parameter.object()),
+            &instance,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("the bound reference fits")
         .expect("bind the claim instance");
     fsl_analyze::zone_check::decide_timed_state_graph(
         &timed,
@@ -3076,8 +3211,12 @@ fn fr852_gap_zone_decision_distinguishes_terminal_and_constraint_loci() {
             filament_semantic_value::checking::CheckMode::Kernel,
         );
         let system = world.system();
-        let timed = fsl_eval::simulation::model::TimedSystem::new(&system, "M")
-            .expect("the source selects a timed model");
+        let timed = fsl_eval::simulation::model::TimedSystem::new(
+            &system,
+            "M",
+            &crate::route::TestRoot::new().exec(),
+        )
+        .expect("the source selects a timed model");
         let zones = fsl_analyze::zone_check::explore_timed_state_graph(
             &timed,
             fsl_analyze::zone_check::ZoneCheckLimits::default(),
@@ -3093,15 +3232,23 @@ fn fr852_gap_zone_decision_distinguishes_terminal_and_constraint_loci() {
             .expect("the source package has the requested state-graph claim");
         let parameter = claim.over().expect("the claim is over a call");
         let instance = system
-            .instances(&filament_exact::ValueType::Reference(
-                parameter.object().clone(),
-            ))
+            .instances(
+                &filament_exact::ValueType::Reference(fixture_declared_type(parameter.object())),
+                fixture_bounds(),
+                fixture_storage(),
+            )
             .expect("enumerate claim instances")
             .into_iter()
             .next()
             .expect("one call instance");
         let over = system
-            .bound_reference(parameter.object().clone(), &instance)
+            .bound_reference(
+                fixture_declared_type(parameter.object()),
+                &instance,
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .expect("the bound reference fits")
             .expect("bind the claim instance");
         let constraint = (variant == "U-C").then_some("C");
         let decision = fsl_analyze::zone_check::decide_timed_state_graph_with_constraint(

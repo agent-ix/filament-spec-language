@@ -16,12 +16,15 @@ use fsl_replay_certificate_check::model_check::replay::global_conformance::{
 
 fn selection_of(case: &Case, protocol: &str) -> ClaimItem {
     let (_, claim) = protocol_anchor(&case.checked, protocol);
+    let fixture = FixtureContext::new();
     let mut selected = ClaimItem::new(
         &case.checked,
         fsl_foundation::RequestIndex::new(0),
         claim,
         Capability::GlobalConformance,
         fsl_route::request::ExtentClassification::Bounded,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the original checked protocol admits the global claim");
     selected.form = Some(ItemForm::Temporal(TemporalItem::default()));
@@ -111,7 +114,6 @@ fn diagnostic_global_replay_binds_the_admitted_kind_owner_claim_and_instance_on_
                     replay_counterexample(
                         ConformanceReplaySelection::Protocol(&request),
                         &evidence,
-                        &mut TestRoot::new().exec(),
                     ),
                     Ok(ConformanceReplay::Reproduced)
                 ));
@@ -132,7 +134,6 @@ fn diagnostic_global_replay_binds_the_admitted_kind_owner_claim_and_instance_on_
                     assert!(replay_counterexample(
                         ConformanceReplaySelection::Protocol(&request),
                         &evidence,
-                        &mut TestRoot::new().exec(),
                     )
                     .is_err());
                     for holding in holding_candidates(proof.clone(), stats) {
@@ -152,7 +153,6 @@ fn diagnostic_global_replay_binds_the_admitted_kind_owner_claim_and_instance_on_
                 assert!(replay_counterexample(
                     ConformanceReplaySelection::Protocol(&request),
                     &evidence,
-                        &mut TestRoot::new().exec(),
                 )
                 .is_err());
                 request.claim = &selected.claim;
@@ -171,7 +171,6 @@ fn diagnostic_global_replay_binds_the_admitted_kind_owner_claim_and_instance_on_
                 assert!(replay_counterexample(
                     ConformanceReplaySelection::Protocol(&request),
                     &evidence,
-                        &mut TestRoot::new().exec(),
                 )
                 .is_err());
                 let mut other_native = crate::package_protocol_forms::copied_subject(route);
@@ -198,7 +197,6 @@ fn diagnostic_global_replay_binds_the_admitted_kind_owner_claim_and_instance_on_
                 assert!(replay_counterexample(
                     ConformanceReplaySelection::Protocol(&request),
                     &evidence,
-                        &mut TestRoot::new().exec(),
                 )
                 .is_err());
                 request.subject = &certificate.subject;
@@ -211,19 +209,17 @@ fn diagnostic_global_replay_binds_the_admitted_kind_owner_claim_and_instance_on_
                 assert!(replay_counterexample(
                     ConformanceReplaySelection::Protocol(&request),
                     &recording,
-                        &mut TestRoot::new().exec(),
                 )
                 .is_err());
                 assert!(replay_counterexample(
                     ConformanceReplaySelection::Recording {
                         subject: route,
                         limits: ReplayLimits::default(),
-                        cancel: &cancel,
+                        exec: &mut TestRoot::with_cancel(&cancel).exec(),
                         selected_execution_instance: None,
                         selected_workflow_bindings: None,
                     },
                     &evidence,
-                    &mut TestRoot::new().exec(),
                 )
                 .is_err());
 
@@ -233,7 +229,6 @@ fn diagnostic_global_replay_binds_the_admitted_kind_owner_claim_and_instance_on_
                     replay_counterexample(
                         ConformanceReplaySelection::Protocol(&request),
                         &ConformanceCounterexample::Protocol(blocked),
-                        &mut TestRoot::new().exec(),
                     ),
                     Ok(ConformanceReplay::ReplayParity { .. })
                 ));
@@ -290,7 +285,6 @@ fn diagnostic_global_replay_keeps_send_shape_and_untimed_delay_positions_on_both
                     let refusal = replay_counterexample(
                         ConformanceReplaySelection::Protocol(&request),
                         &ConformanceCounterexample::Protocol(payload),
-                        &mut TestRoot::new().exec(),
                     )
                     .expect_err("the exact malformed field is refused");
                     assert_eq!(refusal.code().code(), "invalid_runtime_input");
@@ -334,7 +328,6 @@ fn diagnostic_global_replay_preserves_original_cancellation_and_byte_ceiling_on_
                     replay_counterexample(
                         ConformanceReplaySelection::Protocol(&request),
                         &payload,
-                        &mut TestRoot::new().exec(),
                     )
                     .expect_err("the original zero byte ceiling refuses");
                 assert_eq!(refusal.code().code(), "stage_limit_exceeded");
@@ -371,22 +364,121 @@ fn diagnostic_global_replay_preserves_original_cancellation_and_byte_ceiling_on_
     );
 }
 
+/// Seed the original join from the actual checked-package read on the caller's
+/// route. A zero visit limit refuses a real reader visit and latches its locus.
+fn seeded_native_join(
+    case: &Case,
+    route: &ProtocolSubject<'_>,
+    clocks: &[TemporalClockSelection],
+    exec: &fsl_eval::context::EvalContext<'_>,
+    exhausted: bool,
+) -> std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>> {
+    use filament_contract_model::{
+        read_checked_package_with_budget, CheckedPackageBudgetedDispatchResult,
+        CheckedPackageReadLimits, NativeJoinBudget,
+    };
+    let emission = fsl_package::emit(
+        &case.checked,
+        &fsl_package::EmitRequest {
+            temporal_selections: Some(clocks),
+            ..fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
+        },
+    )
+    .expect("the original checked package emits");
+    let mut evidence = emission.evidence().clone();
+    for (identity, document) in route.model.simulation.packages.iter() {
+        evidence
+            .insert_domain_package_document(
+                identity.clone(),
+                document.to_json_bytes().into_boxed_slice(),
+            )
+            .expect("the original model evidence");
+    }
+    let visits = if exhausted { 0 } else { 1_000_000_000 };
+    let mut budget = NativeJoinBudget::new(visits, exec.builder().bound())
+        .with_execution(exec.bounds(), exec.builder());
+    let read = read_checked_package_with_budget(
+        emission.package().bytes(),
+        CheckedPackageReadLimits::bounded(),
+        &evidence,
+        &mut budget,
+    );
+    if exhausted {
+        assert!(!matches!(read, CheckedPackageBudgetedDispatchResult::AdmittedV2(_)));
+        assert!(budget.visit_denial().is_some(), "the actual reader visit is refused");
+    } else {
+        assert!(matches!(read, CheckedPackageBudgetedDispatchResult::AdmittedV2(_)));
+        assert!(budget.visit_denial().is_none());
+    }
+    std::sync::Arc::new(std::sync::Mutex::new(budget))
+}
+
+fn certificate_with_native_join<'a>(
+    route: &ProtocolSubject<'a>,
+    budget: &std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
+    limits: &ModelCheckLimits,
+) -> fsl_replay::ProtocolCertificateRequest<'a> {
+    let mut native = crate::package_protocol_forms::copied_subject(route);
+    native.model.simulation.input = native
+        .model
+        .simulation
+        .input
+        .clone()
+        .with_reference_budget(std::sync::Arc::clone(budget), limits.identity);
+    let checked = fsl_analyze::model_check::protocol_certificate_request(
+        native,
+        &[],
+        ModelCheckItem::DeadlockFreedom,
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("the original native selection retains its join owner");
+    assert!(std::sync::Arc::ptr_eq(
+        &checked.subject.model.reference_budget.as_ref().unwrap().0,
+        budget,
+    ));
+    checked
+}
+
+fn original_visit_denial(
+    budget: &filament_contract_model::NativeJoinBudget,
+) -> (
+    filament_contract_model::NativeJoinVisitDenial,
+    Option<filament_contract_model::NativeJoinLocus>,
+) {
+    (
+        budget.visit_denial().expect("the original reader refused a visit"),
+        budget.denial_locus(),
+    )
+}
+
+fn assert_original_visit_denial(
+    refusal: &ReplayRefusal,
+    expected: (filament_contract_model::NativeJoinVisitDenial, Option<filament_contract_model::NativeJoinLocus>),
+) {
+    let ReplayRefusal::NativeProtocolKey(original) = refusal else {
+        panic!("the visit denial remains a native refusal: {refusal:?}");
+    };
+    let fsl_replay::NativeProtocolPrefixRefusal::Visits { denied, locus } = original.as_ref() else {
+        panic!("the original reader visit denial is retained: {original:?}");
+    };
+    assert_eq!((*denied, *locus), expected);
+}
+
 #[test]
 #[trace("FR-991-AC-5", "FR-1051-AC-43")]
-fn diagnostic_global_replay_uses_the_same_cumulative_native_ledger_on_both_routes() {
-    use filament_contract_model::{
-        NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
-    };
-    use std::sync::{Arc, Mutex};
+fn diagnostic_global_replay_retains_the_first_native_visit_denial_on_both_routes() {
+    use std::error::Error as _;
     let case = pending_case();
     let selected = selection(&case);
     crate::package_protocol_forms::with_routes(
         &case.checked,
         || case.subject("P"),
         "P",
-        |source, package, _| {
+        |source, package, clocks| {
             for route in [source, package] {
-                let cancel = Cancel::new();
                 let limits = ModelCheckLimits::default();
                 let original = fsl_analyze::model_check::protocol_certificate_request(
                     crate::package_protocol_forms::copied_subject(route),
@@ -400,110 +492,57 @@ fn diagnostic_global_replay_uses_the_same_cumulative_native_ledger_on_both_route
                 .expect("the original checked protocol");
                 let original_request = request(&original.subject, &selected, &limits);
                 let mut output = owner();
-                let evidence =
-                    ConformanceCounterexample::Protocol(witness(&original_request, &mut output, &Cancel::new()));
+                let payload = witness(&original_request, &mut output, &Cancel::new());
                 for exhausted in [false, true] {
-                    let work = if exhausted { 1 } else { 1_000_000_000 };
-                    let budget = Arc::new(Mutex::new(NativeJoinBudget::new(work, 1_000_000_000)));
-                    budget
-                        .lock()
-                        .unwrap()
-                        .accounted_charge(
-                            NativeJoinChargeKind::Work,
-                            1,
-                            NativeJoinLocus {
-                                source: NativeJoinLocusSource::Package,
-                                form: "global-replay-prior-work",
-                            },
-                        )
-                        .expect("the original invocation has already paid one work unit");
-                    let mut native = crate::package_protocol_forms::copied_subject(route);
-                    native.model.simulation.input = native
-                        .model
-                        .simulation
-                        .input
-                        .clone()
-                        .with_reference_budget(Arc::clone(&budget), limits.identity);
-                    let checked = fsl_analyze::model_check::protocol_certificate_request(
-                        native,
-                        &[],
-                        ModelCheckItem::DeadlockFreedom,
-                        None,
-                        None,
-                        None,
-                        None,
-                    )
-                    .expect("the same owner retains the original ledger");
-                    assert!(Arc::ptr_eq(
-                        &checked.subject.model.reference_budget.as_ref().unwrap().0,
-                        &budget
-                    ));
+                    let cancel = Cancel::new();
+                    let root = TestRoot::with_cancel(&cancel);
+                    let mut exec = root.exec();
+                    let budget = seeded_native_join(&case, route, clocks, &exec, exhausted);
+                    let checked = certificate_with_native_join(route, &budget, &limits);
                     let request = request(&checked.subject, &selected, &limits);
-                    let before = budget.lock().unwrap().consumed();
-                    let replayed = replay_counterexample(
-                        ConformanceReplaySelection::Protocol(&request),
-                        &evidence,
-                        &mut TestRoot::new().exec(),
-                    );
                     if exhausted {
-                        let refusal = replayed.expect_err(
-                            "native reconstruction cannot replace the exhausted original ledger",
-                        );
-                        assert_eq!(refusal.code().code(), "stage_limit_exceeded");
-                        assert_eq!(budget.lock().unwrap().consumed(), before);
-                        assert_eq!(
-                            budget.lock().unwrap().first_unpaid().unwrap().kind,
-                            NativeJoinChargeKind::Work
-                        );
-                        let fields = refusal
-                            .catalog_fields()
-                            .expect("the native ledger limit retains its fields");
-                        assert_eq!(fields["bound"], "1");
-                        assert_eq!(fields["setting"], "i2.work_units");
-                        assert_eq!(fields["consumed"], "1");
-                        let first = budget.lock().unwrap().first_unpaid();
-                        let first_locus = budget.lock().unwrap().first_unpaid_locus();
-                        let Err(ReplayRefusal::NativeProtocolKey(scan)) =
-                            check_global_conformance_pending(&request, &mut output, &mut TestRoot::new().exec())
-                        else {
-                            panic!("the independent scan preserves the original native denial");
-                        };
-                        assert!(
-                            matches!(*scan, fsl_replay::NativeProtocolPrefixRefusal::Budget {
-                            denied, consumed, limits: native_limits, locus
-                        } if Some(denied) == first && consumed == before
-                            && native_limits.work == 1 && locus == first_locus)
-                        );
-                        cancel.cancel(filament_exact::CancelCause::Requested);
-                        let repeated = replay_counterexample(
+                        let before = budget.lock().unwrap().visits();
+                        let first = original_visit_denial(&budget.lock().unwrap());
+                        let refusal = fsl_replay::replay_global_conformance(&request, &payload, &mut exec)
+                            .expect_err("native replay cannot replace the exhausted join owner");
+                        assert_original_visit_denial(&refusal, first);
+                        let diagnostic = replay_counterexample(
                             ConformanceReplaySelection::Protocol(&request),
-                            &evidence,
-                        &mut TestRoot::with_cancel(&cancel).exec(),
+                            &ConformanceCounterexample::Protocol(Box::new(payload.fixture_copy())),
                         )
-                        .expect_err("the original native denial precedes later cancellation");
-                        assert_eq!(repeated.catalog_code(), refusal.catalog_code());
-                        assert_eq!(repeated.catalog_fields(), refusal.catalog_fields());
-                        assert_eq!(budget.lock().unwrap().first_unpaid(), first);
-                        assert_eq!(budget.lock().unwrap().first_unpaid_locus(), first_locus);
+                        .expect_err("the wrapper preserves the same visit denial");
+                        assert_eq!(diagnostic.catalog_code().code(), "stage_limit_exceeded");
+                        let fields = diagnostic.catalog_fields().expect("the visit refusal has fields");
+                        assert_eq!(fields["actual"], first.0.visits.to_string());
+                        if let Some(locus) = first.1 {
+                            assert_eq!(fields["native_form"], locus.form);
+                        }
+                        let original = diagnostic
+                            .source()
+                            .and_then(|error| error.downcast_ref::<ReplayRefusal>())
+                            .expect("the diagnostic retains its native cause");
+                        assert_original_visit_denial(original, first);
+                        let Err(scan) = check_global_conformance_pending(&request, &mut output, &mut exec) else {
+                            panic!("independent scan also preserves the original denial");
+                        };
+                        assert_original_visit_denial(&scan, first);
+                        cancel.cancel(filament_exact::CancelCause::Requested);
+                        let repeated = fsl_replay::replay_global_conformance(&request, &payload, &mut exec)
+                            .expect_err("the original visit denial precedes later cancellation");
+                        let retained = budget.lock().unwrap();
+                        assert_original_visit_denial(&repeated, first);
+                        assert_eq!(original_visit_denial(&retained), first);
+                        assert_eq!(retained.visits(), before);
                     } else {
-                        assert!(matches!(replayed, Ok(ConformanceReplay::Reproduced)));
-                        let once = budget.lock().unwrap().consumed();
-                        assert!(once.work > before.work);
+                        for _ in 0..2 {
+                            let replay = fsl_replay::replay_global_conformance(&request, &payload, &mut exec)
+                                .expect("the original owner reproduces the pending delivery");
+                            assert!(matches!(replay.settlement(), ModelTraceObservation::Reproduced { .. }));
+                        }
                         assert!(matches!(
-                            replay_counterexample(
-                                ConformanceReplaySelection::Protocol(&request),
-                                &evidence,
-                        &mut TestRoot::new().exec(),
-                            ),
-                            Ok(ConformanceReplay::Reproduced)
-                        ));
-                        assert!(budget.lock().unwrap().consumed().work > once.work);
-                        let twice = budget.lock().unwrap().consumed();
-                        assert!(matches!(
-                            check_global_conformance_pending(&request, &mut output, &mut TestRoot::new().exec()),
+                            check_global_conformance_pending(&request, &mut output, &mut exec),
                             Ok(GlobalConformanceScan::Pending(_))
                         ));
-                        assert!(budget.lock().unwrap().consumed().work > twice.work);
                     }
                 }
             }
@@ -511,13 +550,46 @@ fn diagnostic_global_replay_uses_the_same_cumulative_native_ledger_on_both_route
     );
 }
 
+/// Storage may stop subject reconstruction, expansion, or the native key.
+/// Every route carries the actual builder limit through one of those typed
+/// boundaries.
+fn assert_global_storage_stop(refusal: &ReplayRefusal) {
+    use filament_exact::{PhysicalStop, Stop, StorageClass};
+    use fsl_replay::NativeProtocolPrefixRefusal;
+    use fsl_semantics::model::observation::AdmissionFailure;
+    let stop = match refusal {
+        ReplayRefusal::ValueMaterialization(stop)
+        | ReplayRefusal::Admission(AdmissionFailure::Stopped(stop)) => Some(stop),
+        ReplayRefusal::NativeExpansion(expansion) => expansion.kernel.as_deref(),
+        ReplayRefusal::ModelTrace(trace) => match trace.as_ref() {
+            ModelTraceRefusal::Protocol(ProtocolRefusal::InitialStop(expansion)) => {
+                expansion.kernel.as_deref()
+            }
+            _ => None,
+        },
+        ReplayRefusal::NativeProtocolKey(original) => match original.as_ref() {
+            NativeProtocolPrefixRefusal::Stopped { stop, .. }
+            | NativeProtocolPrefixRefusal::Key(
+                fsl_eval::simulation::model::ModelKeyError::Stopped(stop),
+            ) => Some(stop),
+            _ => None,
+        },
+        _ => None,
+    };
+    assert!(matches!(
+        stop,
+        Some(Stop::Physical(PhysicalStop::WorkspaceLimit {
+            class: StorageClass::Builder,
+            bound: 0,
+            ..
+        }))
+    ), "the route's zero builder storage bound is retained: {refusal:?}");
+}
+
 #[test]
 #[trace("FR-991-AC-5", "FR-1051-AC-43", "FR-120-AC-42")]
-fn global_replay_funds_the_original_tso_and_ra_owners_on_both_routes() {
-    use filament_contract_model::{
-        NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
-    };
-    use std::error::Error as _;
+fn global_replay_preserves_tso_and_ra_visit_and_storage_bounds_on_both_routes() {
+    use filament_contract_model::NativeJoinBudget;
     use std::sync::{Arc, Mutex};
     for memory in ["tso", "ra"] {
         let body = fill_unit("self.v = 0", "")
@@ -533,7 +605,7 @@ fn global_replay_funds_the_original_tso_and_ra_owners_on_both_routes() {
             &case.checked,
             || case.subject("Fill"),
             "Fill",
-            |source, package, _| {
+            |source, package, clocks| {
                 for route in [source, package] {
                     let cancel = Cancel::new();
                     let ModelCheckOutcome::Violated { counterexample, .. } =
@@ -546,129 +618,51 @@ fn global_replay_funds_the_original_tso_and_ra_owners_on_both_routes() {
                         fsl_replay::CounterexampleKind::Deadlock
                     ));
                     assert!(!counterexample.prefix.is_empty());
-                    let evidence = ConformanceCounterexample::Protocol(counterexample);
                     let mut limits = ModelCheckLimits::default();
                     limits.identity.input_bytes = 1_000_003;
-                    for resource in ["genuine", "work", "storage"] {
-                        let budget = Arc::new(Mutex::new(NativeJoinBudget::new(
-                            if resource == "work" { 7 } else { 1_000_000_000 },
-                            if resource == "storage" {
-                                0
-                            } else {
-                                1_000_000_000
-                            },
-                        )));
-                        budget
-                            .lock()
-                            .unwrap()
-                            .accounted_charge(
-                                NativeJoinChargeKind::Work,
-                                7,
-                                NativeJoinLocus {
-                                    source: NativeJoinLocusSource::Package,
-                                    form: "prior-weak-global-work",
-                                },
-                            )
-                            .unwrap();
-                        let mut native = crate::package_protocol_forms::copied_subject(route);
-                        native.model.simulation.input = native
-                            .model
-                            .simulation
-                            .input
-                            .clone()
-                            .with_reference_budget(Arc::clone(&budget), limits.identity);
-                        let checked = fsl_analyze::model_check::protocol_certificate_request(
-                            native,
-                            &[],
-                            ModelCheckItem::DeadlockFreedom,
-                            None,
-                            None,
-                            None,
-                            None,
-                        )
-                        .expect("the original native selection retains its ledger");
-                        assert!(Arc::ptr_eq(
-                            &checked.subject.model.reference_budget.as_ref().unwrap().0,
-                            &budget
-                        ));
-                        let request = request(&checked.subject, &selected, &limits);
-                        let result = replay_counterexample(
-                            ConformanceReplaySelection::Protocol(&request),
-                            &evidence,
-                        &mut TestRoot::new().exec(),
-                        );
-                        if resource == "genuine" {
-                            assert!(
-                                matches!(result, Ok(ConformanceReplay::Reproduced)),
-                                "{memory}: {result:?}"
-                            );
-                            let first = budget.lock().unwrap().consumed();
-                            assert!(first.work > 7 && first.storage > 0);
-                            assert!(matches!(
-                                replay_counterexample(
-                                    ConformanceReplaySelection::Protocol(&request),
-                                    &evidence,
-                        &mut TestRoot::new().exec(),
-                                ),
-                                Ok(ConformanceReplay::Reproduced)
-                            ));
-                            assert!(budget.lock().unwrap().consumed().work > first.work);
+                    let fixture = FixtureContext::new();
+                    for resource in ["genuine", "visits", "storage"] {
+                        let mut storage = crate::route::storage();
+                        if resource == "storage" {
+                            storage.builder_bytes = 0;
+                        }
+                        let mut exec = fsl_replay_spine::route::route_ctx(fixture.bounds(), storage);
+                        let budget = if resource == "storage" {
+                            Arc::new(Mutex::new(
+                                NativeJoinBudget::new(1_000_000_000, 0)
+                                    .with_execution(exec.bounds(), exec.builder()),
+                            ))
                         } else {
-                            let error = result
-                                .expect_err("the original native owner refuses before parity");
-                            assert_eq!(
-                                error.code().code(),
-                                "stage_limit_exceeded",
-                                "{memory}: {error:?}"
-                            );
-                            let fields = error
-                                .catalog_fields()
-                                .expect("the original native denial has its fields");
-                            assert_eq!(
-                                fields["setting"],
-                                if resource == "work" {
-                                    "i2.work_units"
-                                } else {
-                                    "i2.native_join_storage"
-                                }
-                            );
-                            assert_eq!(fields["bound"], if resource == "work" { "7" } else { "0" });
-                            let unpaid = budget.lock().unwrap().first_unpaid().unwrap();
-                            assert_eq!(
-                                unpaid.kind,
-                                if resource == "work" {
-                                    NativeJoinChargeKind::Work
-                                } else {
-                                    NativeJoinChargeKind::Storage
-                                }
-                            );
-                            let original = error
-                                .source()
-                                .and_then(|original| original.downcast_ref::<ReplayRefusal>())
-                                .expect(
-                                    "the diagnostic error retains the original typed checker cause",
-                                );
-                            let ReplayRefusal::NativeProtocolKey(original) = original else {
-                                panic!(
-                                    "the native key denial is not recoded as parity: {original:?}"
-                                );
-                            };
-                            let fsl_replay::NativeProtocolPrefixRefusal::Budget {
-                                denied,
-                                consumed,
-                                limits: native_limits,
-                                locus,
-                            } = original.as_ref()
-                            else {
-                                panic!("the original native ledger retains its exact denial: {original:?}");
-                            };
-                            let ledger = budget.lock().unwrap();
-                            assert_eq!(*denied, unpaid);
-                            assert_eq!(*consumed, ledger.consumed());
-                            assert_eq!(native_limits.work, ledger.work_limit());
-                            assert_eq!(native_limits.storage, ledger.storage_limit());
-                            assert_eq!(*locus, ledger.first_unpaid_locus());
-                            assert_eq!(locus.as_ref().unwrap().form, "global-protocol-state-key");
+                            seeded_native_join(&case, route, clocks, &exec, resource == "visits")
+                        };
+                        let checked = certificate_with_native_join(route, &budget, &limits);
+                        let request = request(&checked.subject, &selected, &limits);
+                        let first = (resource == "visits")
+                            .then(|| original_visit_denial(&budget.lock().unwrap()));
+                        let result = fsl_replay::replay_global_conformance(
+                            &request,
+                            &counterexample,
+                            &mut exec,
+                        );
+                        match resource {
+                            "genuine" => {
+                                let replay = result.expect("the original memory owner reproduces");
+                                assert!(matches!(replay.settlement(), ModelTraceObservation::Reproduced { .. }), "{memory}: {replay:?}");
+                                let repeated = fsl_replay::replay_global_conformance(&request, &counterexample, &mut exec)
+                                    .expect("the same owner reproduces on repeated replay");
+                                assert!(matches!(repeated.settlement(), ModelTraceObservation::Reproduced { .. }));
+                            }
+                            "visits" => {
+                                let error = result.expect_err("the original reader visit denial stops replay");
+                                let first = first.expect("the reader refused a visit");
+                                assert_original_visit_denial(&error, first);
+                                assert_eq!(original_visit_denial(&budget.lock().unwrap()), first);
+                            }
+                            "storage" => {
+                                let error = result.expect_err("zero builder storage stops replay");
+                                assert_global_storage_stop(&error);
+                            }
+                            _ => unreachable!("fixture resource"),
                         }
                     }
                 }
@@ -711,7 +705,6 @@ fn diagnostic_global_replay_keeps_ordinary_deadlock_and_exact_blocked_comparison
                     replay_counterexample(
                         ConformanceReplaySelection::Protocol(&request),
                         &ConformanceCounterexample::Protocol(Box::new(counterexample.fixture_copy())),
-                        &mut TestRoot::new().exec(),
                     ),
                     Ok(ConformanceReplay::Reproduced)
                 ));
@@ -721,7 +714,6 @@ fn diagnostic_global_replay_keeps_ordinary_deadlock_and_exact_blocked_comparison
                     replay_counterexample(
                         ConformanceReplaySelection::Protocol(&request),
                         &ConformanceCounterexample::Protocol(different),
-                        &mut TestRoot::new().exec(),
                     ),
                     Ok(ConformanceReplay::ReplayParity { .. })
                 ));
@@ -732,19 +724,14 @@ fn diagnostic_global_replay_keeps_ordinary_deadlock_and_exact_blocked_comparison
 
 #[test]
 #[trace("FR-1051-AC-43", "FR-991-AC-5")]
-fn global_settlement_retains_the_original_native_key_denial_on_both_routes() {
-    use filament_contract_model::{
-        NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
-    };
-    use std::sync::{Arc, Mutex};
-
+fn global_settlement_retains_the_original_native_visit_denial_on_both_routes() {
     let case = Case::new(&fill_unit("self.v = 0", ""), &[0]);
     let selected = selection_of(&case, "Fill");
     crate::package_protocol_forms::with_routes(
         &case.checked,
         || case.subject("Fill"),
         "Fill",
-        |source, package, _| {
+        |source, package, clocks| {
             for route in [source, package] {
                 for exhausted in [false, true] {
                     let cancel = Cancel::new();
@@ -754,89 +741,36 @@ fn global_settlement_retains_the_original_native_key_denial_on_both_routes() {
                         matches!(&outcome, ModelCheckOutcome::Violated { counterexample, .. }
                         if !counterexample.blocked.is_empty())
                     );
-                    let work = if exhausted { 1 } else { 1_000_000_000 };
-                    let budget = Arc::new(Mutex::new(NativeJoinBudget::new(work, 1_000_000_000)));
-                    budget
-                        .lock()
-                        .unwrap()
-                        .accounted_charge(
-                            NativeJoinChargeKind::Work,
-                            1,
-                            NativeJoinLocus {
-                                source: NativeJoinLocusSource::Package,
-                                form: "global-settlement-prior-work",
-                            },
-                        )
-                        .expect("the same invocation has already paid one work unit");
-                    let before = budget.lock().unwrap().consumed();
-                    let mut native = crate::package_protocol_forms::copied_subject(route);
-                    native.model.simulation.input = native
-                        .model
-                        .simulation
-                        .input
-                        .clone()
-                        .with_reference_budget(Arc::clone(&budget), limits.identity);
-                    let checked = fsl_analyze::model_check::protocol_certificate_request(
-                        native,
-                        &[],
-                        ModelCheckItem::DeadlockFreedom,
-                        None,
-                        None,
-                        None,
-                        None,
-                    )
-                    .expect("the checked subject retains its original native ledger");
-                    assert!(Arc::ptr_eq(
-                        &checked.subject.model.reference_budget.as_ref().unwrap().0,
-                        &budget,
-                    ));
+                    let root = TestRoot::with_cancel(&cancel);
+                    let mut exec = root.exec();
+                    let budget = seeded_native_join(&case, route, clocks, &exec, exhausted);
+                    let before = budget.lock().unwrap().visits();
+                    let first = exhausted.then(|| original_visit_denial(&budget.lock().unwrap()));
+                    let checked = certificate_with_native_join(route, &budget, &limits);
                     let request = request(&checked.subject, &selected, &limits);
-                    let settled =
-                        fsl_replay::settle_global_conformance(
-                            outcome,
-                            &request,
-                            &mut owner(),
-                            &mut TestRoot::new().exec(),
-                        );
-                    if !exhausted {
+                    let settled = fsl_replay::settle_global_conformance(
+                        outcome,
+                        &request,
+                        &mut owner(),
+                        &mut exec,
+                    );
+                    if exhausted {
+                        let error = settled.expect_err("settlement preserves the first visit denial");
+                        let fsl_replay::ModelCheckSettlementError::ReplayMaterialization(original) = error
+                        else {
+                            panic!("the settlement error carries the typed replay refusal: {error:?}");
+                        };
+                        let retained = budget.lock().unwrap();
+                        let first = first.expect("the original reader refused a visit");
+                        assert_original_visit_denial(&original, first);
+                        assert_eq!(original_visit_denial(&retained), first);
+                        assert_eq!(retained.visits(), before);
+                    } else {
                         let record = settled
-                            .expect("funded global settlement reproduces the genuine violation");
+                            .expect("the original owner reproduces the genuine violation");
                         assert_eq!(record.label(), ResultLabel::Refuted);
                         assert!(record.counterexample().is_some());
-                        assert!(budget.lock().unwrap().consumed().work > before.work);
-                        continue;
                     }
-                    let error =
-                        settled.expect_err("settlement preserves the original first native denial");
-                    let fsl_replay::ModelCheckSettlementError::ReplayMaterialization(original) =
-                        error
-                    else {
-                        panic!("the settlement error carries the typed replay refusal: {error:?}");
-                    };
-                    let original = original.as_ref();
-                    let ReplayRefusal::NativeProtocolKey(original) = original else {
-                        panic!(
-                            "the native key denial must not become a code-only row: {original:?}"
-                        );
-                    };
-                    let fsl_replay::NativeProtocolPrefixRefusal::Budget {
-                        denied,
-                        consumed,
-                        limits: native_limits,
-                        locus,
-                    } = original.as_ref()
-                    else {
-                        panic!("the original budget denial remains typed: {original:?}");
-                    };
-                    let ledger = budget.lock().unwrap();
-                    assert_eq!(ledger.consumed(), before);
-                    assert_eq!(*consumed, before);
-                    assert_eq!(Some(*denied), ledger.first_unpaid());
-                    assert_eq!(denied.kind, NativeJoinChargeKind::Work);
-                    assert_eq!(native_limits.work, 1);
-                    assert_eq!(native_limits.storage, ledger.storage_limit());
-                    assert_eq!(*locus, ledger.first_unpaid_locus());
-                    assert_eq!(locus.as_ref().unwrap().form, "global-protocol-state-key");
                 }
             }
         },

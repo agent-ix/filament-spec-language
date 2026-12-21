@@ -2,35 +2,49 @@
 //! A universal family preserves the disjunction inside each live slot's body.
 
 use super::*;
-use filament_exact::{Integer, Rational};
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ClockValuation, TimedState, TimedSystem};
+use fsl_replay_base::test_support::prelude::*;
 use serde_json::{json, Value};
 
-fn mixed_live_clocks(
-    timed: &TimedSystem<'_, '_>,
-    exec: &fsl_eval::context::EvalContext<'_>,
-) -> TimedState {
+fn mixed_live_clocks(timed: &TimedSystem<'_, '_>, ctx: &EvalContext<'_>) -> TimedState {
     let initial = timed
-        .initial(exec)
+        .initial(ctx)
         .expect("the original finite initial domain");
     let [initial] = initial.as_slice() else {
         panic!("one original snapshot state");
     };
-    let mut values = initial.clocks().values().to_vec();
+    let mut values: Vec<_> = initial
+        .clocks()
+        .values()
+        .iter()
+        .map(|value| {
+            value
+                .checked_copy(ctx.bounds(), ctx.builder())
+                .expect("the original clock value fits fixture limits")
+        })
+        .collect();
     let mut selected = Vec::new();
     for (index, place) in timed.places().iter().enumerate() {
-        if timed.live(place, initial.discrete()) {
+        if timed
+            .live(place, initial.discrete(), ctx)
+            .expect("the live-place query fits bounds")
+        {
             let value = match place.slots() {
                 [0] => 3_i64,
                 [1] => 9_i64,
                 other => panic!("only the two original collection slots are live: {other:?}"),
             };
-            values[index] = Rational::from_integer(Integer::from(value));
+            values[index] = fixture_rational(value, 1);
             selected.push(value);
         }
     }
     assert_eq!(selected, [3, 9], "both original live clocks are selected");
-    TimedState::new(initial.discrete().clone(), ClockValuation::new(values))
+    TimedState::new(
+        initial.discrete().clone(),
+        ClockValuation::new(values, ctx.bounds(), ctx.builder())
+            .expect("the mixed clock valuation fits fixture bounds"),
+    )
 }
 
 #[trace("FR-940-AC-6", "FR-230-AC-77")]
@@ -64,26 +78,35 @@ fn admitted_unbounded_family_preserves_disjunctive_body_at_each_live_slot() {
         ),
         &json!({"ts": {"sequence": [timer("0"), timer("1")]}}),
     );
-    let root = crate::route::TestRoot::new();
-    let mut exec = root.exec();
-    let source_system = world.system();
-    let source = TimedSystem::new(&source_system, "M", &exec).expect("source timed family");
-    let source_state = mixed_live_clocks(&source, &exec);
+    let source_fixture = FixtureContext::new();
+    let mut source_ctx = fsl_replay_spine::route::route_ctx(
+        source_fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
+    let source_system =
+        ModelSystem::new(world.request(), &mut source_ctx).expect("source model system");
+    let source = TimedSystem::new(&source_system, "M", &source_ctx).expect("source timed family");
+    let source_state = mixed_live_clocks(&source, &source_ctx);
     let live = source
         .places()
         .iter()
         .enumerate()
-        .filter(|(_, place)| source.live(place, source_state.discrete()))
+        .filter(|(_, place)| {
+            source
+                .live(place, source_state.discrete(), &source_ctx)
+                .expect("the source live-place query fits bounds")
+        })
         .map(|(index, _)| &source_state.clocks().values()[index])
         .collect::<Vec<_>>();
-    let five = Rational::from_integer(Integer::from(5_i64));
-    let seven = Rational::from_integer(Integer::from(7_i64));
+    let five = fixture_rational(5, 1);
+    let seven = fixture_rational(7, 1);
     assert!(
-        !live.iter().all(|value| **value < five) && !live.iter().all(|value| **value > seven),
+        !live.iter().all(|value| fixture_less(value, &five))
+            && !live.iter().all(|value| fixture_less(&seven, value)),
         "neither uniform alternative holds across the two live clocks"
     );
     let source_steps = source
-        .steps(&source_state, &mut exec)
+        .steps(&source_state, &mut source_ctx)
         .expect("original family guard");
     assert_eq!(
         source_steps.len(),
@@ -93,17 +116,26 @@ fn admitted_unbounded_family_preserves_disjunctive_body_at_each_live_slot() {
 
     let handoff = timed_forms::admitted(&world);
     let bare = bare(&handoff);
+    let package_fixture = FixtureContext::new();
+    let mut package_ctx = fsl_replay_spine::route::route_ctx(
+        package_fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
+    let mut budget = fsl_package::V2ReadLimits::fixture()
+        .native_join_budget()
+        .with_execution(package_ctx.bounds(), package_ctx.builder());
     let input = PackageModelInput::of(
         &bare,
         world.request().packages,
         ModelNormalizationLimits::default(),
+        &mut budget,
     )
     .expect("strict admitted package retains the original family body");
     let mut request = world.request();
     request.input = input.input();
-    let package_system = ModelSystem::new(request, &mut exec).expect("package model system");
-    let package =
-        TimedSystem::new(&package_system, "test/timed", &exec).expect("admitted timed family");
+    let package_system = ModelSystem::new(request, &mut package_ctx).expect("package model system");
+    let package = TimedSystem::new(&package_system, "test/timed", &package_ctx)
+        .expect("admitted timed family");
     assert_eq!(package.places().len(), source.places().len());
     for index in 0..source.places().len() {
         assert_eq!(
@@ -112,13 +144,13 @@ fn admitted_unbounded_family_preserves_disjunctive_body_at_each_live_slot() {
             "the quantified body retains each original place identity"
         );
     }
-    let package_state = mixed_live_clocks(&package, &exec);
+    let package_state = mixed_live_clocks(&package, &package_ctx);
     assert_eq!(
         package_state.clocks().values(),
         source_state.clocks().values()
     );
     let package_steps = package
-        .steps(&package_state, &mut exec)
+        .steps(&package_state, &mut package_ctx)
         .expect("admitted family guard");
     assert_eq!(
         package_steps.len(),
