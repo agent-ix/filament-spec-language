@@ -713,6 +713,7 @@ mod diagnostic_messages_have_no_debug_text {
                     out: None,
                 },
                 corpus: fsl_command::checked_handoff::Corpus::None,
+                native_join: fsl_package::V2ReadLimits::fixture().native_join_limits(),
             },
             &handoff,
         )
@@ -775,10 +776,7 @@ mod diagnostic_messages_have_no_debug_text {
     /// are checked here, each naming every member of the reader's outcome.
     #[test]
     fn handoff_reader_incomplete_texts() {
-        use filament_contract_model::{
-            CheckedPackageBudgetIncomplete, CheckedPackageIncomplete, CheckedPackageLimit,
-            JsonPointer, PackageReadDeniedCharge, PackageReadResource,
-        };
+        use filament_contract_model::{CheckedPackageIncomplete, CheckedPackageLimit, JsonPointer};
         use fsl_package::refusal_text;
 
         let pointer = JsonPointer::parse("/graph/7").expect("a pointer");
@@ -788,7 +786,7 @@ mod diagnostic_messages_have_no_debug_text {
                     limit_kind: CheckedPackageLimit::Nodes,
                     limit: 4,
                     consumed: 5,
-                    path: Some(pointer.clone()),
+                    path: Some(pointer),
                 }),
                 "the package read exhausted its nodes limit at document member /graph/7 \
                  (bound 4, consumed 5)",
@@ -801,21 +799,6 @@ mod diagnostic_messages_have_no_debug_text {
                     path: None,
                 }),
                 "the package read exhausted its bytes limit (bound 4, consumed 5)",
-            ),
-            (
-                refusal_text::checked_package_budget_incomplete_text(
-                    &CheckedPackageBudgetIncomplete {
-                        denied: PackageReadDeniedCharge {
-                            resource: PackageReadResource::ReadStorage,
-                            amount: 64,
-                        },
-                        limit: 100,
-                        consumed: 130,
-                        path: Some(pointer),
-                    },
-                ),
-                "the package read exhausted its read storage budget at document member \
-                 /graph/7 at a charge of 64 (bound 100, consumed 130)",
             ),
         ] {
             assert_eq!(text, expected);

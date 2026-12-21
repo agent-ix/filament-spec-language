@@ -10,7 +10,8 @@ use fsl_analyze::monitor::{
     MonitorClause, MonitorLimits, MonitorRefusal, MonitorVerdict, DEFAULT_RETAINED_POSITIONS,
 };
 use fsl_analyze::monitor_session::{
-    MonitorObservation, MonitorOpen, MonitorPosition, MonitorSession, MonitorStamp, MonitorState,
+    MonitorObservation, MonitorOpen, MonitorPosition, MonitorSession as MonitorSessionApi,
+    MonitorStamp, MonitorState,
 };
 use fsl_eval::temporal::evidence::TraceBinding;
 use fsl_foundation::diagnostic::StageFailure;
@@ -32,6 +33,135 @@ use fsl_semantics::model::observation::{DocumentProvision, ObservationLimits};
 use ix_trace_rs::trace;
 
 use crate::counter::UNLIMITED;
+
+/// Supplies fixture-bounded contexts to each session route in this test tree.
+pub(crate) struct MonitorSession<'a>(MonitorSessionApi<'a>);
+
+impl<'a> MonitorSession<'a> {
+    pub(crate) fn open(
+        package: &'a fsl_package::CheckedPackage,
+        request: MonitorOpen<'a>,
+        limits: &MonitorLimits,
+        cancel: &Cancel,
+    ) -> Result<Self, StageFailure<MonitorRefusal>> {
+        crate::with_eval_context(fsl_foundation::default_value_limits(), cancel, |context| {
+            MonitorSessionApi::open(package, request, limits, cancel, context).map(Self)
+        })
+    }
+
+    pub(crate) fn resume(
+        package: &'a fsl_package::CheckedPackage,
+        state: &MonitorState,
+        request: MonitorOpen<'a>,
+        limits: &MonitorLimits,
+        cancel: &Cancel,
+    ) -> Result<Self, StageFailure<MonitorRefusal>> {
+        crate::with_eval_context(fsl_foundation::default_value_limits(), cancel, |context| {
+            MonitorSessionApi::resume(package, state, request, limits, cancel, context).map(Self)
+        })
+    }
+
+    pub(crate) fn observations_seen(&self) -> u64 {
+        self.0.observations_seen()
+    }
+
+    pub(crate) fn checkpoint(&self) -> Result<MonitorState, StageFailure<MonitorRefusal>> {
+        let cancel = Cancel::new();
+        crate::with_eval_context(fsl_foundation::default_value_limits(), &cancel, |context| {
+            self.0.checkpoint(context)
+        })
+    }
+
+    pub(crate) fn step(
+        &mut self,
+        observation: MonitorObservation<'_>,
+        cancel: &Cancel,
+    ) -> Result<fsl_analyze::monitor_session::MonitorStep, StageFailure<MonitorRefusal>> {
+        crate::with_eval_context(fsl_foundation::default_value_limits(), cancel, |context| {
+            self.0.step(observation, cancel, context)
+        })
+    }
+
+    pub(crate) fn step_with_checkpoint(
+        &mut self,
+        observation: MonitorObservation<'_>,
+        cancel: &Cancel,
+        checkpoint: &dyn Fn(),
+    ) -> Result<fsl_analyze::monitor_session::MonitorStep, StageFailure<MonitorRefusal>> {
+        crate::with_eval_context(fsl_foundation::default_value_limits(), cancel, |context| {
+            self.0.step_with_checkpoint(observation, cancel, context, checkpoint)
+        })
+    }
+
+    pub(crate) fn assert_progress(
+        &mut self,
+        progress: ProgressAssertion,
+        cancel: &Cancel,
+    ) -> Result<fsl_analyze::monitor_session::MonitorStep, StageFailure<MonitorRefusal>> {
+        crate::with_eval_context(fsl_foundation::default_value_limits(), cancel, |context| {
+            self.0.assert_progress(progress, cancel, context)
+        })
+    }
+
+    pub(crate) fn assert_progress_with_checkpoint(
+        &mut self,
+        progress: ProgressAssertion,
+        cancel: &Cancel,
+        checkpoint: &dyn Fn(),
+    ) -> Result<fsl_analyze::monitor_session::MonitorStep, StageFailure<MonitorRefusal>> {
+        crate::with_eval_context(fsl_foundation::default_value_limits(), cancel, |context| {
+            self.0
+                .assert_progress_with_checkpoint(progress, cancel, context, checkpoint)
+        })
+    }
+
+    pub(crate) fn assert_through(
+        &mut self,
+        through: fsl_package::number::ExactRational,
+        cancel: &Cancel,
+    ) -> Result<fsl_analyze::monitor_session::MonitorStep, StageFailure<MonitorRefusal>> {
+        crate::with_eval_context(fsl_foundation::default_value_limits(), cancel, |context| {
+            self.0.assert_through(through, cancel, context)
+        })
+    }
+
+    pub(crate) fn assert_through_with_checkpoint(
+        &mut self,
+        through: fsl_package::number::ExactRational,
+        cancel: &Cancel,
+        checkpoint: &dyn Fn(),
+    ) -> Result<fsl_analyze::monitor_session::MonitorStep, StageFailure<MonitorRefusal>> {
+        crate::with_eval_context(fsl_foundation::default_value_limits(), cancel, |context| {
+            self.0
+                .assert_through_with_checkpoint(through, cancel, context, checkpoint)
+        })
+    }
+
+    pub(crate) fn finish(
+        self,
+        cancel: &Cancel,
+    ) -> Result<fsl_analyze::monitor::MonitorOutcome, StageFailure<MonitorRefusal>> {
+        self.0.finish(cancel)
+    }
+
+    pub(crate) fn finish_or_cancelled_with_checkpoint(
+        self,
+        cancel: &Cancel,
+        checkpoint: &dyn Fn(),
+    ) -> Result<
+        (fsl_analyze::monitor::MonitorOutcome, Option<filament_exact::CancelCause>),
+        StageFailure<MonitorRefusal>,
+    > {
+        self.0.finish_or_cancelled_with_checkpoint(cancel, checkpoint)
+    }
+
+    pub(crate) fn cancelled(
+        self,
+        cause: filament_exact::CancelCause,
+    ) -> Result<fsl_analyze::monitor::MonitorOutcome, StageFailure<MonitorRefusal>> {
+        self.0.cancelled(cause)
+    }
+}
 
 use crate::run_package_temporal;
 use crate::run_package_temporal_with_cancel;
