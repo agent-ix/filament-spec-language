@@ -13557,13 +13557,14 @@ fn add_target_body_operands(
     bounds: &Bounds,
 ) -> Result<(), EmitRefusal> {
     add_key_operands(key, preferred_package, operands, bounds)?;
-    if let Some((_, node)) = find_component_operand(package, preferred_package, key) {
+    if let Some((_, node)) = find_component_operand(package, preferred_package, key, bounds)? {
         let BodyNames {
             dependencies,
             annotations,
             ..
         } = BodyNames::of(node.body())?;
         for dependency in dependencies.into_iter().chain(annotations) {
+            bounds.poll()?;
             add_key_operands(&dependency, preferred_package, operands, bounds)?;
             operands
                 .entry(dependency)
@@ -13598,13 +13599,15 @@ fn component_operand_requirements(
 ) -> Result<BTreeMap<NodeKey, Box<str>>, EmitRefusal> {
     let mut operands = BTreeMap::new();
     for composition in graph.compositions() {
+        bounds.poll()?;
         let term = composition.term();
-        let packages: HashMap<&str, &str> = term
-            .components()
-            .iter()
-            .map(|component| (component.name(), component.package()))
-            .collect();
+        let mut packages = HashMap::new();
         for component in term.components() {
+            bounds.poll()?;
+            packages.insert(component.name(), component.package());
+        }
+        for component in term.components() {
+            bounds.poll()?;
             if let Some(key) = component.subject().admitted() {
                 add_target_body_operands(
                     package,
@@ -13616,9 +13619,11 @@ fn component_operand_requirements(
             }
         }
         for clause in term.guarantees() {
+            bounds.poll()?;
             add_clause_operands(package, clause, &packages, &mut operands, bounds)?;
         }
         for premise in term.relies().iter().chain(term.liveness_dependencies()) {
+            bounds.poll()?;
             add_clause_operands(
                 package,
                 premise.guarantee(),
@@ -13636,7 +13641,8 @@ fn component_operand_requirements(
 fn find_in_dependency_closure<'g>(
     package: &'g CheckedPackage,
     key: &NodeKey,
-) -> Option<(&'g SourceCheckedGraph, &'g SemanticNode)> {
+    bounds: &Bounds,
+) -> Result<Option<(&'g SourceCheckedGraph, &'g SemanticNode)>, Stop> {
     // Depth-first pre-order over an explicit stack of the dependency
     // iterators: each dependency's own graph is tried before its closure and
     // before the next sibling, so the first match is the one the recursive
@@ -13645,36 +13651,39 @@ fn find_in_dependency_closure<'g>(
     let mut seen: HashSet<*const CheckedPackage> = HashSet::new();
     let mut stack = vec![package.dependencies().values()];
     while let Some(dependencies) = stack.last_mut() {
+        bounds.poll()?;
         let Some(dependency) = dependencies.next() else {
             stack.pop();
             continue;
         };
         let graph = dependency.checker_record();
         if let Some(node) = graph.semantic_graph().node(key.clone()) {
-            return Some((graph, node));
+            return Ok(Some((graph, node)));
         }
         if seen.insert(std::ptr::from_ref(&**dependency)) {
             stack.push(dependency.dependencies().values());
         }
     }
-    None
+    Ok(None)
 }
 
 fn find_component_operand<'g>(
     package: &'g CheckedPackage,
     preferred_package: &str,
     key: &NodeKey,
-) -> Option<(&'g SourceCheckedGraph, &'g SemanticNode)> {
-    if let Some((_, dependency)) = package
-        .dependencies()
-        .iter()
-        .find(|(identity, _)| identity.as_str() == preferred_package)
-    {
-        if let Some(found) = find_in_dependency_closure(dependency, key) {
-            return Some(found);
+    bounds: &Bounds,
+) -> Result<Option<(&'g SourceCheckedGraph, &'g SemanticNode)>, Stop> {
+    for (identity, dependency) in package.dependencies() {
+        bounds.poll()?;
+        if identity.as_str() != preferred_package {
+            continue;
         }
+        if let Some(found) = find_in_dependency_closure(dependency, key, bounds)? {
+            return Ok(Some(found));
+        }
+        break;
     }
-    find_in_dependency_closure(package, key)
+    find_in_dependency_closure(package, key, bounds)
 }
 
 /// Re-key a dependency operand when the composition writer has to intern it
@@ -13689,13 +13698,14 @@ fn component_operand_local_key(
 ) -> Result<NodeKey, EmitRefusal> {
     // A nested segment is a shared handle to the source key's own child.
     use filament_exact::{RankedNode, RankedSegment};
-    let path = source_key
-        .segments()
-        .map(|segment| match segment {
+    let mut path = Vec::new();
+    for segment in source_key.segments() {
+        bounds.poll()?;
+        path.push(match segment {
             RankedSegment::Leaf { text, .. } => PathSegment::Text(text.to_owned()),
             RankedSegment::Child(nested) => PathSegment::Node(nested.clone()),
-        })
-        .collect::<Vec<_>>();
+        });
+    }
     Ok(fsl_semantics::check::structural_node_key(
         package,
         path,
@@ -13745,7 +13755,8 @@ fn interned_component_operands<'g>(
         if local.contains(&key) || foreign.holds(&key) {
             continue;
         }
-        let Some((source_graph, node)) = find_component_operand(package, &preferred_package, &key)
+        let Some((source_graph, node)) =
+            find_component_operand(package, &preferred_package, &key, bounds)?
         else {
             continue;
         };

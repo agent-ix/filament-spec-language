@@ -339,19 +339,8 @@ impl<'r, 's> Joint<'r, 's> {
             .iter()
             .map(|(transition, _)| transition.clone())
             .collect();
-        super::pollable_sort_by(
-            &mut enabled,
-            |left, right| Ok::<_, ExpansionStop>(left.cmp(right)),
-            || self.poll(ctx),
-        )?;
-        let mut distinct = Vec::with_capacity(enabled.len());
-        for transition in enabled {
-            self.poll(ctx)?;
-            if distinct.last() != Some(&transition) {
-                distinct.push(transition);
-            }
-        }
-        let enabled = distinct;
+        enabled.sort();
+        enabled.dedup();
         let options = if expansion.successors.is_empty() {
             vec![(ComponentStep::Stutter, model.clone())]
         } else {
@@ -374,29 +363,20 @@ impl<'r, 's> Joint<'r, 's> {
     pub(super) fn joint_steps(
         &self,
         options: &[Options],
-        ctx: &EvalContext<'_>,
     ) -> Result<Vec<(HyperTransition, Vec<ModelSimState>)>, ExpansionStop> {
         let mut candidates: Vec<(Vec<u8>, HyperTransition, Vec<ModelSimState>)> = Vec::new();
         for choice in cartesian(options) {
-            self.poll(ctx)?;
             let (steps, posts): (Vec<ComponentStep>, Vec<ModelSimState>) =
                 choice.into_iter().unzip();
             let step = HyperTransition(steps);
             let order = self.order(&step)?;
             candidates.push((order, step, posts));
         }
-        super::pollable_sort_by(
-            &mut candidates,
-            |left, right| Ok::<_, ExpansionStop>(left.0.cmp(&right.0)),
-            || self.poll(ctx),
-        )?;
-        self.poll(ctx)?;
-        let mut ordered = Vec::with_capacity(candidates.len());
-        for (_, step, posts) in candidates {
-            self.poll(ctx)?;
-            ordered.push((step, posts));
-        }
-        Ok(ordered)
+        candidates.sort_by(|left, right| left.0.cmp(&right.0));
+        Ok(candidates
+            .into_iter()
+            .map(|(_, step, posts)| (step, posts))
+            .collect())
     }
 
     /// The canonical encoding that orders a joint step among its siblings.

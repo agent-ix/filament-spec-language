@@ -89,7 +89,6 @@ pub fn first_outside_body_with_calls<'a>(
     mut visit_call: impl FnMut(usize, CheckedNode<'a>),
 ) -> Result<Option<OutsideCoverage>, PrepareFailure> {
     for (_, value_type) in parameters {
-        bounds.poll()?;
         if !coverage.lists_type(graph, value_type, bounds, storage)? {
             let value_type = value_type.checked_copy(bounds, storage)?;
             return Ok(Some(OutsideCoverage {
@@ -100,7 +99,6 @@ pub fn first_outside_body_with_calls<'a>(
     }
     let mut pending = vec![body];
     while let Some(node) = pending.pop() {
-        bounds.poll()?;
         if let Some(construct) = outside_node(graph, node, coverage, bounds, storage)? {
             return Ok(Some(OutsideCoverage {
                 construct,
@@ -110,10 +108,7 @@ pub fn first_outside_body_with_calls<'a>(
         if let NodeKind::Call { function, .. } = node.kind() {
             visit_call(*function, node);
         }
-        for child in node.children_iter().rev() {
-            bounds.poll()?;
-            pending.push(child);
-        }
+        pending.extend(node.children_iter().rev());
     }
     Ok(None)
 }
@@ -160,7 +155,6 @@ pub fn entry_within_coverage(
     let mut visited = BTreeSet::new();
     let mut pending = vec![body];
     while let Some(node) = pending.pop() {
-        bounds.poll()?;
         if let NodeKind::Call {
             function: callee, ..
         } = node.kind()
@@ -193,10 +187,7 @@ pub fn entry_within_coverage(
                 pending.push(function.body());
             }
         }
-        for child in node.children_iter() {
-            bounds.poll()?;
-            pending.push(child);
-        }
+        pending.extend(node.children_iter());
     }
     Ok(true)
 }
@@ -261,7 +252,6 @@ fn lists_type_inner(
     let mut visited = std::collections::BTreeSet::<filament_exact::NodeKey>::new();
     let mut pending = vec![value_type];
     while let Some(value_type) = pending.pop() {
-        bounds.poll()?;
         if !coverage.contains(&coverage_type(graph, value_type, bounds, storage)?) {
             return Ok(false);
         }
@@ -276,17 +266,9 @@ fn lists_type_inner(
                 };
                 match declaration.shape() {
                     CompositeShape::Record(fields) => {
-                        for field in fields.iter() {
-                            bounds.poll()?;
-                            pending.push(field.value_type());
-                        }
+                        pending.extend(fields.iter().map(|field| field.value_type()));
                     }
-                    CompositeShape::Tuple(elements) => {
-                        for element in elements.iter() {
-                            bounds.poll()?;
-                            pending.push(element);
-                        }
-                    }
+                    CompositeShape::Tuple(elements) => pending.extend(elements.iter()),
                     CompositeShape::Union(_) => return Ok(false),
                 }
             }
@@ -363,7 +345,6 @@ fn outside_node(
         return Ok(Some(UntranslatableConstruct::ValueType(Box::new(value_type))));
     }
     for child in node.children_iter() {
-        bounds.poll()?;
         if !covered_named_population(child)
             && !coverage.lists_type(graph, child.value_type(), bounds, storage)?
         {

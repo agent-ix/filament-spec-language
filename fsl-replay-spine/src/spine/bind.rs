@@ -408,27 +408,15 @@ fn admit_values(
 
 /// For each declared parameter, the index of its argument in
 /// [`Call::arguments`]. The join was admitted, so each parameter has one.
-fn supplied_positions(
-    parameters: &[(String, ValueType)],
-    call: &Call,
-    exec: &Exec,
-) -> Result<Vec<usize>, Box<RunRefusal>> {
-    let mut positions = Vec::new();
-    for (name, _) in parameters {
-        exec.bounds()
-            .poll()
-            .map_err(|stop| stop_refusal(exec, stop))?;
-        for (index, argument) in call.arguments.iter().enumerate() {
-            exec.bounds()
-                .poll()
-                .map_err(|stop| stop_refusal(exec, stop))?;
-            if argument.parameter == *name {
-                positions.push(index);
-                break;
-            }
-        }
-    }
-    Ok(positions)
+fn supplied_positions(parameters: &[(String, ValueType)], call: &Call) -> Vec<usize> {
+    parameters
+        .iter()
+        .filter_map(|(name, _)| {
+            call.arguments
+                .iter()
+                .position(|argument| argument.parameter == *name)
+        })
+        .collect()
 }
 
 /// Check `occurrence` as FR-357's operator entry checks a claim's scalar
@@ -540,14 +528,16 @@ impl<'a> Resolver<'a> {
             .callable(&call.function)
             .ok_or_else(|| fault("selected-function-is-callable"))?;
         let parameter_nodes = callable_parameter_keys(checked, &callable)
-            .map_err(|fault| Box::new(RunRefusal::Fault(fault)))?;
+            .map_err(|fault| Box::new(RunRefusal::Fault(fault)))?
+            .into_iter()
+            .collect();
         Ok(Self {
             ir: package.admitted,
             graph: package.graph,
             parameters,
             parameter_nodes,
             arguments,
-            supplied_at: supplied_positions(parameters, call, exec)?,
+            supplied_at: supplied_positions(parameters, call),
             exec,
         })
     }
@@ -557,45 +547,38 @@ impl<'a> Resolver<'a> {
     /// Resolve every operand's source in ordinal order, then check each
     /// value for `i64`, lowest ordinal first.
     fn bind(&self, operands: &[CheckedScalarOperand]) -> Result<Vec<BoundOperand>, Halt> {
-        let mut resolved = Vec::new();
-        for operand in operands {
-            self.exec
-                .bounds()
-                .poll()
-                .map_err(|stop| Halt::Run(stop_refusal(self.exec, stop)))?;
-            resolved.push(self.resolve(operand)?);
-        }
-        let mut bound = Vec::new();
-        for operand in resolved {
-            self.exec
-                .bounds()
-                .poll()
-                .map_err(|stop| Halt::Run(stop_refusal(self.exec, stop)))?;
-            let value = match operand.value {
-                OperandValue::Literal(value) => {
-                    i64::try_from(value).map_err(|_| BindRefusal::OperandNotNative {
-                        ordinal: operand.ordinal,
-                        value: value.to_string(),
-                    })?
-                }
-                OperandValue::Argument(value) => {
-                    let text = value
-                        .to_decimal_text(self.exec.bounds(), self.exec.storage().budget())
-                        .map_err(|stop| Halt::Run(stop_refusal(self.exec, stop)))?;
-                    text.parse::<i64>().map_err(|_| BindRefusal::OperandNotNative {
-                        ordinal: operand.ordinal,
-                        value: text.as_str().to_owned(),
-                    })?
-                }
-            };
-            bound.push(BoundOperand {
-                ordinal: operand.ordinal,
-                value,
-                range: operand.range,
-                source: operand.source,
-            });
-        }
-        Ok(bound)
+        let resolved = operands
+            .iter()
+            .map(|operand| self.resolve(operand))
+            .collect::<Result<Vec<_>, _>>()?;
+        resolved
+            .into_iter()
+            .map(|operand| {
+                let value = match operand.value {
+                    OperandValue::Literal(value) => {
+                        i64::try_from(value).map_err(|_| BindRefusal::OperandNotNative {
+                            ordinal: operand.ordinal,
+                            value: value.to_string(),
+                        })?
+                    }
+                    OperandValue::Argument(value) => {
+                        let text = value
+                            .to_decimal_text(self.exec.bounds(), self.exec.storage().budget())
+                            .map_err(|stop| Halt::Run(stop_refusal(self.exec, stop)))?;
+                        text.parse::<i64>().map_err(|_| BindRefusal::OperandNotNative {
+                            ordinal: operand.ordinal,
+                            value: text.as_str().to_owned(),
+                        })?
+                    }
+                };
+                Ok(BoundOperand {
+                    ordinal: operand.ordinal,
+                    value,
+                    range: operand.range,
+                    source: operand.source,
+                })
+            })
+            .collect()
     }
     );
 
@@ -638,18 +621,11 @@ impl<'a> Resolver<'a> {
                 }
             })?;
         let level = declaration.level.to_string();
-        let mut position = None;
-        for (index, node_id) in self.parameter_nodes.iter().enumerate() {
-            self.exec
-                .bounds()
-                .poll()
-                .map_err(|stop| Halt::Run(stop_refusal(self.exec, stop)))?;
-            if *node_id == node {
-                position = Some(index);
-                break;
-            }
-        }
-        let Some(position) = position else {
+        let Some(position) = self
+            .parameter_nodes
+            .iter()
+            .position(|node_id| *node_id == node)
+        else {
             return Err(Halt::Refused(BindRefusal::OperandNotArgument {
                 ordinal,
                 parameter: declaration.name.to_string(),
