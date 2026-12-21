@@ -3745,10 +3745,10 @@ fn an_every_scheduler_race_without_ties_is_one_choice() {
     ));
     let root = crate::route::TestRoot::new();
     let race_request = request(&world, "Race");
-    let item = ItemExec::new(root.exec(), race_request.limits.max_state_edge_visits);
+    let mut item = ItemExec::new(root.exec(), race_request.limits.max_state_edge_visits);
     let built = match fsl_analyze::exact_probabilistic::build_product(
         race_request,
-        &item,
+        &mut item,
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     ) {
@@ -3792,10 +3792,10 @@ fn an_every_scheduler_race_without_ties_is_one_choice() {
     // product; the replayed path set is the two lone `retry` wins, one path
     // of mass 1/2 * 1/2 = 1/4 > 1 - 0.8.
     let high_request = request(&world, "RaceHigh");
-    let high_item = ItemExec::new(root.exec(), high_request.limits.max_state_edge_visits);
+    let mut high_item = ItemExec::new(root.exec(), high_request.limits.max_state_edge_visits);
     let high = match fsl_analyze::exact_probabilistic::build_product(
         high_request,
-        &high_item,
+        &mut high_item,
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     ) {
@@ -4073,10 +4073,10 @@ fn a_tie_on_the_region_route_is_picked_one_identity_at_a_time() {
 fn built_ok(world: &World, claim: &str) {
     let request = request(world, claim);
     let root = crate::route::TestRoot::new();
-    let item = ItemExec::new(root.exec(), request.limits.max_state_edge_visits);
+    let mut item = ItemExec::new(root.exec(), request.limits.max_state_edge_visits);
     let built = fsl_analyze::exact_probabilistic::build_product(
         request,
-        &item,
+        &mut item,
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     );

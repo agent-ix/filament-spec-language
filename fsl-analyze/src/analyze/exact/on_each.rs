@@ -224,7 +224,7 @@ impl Instances {
     fn of(
         system: &ModelSystem<'_>,
         claim: fsl_replay::ClaimRef<'_>,
-        exec: &ItemExec<'_>,
+        exec: &mut ItemExec<'_>,
     ) -> Result<Self, ProbabilityDocumentError> {
         let Some(value_type) = claim.activation().value_type() else {
             return Err(ProbabilityDocumentError::Unsupported);
@@ -816,7 +816,7 @@ pub fn on_each_outcome(
     limits: ProbabilityDocumentLimits,
     max_paths: u64,
     cancel: &Cancel,
-    exec: &ItemExec<'_>,
+    exec: &mut ItemExec<'_>,
 ) -> Result<OnEach, ProbabilityDocumentError> {
     poll(cancel)?;
     // No initial state, then no instance, settle before the profile is
@@ -837,7 +837,7 @@ pub fn on_each_outcome(
         &instances,
         limits,
         cancel,
-        &mut exec.ctx_mut(),
+        exec.ctx_mut(),
     )?;
     let mut arith = Arith {
         exec,
