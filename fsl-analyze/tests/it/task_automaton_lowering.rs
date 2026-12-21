@@ -1030,6 +1030,45 @@ pub(crate) fn once_body() -> String {
     )
 }
 
+/// FSpec FR-331: the `task_search` evidence EN-6 writes is read, unchanged, by
+/// the planner's result-entry reader (state keys are unpadded base64url).
+#[trace("TC-704", "FR-249-AC-12")]
+#[test]
+fn the_written_task_search_evidence_round_trips_through_the_planner_reader() {
+    let declarations = format!(
+        "taskset Over {{ task t periodic 1 ms deadline 1 ms bcet 2 ms wcet 2 ms priority 1 lo; }}\n\
+         schedulable OverFp on Over under fixed_priority;\n{}",
+        sources("Over", &["t"])
+    );
+    let run = run(
+        "task-product-queue-evidence-round-trip",
+        &["t"],
+        &declarations,
+        json!([{"claim": "OverFp", "backend": "en-6"}]),
+    );
+    let item = run.item(0);
+    let record = &item["record"];
+    assert!(record["task_search"].is_object(), "{item}");
+    let read = fsl_replay::planner::read_result_entry(
+        &planner_entry(record),
+        0,
+        fsl_replay::planner::ProviderParty::FirstParty,
+        &fsl_replay_base::test_support::FixtureContext::new().exec(),
+    )
+    .expect("the bounded planner entry read completes")
+    .unwrap_or_else(|refusal| panic!("the planner reader refused {refusal:?}: {item}"));
+    let evidence = read.task_search.expect("the evidence is retained");
+    assert_eq!(
+        evidence.nodes.len(),
+        record["task_search"]["nodes"]
+            .as_array()
+            .map_or(0, Vec::len)
+    );
+    assert!(evidence
+        .frontier
+        .iter()
+        .any(|row| row.reason == "unresolved-choice"));
+}
 /// FSpec FR-331: a stop at a full job queue settles `incomplete` with
 /// `bounded-search-incomplete{reason: unresolved-dynamics}` and `task_search`
 /// evidence that carries no limit and an `unresolved-choice` frontier row.

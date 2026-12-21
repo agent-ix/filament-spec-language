@@ -348,7 +348,7 @@ impl ExternalProvider for RecordingProvider {
 }
 
 #[derive(Debug)]
-struct ScalarQueryProvider(Arc<Mutex<Option<(Vec<u8>, u64, OccurrenceKey)>>>);
+struct ScalarQueryProvider(Arc<Mutex<Option<(Vec<u8>, OccurrenceKey)>>>);
 
 #[derive(Debug)]
 struct ScalarQueryRefusalProvider(Arc<Mutex<Option<provider::ScalarQueryEncodingRefusal>>>);
@@ -408,7 +408,6 @@ impl ExternalProvider for ScalarQueryProvider {
         .expect("the source-checked div target encodes");
         *self.0.lock().expect("the query record lock") = Some((
             query.bytes().to_vec(),
-            exec.builder().live().saturating_sub(before),
             selection.item().occurrence().clone(),
         ));
         Ok(vec![ProviderAnswer::new(
@@ -449,11 +448,10 @@ fn scalar_query_selection_is_request_bound_and_canonical() {
     );
     assert_eq!(served.records.len(), 1);
     let recorded = observed.lock().expect("the query record lock").clone();
-    let Some((bytes, reserved_bytes, claim)) = recorded else {
+    let Some((bytes, claim)) = recorded else {
         panic!("the provider encoded its paired scalar query")
     };
     assert_eq!(claim, fixture.claim);
-    assert!(reserved_bytes >= u64::try_from(bytes.len()).expect("query bytes fit u64"));
     assert_eq!(
         bytes,
         b"(set-logic QF_LIA)\n(declare-const p0 Int)\n(declare-const p1 Int)\n(assert (= p1 0))\n(check-sat)\n"
@@ -527,7 +525,7 @@ fn div14_holding_query_retains_guard_and_emits_checked_package() {
     );
     assert_eq!(served.records.len(), 1);
     let recorded = observed.lock().expect("the query record lock").clone();
-    let Some((bytes, _, claim)) = recorded else {
+    let Some((bytes, claim)) = recorded else {
         panic!("the provider encoded its paired DIV-14 target")
     };
     assert_eq!(claim, fixture.claim);
