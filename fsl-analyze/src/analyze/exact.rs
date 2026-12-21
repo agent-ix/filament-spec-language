@@ -3857,6 +3857,13 @@ impl<'a, 'ctx> ProductCx<'a, 'ctx> {
         }
     }
 
+    fn certificate_owner(&mut self) -> CertificateOwner<'_, 'a, 'ctx> {
+        match self.owner.as_mut().expect("product owner is present") {
+            ProductOwner::Plain(item) => CertificateOwner::Plain(&**item),
+            ProductOwner::Funded(candidate) => CertificateOwner::Funded(candidate),
+        }
+    }
+
     fn fund_candidate(&mut self, limits: ProbabilityDocumentLimits) {
         let owner = self.owner.take().expect("product owner is present");
         self.owner = Some(match owner {
@@ -3871,6 +3878,37 @@ impl<'a, 'ctx> ProductCx<'a, 'ctx> {
             meter,
         }
     }
+}
+
+/// The context and optional retained-storage budget for one certificate pass.
+/// Funded execution carries both through the same candidate owner.
+enum CertificateOwner<'borrow, 'item, 'ctx> {
+    Plain(&'borrow ItemExec<'ctx>),
+    Funded(&'borrow mut candidate::CandidateBudget<'item, 'ctx>),
+}
+
+impl<'borrow, 'item, 'ctx> CertificateOwner<'borrow, 'item, 'ctx> {
+    fn item(&self) -> &ItemExec<'ctx> {
+        match self {
+            Self::Plain(item) => item,
+            Self::Funded(candidate) => candidate.item(),
+        }
+    }
+
+    fn identity(&self) -> Option<filament_semantic_value::identity_limits::IdentityLimits> {
+        match self {
+            Self::Plain(_) => None,
+            Self::Funded(candidate) => Some(candidate.identity),
+        }
+    }
+
+    fn reserve(&mut self, bytes: usize) -> Result<(), ProbabilityDocumentError> {
+        match self {
+            Self::Plain(_) => Ok(()),
+            Self::Funded(candidate) => candidate.reserve(bytes),
+        }
+    }
+
 }
 
 /// How the claim's form reads on this route: which solve and which settlement
@@ -5945,8 +5983,7 @@ fn settle_interval_claim<'exec>(
 fn settle_certificate<'exec>(
     at: &Settling<'_, 'exec>,
     monitor: Option<PropertyMonitor>,
-    candidate_budget: &mut Option<candidate::CandidateBudget<'_, 'exec>>,
-    exec: &'exec ItemExec<'exec>,
+    owner: &mut ProductCx<'_, 'exec>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let Settling {
@@ -5984,9 +6021,8 @@ fn settle_certificate<'exec>(
         }
         _ => None,
     };
-    let budget = candidate_budget.as_mut();
-    let certificate = match (bounded_formula, qualified.as_ref(), budget) {
-        (Some(_), Some(monitor), budget) => bounded_certificate_of(
+    let certificate = match (bounded_formula, qualified.as_ref()) {
+        (Some(_), Some(monitor)) => bounded_certificate_of(
             product,
             reference,
             values,
@@ -5999,44 +6035,45 @@ fn settle_certificate<'exec>(
                 },
             ),
             cancel,
-            budget,
-            exec,
+            owner.certificate_owner(),
         ),
-        (None, _, Some(budget)) => candidate::values(product, bindings, values, budget),
-        (None, _, None) => certificate_of(
-            product,
-            reference,
-            values,
-            if state_predicate || expected_reward {
-                accounting::io(
-                    accounting,
-                    fsl_replay::ProbabilityDocumentIoLimits {
-                        bytes: document_limits.bytes,
-                        storage_bytes: document_limits.storage_bytes,
-                    },
-                )
-            } else {
-                fsl_replay::ProbabilityDocumentIoLimits::default()
-            },
-            cancel,
-            exec,
-        ),
-        (Some(_), None, _) => return broken(),
+        (Some(_), None) => return broken(),
+        (None, _) => match owner.candidate_mut() {
+            Some(budget) => candidate::values(product, bindings, values, budget),
+            None => certificate_of(
+                product,
+                reference,
+                values,
+                if state_predicate || expected_reward {
+                    accounting::io(
+                        accounting,
+                        fsl_replay::ProbabilityDocumentIoLimits {
+                            bytes: document_limits.bytes,
+                            storage_bytes: document_limits.storage_bytes,
+                        },
+                    )
+                } else {
+                    fsl_replay::ProbabilityDocumentIoLimits::default()
+                },
+                cancel,
+                owner.item(),
+            ),
+        },
     };
     let mut certificate = match certificate {
         Ok(certificate) => certificate,
-        Err(error) => return document_failure_at_claim(error, subject, claim, exec),
+        Err(error) => return document_failure_at_claim(error, subject, claim, owner.item()),
     };
     if let Some(tamper) = tamper {
         tamper(&mut certificate);
     }
     let positive_infinity_values = if expected_reward {
-        let Some(budget) = candidate_budget.as_mut() else {
+        let Some(budget) = owner.candidate_mut() else {
             return broken();
         };
         match candidate::positive_infinity_values(product, bindings, values, budget) {
             Ok(values) => values,
-            Err(error) => return document_failure_at_claim(error, subject, claim, exec),
+            Err(error) => return document_failure_at_claim(error, subject, claim, budget.item()),
         }
     } else {
         Vec::new()
@@ -6052,10 +6089,10 @@ fn settle_certificate<'exec>(
                 reference,
                 &certificate,
                 accounting::document(accounting, document_limits),
-                exec,
+                owner.item(),
             )?,
             None => {
-                let mut proof_cx = proof_document::Cx::new(document_limits, cx.item());
+                let mut proof_cx = proof_document::Cx::new(document_limits, owner.item());
                 proof_document::probability_proof_document_with_infinite_values(
                     system,
                     claim,
@@ -6067,7 +6104,7 @@ fn settle_certificate<'exec>(
             }
         };
         let document = document.with_positive_infinity_values(positive_infinity_values);
-        certificate.values = copy_exact_probability_values(exec, &document.document().values)?;
+        certificate.values = copy_exact_probability_values(owner.item(), &document.document().values)?;
         let bytes = write_probability_proof_document(
             &document,
             accounting::document(accounting, document_limits),
@@ -6090,10 +6127,10 @@ fn settle_certificate<'exec>(
             extremum,
             subject,
             claim,
-            exec,
+            owner.item(),
         ),
         system,
-        exec,
+        owner.item(),
     )
 }
 
@@ -6768,8 +6805,7 @@ fn settle_interval<'subject, 'item, 'exec>(
                     monitor,
                     io,
                     cancel,
-                    None,
-                    exec,
+                    CertificateOwner::Plain(exec),
                 )?,
                 None => certificate_of(
                     subject_of.product,
@@ -7043,20 +7079,17 @@ fn bounded_certificate_of(
     monitor: &fsl_eval::automaton::QualifiedBoundedMonitor,
     io: fsl_replay::ProbabilityDocumentIoLimits,
     cancel: &Cancel,
-    mut budget: Option<&mut candidate::CandidateBudget<'_, '_>>,
-    exec: &ItemExec<'_>,
+    mut owner: CertificateOwner<'_, '_, '_>,
 ) -> Result<ExactProbabilityCertificate, ProbabilityDocumentError> {
     if values.len() != product.states.len() {
         return Err(ExactProbabilityGraphError::MissingSuccessor.into());
     }
-    if let Some(budget) = budget.as_mut() {
-        budget.reserve(
-            product
-                .states
-                .len()
-                .saturating_mul(std::mem::size_of::<ExactProbabilityValue>()),
-        )?;
-    }
+    owner.reserve(
+        product
+            .states
+            .len()
+            .saturating_mul(std::mem::size_of::<ExactProbabilityValue>()),
+    )?;
     let mut entries = Vec::with_capacity(product.states.len());
     for (state, value) in product.states.iter().zip(values) {
         if state.accumulator.is_some() || state.pending.is_some() {
@@ -7065,37 +7098,38 @@ fn bounded_certificate_of(
         let ExtRational::Finite(value) = value else {
             return Err(ExactProbabilityGraphError::ExpansionRefused.into());
         };
-        let key = match budget.as_mut() {
-            Some(budget) => {
+        let key = match owner.identity() {
+            Some(identity) => {
                 let monitor_key = bounded_monitor_key(state, monitor)?;
-                let context = exec.ctx();
+                let context = owner.item().ctx();
                 let key = keys::formula_state_key_with_budget(
                     binding,
                     &state.model,
                     &monitor_key,
-                    budget.identity,
+                    identity,
                     &context,
                 )
                 .map_err(|error| candidate::key_refusal(&context, error))?;
                 // The key is retained in the certificate rows, so it counts
                 // against the document's working storage.
-                budget.reserve(key.as_bytes().len())?;
+                owner.reserve(key.as_bytes().len())?;
                 key
             }
             None => bounded_product_key(state, binding, monitor, io, cancel)?,
         };
-        if let Some(budget) = budget.as_mut() {
-            budget.reserve(candidate::rational_bytes(value))?;
-        }
+        owner.reserve(candidate::rational_bytes(value))?;
         entries.push(ExactProbabilityValue {
             state: key,
-            value: arithmetic::copy_boxed(exec, value).map_err(candidate::arithmetic_error)?,
+            value: arithmetic::copy_boxed(owner.item(), value).map_err(candidate::arithmetic_error)?,
         });
     }
-    if budget.is_some() {
-        candidate::sort(&mut entries, |row| &row.state, cancel)?;
-    } else {
-        entries.sort_by(|left, right| left.state.cmp(&right.state));
+    match owner {
+        CertificateOwner::Funded(candidate) => {
+            candidate::sort(&mut entries, |row| &row.state, candidate.item().cancel())?;
+        }
+        CertificateOwner::Plain(_) => {
+            entries.sort_by(|left, right| left.state.cmp(&right.state));
+        }
     }
     if entries
         .windows(2)
