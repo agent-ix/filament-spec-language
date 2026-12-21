@@ -7,7 +7,7 @@
 //! The Counter domain package is the driver's `analyze-counter` fixture,
 //! copied as `fsl-command/tests/fixtures/cli-contract/counter.semantic-ir.json`.
 
-use filament_exact::Cancel;
+use filament_exact::{Cancel, StorageBudget, StorageClass};
 use fsl_analyze::analyze::Engine;
 use fsl_analyze::provider::{EngineSet, ProviderOptions};
 use fsl_command::command::RunLimits;
@@ -80,7 +80,7 @@ fn write_counter_handoff(case: &Case, package_name: &str) {
                 out: None,
             },
             corpus: Corpus::None,
-            storage_bytes: 1 << 24,
+            native_join_storage: StorageBudget::new(StorageClass::Builder, 1 << 24),
         },
         &case.path("handoff"),
     )

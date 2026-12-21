@@ -4774,7 +4774,6 @@ fn retains_source_owner(
         return false;
     };
     state.bounds.cancel() == cancel
-        && state.bounds.limits() == &limits.read_limits().value_limits()
         && state.storage.bound() == limits.use_location_storage
         && state.retention_grant.is_none()
         && state

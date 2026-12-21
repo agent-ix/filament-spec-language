@@ -339,7 +339,10 @@ fn value_bounds_certificates_are_accepted() {
                 ..
             },
             ..
-        } if super::fixture_compare_rationals(value.value(), &super::fixture_rational(1, 1)).is_eq()
+        } if match super::fixture_compare_rationals(value.value(), &super::fixture_rational(1, 1)) {
+            filament_exact::Outcome::Completed(order) => order.is_eq(),
+            filament_exact::Outcome::Stopped(stop) => panic!("fixture comparison stopped: {stop:?}"),
+        }
     ));
     let doc = document(&partial);
     assert_eq!(doc["kind"], "lower");
@@ -379,7 +382,10 @@ fn value_bounds_certificates_are_accepted() {
                 ..
             },
             ..
-        } if super::fixture_compare_rationals(value.value(), &super::fixture_rational(3, 5)).is_eq()
+        } if match super::fixture_compare_rationals(value.value(), &super::fixture_rational(3, 5)) {
+            filament_exact::Outcome::Completed(order) => order.is_eq(),
+            filament_exact::Outcome::Stopped(stop) => panic!("fixture comparison stopped: {stop:?}"),
+        }
     ));
 }
 

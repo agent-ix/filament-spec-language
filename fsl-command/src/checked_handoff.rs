@@ -118,9 +118,9 @@ pub struct CheckedHandoffRequest {
     pub emit: package_inputs::Request,
     /// The corpus to add.
     pub corpus: Corpus,
-    /// The live builder storage ceiling for handoff admission and witness
+    /// The caller-owned storage budget for handoff admission and witness
     /// materialization (FR-531, FR-358).
-    pub storage_bytes: u64,
+    pub native_join_storage: filament_exact::StorageBudget,
 }
 
 /// A stable code for an [`Error`].
@@ -530,10 +530,7 @@ fn stage_compiled(
     let exec = fsl_foundation::exec::Exec::route_root(
         &bounds,
         fsl_foundation::exec::StorageOwner::new(
-            filament_exact::StorageBudget::new(
-                filament_exact::StorageClass::Builder,
-                request.storage_bytes,
-            ),
+            request.native_join_storage.clone(),
             fsl_replay_spine::route::BUILDER_BYTES_SETTING,
         ),
     );
@@ -1090,7 +1087,10 @@ predicate Ready using v (ready: Boolean): Boolean { ready }
                 out: None,
             },
             corpus: checked_handoff::Corpus::None,
-            storage_bytes: 1 << 28,
+            native_join_storage: filament_exact::StorageBudget::new(
+                filament_exact::StorageClass::Builder,
+                1 << 28,
+            ),
         };
         let handoff = directory.path().join("handoff");
         checked_handoff::write(&request, &handoff)

@@ -18,8 +18,7 @@ mod retained_rules;
 
 fn output_owner() -> OutputAdmission {
     OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 100_000,
-        output_bytes: 1_000_000,
+        projected_nodes: 100_000,
     })
 }
 

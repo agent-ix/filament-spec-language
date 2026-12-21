@@ -1187,16 +1187,16 @@ fn package_holds_equals_source_holds_where_undefined() {
         fixture_storage(),
     )
         .expect("identity rows join the package");
-    let equality =
-        fsl_package::equality_witness(
-            &read.emission(),
-            read.admitted(),
-            fixture_bounds(),
-            fixture_storage(),
-        )
-        .expect("the emission writes its equality witness");
+    let equality = fsl_package::equality_witness(
+        &read.emission(),
+        read.admitted(),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("the emission writes its equality witness");
     let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
-    let (_, witness_storage) = fsl_package::V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
+    let (_, witness_storage) =
+        fsl_package::V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
     let bare = BarePackage::new(read.admitted())
         .with_supply(
             BareSupply {

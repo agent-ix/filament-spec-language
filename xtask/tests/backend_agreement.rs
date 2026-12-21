@@ -373,11 +373,24 @@ mod backend_agreement {
         }
     }
 
+    fn compare(candidates: &mut [CandidateRecord]) -> Settlement {
+        let bounds = filament_exact::Bounds::new(
+            fsl_replay::CallerLimits::default().value,
+            Cancel::new(),
+        );
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            fsl_replay::CallerLimits::default().engines.storage[3],
+        );
+        gate::compare(candidates, &bounds, &storage)
+            .unwrap_or_else(|stop| panic!("bounded fixture comparison stopped: {stop:?}"))
+    }
+
     #[test]
     #[trace("TC-1193", "FR-448-AC-3")]
     fn bounded_proofs_compare_only_inside_the_declared_domain() {
         let settle = |mut candidates: Vec<CandidateRecord>, expected: &str, code| {
-            let settlement = gate::compare(&mut candidates);
+            let settlement = compare(&mut candidates);
             let outcome = gate::report(
                 vec![Entry {
                     vector: "bounded".into(),
@@ -399,7 +412,7 @@ mod backend_agreement {
         proof.record.as_mut().unwrap()["record"]["basis"] =
             json!({"type":"bounded-complete","depth":3});
         let mut records = [proof.clone(), record("refuted")];
-        assert_eq!(gate::compare(&mut records), Settlement::Conflict);
+        assert_eq!(compare(&mut records), Settlement::Conflict);
         let entry = settle(records.to_vec(), "conflict", 1);
         assert_eq!(
             entry["candidates"][0]["record"]["record"]["basis"],
@@ -411,7 +424,7 @@ mod backend_agreement {
             upper: "10".into(),
         }]);
         records = [proof, record("refuted")];
-        assert_eq!(gate::compare(&mut records), Settlement::NotCompared);
+        assert_eq!(compare(&mut records), Settlement::NotCompared);
         assert!(records[0]
             .not_compared
             .as_ref()
@@ -428,13 +441,13 @@ mod backend_agreement {
             .contains("declared domain"));
         records[1].record.as_mut().unwrap()["counterexample"]["values"][0]["value"]["value"] =
             json!("4");
-        assert_eq!(gate::compare(&mut records), Settlement::Conflict);
+        assert_eq!(compare(&mut records), Settlement::Conflict);
         settle(records.to_vec(), "conflict", 1);
         for category in ["inconclusive", "incomplete", "unsupported", "tested"] {
             let mut other = record("inconclusive");
             other.record.as_mut().unwrap()["category"] = json!(category);
             let mut records = [record("proved"), other];
-            assert_eq!(gate::compare(&mut records), Settlement::NotCompared);
+            assert_eq!(compare(&mut records), Settlement::NotCompared);
             assert!(records[1].not_compared.as_ref().unwrap().contains(category));
             let entry = settle(records.to_vec(), "not-compared", 0);
             assert!(entry["candidates"][1]["not_compared"]
@@ -545,7 +558,7 @@ mod backend_agreement {
     #[trace("TC-1193", "FR-448-AC-5")]
     fn a_case_with_one_backend_only_is_reported_not_silently_counted_as_agreement() {
         let mut candidates = [record("proved")];
-        let settlement = gate::compare(&mut candidates);
+        let settlement = compare(&mut candidates);
         assert_eq!(settlement, Settlement::NotCompared);
         assert!(candidates[0].not_compared.is_some());
         let outcome = gate::report(

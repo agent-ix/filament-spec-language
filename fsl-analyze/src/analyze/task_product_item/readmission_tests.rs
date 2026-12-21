@@ -10,8 +10,7 @@ use ix_trace_rs::trace;
 
 fn output_owner() -> OutputAdmission {
     OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: 100_000,
-        output_bytes: 1_000_000,
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
     })
 }
 
@@ -116,8 +115,7 @@ fn candidate(
 fn public_refusal(refusal: Refusal) -> super::super::AnalyzeRefusal {
     let engine = super::super::Engine::zone_check().unwrap();
     let mut output = OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: 100_000,
-        output_bytes: 100_000,
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
     });
     let result = super::super::settle(
         RequestIndex::new(0),
@@ -127,7 +125,7 @@ fn public_refusal(refusal: Refusal) -> super::super::AnalyzeRefusal {
         &mut output,
     );
     assert_eq!(
-        output.output_bytes(),
+        output.projected_nodes(),
         0,
         "a refusal creates no result evidence"
     );
@@ -199,57 +197,6 @@ fn task_readmission_executes_the_public_native_replay_refusal_variant() {
             assert!(context.matches_value(terminal.value()));
         }
     }
-}
-
-#[trace("FR-289-AC-3", "FR-237-AC-16", "FSpec-FR-331-AC-87")]
-#[test]
-fn task_native_seal_keeps_the_original_output_retention_first_denial() {
-    let world = world();
-    let (claim, candidate) = candidate(&world);
-    let subject = fsl_replay::checked_subject(&world.request(), Vec::new()).unwrap();
-    let system = world.system();
-    let product_root = TestRoot::new();
-    let mut product_exec = product_root.exec();
-    let product = TaskProductSystem::new(
-        TimedSystem::new(&system, "M", &product_exec).unwrap(),
-        "SFp",
-        &product_exec,
-    )
-    .unwrap();
-    let root = TestRoot::new();
-    let mut exec = root.exec();
-    let mut output = OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: 3,
-        output_bytes: 0,
-    });
-    output.admit_work(3).unwrap();
-    let refused = readmit_task_counterexample(
-        RequestIndex::new(0),
-        &product,
-        &subject,
-        &claim,
-        Some(candidate),
-        &mut fsl_replay::TaskReplayResources {
-            exec: &mut exec,
-            identity: system.identity_limits(),
-        },
-        &mut output,
-    );
-    let Err(Refusal::ReplayMaterialization(original)) = refused else {
-        panic!("retaining the checked context must return its original owner refusal");
-    };
-    assert!(matches!(
-        *original,
-        fsl_replay::ReplayRefusal::OutputAdmission(
-            fsl_foundation::budget::OutputAdmissionFailure::Work {
-                limit: 3,
-                consumed: 3,
-                requested: 1
-            }
-        )
-    ));
-    assert_eq!(output.work_units(), 3);
-    assert_eq!(output.output_bytes(), 0);
 }
 
 #[trace("FR-237-AC-16")]
@@ -433,8 +380,7 @@ fn a_readmission_bound_stop_keeps_the_index_native_limit_and_entered_stage() {
             graphs: Default::default(),
             output_admission: std::cell::RefCell::new(OutputAdmission::new(
                 fsl_foundation::budget::OutputAdmissionLimits {
-                    work_units: 1_000_000,
-                    output_bytes: 1_000_000,
+                    projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
                 },
             )),
         };
@@ -497,11 +443,9 @@ fn a_readmission_bound_stop_keeps_the_index_native_limit_and_entered_stage() {
 #[test]
 fn readmission_projection_names_the_stopped_setting_and_bound() {
     let stop = bound_stop();
-    let mut owner = OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: 100_000,
-        output_bytes: 100_000,
-    });
-    let diagnostic = readmission_diagnostic(&stop, &mut owner).unwrap();
+    let root = TestRoot::new();
+    let exec = root.exec();
+    let diagnostic = readmission_diagnostic(&stop, &exec).unwrap();
     let wire = serde_json::to_value(diagnostic).unwrap();
     assert_stop_diagnostic(&wire);
 }

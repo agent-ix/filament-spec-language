@@ -5444,7 +5444,10 @@ fn stage_compile_handoff(
     let writer_request = crate::checked_handoff::CheckedHandoffRequest {
         emit,
         corpus,
-        storage_bytes: native_join.storage,
+        native_join_storage: filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            native_join.storage,
+        ),
     };
     crate::checked_handoff::stage_compiled_from_command(
         &writer_request,
@@ -8442,9 +8445,9 @@ mod tests {
         );
     }
 
-    /// FSpec FR-323-AC-10 (TC-278 RE-13): a request's `limits.supplied` is
-    /// closed and complete with each ceiling an exact `u64`, or it refuses
-    /// at decode; absent, the published defaults apply.
+    /// FSpec FR-323-AC-10 (TC-278 RE-13): a present `limits.supplied` has
+    /// exactly one unsigned magnitude ceiling. Omitting the object selects
+    /// the published default.
     #[test]
     #[trace("TC-721", "FR-255-AC-4")]
     fn limits_supplied_is_complete_and_u64_or_the_request_refuses() {
@@ -8452,28 +8455,19 @@ mod tests {
         let read = |text: &str| serde_json::from_str::<wire::CommandWireLimits>(text);
         assert_eq!(read("{}").expect("no limits").supplied, None);
         assert_eq!(
-            read(r#"{"supplied":{"admission_work_units":0,"conversion_work_units":7,"numeric_magnitude_bits":9}}"#)
+            read(r#"{"supplied":{"numeric_magnitude_bits":9}}"#)
                 .expect("a complete object")
                 .supplied,
-            Some(
-                SuppliedLimits::default()
-                    .with_admission_work_units(0)
-                    .with_conversion_work_units(7)
-                    .with_numeric_magnitude_bits(9)
-            )
+            Some(SuppliedLimits::default().with_numeric_magnitude_bits(9))
         );
         for malformed in [
-            r#"{"supplied":{"admission_work_units":1}}"#,
-            r#"{"supplied":{"conversion_work_units":1}}"#,
-            r#"{"supplied":{"admission_work_units":1,"conversion_work_units":1}}"#,
-            r#"{"supplied":{"admission_work_units":1,"conversion_work_units":1,"numeric_magnitude_bits":-1}}"#,
-            r#"{"supplied":{"admission_work_units":1,"conversion_work_units":1,"numeric_magnitude_bits":null}}"#,
-            r#"{"supplied":{"admission_work_units":1,"conversion_work_units":1,"numeric_magnitude_bits":"64"}}"#,
-            r#"{"supplied":{"admission_work_units":1,"conversion_work_units":1,"numeric_magnitude_bits":1,"depth":1}}"#,
-            r#"{"supplied":{"admission_work_units":18446744073709551616,"conversion_work_units":1,"numeric_magnitude_bits":1}}"#,
-            r#"{"supplied":{"admission_work_units":-1,"conversion_work_units":1}}"#,
-            r#"{"supplied":{"admission_work_units":1.5,"conversion_work_units":1}}"#,
-            r#"{"supplied":{"admission_work_units":null,"conversion_work_units":1}}"#,
+            r#"{"supplied":{}}"#,
+            r#"{"supplied":{"numeric_magnitude_bits":-1}}"#,
+            r#"{"supplied":{"numeric_magnitude_bits":1.5}}"#,
+            r#"{"supplied":{"numeric_magnitude_bits":18446744073709551616}}"#,
+            r#"{"supplied":{"numeric_magnitude_bits":null}}"#,
+            r#"{"supplied":{"numeric_magnitude_bits":"64"}}"#,
+            r#"{"supplied":{"numeric_magnitude_bits":1,"depth":1}}"#,
             r#"{"supplied":null}"#,
             r#"{"supplied":[1,2]}"#,
         ] {

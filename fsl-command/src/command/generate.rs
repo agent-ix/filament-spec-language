@@ -4054,7 +4054,10 @@ mod tests {
                     out: None,
                 },
                 corpus: Corpus::None,
-                storage_bytes: limits.storage,
+                native_join_storage: filament_exact::StorageBudget::new(
+                    filament_exact::StorageClass::Builder,
+                    limits.storage,
+                ),
             },
             &directory.join("handoff"),
         )

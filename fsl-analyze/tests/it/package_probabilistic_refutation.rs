@@ -316,7 +316,7 @@ fn enum_draws_preserve_workload_package_refutation_parity() {
 /// index to spell its actual non-random arguments and random draws.
 #[trace("FR-940-AC-6", "FR-741-AC-3", "FR-203-AC-8")]
 #[test]
-fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
+fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() -> Result<(), filament_exact::Stop> {
     use fsl_analyze::analyze::document::{
         resolve_items, settle_run, AnalyzeRun, ItemSelection, SubjectSelection,
     };
@@ -532,15 +532,23 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
     )
         .expect("bounded probability claim")
         .expect("an eventuality has a claim bound");
+    let state_key_stop = std::cell::RefCell::new(None);
     let state_key = |state: &fsl_eval::simulation::model::ModelSimState| {
-        system
-            .state_key(
-                state,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-                &root.exec(),
-            )
-            .ok()
-            .map(|(_, key)| key)
+        match system.state_key(
+            state,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &root.exec(),
+        ) {
+            Ok((_, key)) => Some(key),
+            Err(fsl_eval::simulation::StateKeyError::Encoding(_)) => None,
+            Err(fsl_eval::simulation::StateKeyError::Stopped(stop)) => {
+                let mut saved = state_key_stop.borrow_mut();
+                if saved.is_none() {
+                    *saved = Some(stop);
+                }
+                None
+            }
+        }
     };
     let scope = checked.checked().scope();
     let expected = fsl_replay::probabilistic_wire(
@@ -553,8 +561,11 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
         ),
         &state_key,
         &scheduler,
-    )
-    .expect("source declarations spell the actual evidence");
+    );
+    if let Some(stop) = state_key_stop.borrow_mut().take() {
+        return Err(stop);
+    }
+    let expected = expected.expect("source declarations spell the actual evidence");
     let actual = fsl_replay::probabilistic_wire(
         witness,
         &bound,
@@ -562,8 +573,11 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
             .with_enum_members(world.enum_members()),
         &state_key,
         &scheduler,
-    )
-    .expect("authenticated package declarations spell the same evidence");
+    );
+    if let Some(stop) = state_key_stop.borrow_mut().take() {
+        return Err(stop);
+    }
+    let actual = actual.expect("authenticated package declarations spell the same evidence");
     assert_eq!(actual, expected);
     assert_eq!(
         actual,
@@ -585,6 +599,7 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
         .any(|entry| entry["choice"]["arguments"]
             .as_array()
             .is_some_and(|arguments| arguments.iter().any(|value| value["type"] == "enum"))));
+    Ok(())
 }
 
 fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde_json::Value {

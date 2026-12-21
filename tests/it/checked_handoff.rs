@@ -105,7 +105,10 @@ pub(super) fn request(kind: &str, corpus: Corpus) -> CheckedHandoffRequest {
             out: None,
         },
         corpus,
-        storage_bytes: fsl_package::V2ReadLimits::fixture().storage,
+        native_join_storage: filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            fsl_package::V2ReadLimits::fixture().storage,
+        ),
     }
 }
 
@@ -560,7 +563,10 @@ fn unit_directory(name: &str, text: &str) -> (tempfile::TempDir, BTreeMap<String
             out: None,
         },
         corpus: Corpus::None,
-        storage_bytes: fsl_package::V2ReadLimits::fixture().storage,
+        native_join_storage: filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            fsl_package::V2ReadLimits::fixture().storage,
+        ),
     };
     let out = dir.path().join("handoff");
     write(&request, &out).expect("the vector handoff is written");
@@ -2710,7 +2716,10 @@ fn unit_request(dir: &Path, body: &str) -> CheckedHandoffRequest {
             out: None,
         },
         corpus: Corpus::None,
-        storage_bytes: fsl_package::V2ReadLimits::fixture().storage,
+        native_join_storage: filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            fsl_package::V2ReadLimits::fixture().storage,
+        ),
     }
 }
 
@@ -3107,7 +3116,10 @@ fn a_written_directory_compiles_back_and_a_changed_one_refuses() {
             out: None,
         },
         corpus: Corpus::None,
-        storage_bytes: fsl_package::V2ReadLimits::fixture().storage,
+        native_join_storage: filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            fsl_package::V2ReadLimits::fixture().storage,
+        ),
     };
     let out = holder.path().join("handoff");
     write(&switch, &out).expect("the switch handoff is written");
@@ -3222,7 +3234,10 @@ fn hyper_request(
             out: None,
         },
         corpus: Corpus::None,
-        storage_bytes: fsl_package::V2ReadLimits::fixture().storage,
+        native_join_storage: filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            fsl_package::V2ReadLimits::fixture().storage,
+        ),
     }
 }
 

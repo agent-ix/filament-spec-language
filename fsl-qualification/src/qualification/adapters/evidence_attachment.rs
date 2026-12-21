@@ -14,7 +14,7 @@ use fsl_foundation::{
     wire_format::WireFormat,
     RequestIndex,
 };
-use filament_exact::StorageLease;
+use filament_exact::{StorageBudget, StorageClass, StorageLease};
 use fsl_route::{routing::RouteDisposition, CandidateOutcome};
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};

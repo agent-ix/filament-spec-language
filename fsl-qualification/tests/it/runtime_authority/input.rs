@@ -2,7 +2,7 @@
 //! Authored inputs use public compiler and observation admissions independently.
 
 use filament_checked::model::temporal::TimeSourceKind;
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::{Bounds, Cancel, Integer, Rational, StorageBudget, StorageClass};
 use filament_observation::authority::{
     self, clock, progress, AuthoritySelection, Context, History, OpenClosed, SubjectSelection,
     TemporalBoundary,
@@ -17,7 +17,7 @@ use filament_observation::{
 use fsl_analyze::monitor_root::{emit_plan_root, PlanRoot, PlanRootRequest};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{self, DependencyInput, ParseRequest, SpineLimits};
-use fsl_replay::{MonitorSubject, MonitorTarget, TimingObligationSettings};
+use fsl_replay::{MonitorSubject, MonitorTarget};
 use fsl_semantics::library::LibraryName;
 use serde_json::{json, Value};
 
@@ -32,8 +32,9 @@ pub(super) struct Fixture {
 fn id(text: &str) -> Identity {
     Identity::new(text)
 }
-fn ratio(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).unwrap()
+fn ratio(numerator: i64, denominator: i64, bounds: &Bounds, storage: &StorageBudget) -> Rational {
+    Rational::from_parts(&Integer::from(numerator), &Integer::from(denominator), bounds, storage)
+    .expect("fixture rational fits route bounds")
 }
 fn hex(digest: &[u8; 32]) -> String {
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
@@ -68,22 +69,32 @@ pub(super) fn assets() -> (Vec<u8>, &'static str) {
 
 pub(super) fn fixture() -> Fixture {
     let (model_bytes, text) = assets();
-    let packages = fsl_model_intake::package_input([model_bytes.as_slice()]).unwrap();
+    let cancel = Cancel::new();
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay::CallerLimits::default().value,
+        &cancel,
+    );
+    let storage = StorageBudget::new(StorageClass::Builder, 1 << 30);
+    let packages = fsl_model_intake::package_input(
+        [model_bytes.as_slice()],
+        &bounds,
+        &storage,
+    )
+    .expect("fixture model package admits");
     let source = SourceIdentity::new("agent-ix", "monitor-root");
     let target = MonitorTarget {
         counter: "counter".to_owned(),
         unit: "us".to_owned(),
         width_bits: 12,
-        uncertainty: ratio(0, 1),
-        max_event_rate: Some(ratio(2, 1000)),
+        uncertainty: ratio(0, 1, &bounds, &storage),
+        max_event_rate: Some(ratio(2, 1000, &bounds, &storage)),
         max_reading_gap: 3600,
         max_activations: 8,
     };
     let mut limits = SpineLimits::default();
-    // Root emission strictly rereads the generated monitor implementation.
-    // Its native identity joins need the fixture's explicit finite allowance.
+    // Root emission strictly rereads the generated monitor implementation
+    // under the same value and storage context used to admit its inputs.
     limits.imports.work = 100_000_000;
-    let cancel = Cancel::new();
     let parsed = spine::parse(
         &ParseRequest {
             source: &source,
@@ -95,7 +106,7 @@ pub(super) fn fixture() -> Fixture {
     )
     .unwrap()
     .into_value();
-    let selected = spine::select(&parsed, &packages, limits.model, &cancel)
+    let selected = spine::select(&parsed, &packages, limits.model, &bounds, &storage)
         .unwrap()
         .into_value();
     let independently_checked = spine::check(
@@ -105,25 +116,26 @@ pub(super) fn fixture() -> Fixture {
             &selected,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            &bounds,
+            &storage,
         ),
     )
     .unwrap()
     .into_value();
     let package = independently_checked.package();
-    let (plan, _) = fsl_analyze::monitor_plan::produce(
+    let plan = fsl_analyze::monitor_plan::produce(
         package,
         LibraryName::new("fixture").unwrap(),
         package.checked().temporal_clauses()[0].clause(),
         &target,
-        &TimingObligationSettings::default(),
+        &cancel,
     )
     .unwrap();
     let claim = plan.subject().clone();
     let time = &package.checker_record().time_sources()[0];
     let model_node = time.model_node.clone();
     let node = |key| progress::NodeIdentity::from_key(key, authority::Limits::owner_max()).unwrap();
-    let TimeSourceKind::Tick { operation, period } = &time.source else {
+    let TimeSourceKind::Tick { operation, .. } = &time.source else {
         panic!("the authored source selects a tick")
     };
     let row = progress::AssociationRow {
@@ -136,8 +148,8 @@ pub(super) fn fixture() -> Fixture {
         source: progress::TimeSource::Tick {
             operation: operation.clone(),
             operation_node: node(time.tick_operation_anchor.as_ref().unwrap().clone()),
-            period_numerator: period.numerator().to_string(),
-            period_denominator: period.denominator().to_string(),
+            period_numerator: "2".to_owned(),
+            period_denominator: "1".to_owned(),
         },
         unit: time.unit.clone(),
         unit_node: node(time.unit_node.clone()),
@@ -159,7 +171,9 @@ pub(super) fn fixture() -> Fixture {
             limits,
             clause: "C",
             target: &target,
-            settings: &TimingObligationSettings::default(),
+            settings: &Default::default(),
+            bounds: &bounds,
+            storage: &storage,
         },
         &cancel,
     )

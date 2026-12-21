@@ -430,7 +430,10 @@ fn a_public_record_projection_requires_its_original_carried_native_witness() {
             out: None,
         },
         corpus: Corpus::None,
-        storage_bytes: fsl_package::V2ReadLimits::fixture().storage,
+        native_join_storage: filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            fsl_package::V2ReadLimits::fixture().storage,
+        ),
     };
     let out = holder.path().join("handoff");
     write(&asked, &out).expect("the genuine source-record protocol handoff writes");
@@ -1886,7 +1889,10 @@ fn a_guard_and_a_holds_term_project_their_ieee_operand_binders_at_the_checkers_l
             out: None,
         },
         corpus: Corpus::None,
-        storage_bytes: fsl_package::V2ReadLimits::fixture().storage,
+        native_join_storage: filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            fsl_package::V2ReadLimits::fixture().storage,
+        ),
     };
     let out = holder.path().join("handoff");
     write(&asked, &out).expect("the unit compiles and its handoff writes");

@@ -272,7 +272,7 @@ fn package_hyper_local_aliases_preserve_component_values() {
                 fixture_bounds(),
                 fixture_storage(),
             )
-                .expect("identity rows");
+            .expect("identity rows");
             let equality = fsl_package::equality_witness(
                 &emission,
                 &admitted,
