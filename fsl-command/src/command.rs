@@ -1813,7 +1813,7 @@ pub(crate) fn identity_cause(
         }
         fsl_analyze::analyze::document::HeldIdentityError::Stopped(stop) => bare_stop(stop),
         fsl_analyze::analyze::document::HeldIdentityError::NotInGraph(_) => RunCause::AnalyzeFault,
-    }
+    })
 }
 
 #[implements("FR-621-AC-36")]
