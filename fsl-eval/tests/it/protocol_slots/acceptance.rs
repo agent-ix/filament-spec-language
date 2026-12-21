@@ -1230,12 +1230,9 @@ fn assert_reader_admits(package: &CheckedPackage) {
     )
     .expect("the complete E/L package emits");
     let bytes = serde_json::to_vec(&document()).unwrap();
-    let input = fsl_model_intake::package_input(
-        [bytes.as_slice()],
-        &route::bounds(),
-        &route::builder(route::STORAGE_BYTES),
-    )
-    .unwrap();
+    let bounds = route::bounds();
+    let storage = route::builder(route::STORAGE_BYTES);
+    let input = fsl_model_intake::package_input([bytes.as_slice()], &bounds, &storage).unwrap();
     let mut admitted = fsl_package::AdmittedPackages::default();
     fsl_package::read_import_view(
         package,
@@ -1248,6 +1245,8 @@ fn assert_reader_admits(package: &CheckedPackage) {
         &mut admitted,
         fsl_package::V2ReadLimits::fixture(),
         EmitLimits::fixture(),
+        &bounds,
+        &storage,
     )
     .expect(
         "the actual contract reader admits the emitted related records before any slot evaluates",

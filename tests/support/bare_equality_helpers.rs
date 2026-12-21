@@ -33,6 +33,7 @@ pub(crate) fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
 
 /// The request that compiles TC-1070's source `source` (fixtures E and L).
 pub(crate) fn fixture_request(directory: &Path, source: &str) -> CheckedHandoffRequest {
+    let limits = fsl_package::V2ReadLimits::fixture();
     let unit = directory.join("unit.native");
     let model = directory.join("model.json");
     std::fs::write(&unit, source).expect("source");
@@ -52,9 +53,10 @@ pub(crate) fn fixture_request(directory: &Path, source: &str) -> CheckedHandoffR
             out: None,
         },
         corpus: Corpus::None,
-        native_join_storage: filament_exact::StorageBudget::new(
+        bounds: filament_exact::Bounds::new(limits.value_limits(), filament_exact::Cancel::new()),
+        storage: filament_exact::StorageBudget::new(
             filament_exact::StorageClass::Builder,
-            fsl_package::V2ReadLimits::fixture().storage,
+            limits.storage,
         ),
     }
 }

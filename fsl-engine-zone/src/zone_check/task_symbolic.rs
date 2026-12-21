@@ -23,7 +23,7 @@
 //! (FR-239).
 
 use std::borrow::Cow;
-use std::cell::{Cell, OnceCell, RefCell, RefMut};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
 use std::mem::size_of;
 use std::rc::Rc;
@@ -186,7 +186,7 @@ impl From<super::dbm::DbmError> for SymbolicStop {
 struct Ledger<'e, 'b> {
     /// The route context every automaton read runs under. Reads are one at a
     /// time, so a read borrows it for the call and drops it before the next.
-    ctx: RefCell<&'e mut EvalContext<'b>>,
+    ctx: &'e mut EvalContext<'b>,
     bounds: &'b Bounds,
     builder: StorageBudget,
     limits: ZoneCheckLimits,
@@ -202,7 +202,7 @@ impl<'e, 'b> Ledger<'e, 'b> {
         Self {
             bounds: ctx.bounds(),
             builder: ctx.builder().clone(),
-            ctx: RefCell::new(ctx),
+            ctx,
             work_bound: limits
                 .max_check_work
                 .unwrap_or_else(|| Setting::ZoneCheckMaxCheckWork.default_bound().unwrap_or(0)),
@@ -220,8 +220,8 @@ impl<'e, 'b> Ledger<'e, 'b> {
     }
 
     /// The route context, borrowed for one read.
-    fn ctx(&self) -> RefMut<'_, EvalContext<'b>> {
-        RefMut::map(self.ctx.borrow_mut(), |ctx| &mut **ctx)
+    fn ctx(&mut self) -> &mut EvalContext<'b> {
+        &mut *self.ctx
     }
 
     /// Exact arithmetic under the route's bounds and builder storage.
@@ -263,12 +263,12 @@ impl<'e, 'b> Ledger<'e, 'b> {
                 return self.reserve(&self.zone_lease, &self.zones, setting, amount);
             }
             Setting::AnalysisRetainedBytes => {
-                let owner = self.ctx.borrow().route().storage().budget().clone();
+                let owner = self.ctx.route().storage().budget().clone();
                 return self.reserve(&self.retained_lease, &owner, setting, amount);
             }
             _ => return Err(Failure::Stop(SymbolicStop::Fault("ledger-setting"))),
         };
-        counted(self.ctx.borrow().route(), setting, bound)
+        counted(self.ctx.route(), setting, bound)
             .map_err(|record| Failure::Stop(SymbolicStop::Stopped(record)))?;
         if setting == Setting::ZoneCheckMaxCheckWork {
             self.work.set(self.work.get().saturating_add(1));
@@ -286,7 +286,6 @@ impl<'e, 'b> Ledger<'e, 'b> {
         amount: u64,
     ) -> Done<()> {
         self.ctx
-            .borrow()
             .poll()
             .map_err(|record| Failure::Stop(SymbolicStop::Stopped(record)))?;
         let mut slot = slot.borrow_mut();
@@ -303,7 +302,7 @@ impl<'e, 'b> Ledger<'e, 'b> {
     /// The record of a refused reservation or kernel operation, naming the
     /// setting whose bound it reached when there is one.
     fn stop_of(&self, stop: Stop, setting: Option<Setting>) -> SymbolicStop {
-        match self.ctx.borrow().route().stop_record(stop) {
+        match self.ctx.route().stop_record(stop) {
             Ok(mut record) => {
                 if let Some(setting) = setting {
                     record.setting = Some(setting.name());
@@ -358,10 +357,10 @@ pub fn explore(
             | CertificationRefusal::Jitter,
         ) => return Err(SymbolicStop::Uncertified),
     }
-    let ledger = Ledger::new(ctx, limits);
+    let mut ledger = Ledger::new(ctx, limits);
     let mut scale = BigInt::one();
     loop {
-        match Explorer::run(automaton, &scale, &ledger, same_identity) {
+        match Explorer::run(automaton, &scale, &mut ledger, same_identity) {
             Ok(graph) => return Ok(graph),
             Err(Failure::Stop(stop)) => return Err(stop),
             Err(Failure::Rescale(Rescale(denominator))) => {
@@ -435,7 +434,7 @@ fn narrowed_views<'r, 'm>(
 struct Explorer<'t, 's, 'a, 'c, 'l, 'b> {
     automaton: &'t TaskAutomaton<'t, 's, 'a>,
     scale: &'c BigInt,
-    ledger: &'c Ledger<'l, 'b>,
+    ledger: &'c mut Ledger<'l, 'b>,
     same_identity: fn(&TaskTransitionTemplate, &TaskTransitionTemplate) -> bool,
     dim: usize,
     ceilings: Vec<BigInt>,
@@ -928,7 +927,7 @@ impl<'t, 's, 'a, 'c, 'l, 'b> Explorer<'t, 's, 'a, 'c, 'l, 'b> {
     fn run(
         automaton: &'t TaskAutomaton<'t, 's, 'a>,
         scale: &'c BigInt,
-        ledger: &'c Ledger<'l, 'b>,
+        ledger: &'c mut Ledger<'l, 'b>,
         same_identity: fn(&TaskTransitionTemplate, &TaskTransitionTemplate) -> bool,
     ) -> Done<SymbolicGraph> {
         let mut ceilings = Vec::new();
@@ -937,7 +936,7 @@ impl<'t, 's, 'a, 'c, 'l, 'b> Explorer<'t, 's, 'a, 'c, 'l, 'b> {
         }
         let mut diagonals = Vec::new();
         let found = automaton
-            .diagonals(&ledger.ctx())
+            .diagonals(&*ledger.ctx)
             .map_err(|stop| ledger.kernel(stop))?;
         for diagonal in found {
             diagonals.push(Diagonal {
@@ -1040,13 +1039,13 @@ impl<'t, 's, 'a, 'c, 'l, 'b> Explorer<'t, 's, 'a, 'c, 'l, 'b> {
         }
         let info = self
             .automaton
-            .location_info(location, &mut self.ledger.ctx())?;
+            .location_info(location, self.ledger.ctx())?;
         let (edges, overflows) = if location.control().missed {
             (None, Vec::new())
         } else {
             let successors = self
                 .automaton
-                .successors(location, &mut self.ledger.ctx())?;
+                .successors(location, self.ledger.ctx())?;
             (Some(successors.edges), successors.overflows)
         };
         let count = edges.as_ref().map_or(0, Vec::len);
@@ -1116,7 +1115,7 @@ impl<'t, 's, 'a, 'c, 'l, 'b> Explorer<'t, 's, 'a, 'c, 'l, 'b> {
 
     fn initial(&mut self) -> Done<VecDeque<usize>> {
         let mut queue = VecDeque::new();
-        let initials = self.automaton.initial(&mut self.ledger.ctx())?;
+        let initials = self.automaton.initial(self.ledger.ctx())?;
         for (location, valuation) in initials {
             self.spend()?;
             let (key, data) = self.location(&location)?;

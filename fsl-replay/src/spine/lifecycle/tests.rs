@@ -3830,6 +3830,8 @@ fn read_back(
         &mut AdmittedPackages::default(),
         fsl_package_base::V2ReadLimits::fixture(),
         EmitLimits::fixture(),
+        open_bounds(),
+        storage(),
     )
     .unwrap_or_else(|refusal| panic!("the I2 reader refused {identity}: {refusal}"));
 }
