@@ -10,7 +10,7 @@ use filament_exact::{Value, ValueLimits};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::{
     call_site, replay_value_parity, CallSiteInputs, CanonicalAssignment, DependencyInput,
-    EnvelopeSource, NoPayload, ProfileSelection, QualifiedName, ReplayLimits, ReplayRequest,
+    EnvelopeSource, NoPayload, ProfileSelection, QualifiedName, ReplayLimits,
     ReplayRequestWire, RequestTargetWire, ScalarOutcome, StateEnvironment, TracePosition,
     ValueClaim, ValueParityResult, WitnessEnvelope, WitnessValue,
 };
@@ -100,6 +100,11 @@ fn a_unit_whose_lock_selects_profiles_replays_with_an_empty_selection_list() {
         parameter: site.parameters[0].1.clone(),
         value: WitnessValue::Integer(3),
     }];
+    let replay_bindings = bindings
+        .iter()
+        .map(|binding| binding.checked_copy(fixture.bounds(), fixture.storage()))
+        .collect::<Result<Vec<_>, _>>()
+        .expect("replay source copies are bounded");
 
     // The packet's profile_selections is the empty list, whatever the lock.
     let packet = WitnessPacket {
@@ -151,7 +156,7 @@ fn a_unit_whose_lock_selects_profiles_replays_with_an_empty_selection_list() {
         .unwrap(),
         dependencies: Vec::new(),
         replay_target: RequestTargetWire::function(inc(), envelope.occurrence_key().clone()),
-        source: envelope.source().clone().into(),
+        source: std::sync::Arc::new(fsl_replay::ReplaySource::Input(replay_bindings)),
         invocation: Some(invocation.clone()),
         observation: Some(observation.clone()),
         source_invocation: Some(invocation),

@@ -533,7 +533,14 @@ fn an_independent_package_plan_check_binds_its_actual_declaration_and_policy_occ
             .iter()
             .find(|row| row.name.as_ref() == name)
             .unwrap();
-        let key = owner.prepare_node_key(&bare, &row.declaration).unwrap();
+        let key = owner
+            .prepare_node_key(
+                &bare,
+                &row.declaration,
+                fixture.bounds(),
+                fixture.storage(),
+            )
+            .unwrap();
         (
             &row.declaration,
             OccurrenceKey::new(key, fsl_replay_base::test_support::fixture_origin("claim", row.occurrence)),
@@ -567,7 +574,15 @@ fn an_independent_package_plan_check_binds_its_actual_declaration_and_policy_occ
         },
     };
     let subject = checked_subject(&request, Vec::new()).unwrap();
-    let check = |package, declaration, policies| {
+    let mut eval = fsl_eval::context::EvalContext::route_root(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+        fsl_eval::context::StorageSettings {
+            builder: "storage.builder_bytes",
+            pending: "storage.pending_bytes",
+        },
+    );
+    let mut check = |package, declaration, policies| {
         let transport = PlanCertificateTransport {
             kind: CertificateKind::Closure,
             objective: CertificateObjective::General,
@@ -590,7 +605,7 @@ fn an_independent_package_plan_check_binds_its_actual_declaration_and_policy_occ
             transport,
             budget: Budget::from_settings(&IntakeLimits::default(), &cancel),
             plan_value: None,
-        })
+        }, &mut eval)
     };
     assert_eq!(
         check(&bare, declaration, std::slice::from_ref(&reject)).unwrap(),
@@ -1698,7 +1713,14 @@ fn directly_check_policy_admission(
         .find(|row| row.name.as_ref() == "Policy")
         .unwrap();
     let occurrence = OccurrenceKey::new(
-        owner.prepare_node_key(&bare, &policy.declaration).unwrap(),
+        owner
+            .prepare_node_key(
+                &bare,
+                &policy.declaration,
+                fixture.bounds(),
+                fixture.storage(),
+            )
+            .unwrap(),
         fsl_replay_base::test_support::fixture_origin("claim", policy.occurrence),
     );
     let snapshot = read("initial.json");
@@ -1734,7 +1756,15 @@ fn directly_check_policy_admission(
         Vec::new(),
     )
     .unwrap();
-    let check = |subject: &_, selection: &_| {
+    let mut eval = fsl_eval::context::EvalContext::route_root(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+        fsl_eval::context::StorageSettings {
+            builder: "storage.builder_bytes",
+            pending: "storage.pending_bytes",
+        },
+    );
+    let mut check = |subject: &_, selection: &_| {
         check_plan_certificate(PlanCertificateCheckRequest {
             subject,
             selection,
@@ -1752,7 +1782,7 @@ fn directly_check_policy_admission(
             },
             budget: Budget::from_settings(&IntakeLimits::default(), &cancel),
             plan_value: None,
-        })
+        }, &mut eval)
     };
     let source_policies = [source_policy];
     let package_policies = [(&policy.declaration, occurrence)];
