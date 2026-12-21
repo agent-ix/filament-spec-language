@@ -1872,8 +1872,8 @@ fn replace_source_and_rebind_with_mode(
         )
         .unwrap_or_else(|_| panic!("the fixture claim binding resolves"))
         .unwrap();
-        let previous_context = monitor_context(previous_claim, Some(&binding.reference)).unwrap();
-        let context = monitor_context(claim, Some(&binding.reference)).unwrap();
+        let previous_context = monitor_context(previous_claim, Some(&binding)).unwrap();
+        let context = monitor_context(claim, Some(&binding)).unwrap();
         let mut previous_monitor = fsl_eval::automaton::QualifiedBoundedMonitor::new(
             &previous_formula.formula(),
             &previous_context,
@@ -1923,7 +1923,7 @@ fn replace_source_and_rebind_with_mode(
                 .expect("the old key is reached by the actual checked monitor");
             let model = fsl_foundation::canonical_json::encode(&encoded[4][1]).unwrap();
             *key = fsl_replay::model_product_key(
-                Some(&binding.reference),
+                Some(&binding),
                 &model,
                 Some(monitor),
                 io,
