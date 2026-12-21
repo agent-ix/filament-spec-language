@@ -274,8 +274,7 @@ mod tests {
                 };
                 let mut owner = fsl_foundation::budget::OutputAdmission::new(
                     fsl_foundation::budget::OutputAdmissionLimits {
-                        work_units: 1_000_000,
-                        output_bytes: 1_000_000,
+                        projected_nodes: 1_000_000,
                     },
                 );
                 assert!(
@@ -1126,8 +1125,7 @@ mod tests {
         ]);
         let mut owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: 1_000_000,
-                output_bytes: 1_000_000,
+                projected_nodes: 1_000_000,
             },
         );
         assert!(
@@ -1166,8 +1164,7 @@ mod tests {
         ]);
         let mut owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: 1_000_000,
-                output_bytes: 1_000_000,
+                projected_nodes: 1_000_000,
             },
         );
         assert!(

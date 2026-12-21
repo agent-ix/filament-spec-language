@@ -50,7 +50,7 @@ fn fixture(test: impl FnOnce(&fsl_package::CheckedPackage, &fsl_package::BareWor
         other => panic!("strict admission of genuine bytes: {other:?}"),
     };
     let mut joins = NativeJoinBudget::new(10_000_000, 10_000_000);
-    let original = fsl_package::identity_rows(&emission, &admitted, &mut joins).unwrap();
+    let original = fsl_package::identity_rows(&emission, &admitted, &bounds, &storage).unwrap();
     let bytes = original.to_bytes(&admitted, &bounds, &storage).unwrap();
     let read = ReadIdentityRows::read(&bytes, &admitted, &mut joins).unwrap();
     let bare = BarePackage::new(&admitted)
@@ -143,11 +143,6 @@ fn admitted_forms_match_source_names_variants_ranks_and_canonical_arguments() {
         }
     });
 }
-
-/// Trace: FR-531-AC-44
-#[test]
-#[ignore = "QSL-4939: section 7 removes separate native enum join work and storage charge-denial hooks"]
-fn enum_lookup_preserves_exact_and_unpaid_native_metadata() {}
 
 /// Trace: FR-531-AC-43
 #[test]

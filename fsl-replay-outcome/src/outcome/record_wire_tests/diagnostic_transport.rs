@@ -16,19 +16,27 @@ use ix_trace_rs::trace;
 #[trace("FR-226-AC-6", "FR-226-AC-16", "FSpec-FR-331-AC-87")]
 #[test]
 fn funded_outcome_moves_original_diagnostics_only_after_admission() {
+    use filament_exact::{PhysicalStop, Stop, StorageBudget, StorageClass};
     use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+    use fsl_foundation::identity_text::WireLimits;
+    use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 
     let mut terminal = with_stop(DiagnosticStop::Budget(
         fsl_foundation::budget::BudgetStop::Cancelled(CancelCause::Deadline),
     ));
     let original = terminal.load_buffering_diagnostics().unwrap().native() as *const _;
     let mut denied = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 64,
-        output_bytes: 0,
+        projected_nodes: 64,
     });
+    let denied_storage = StorageBudget::new(StorageClass::Retained, 0);
+    let denied_limits = WireLimits::new(fixture_bounds(), &denied_storage);
     assert!(matches!(
-        crate::outcome::OutcomeItem::from_terminal_using(&mut terminal, &mut denied),
-        Err(fsl_replay_base::result::CauseCodecError::OutputAdmission(_))
+        crate::outcome::OutcomeItem::from_terminal_using(
+            &mut terminal, &mut denied, &denied_limits
+        ),
+        Err(fsl_replay_base::result::CauseCodecError::Stopped(Stop::Physical(
+            PhysicalStop::WorkspaceLimit { bound: 0, .. }
+        )))
     ));
     assert!(std::ptr::eq(
         terminal.load_buffering_diagnostics().unwrap().native(),
@@ -36,18 +44,22 @@ fn funded_outcome_moves_original_diagnostics_only_after_admission() {
     ));
 
     let mut funded = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 64,
-        output_bytes: 65_536,
+        projected_nodes: 64,
     });
+    let funded_limits = WireLimits::new(fixture_bounds(), fixture_storage());
     let borrowed_wire =
-        crate::outcome::OutcomeItem::wire_from_analyze_using(&terminal, None, None, &mut funded)
-            .expect("funded borrowed analyze output");
+        crate::outcome::OutcomeItem::wire_from_analyze_using(
+            &terminal, None, None, &mut funded, &funded_limits,
+        )
+        .expect("funded borrowed analyze output");
     assert!(std::ptr::eq(
         terminal.load_buffering_diagnostics().unwrap().native(),
         original
     ));
-    let item = crate::outcome::OutcomeItem::from_analyze_using(&mut terminal, None, None, &mut funded)
-        .expect("funded diagnostic handoff");
+    let item = crate::outcome::OutcomeItem::from_analyze_using(
+        &mut terminal, None, None, &mut funded, &funded_limits,
+    )
+    .expect("funded diagnostic handoff");
     assert!(terminal.load_buffering_diagnostics().is_none());
     let item = item
         .try_map_load_buffering_diagnostics(|stream| {

@@ -317,7 +317,8 @@ fn with_package_callable<T>(
     )
     .unwrap();
     let mut budget = NativeJoinBudget::new(visits, u64::MAX);
-    let supply = fsl_package::source_supply(&read, &mut budget).unwrap();
+    let (bounds, storage) = kernel();
+    let supply = fsl_package::source_supply(&read, &bounds, &storage).unwrap();
     let bare = supply.bare(&read, &mut budget).unwrap();
     let input = super::super::super::PackageModelInput::of_item_inputs_cancellable(
         &bare,

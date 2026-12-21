@@ -158,8 +158,7 @@ fn ue6_refinement_concrete_guard_settles_refuted_after_replay() {
     let initials = vec![world.abstract_initial()];
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 1_000_000,
+            projected_nodes: 1_000_000,
         },
     );
     let root = crate::route::TestRoot::new();
