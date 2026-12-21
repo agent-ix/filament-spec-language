@@ -1014,7 +1014,7 @@ fn copy_undefined_witness(
     copy_undefined_with_system(&system, witness)
 }
 
-fn copy_undefined_with_system(
+pub(crate) fn copy_undefined_with_system(
     system: &ModelSystem<'_>,
     witness: &fsl_replay::ProbabilityUndefinedWitness,
 ) -> fsl_replay::ProbabilityUndefinedWitness {

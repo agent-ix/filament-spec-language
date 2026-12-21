@@ -4,7 +4,7 @@ use crate::prob_world::{Model, Operation, World, BOOLEAN};
 use crate::route::TestRoot;
 use filament_exact::{Rational, Value};
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
-use fsl_analyze::analyze::{claim_binding, claim_identity, monitor_context};
+use fsl_analyze::analyze::{claim_identity, monitor_context};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
@@ -492,11 +492,7 @@ fn rekey(world: &World, name: &str, witness: &mut ProbabilisticCounterexample) {
     let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).unwrap();
     let claim = world.claim(name);
     let root = TestRoot::new();
-    let item_exec = fsl_analyze::exact_probabilistic::ItemExec::new(
-        root.exec(),
-        ExactProbLimits::default().max_state_edge_visits,
-    );
-    let binding = claim_binding(&system, claim, &item_exec).unwrap();
+    let binding = crate::prob_world::fixture_claim_binding(&system, claim);
     let reference = binding.as_ref().map(|binding| &binding.reference);
     let ProbForm::Probability {
         event: Event::Formula { formula, .. },
@@ -519,7 +515,7 @@ fn rekey(world: &World, name: &str, witness: &mut ProbabilisticCounterexample) {
         )
     };
     let key = |state, control, monitor: &QualifiedBoundedMonitor| {
-        fsl_replay::model_product_key(
+        fsl_replay::formula_product_key_with_budget(
             reference,
             &system
                 .state_key(
@@ -530,8 +526,8 @@ fn rekey(world: &World, name: &str, witness: &mut ProbabilisticCounterexample) {
                 .unwrap()
                 .0,
             Some(&monitor.key(control).unwrap()),
-            ExactProbLimits::default().document,
-            &mut TestRoot::new().exec(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &root.exec(),
         )
         .unwrap()
     };
@@ -945,7 +941,7 @@ fn one_admitted_over_binding_uses_the_actual_s3_parameter_node() {
             &witness.item,
             witness,
             &ExactProbLimits::default(),
-            &mut TestRoot::new().exec()
+            &Cancel::new()
         ),
         Ok(ProbabilityWitnessReplay::Reproduced(_))
     ));
@@ -976,7 +972,7 @@ fn one_admitted_over_binding_uses_the_actual_s3_parameter_node() {
         let mut monitor = QualifiedBoundedMonitor::new(evaluator_formula, &altered, 1000).unwrap();
         let root = monitor.start(false).unwrap();
         let mut counterfeit = copy_witness_with_system(&system, witness);
-        counterfeit.initial_key = fsl_replay::model_product_key(
+        counterfeit.initial_key = fsl_replay::formula_product_key_with_budget(
             witness.binding.as_ref(),
             &system
                 .state_key(
@@ -987,8 +983,8 @@ fn one_admitted_over_binding_uses_the_actual_s3_parameter_node() {
                 .unwrap()
                 .0,
             Some(&monitor.key(root).unwrap()),
-            ExactProbLimits::default().document,
-            &mut TestRoot::new().exec(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &TestRoot::new().exec(),
         )
         .unwrap();
         assert!(matches!(
@@ -996,7 +992,7 @@ fn one_admitted_over_binding_uses_the_actual_s3_parameter_node() {
                 &counterfeit.item,
                 &counterfeit,
                 &ExactProbLimits::default(),
-                &mut TestRoot::new().exec()
+                &Cancel::new()
             ),
             Err(ProbabilityWitnessError::Refused)
         ));
@@ -1106,7 +1102,7 @@ fn an_unwindowed_atom_claim_replays_exactly_as_eventually_at_horizon_zero() {
             &at_most,
             &witness,
             &ExactProbLimits::default(),
-            &mut TestRoot::new().exec(),
+            &Cancel::new(),
         );
         assert!(
             matches!(reused, Err(ProbabilityWitnessError::Refused)),
@@ -1178,7 +1174,7 @@ fn check_document(
             &item,
             bytes,
             limits,
-            &mut TestRoot::new().exec(),
+            &Cancel::new(),
         )
         .unwrap()
 }
@@ -1249,7 +1245,7 @@ fn an_unwindowed_atom_claim_is_proved_exactly_as_eventually_at_horizon_zero() {
                 fsl_replay::ProbabilityDocumentLimits::for_exact(
                     &ExactProbLimits::default(),
                 ),
-                &mut TestRoot::new().exec(),
+                &Cancel::new(),
             )
             .unwrap();
             assert_eq!(

@@ -2914,18 +2914,32 @@ fn given_initial_states_write_the_admitted_member_type() {
         .expect("a subject with no initial snapshot admits")
         .with_initial_states(states, &TestRoot::new().exec())
         .expect("the given states admit");
-    let over = clause.over().1.clone();
-    let filament_exact::ValueType::Reference(thing) = &over else {
+    let over = &clause.over().1;
+    let filament_exact::ValueType::Reference(thing) = over else {
         panic!("a reference `over` type");
     };
     let instances = given
-        .instances_with_context(&over, &crate::route::TestRoot::new().exec())
+        .instances_with_context(over, &crate::route::TestRoot::new().exec())
         .expect("the instances");
     let [instance] = instances.as_slice() else {
         panic!("one admitted key: {instances:?}");
     };
+    let owner = thing
+        .checked_owner_effective_type(fixture_bounds(), fixture_storage())
+        .expect("the fixture's declared type owner fits");
+    let declared = filament_exact::EffectiveId::construct(
+        owner.as_ref(),
+        thing
+            .owner_chain()
+            .last()
+            .expect("the effective declaration")
+            .clone(),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("the fixture's declared type fits");
     let written = given
-        .written_reference(thing.clone(), instance, fixture_bounds(), fixture_storage())
+        .written_reference(declared, instance, fixture_bounds(), fixture_storage())
         .expect("the fixture reference fits")
         .expect("the binding is written");
     assert_eq!(written.object().as_str(), "l");

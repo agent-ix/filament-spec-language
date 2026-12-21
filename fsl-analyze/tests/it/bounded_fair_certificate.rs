@@ -7,7 +7,7 @@ use crate::route::TestRoot;
 use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, DispositionKind, Engines};
-use fsl_analyze::analyze::{claim_binding, claim_identity, monitor_context};
+use fsl_analyze::analyze::{claim_identity, monitor_context};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_foundation::RequestIndex;
 use fsl_replay_base::test_support::prelude::FixtureContext;
@@ -54,15 +54,12 @@ fn in_horizon_undefined_preserves_the_actual_owner_predicate_cause() {
     assert_ne!(item, claim_identity(valid.claim("Likely")).unwrap());
     let root = TestRoot::new();
     let mut exec = root.exec();
-    let mut document = read_probability_proof_document(&bytes, limits(), &mut exec).unwrap();
+    let mut document = read_probability_proof_document(&bytes, limits(), root.bounds().cancel()).unwrap();
     document.document_mut().identity = item.clone();
     let bytes =
-        fsl_replay::write_probability_proof_document(&document, limits(), &mut exec).unwrap();
-    let item_exec = fsl_analyze::exact_probabilistic::ItemExec::new(
-        root.exec(),
-        limits().state_edge_visits,
-    );
-    let binding = claim_binding(&system, claim, &item_exec).unwrap().unwrap();
+        fsl_replay::write_probability_proof_document(&document, limits(), root.bounds().cancel()).unwrap();
+    let binding = crate::prob_world::fixture_claim_binding(&system, claim)
+        .expect("the fixture has an `over` binding");
     let ProbForm::Probability {
         event: Event::Formula { formula, .. },
         ..
@@ -95,7 +92,7 @@ fn in_horizon_undefined_preserves_the_actual_owner_predicate_cause() {
         &item,
         &bytes,
         limits(),
-        &mut exec,
+        root.bounds().cancel(),
     );
     let Err(ProbabilityDocumentError::UndefinedPredicate(actual)) = result else {
         panic!("the exact undefined predicate cause is returned: {result:?}");
@@ -346,15 +343,13 @@ fn multiple_receivers_require_actual_markov_draws_and_keep_each_identity() {
         .flat_map(|action| &action.draws)
         .all(|draw| draw.successors.len() == 1));
     let item = claim_identity(world.claim("Likely")).unwrap();
-    let root = TestRoot::new();
-    let mut exec = root.exec();
     assert!(matches!(
         subject.check_document(
             world.package.checked().probabilistic_model().claims(),
             &item,
             &bytes,
             limits(),
-            &mut exec
+            &Cancel::new()
         ),
         Ok(ExactProbabilityCertificateCheck::Accepted(_))
     ));

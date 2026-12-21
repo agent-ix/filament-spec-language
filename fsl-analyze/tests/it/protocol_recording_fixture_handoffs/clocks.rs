@@ -138,7 +138,7 @@ fn genuine_source_and_package_exact_clock_readings_preserve_window_witness_and_c
                         workflow_bindings: None,
                     },
                     finish,
-                    cancel,
+                    &mut crate::route::TestRoot::with_cancel(cancel).exec(),
                 )
                 .unwrap_or_else(|error| panic!("{route}/{case}: {error}"));
                 let rows = assessment
@@ -229,7 +229,7 @@ fn genuine_source_and_package_replayed_compensation_attempt_has_one_window() {
                 workflow_bindings: None,
             },
             budget,
-            cancel,
+            &mut crate::route::TestRoot::with_cancel(cancel).exec(),
             filament_contract_model::NativeJoinLocus {
                 source: filament_contract_model::NativeJoinLocusSource::PreparationOutput(0),
                 form: "recording-clock-replay-fixture",
