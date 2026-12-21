@@ -18,7 +18,7 @@ pub(crate) fn finite_horizon_measure_certificate_rejects_each_single_mutation(
             "workload Steady on M { weight Msg::send_a = 1; weight Msg::send_b = 0; }",
         );
     source.push_str("\nprobabilistic Likely using inf on M over (m: M::Msg) under Steady on origin { mean of (fraction holds(m.delivered) over [0,2]) >= rational(2,5) }\n");
-    let (request, settlement) = request(&source, SNAPSHOT, ExactProbLimits::default())?;
+    let (request, settlement) = try_request(&source, SNAPSHOT, ExactProbLimits::default())?;
     let request = request.unwrap_or_else(|| panic!("exact measure fixture: {settlement:?}"));
     let document = document(&request);
     assert_eq!(
