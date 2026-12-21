@@ -594,7 +594,8 @@ fn a_backward_edge_rejection_is_written_in_the_fspec_locus_form() {
             fsl_foundation::RequestIndex::new(0),
             fsl_foundation::BackendId::new("en-1"),
             Box::new(record),
-            &mut output_admission,
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the original owner retains the actual hyper rejection");
     assert_backward_edge_at(

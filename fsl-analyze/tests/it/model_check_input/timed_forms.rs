@@ -27,13 +27,15 @@ pub(super) fn admitted(world: &crate::timed_world::World) -> Handoff {
     let identities = fsl_package::identity_rows(
         &emission,
         &admitted,
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("identities");
     let equality = fsl_package::equality_witness(
         &emission,
         &admitted,
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("equality");
     Handoff {

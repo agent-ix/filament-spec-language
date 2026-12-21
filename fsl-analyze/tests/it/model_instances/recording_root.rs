@@ -83,10 +83,20 @@ fn with_models(inspect: impl Fn(&str, &ModelSystem<'_>, &Cancel)) {
         .through_original_operation(),
     )
     .expect("the same original source emits its package");
-    let identities =
-        fsl_package::identity_rows(&emission, compiled.admitted(), &mut native).unwrap();
-    let equality =
-        fsl_package::equality_witness(&emission, compiled.admitted(), &mut native).unwrap();
+    let identities = fsl_package::identity_rows(
+        &emission,
+        compiled.admitted(),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .unwrap();
+    let equality = fsl_package::equality_witness(
+        &emission,
+        compiled.admitted(),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .unwrap();
     let bare = BarePackage::new(compiled.admitted())
         .with_supply(
             BareSupply {

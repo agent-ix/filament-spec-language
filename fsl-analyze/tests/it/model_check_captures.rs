@@ -670,13 +670,14 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
         let bare = handoff.bare();
         let source = world.subject(&["c"]);
         let fixture = fsl_replay_base::test_support::FixtureContext::new();
-        let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget()
-            .with_execution(fixture.bounds(), fixture.storage());
-        let input = PackageModelInput::of(&bare, source.simulation.packages,
-            ModelNormalizationLimits::default(), &mut budget).expect("the package model input");
-        let native_budget = std::sync::Arc::new(std::sync::Mutex::new(budget));
-        let input = input.with_reference_budget(native_budget.clone(),
-            filament_semantic_value::identity_limits::IdentityLimits::default());
+        let input = PackageModelInput::of_bounded(
+            &bare,
+            source.simulation.packages,
+            ModelNormalizationLimits::default(),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the package model input");
         let mut bytes = world.subject(&["c"]);
         bytes.simulation.input = input.input();
         assert!(bytes.simulation.source_package().is_none());

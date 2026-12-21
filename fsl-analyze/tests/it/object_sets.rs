@@ -1104,16 +1104,9 @@ fn check_certificate_instances(formula: &str, cases: &[Case]) {
 /// The reference the engine writes for the instance `a`, which a checker
 /// request over a case with no instance names.
 fn a_reference() -> ObjectReference {
-    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
-    let mut graph_output_owner =
-        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
-
     let library = BASE.library("possible C using v over (x: M::Animal) { true }\n");
     let mut run = check_state_graph(
         library.state_graph(&library.package.checked().state_graph_claims()[0]),
-        &mut graph_output_owner,
         &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the base case runs");
@@ -1121,12 +1114,6 @@ fn a_reference() -> ObjectReference {
 }
 
 fn check_state_graph_library(cases: &[Case]) {
-    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
-    let mut graph_output_owner =
-        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
-
     let mut wrong = Vec::new();
     for case in cases {
         let n = case.instances().len();
@@ -1144,7 +1131,6 @@ fn check_state_graph_library(cases: &[Case]) {
         let mut exec = root.exec();
         let run = check_state_graph(
             library.state_graph(claim),
-            &mut graph_output_owner,
             &mut exec,
         );
         if !matches!(case.expect, Expect::Instances(_)) {
