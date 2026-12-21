@@ -673,7 +673,6 @@ fn avoidance(
     threshold: &Rational,
     limits: &ExactProbLimits,
     cancel: &Cancel,
-    exec: &ItemExec<'_>,
     budget: &mut CandidateBudget<'_, '_>,
 ) -> Result<Option<Evidence>, Stop> {
     let mut adjacency = Vec::with_capacity(chain.states.len());
@@ -720,40 +719,55 @@ fn avoidance(
         &violated,
         UnboundedObjective::Min,
         limits,
-        exec,
+        budget.item_mut(),
     )?;
-    let value = |state: usize| match solved.values.get(state) {
-        Some(ExtRational::Finite(value)) => {
-            super::arithmetic::copy(exec, value).map_err(Stop::from)
-        }
-        _ => Err(Stop::Solver(UnboundedError::InvalidState)),
-    };
-    let one = super::arithmetic::from_integer(exec, &filament_exact::Integer::from(1_i64))?;
+    let computed = solved
+        .values
+        .iter()
+        .map(|value| match value {
+            ExtRational::Finite(value) => {
+                super::arithmetic::copy(budget.item_mut(), value).map_err(Stop::from)
+            }
+            ExtRational::PlusInfinity => Err(Stop::Solver(UnboundedError::InvalidState)),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let one = super::arithmetic::from_integer(
+        budget.item_mut(),
+        &filament_exact::Integer::from(1_i64),
+    )?;
     let past = if boundary.accepting {
-        super::arithmetic::copy(exec, threshold)?
+        super::arithmetic::copy(budget.item_mut(), threshold)?
     } else {
-        super::arithmetic::sub(exec, &one, threshold)?
+        super::arithmetic::sub(budget.item_mut(), &one, threshold)?
     };
-    let initial = value(start.index())?;
-    if super::arithmetic::compare(exec, &initial, &past)? != std::cmp::Ordering::Greater {
+    let initial = computed
+        .get(start.index())
+        .ok_or(Stop::Solver(UnboundedError::InvalidState))?;
+    if super::arithmetic::compare(budget.item_mut(), initial, &past)?
+        != std::cmp::Ordering::Greater
+    {
         return Ok(None);
     }
-    let positive = (0..chain.states.len())
-        .map(|state| value(state).map(|value| !value.is_zero() && open[state]))
-        .collect::<Result<Vec<_>, _>>()?;
+    let positive = computed
+        .iter()
+        .enumerate()
+        .map(|(state, value)| !value.is_zero() && open[state])
+        .collect::<Vec<_>>();
     let distance = distances(chain, &violated, &positive, budget)?;
     let mut values = Vec::new();
     let mut ranks = Vec::new();
     // A `lower` certificate names its positive states; an unnamed one counts 0.
     for (state, reached) in reached.iter().enumerate() {
-        let value = value(state)?;
+        let value = computed
+            .get(state)
+            .ok_or(Stop::Solver(UnboundedError::InvalidState))?;
         if *reached && !value.is_zero() {
             // A positive state with no path to the union cannot be ranked:
             // decline rather than emit evidence replay must reject.
             let Some(rank) = distance[state] else {
                 return Ok(None);
             };
-            values.push((state, super::arithmetic::owned_copy(exec, &value)?));
+            values.push((state, super::arithmetic::owned_copy(budget.item_mut(), value)?));
             ranks.push((state, rank));
         }
     }
@@ -779,19 +793,29 @@ fn reward_bound(
     upper: bool,
     limits: &ExactProbLimits,
     cancel: &Cancel,
-    exec: &ItemExec<'_>,
     budget: &mut CandidateBudget<'_, '_>,
 ) -> Result<Option<Evidence>, Stop> {
-    let expected =
-        decide_expected_reward(chain, target, reward, UnboundedObjective::Min, limits, exec)?;
-    let one = super::arithmetic::from_integer(exec, &filament_exact::Integer::from(1_i64))?;
+    let expected = decide_expected_reward(
+        chain,
+        target,
+        reward,
+        UnboundedObjective::Min,
+        limits,
+        budget.item_mut(),
+    )?;
+    let one = super::arithmetic::from_integer(
+        budget.item_mut(),
+        &filament_exact::Integer::from(1_i64),
+    )?;
     let initial = expected.values.get(start.index());
     let mut values = Vec::new();
     if upper {
         let Some(ExtRational::Finite(initial)) = initial else {
             return Ok(None);
         };
-        if super::arithmetic::compare(exec, initial, threshold)? != std::cmp::Ordering::Less {
+        if super::arithmetic::compare(budget.item_mut(), initial, threshold)?
+            != std::cmp::Ordering::Less
+        {
             return Ok(None);
         }
         for (state, reached) in reached.iter().enumerate() {
@@ -801,7 +825,7 @@ fn reward_bound(
             let Some(ExtRational::Finite(value)) = expected.values.get(state) else {
                 return Ok(None);
             };
-            values.push((state, super::arithmetic::owned_copy(exec, value)?));
+            values.push((state, super::arithmetic::owned_copy(budget.item_mut(), value)?));
         }
         let distance = distances(chain, target, &vec![true; target.len()], budget)?;
         let mut ranks = Vec::new();
@@ -820,34 +844,47 @@ fn reward_bound(
     }
     let scale = match initial {
         Some(ExtRational::Finite(initial))
-            if super::arithmetic::compare(exec, initial, threshold)?
+            if super::arithmetic::compare(budget.item_mut(), initial, threshold)?
                 == std::cmp::Ordering::Greater =>
         {
             None
         }
         Some(ExtRational::Finite(_)) => return Ok(None),
         Some(ExtRational::PlusInfinity) => {
-            let reaches =
-                decide_reachability(chain, target, UnboundedObjective::Min, limits, exec)?;
-            let never = |state: usize| match reaches.values.get(state) {
-                Some(ExtRational::Finite(value)) => {
-                    super::arithmetic::sub(exec, &one, value).map_err(Stop::from)
-                }
-                _ => Err(Stop::Solver(UnboundedError::InvalidState)),
-            };
-            let avoided = never(start.index())?;
-            let scale = exec
-                .div(threshold, &avoided)?
-                .map(|ratio| exec.add(&ratio, &one))
+            let reaches = decide_reachability(
+                chain,
+                target,
+                UnboundedObjective::Min,
+                limits,
+                budget.item_mut(),
+            )?;
+            let never = reaches
+                .values
+                .iter()
+                .map(|value| match value {
+                    ExtRational::Finite(value) => {
+                        super::arithmetic::sub(budget.item_mut(), &one, value)
+                            .map_err(Stop::from)
+                    }
+                    ExtRational::PlusInfinity => {
+                        Err(Stop::Solver(UnboundedError::InvalidState))
+                    }
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let avoided = never
+                .get(start.index())
+                .ok_or(Stop::Solver(UnboundedError::InvalidState))?;
+            let scale = budget
+                .item_mut()
+                .div(threshold, avoided)?
+                .map(|ratio| budget.item_mut().add(&ratio, &one))
                 .transpose()?;
             let Some(scale) = scale else {
                 return Ok(None);
             };
             Some((
                 scale,
-                (0..chain.states.len())
-                    .map(never)
-                    .collect::<Result<Vec<_>, _>>()?,
+                never,
             ))
         }
         None => return Err(UnboundedError::InvalidState.into()),
@@ -857,13 +894,15 @@ fn reward_bound(
             continue;
         }
         let value = match (expected.values.get(state), &scale) {
-            (Some(ExtRational::Finite(value)), _) => super::arithmetic::copy(exec, value)?,
+            (Some(ExtRational::Finite(value)), _) => {
+                super::arithmetic::copy(budget.item_mut(), value)?
+            }
             (Some(ExtRational::PlusInfinity), Some((scale, never))) => {
-                super::arithmetic::mul(exec, scale, &never[state])?
+                super::arithmetic::mul(budget.item_mut(), scale, &never[state])?
             }
             _ => return Err(UnboundedError::InvalidState.into()),
         };
-        values.push((state, super::arithmetic::owned_copy(exec, &value)?));
+        values.push((state, super::arithmetic::owned_copy(budget.item_mut(), &value)?));
     }
     Ok(Some(Evidence {
         values,
