@@ -1306,7 +1306,7 @@ pub(super) fn run_bytes(
         )
         .map_err(|failure| match failure {
             fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => {
-                super::ctx_stop(ctx, stop)
+                super::ctx_stop(&ctx, stop)
             }
             fsl_package_base::wire_id::BoundedWireGraphError::Graph(_) => refused(
                 "/request/synthesis",
@@ -1661,7 +1661,9 @@ impl PackageEvaluator<'_, '_> {
         candidate: &ExactValue,
     ) -> Result<ExactValue, Halt> {
         let slot = self.projected.candidate_slot();
-        let mut frame = vec![None; expression.frame_slots().max(slot.saturating_add(1))];
+        let mut frame = std::iter::repeat_with(|| None)
+            .take(expression.frame_slots().max(slot.saturating_add(1)))
+            .collect::<Vec<_>>();
         frame[slot] = Some(
             candidate
                 .checked_copy(self.ctx.borrow().bounds(), self.ctx.borrow().builder())

@@ -294,7 +294,7 @@ pub fn read<E: From<RequestDefect>>(
     input_bytes: u64,
     bounds: &Bounds,
     storage: &StorageBudget,
-    provide: impl FnMut(&str, &str) -> Result<Vec<u8>, E>,
+    mut provide: impl FnMut(&str, &str) -> Result<Vec<u8>, E>,
     documents: Vec<Vec<u8>>,
 ) -> Result<ReplayRequestWire, ReplayRequestReadError<E>> {
     let members: BTreeMap<String, &serde_json::value::RawValue> =
@@ -1139,7 +1139,13 @@ fn witness_with(
                 other => LeafFailure::Request(RequestDefect::new(pointer, other.to_string())),
             })?;
             read.poll()?;
-            WitnessValue::from_wire_bytes_bounded(&bytes, read.limits).map_err(
+            WitnessValue::from_wire_bytes_bounded(
+                &bytes,
+                read.limits,
+                &read.bounds,
+                &read.storage,
+            )
+            .map_err(
                 |error| match error {
                     fsl_replay::BoundedWitnessReadError::Bound(bound) => LeafFailure::Bound(bound),
                     fsl_replay::BoundedWitnessReadError::Value(error) => {
@@ -1155,6 +1161,9 @@ fn witness_with(
                             location.push_str(&format!("/fields/{index}/name"));
                         }
                         LeafFailure::Request(RequestDefect::new(location, format!("{fault:?}")))
+                    }
+                    fsl_replay::BoundedWitnessReadError::Stopped(stop) => {
+                        LeafFailure::Stopped(stop)
                     }
                 },
             )
@@ -1530,7 +1539,7 @@ fn witness_leaf(
                 ("identity", copy("identity")),
             ])
         }
-        _ => return Err(RequestDefect::new(pointer, "unknown witness value")),
+        _ => return Err(RequestDefect::new(pointer, "unknown witness value").into()),
     })
 }
 

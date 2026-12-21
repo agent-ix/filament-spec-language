@@ -416,25 +416,14 @@ pub(super) fn read_refusal_cause(refusal: &fsl_package::ImportViewRefusal) -> Ru
 }
 
 fn wire_key_cause(
-    error: fsl_package_base::wire_id::WireGraphError,
+    error: fsl_package_base::wire_id::WireIdError,
     route_ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> RunCause {
-    use fsl_package_base::wire_id::{
-        StructuralKeyMaterializationError, WireGraphError, WireGraphPreparationError, WireIdError,
-    };
-    let stop = match error {
-        WireGraphError::Cancelled(cause) => Some(filament_exact::Stop::Cancelled { cause }),
-        WireGraphError::Preparation(WireGraphPreparationError::Stopped(stop))
-        | WireGraphError::Materialization(StructuralKeyMaterializationError::Stopped {
-            stop,
-            ..
-        })
-        | WireGraphError::Id(WireIdError::Stopped(stop)) => Some(stop),
-        _ => None,
-    };
-    match stop {
-        Some(stop) => super::ctx_stop(route_ctx, stop),
-        None => RunCause::AnalyzePackage {
+    match error {
+        fsl_package_base::wire_id::WireIdError::Stopped(stop) => {
+            super::ctx_stop(route_ctx, stop)
+        }
+        _ => RunCause::AnalyzePackage {
             code: fsl_foundation::Code::UnsupportedConstruct,
             cause: Some("not-yet-implemented".to_owned()),
             pointer: Some("/call/requirements".to_owned()),

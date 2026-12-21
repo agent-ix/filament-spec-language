@@ -841,6 +841,9 @@ fn run_hybrid_plan(
         fsl_analyze::hybrid_plan_adapter::HybridPlanExecutionFailure::Invariant(message) => {
             method_failure(message)
         }
+        fsl_analyze::hybrid_plan_adapter::HybridPlanExecutionFailure::Stopped(stop) => {
+            super::ctx_stop(&ctx, stop)
+        }
         fsl_analyze::hybrid_plan_adapter::HybridPlanExecutionFailure::InvalidTrace {
             code,
             pointer,
@@ -935,7 +938,7 @@ fn source_failure(
         PlanReaderError::Policy(policy) => {
             return plan_rule_failure(Box::new(RuleStop::NativePolicy(policy)));
         }
-        PlanReaderError::Stopped(stop) => return super::ctx_stop(ctx, stop),
+        PlanReaderError::Stopped(stop) => return super::ctx_stop(ctx, stop.clone()),
         error => error,
     };
     let location = match &error {

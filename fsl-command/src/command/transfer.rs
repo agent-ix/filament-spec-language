@@ -114,6 +114,7 @@ pub(super) fn execute(prepared: PreparedTransfer, settle: &Settle<'_>) -> Result
         super::SourceClockSelections::Complete,
         |_, checked, _, _, packages, _libraries, _, _, _, _, _| {
             Transfer {
+                ctx: &ctx,
                 member: &member,
                 checked: &checked,
                 packages: &packages,
@@ -129,6 +130,7 @@ pub(super) fn execute(prepared: PreparedTransfer, settle: &Settle<'_>) -> Result
 
 /// One transfer request over its compiled package.
 struct Transfer<'a> {
+    ctx: &'a fsl_eval::context::EvalContext<'a>,
     member: &'a wire::RefinementTransfer,
     checked: &'a CheckedUnit,
     packages: &'a ModelPackageInput,
@@ -216,7 +218,7 @@ impl Transfer<'_> {
                     fsl_analyze::transfer_adapter::TransferExecutionFailure::Settlement(refusal) => {
                         match refusal {
                             fsl_replay::planner::TransferSettlementRefusal::Stopped(stop) => {
-                                super::ctx_stop(&ctx, stop)
+                                super::ctx_stop(self.ctx, stop)
                             }
                             fsl_replay::planner::TransferSettlementRefusal::Model { side, index, source } => match source {
                                 fsl_semantics::model::observation::AdmissionFailure::Refused(record)
@@ -232,7 +234,7 @@ impl Transfer<'_> {
                                     message: format!("{}: {}", fault.stage(), fault.invariant()), details: Map::new(),
                                 },
                                 fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
-                                    super::ctx_stop(&ctx, stop)
+                                    super::ctx_stop(self.ctx, stop)
                                 }
                             },
                             fsl_replay::planner::TransferSettlementRefusal::SelectedUniverse { side, source } => RunCause::TransferSelection {
@@ -272,7 +274,7 @@ impl Transfer<'_> {
                         RunCause::AnalyzeFault
                     }
                     fsl_analyze::transfer_adapter::TransferExecutionFailure::Stopped(stop) => {
-                        super::ctx_stop(&ctx, stop)
+                        super::ctx_stop(self.ctx, stop)
                     }
                     fsl_analyze::transfer_adapter::TransferExecutionFailure::InvalidSelection(
                         reason,
