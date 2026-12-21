@@ -38,3 +38,81 @@ pub(crate) fn fixture_package_input<'a>(
     let context = fsl_replay_base::test_support::FixtureContext::new();
     fsl_model_intake::package_input(documents, context.bounds(), context.storage())
 }
+
+/// Run one package temporal request under a fresh bounded fixture context.
+pub(crate) fn run_package_temporal(
+    request: &fsl_replay_clause::spine::clause::PackageTemporalRequest<'_>,
+) -> fsl_replay_clause::spine::clause::ClauseRunReport {
+    run_package_temporal_with_cancel(request, &filament_exact::Cancel::new())
+}
+
+/// Run one package temporal request under fixture bounds sharing `cancel`.
+pub(crate) fn run_package_temporal_with_cancel(
+    request: &fsl_replay_clause::spine::clause::PackageTemporalRequest<'_>,
+    cancel: &filament_exact::Cancel,
+) -> fsl_replay_clause::spine::clause::ClauseRunReport {
+    let fixture = fsl_replay_base::test_support::FixtureContext::new()
+        .with_cancel(cancel.clone());
+    let mut exec = fixture.exec();
+    fsl_eval::context::EvalContext::lend(
+        &mut exec,
+        fsl_eval::context::StorageSettings {
+            builder: "test.builder_bytes",
+            pending: "test.pending_bytes",
+        },
+        |context| fsl_replay_clause::spine::clause::run_package_temporal(request, context),
+    )
+}
+
+/// Run a callback with a fixture-owned bounded evaluation context.
+pub(crate) fn with_eval_context<R>(
+    limits: filament_exact::ValueLimits,
+    cancel: &filament_exact::Cancel,
+    body: impl FnOnce(&mut fsl_eval::context::EvalContext<'_>) -> R,
+) -> R {
+    let fixture = fsl_replay_base::test_support::FixtureContext::new()
+        .with_limits(limits)
+        .with_cancel(cancel.clone());
+    let mut context = fsl_eval::context::EvalContext::route_root(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+        fsl_eval::context::StorageSettings {
+            builder: "test.builder_bytes",
+            pending: "test.pending_bytes",
+        },
+    );
+    body(&mut context)
+}
+
+/// Run the batch monitor under a fixture-owned route context.
+pub(crate) fn monitor(
+    package: &fsl_package::CheckedPackage,
+    request: &fsl_analyze::monitor::MonitorRequest<'_>,
+    limits: &fsl_analyze::monitor::MonitorLimits,
+    cancel: &filament_exact::Cancel,
+) -> Result<
+    fsl_analyze::monitor::Staged<fsl_analyze::monitor::MonitorOutcome>,
+    fsl_foundation::diagnostic::StageFailure<fsl_analyze::monitor::MonitorRefusal>,
+> {
+    with_eval_context(fsl_foundation::default_value_limits(), cancel, |context| {
+        fsl_analyze::monitor::monitor(package, request, limits, context)
+    })
+}
+
+/// Run an evaluator under a fixture-owned route context.
+pub(crate) fn monitor_with_evaluator(
+    evaluator: fsl_analyze::monitor::TraceEvaluator,
+    package: &fsl_package::CheckedPackage,
+    request: &fsl_analyze::monitor::MonitorRequest<'_>,
+    limits: &fsl_analyze::monitor::MonitorLimits,
+    cancel: &filament_exact::Cancel,
+) -> Result<
+    fsl_analyze::monitor::Staged<fsl_analyze::monitor::MonitorOutcome>,
+    fsl_foundation::diagnostic::StageFailure<fsl_analyze::monitor::MonitorRefusal>,
+> {
+    with_eval_context(fsl_foundation::default_value_limits(), cancel, |context| {
+        fsl_analyze::monitor::monitor_with_evaluator(
+            evaluator, package, request, limits, context,
+        )
+    })
+}

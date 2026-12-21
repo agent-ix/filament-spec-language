@@ -143,44 +143,41 @@ fn linked_jit_executes_add_and_preserves_the_semantic_document() {
 #[test]
 fn public_jit_prepare_limits() {
     let directory = tempfile::tempdir().unwrap();
-    let work = Setting::PrepareCompileWorkUnits;
     let bytes = Setting::PrepareCodeBytes;
     for requirements in [false, true] {
         let path = add(directory.path(), requirements);
-        for (setting, bound, cause) in [
-            (work, 0, "work-budget-exceeded"),
-            (bytes, 1, "input-bytes-exceeded"),
-        ] {
-            let single = BTreeMap::from([(setting, bound)]);
-            let mut interpreter = RunRequest::new(&path, &Fr290);
-            interpreter.overrides.limits = Some(&single);
-            let failure = command::run(&interpreter).unwrap_err();
-            assert_eq!(failure.category().exit_code(), 20);
-            assert!(matches!(
-                failure.cause,
-                command::RunCause::OverrideUnapplied { member, .. } if member == setting.name()
-            ));
+        let setting = bytes;
+        let bound = 1;
+        let cause = "input-bytes-exceeded";
+        let single = BTreeMap::from([(setting, bound)]);
+        let mut interpreter = RunRequest::new(&path, &Fr290);
+        interpreter.overrides.limits = Some(&single);
+        let failure = command::run(&interpreter).unwrap_err();
+        assert_eq!(failure.category().exit_code(), 20);
+        assert!(matches!(
+            failure.cause,
+            command::RunCause::OverrideUnapplied { member, .. } if member == setting.name()
+        ));
 
-            let mut bounds = BTreeMap::from([(work, 1 << 24), (bytes, 1 << 26)]);
-            bounds.insert(setting, bound);
-            let mut request = RunRequest::new(&path, &Fr290);
-            request.overrides.limits = Some(&bounds);
-            arithmetic();
-            let failure = linked(request, Choice::Jit).unwrap_err();
-            let doc = refusal(&failure, 22, "stage_limit_exceeded", cause);
-            assert_eq!(doc["category"], "incomplete");
-            let diagnostic = &doc["diagnostics"][0];
-            let details = &diagnostic["details"];
-            assert_eq!(details["setting"], setting.name());
-            assert_eq!(details["kind"], cause);
-            assert_eq!(details["bound"], bound.to_string());
-            assert!(details["actual"].as_str().unwrap().parse::<u64>().unwrap() > bound);
-            assert!(arithmetic().is_empty());
-            bounds.insert(setting, 1 << 26);
-            let mut retry = RunRequest::new(&path, &Fr290);
-            retry.overrides.limits = Some(&bounds);
-            check_add(&linked(retry, Choice::Jit).unwrap());
-        }
+        let mut bounds = BTreeMap::from([(bytes, 1 << 26)]);
+        bounds.insert(setting, bound);
+        let mut request = RunRequest::new(&path, &Fr290);
+        request.overrides.limits = Some(&bounds);
+        arithmetic();
+        let failure = linked(request, Choice::Jit).unwrap_err();
+        let doc = refusal(&failure, 22, "stage_limit_exceeded", cause);
+        assert_eq!(doc["category"], "incomplete");
+        let diagnostic = &doc["diagnostics"][0];
+        let details = &diagnostic["details"];
+        assert_eq!(details["setting"], setting.name());
+        assert_eq!(details["kind"], cause);
+        assert_eq!(details["bound"], bound.to_string());
+        assert!(details["actual"].as_str().unwrap().parse::<u64>().unwrap() > bound);
+        assert!(arithmetic().is_empty());
+        bounds.insert(setting, 1 << 26);
+        let mut retry = RunRequest::new(&path, &Fr290);
+        retry.overrides.limits = Some(&bounds);
+        check_add(&linked(retry, Choice::Jit).unwrap());
     }
 }
 
@@ -543,40 +540,34 @@ impl fsl_eval::execution::ExecutionBackend for Memory {
 
 #[trace("FR-560-AC-6", "FR-286-AC-45", "FR-296-AC-3")]
 #[test]
-fn executable_memory_denial_survives_more_work_and_grant_runs_the_kernel() {
+fn executable_memory_denial_and_grant_run_the_kernel() {
     let directory = tempfile::tempdir().unwrap();
     let path = add(directory.path(), false);
-    let run = |allow, work| {
+    let run = |allow| {
         let backend = Memory(allow);
         let supplied = SuppliedBackends {
             jit: Some(&backend),
             aot: None,
         };
-        let bounds = BTreeMap::from([(Setting::PrepareCompileWorkUnits, work)]);
         let mut request = RunRequest::new(&path, &Fr290);
-        request.overrides.limits = Some(&bounds);
         request.execution = Some(RunExecution::supplied(Choice::Jit, &supplied));
         command::run(&request)
     };
     arithmetic();
-    let denied = |work| {
-        let failure = run(false, work).unwrap_err();
-        assert!(matches!(
-            unsupported(&failure, Choice::Jit),
-            UnsupportedCause::EnvironmentRefused(
-                filament_eval::EnvironmentRefusal::ExecutableMemoryRefused
-            )
-        ));
-        let doc = refusal(&failure, 21, "environment_refused", "environment-refused");
-        assert_eq!(
-            doc["diagnostics"][0]["details"],
-            json!({"backend":"jit","resource":"executable-memory"})
-        );
-        assert!(arithmetic().is_empty());
-        doc
-    };
-    assert_eq!(denied(1 << 24), denied(1 << 25));
-    check_add(&run(true, 1 << 25).unwrap());
+    let failure = run(false).unwrap_err();
+    assert!(matches!(
+        unsupported(&failure, Choice::Jit),
+        UnsupportedCause::EnvironmentRefused(
+            filament_eval::EnvironmentRefusal::ExecutableMemoryRefused
+        )
+    ));
+    let doc = refusal(&failure, 21, "environment_refused", "environment-refused");
+    assert_eq!(
+        doc["diagnostics"][0]["details"],
+        json!({"backend":"jit","resource":"executable-memory"})
+    );
+    assert!(arithmetic().is_empty());
+    check_add(&run(true).unwrap());
 }
 
 #[trace("FR-295-AC-4", "FR-100-AC-27")]
@@ -769,7 +760,9 @@ fn kernel_jit_preserves_undefined_and_refused_evaluations_and_bytes() {
                 FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
                     a @ Refusal::IntegerOutOfDomain { .. },
                 )))),
-                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(b)))),
+                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+                    b,
+                )))),
             ) => {
                 assert_eq!(function, "narrow");
                 assert_eq!(a, b);

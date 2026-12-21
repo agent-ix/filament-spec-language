@@ -117,14 +117,12 @@ fn batch(
         model_limits: ModelNormalizationLimits::default(),
         snapshots: &DocumentProvision::new(),
         observation_limits: ObservationLimits::default(),
-        accounting: UNLIMITED,
         name,
         trace: &trace,
         over: None,
         ledger: None,
         sources: &world.sources,
         authentication: Some(authentication.temporal()),
-        cancel: &Cancel::new(),
     })
 }
 
@@ -242,7 +240,6 @@ fn an_exhausted_timed_snapshot_reads_back_with_its_limit() {
         limits: CarriedClauseLimits {
             model: ModelNormalizationLimits::default(),
             observation: ObservationLimits::default(),
-            accounting: UNLIMITED,
             max_window_values: 0,
             covered_positions: 0,
         },
@@ -386,7 +383,6 @@ fn a_timed_window_limited_snapshot_reads_back_from_its_checkpoint() {
         limits: CarriedClauseLimits {
             model: ModelNormalizationLimits::default(),
             observation: ObservationLimits::default(),
-            accounting: UNLIMITED,
             max_window_values: 0,
             covered_positions: fsl_eval::temporal::DEFAULT_COVERED_POSITIONS,
         },

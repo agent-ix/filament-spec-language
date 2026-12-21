@@ -212,23 +212,19 @@ const COMMON: &[Setting] = &[
     Setting::S1InputBytes,
     Setting::S1Tokens,
     Setting::S1Nodes,
-    Setting::S1WorkUnits,
     Setting::S1Diagnostics,
     Setting::S3Nodes,
     Setting::S3InputBytes,
-    Setting::S3WorkUnits,
     Setting::S3RationalBits,
     Setting::S3DecimalScale,
     Setting::S3DecimalLiteralScale,
     Setting::S3DecimalLiteralScaleTotal,
     Setting::EnvironmentAncestorSteps,
-    Setting::EnvironmentWorkUnits,
     Setting::ModelDeclarationRecords,
     Setting::ModelSequenceMaximum,
     Setting::ModelDerivationFacts,
     Setting::ModelEffectiveDeclarations,
     Setting::ModelDispatchCandidates,
-    Setting::ModelWorkUnits,
     Setting::ModelAncestorSteps,
     Setting::ModelFamilySteps,
     Setting::ObservationInputBytes,
@@ -240,7 +236,6 @@ const COMMON: &[Setting] = &[
     Setting::I2Edges,
     Setting::I2Occurrences,
     Setting::I2Diagnostics,
-    Setting::I2WorkUnits,
     Setting::I2NativeJoinStorage,
     Setting::I2ReadStorageBytes,
     Setting::DependencyLibraries,
@@ -248,7 +243,6 @@ const COMMON: &[Setting] = &[
     Setting::DependencySourceBytes,
     Setting::IntakeInputBytes,
     Setting::AdmissionPopulationMembers,
-    Setting::AdmissionWorkUnits,
     Setting::AdmissionAncestorSteps,
     Setting::LibraryDefinitions,
     Setting::LibraryDependencyEdges,
@@ -261,7 +255,6 @@ const COMMON: &[Setting] = &[
 const ANALYZE_ONLY: &[Setting] = &[
     Setting::ReplayInputBytes,
     Setting::EmitOutputBytes,
-    Setting::EmitUseLocationWorkUnits,
     Setting::EmitUseLocationStorage,
 ];
 
@@ -282,7 +275,6 @@ const MONITOR_ONLY: &[Setting] = &[
 const REPLAY_ONLY: &[Setting] = &[
     Setting::ReplayInputBytes,
     Setting::EmitOutputBytes,
-    Setting::EmitUseLocationWorkUnits,
     Setting::EmitUseLocationStorage,
     Setting::ModelCheckMaxStates,
     Setting::ModelCheckMaxTransitions,
@@ -290,7 +282,7 @@ const REPLAY_ONLY: &[Setting] = &[
 ];
 
 /// What `generate` consumes beyond the shared request and package settings.
-const GENERATE_ONLY: &[Setting] = &[Setting::GenerateOutputBytes, Setting::GenerateWorkUnits];
+const GENERATE_ONLY: &[Setting] = &[Setting::GenerateOutputBytes];
 
 /// One command entry point's caller limits.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -421,13 +413,12 @@ impl CommandLimits {
             .unwrap_or(super::analyze::deadline::DEFAULT_DEADLINE_MS)
     }
 
-    /// The generation-specific output and dispatch-work bounds.
+    /// The generation-specific output bound.
     #[must_use]
     #[implements("FR-255-AC-60")]
     pub fn generate_limits(&self) -> super::generate::GenerateLimits {
         let bound = |setting, default| self.stage.get(&setting).copied().unwrap_or(default);
         super::generate::GenerateLimits {
-            work_units: bound(Setting::GenerateWorkUnits, 16_777_216),
             output_bytes: bound(Setting::GenerateOutputBytes, 16_777_216),
         }
     }
@@ -701,16 +692,10 @@ impl SettingLimits for CommandLimits {
             }
         }
         if self.operation == LimitedOperation::Generate {
-            bounds.extend([
-                (
-                    Setting::GenerateOutputBytes,
-                    self.generate_limits().output_bytes,
-                ),
-                (
-                    Setting::GenerateWorkUnits,
-                    self.generate_limits().work_units,
-                ),
-            ]);
+            bounds.push((
+                Setting::GenerateOutputBytes,
+                self.generate_limits().output_bytes,
+            ));
         }
         bounds
     }
@@ -735,23 +720,19 @@ mod tests {
         "s1.input_bytes",
         "s1.tokens",
         "s1.nodes",
-        "s1.work_units",
         "s1.diagnostics",
         "s3.nodes",
         "s3.input_bytes",
-        "s3.work_units",
         "s3.rational_bits",
         "s3.decimal_scale",
         "s3.decimal_literal_scale",
         "s3.decimal_literal_scale_total",
         "environment.ancestor_steps",
-        "environment.work_units",
         "model.declaration_records",
         "model.sequence_maximum",
         "model.derivation_facts",
         "model.effective_declarations",
         "model.dispatch_candidates",
-        "model.work_units",
         "model.ancestor_steps",
         "model.family_steps",
         "observation.input_bytes",
@@ -763,7 +744,6 @@ mod tests {
         "i2.edges",
         "i2.occurrences",
         "i2.diagnostics",
-        "i2.work_units",
         "i2.native_join_storage",
         "i2.read_storage_bytes",
         "dependency.libraries",
@@ -771,7 +751,6 @@ mod tests {
         "dependency.source_bytes",
         "intake.input_bytes",
         "admission.population_members",
-        "admission.work_units",
         "admission.ancestor_steps",
         "library.definitions",
         "library.dependency_edges",
@@ -827,14 +806,13 @@ mod tests {
         let mut analyze = vec![
             "replay.input_bytes",
             "emit.output_bytes",
-            "emit.use_location_work_units",
             "emit.use_location_storage",
         ];
         analyze.extend(default_engine_names());
         assert_eq!(names(&CommandLimits::analyze()), expected(&analyze));
         assert_eq!(
             names(&CommandLimits::generate()),
-            expected(&["generate.output_bytes", "generate.work_units"])
+            expected(&["generate.output_bytes"])
         );
         assert_eq!(names(&monitor()), {
             let mut monitor = vec![
@@ -845,7 +823,6 @@ mod tests {
                 "monitor.preparation_work_units",
                 "monitor.preparation_storage",
                 "emit.output_bytes",
-                "emit.use_location_work_units",
                 "emit.use_location_storage",
             ];
             monitor.extend(default_engine_names());
@@ -856,7 +833,6 @@ mod tests {
             expected(&[
                 "replay.input_bytes",
                 "emit.output_bytes",
-                "emit.use_location_work_units",
                 "emit.use_location_storage",
                 "model_check.max_states",
                 "model_check.max_transitions",
