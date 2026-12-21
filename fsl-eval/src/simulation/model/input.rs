@@ -1013,9 +1013,9 @@ pub enum PendingClauseForm {
     /// Exact clause-use projection retains its original native or source refusal.
     #[error(transparent)]
     Use(fsl_package_read::BareClauseFormRefusal),
-    /// The original invocation ledger is absent or cannot be borrowed after poisoning.
-    #[error("the original native join budget is unavailable")]
-    BudgetUnavailable,
+    /// The package clause requires the original bounded reference execution.
+    #[error("the package's reference execution is unavailable")]
+    ReferenceExecutionUnavailable,
     /// The clause's facts were not read from the package.
     #[error("the package form of the clause was not read: {0:?}")]
     Read(fsl_package_read::BareClauseRefusal),
@@ -1075,7 +1075,7 @@ impl PendingClauseForm {
             )
             | Self::Build(_)
             | Self::Use(_)
-            | Self::BudgetUnavailable => None,
+            | Self::ReferenceExecutionUnavailable => None,
         }
     }
 }
@@ -2335,7 +2335,7 @@ impl<'p> PackageModelInput<'p> {
                 .map_err(PendingClauseForm::Read)?
                 == filament_checked::model::temporal::TemporalProfile::Timed
         {
-            return Err(PendingClauseForm::BudgetUnavailable);
+            return Err(PendingClauseForm::ReferenceExecutionUnavailable);
         }
         let mut form = if self.reference_budget.is_some() {
             self.package

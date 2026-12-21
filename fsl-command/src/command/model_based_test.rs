@@ -345,7 +345,7 @@ pub(super) fn model_input_error(
             PendingClauseForm::Use(original) => {
                 reference(ReferenceOutputError::UseForm(Box::new(original)))
             }
-            PendingClauseForm::BudgetUnavailable => {
+            PendingClauseForm::ReferenceExecutionUnavailable => {
                 reference(ReferenceOutputError::BudgetUnavailable)
             }
             PendingClauseForm::Build(refusal) => super::analyze::package_run_cause(

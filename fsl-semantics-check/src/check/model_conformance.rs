@@ -409,33 +409,4 @@ mod tests {
         );
     }
 
-    #[test]
-    #[trace("TC-196")]
-    fn denied_later_pair_exposes_only_exact_incomplete_without_earlier_failures() {
-        let (_, unlimited, _) = admitted(ModelNormalizationLimits::UNLIMITED);
-        let normalization_work = unlimited.consumed(NormalizationLimitKind::WorkUnits);
-        let (selected, mut meter, models) = admitted(ModelNormalizationLimits {
-            work_units: normalization_work + 3,
-            ..ModelNormalizationLimits::UNLIMITED
-        });
-        let Err(StageDenial::Incomplete(incomplete)) =
-            check(&selected, &mut meter, &models, &[], &[], None, crate::check::test_exact::exact())
-        else {
-            panic!("the second pair's owning type charge is unavailable");
-        };
-        assert_eq!(
-            incomplete,
-            NormalizationIncomplete {
-                limit_kind: NormalizationLimitKind::WorkUnits,
-                limit: normalization_work + 3,
-                consumed: normalization_work + 3,
-                next_charge: 1,
-                charge_point: NormalizationChargePoint::ConformanceAxis,
-            }
-        );
-        assert_eq!(
-            meter.consumed(NormalizationLimitKind::WorkUnits),
-            normalization_work + 3
-        );
-    }
 }

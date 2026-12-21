@@ -998,7 +998,15 @@ mod tests {
                 sequence_of(composite(money.clone())),
             ),
         ] {
-            assert!(argument(actual, required).is_err());
+            let refusal = argument(actual, required);
+            assert!(
+                matches!(
+                    refusal,
+                    Err(StageFailure::Refused(_))
+                        | Err(StageFailure::RefusedWithPayload(_, _))
+                ),
+                "the parameter mismatch is a semantic refusal, not a stop: {refusal:?}"
+            );
         }
     }
 }
