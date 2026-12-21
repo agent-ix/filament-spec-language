@@ -1929,7 +1929,14 @@ mod tests {
     /// tests cover that distinction.
     fn assert_undefined_renders(reason: &'static str) {
         let source = formal_source();
+        let cancel = filament_exact::Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(
+            fsl_replay_base::limits::default_value_limits(),
+            &cancel,
+        );
+        let exec = fsl_replay_spine::route::route_exec(&bounds);
         let result = spine_run_result(
+            &exec,
             &source,
             "seven",
             CallOutcome::Undefined {
@@ -2000,7 +2007,14 @@ mod tests {
     }
 
     fn render(outcome: CallOutcome) -> RunResult {
+        let cancel = filament_exact::Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(
+            fsl_replay_base::limits::default_value_limits(),
+            &cancel,
+        );
+        let exec = fsl_replay_spine::route::route_exec(&bounds);
         spine_run_result(
+            &exec,
             &formal_source(),
             "seven",
             outcome,
@@ -2089,22 +2103,41 @@ mod tests {
     #[trace("TC-452", "FR-100-AC-9")]
     fn refused_foreign_reference_renders_record_and_exits_20() {
         use fsl_replay::spine::CallRefusal;
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
         let root = |name: &str| {
-            filament_exact::NodeKey::new(
-                "pkg",
+            filament_exact::NodeKey::construct(
+                "pkg".to_owned(),
                 vec![filament_exact::PathSegment::Text(name.to_owned())],
                 0,
+                fixture.bounds(),
+                fixture.storage(),
             )
-            .expect("a fixture root type key is well formed")
+            .expect("a bounded fixture root type key is well formed")
         };
-        let (required, supplied) = (root("first"), root("second"));
-        let record = fsl_foundation::diagnostic::kernel_refusal_record(
-            &filament_exact::Refusal::ForeignReference {
-                required: filament_exact::UniverseId::new(required.clone()),
-                supplied: filament_exact::UniverseId::new(supplied.clone()),
-            },
-            None,
+        let (required_key, supplied_key) = (root("first"), root("second"));
+        let required = filament_exact::UniverseId::construct(
+            required_key.clone(),
+            fixture.bounds(),
+            fixture.storage(),
         )
+        .expect("the required universe is bounded");
+        let supplied = filament_exact::UniverseId::construct(
+            supplied_key.clone(),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the supplied universe is bounded");
+        let refusal = filament_exact::Refusal::ForeignReference { required, supplied };
+        let spelling = fsl_foundation::diagnostic::Spelling::new(
+            fixture.bounds(),
+            fixture.storage(),
+        );
+        let record = fsl_foundation::diagnostic::kernel_refusal_record(
+            &refusal,
+            None,
+            &spelling,
+        )
+        .expect("foreign_reference is spellable within fixture bounds")
         .expect("foreign_reference has a code");
         let result = render(CallOutcome::Refused(CallRefusal::Record {
             code: record.code(),
@@ -2120,8 +2153,8 @@ mod tests {
                 "code": "foreign_reference",
                 "cause": "foreign-universe",
                 "fields": {
-                    "required": required.to_string(),
-                    "supplied": supplied.to_string(),
+                    "required": required_key.to_string(),
+                    "supplied": supplied_key.to_string(),
                 },
             })
         );
@@ -2258,6 +2291,12 @@ mod tests {
                 source: Some(Box::new(DynamicFields)),
             },
         );
+        let cancel = filament_exact::Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(
+            fsl_replay_base::limits::default_value_limits(),
+            &cancel,
+        );
+        let exec = fsl_replay_spine::route::route_exec(&bounds);
         let result = spine_run_result(
             &exec,
             &formal_source(),
