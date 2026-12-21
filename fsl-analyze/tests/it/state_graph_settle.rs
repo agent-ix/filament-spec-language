@@ -370,7 +370,6 @@ fn settle_with<I: InstanceTransaction>(
             &evidence,
             keys,
             fsl_replay::ReplayLimits::default(),
-            output_owner,
         ),
         None => Err(fsl_replay::ReplayRefusal::Fault(
             filament_semantic_value::catalog::InternalFault::new("test", "no-graph-evidence"),
@@ -584,7 +583,6 @@ fn graph_settlement_binds_each_row_and_keeps_nondefault_native_limits() {
                 &evidence,
                 AB,
                 fsl_replay::ReplayLimits::default(),
-                &mut owner,
             ));
         }
         match route {
@@ -737,7 +735,6 @@ fn graph_reconstruction_keeps_subject_limits_on_source_and_package_routes() {
                     &evidence,
                     AB,
                     fsl_replay::ReplayLimits::default(),
-                    &mut owner,
                 )
                 .unwrap();
             let package_bytes = if packaged {
@@ -1519,7 +1516,6 @@ fn engine_reduced_outcomes_settle_and_replay_their_evidence() {
                 .expect("fixture path fits"),
             witness.source.clone(),
             &["a", "b", "c"],
-            &mut graph_output_owner,
         );
         assert!(matches!(
             replay.settlement,
@@ -3633,7 +3629,6 @@ fn a_state_graph_claim_root_read_one_under_i2_input_bytes_names_the_setting() {
                 &evidence,
                 AB,
                 fsl_replay::ReplayLimits::default(),
-                &mut graph_output_owner,
             );
             settle_state_graph(
                 native,

@@ -1194,7 +1194,6 @@ fn possible_reachestwo_for_one_binding_uses_the_por_ample_set() {
             copy_path(&witness.path),
             witness.source.clone(),
             &["a", "b", "c"],
-            &mut graph_output_owner,
         );
         assert!(matches!(
             &(replay.settlement),
@@ -1320,7 +1319,6 @@ fn symmetry_reduction_quotients_state_graph_and_marks_the_proof_reduced() {
             copy_path(&witness.path),
             witness.source.clone(),
             &["a", "b", "c"],
-            &mut graph_output_owner,
         );
         assert!(matches!(
             &(replay.settlement),
@@ -1471,7 +1469,6 @@ fn combined_reductions_are_reported_in_canonical_order() {
             copy_path(&witness.path),
             witness.source.clone(),
             &["a", "b", "c"],
-            &mut graph_output_owner,
         );
         assert!(matches!(
             &(replay.settlement),
@@ -3124,7 +3121,6 @@ fn an_impossible_target_is_trapped_under_each_reduction() {
             },
             &["a", "b", "c"],
             Default::default(),
-            &mut graph_output_owner,
         )
         .expect("the trap replays over the concrete closure");
     assert!(matches!(
@@ -3171,7 +3167,6 @@ fn an_impossible_target_is_trapped_under_each_reduction() {
             },
             &["j"],
             Default::default(),
-            &mut graph_output_owner,
         )
         .expect("the POR trap replays over the concrete closure");
     assert!(matches!(
@@ -3901,7 +3896,6 @@ fn a_refused_terminal_predicate_opens_its_node_and_outranks_an_undefined_one() {
             },
             &["c"],
             ReplayLimits::default(),
-            &mut graph_output_owner,
         )
         .expect("the evidence is replayed");
     assert!(
@@ -4550,7 +4544,6 @@ fn a_state_graph_envelope_must_name_the_claims_own_occurrence() {
             &["a", "b", "c"],
             crate::graph_world::GraphReplayControls {
                 limits: ReplayLimits::default(),
-                output_owner: &mut graph_output_owner,
             },
         )
     };
@@ -4616,7 +4609,6 @@ fn a_hyper_envelope_must_name_the_clauses_own_occurrence() {
             &["a"],
             crate::graph_world::GraphReplayControls {
                 limits: ReplayLimits::default(),
-                output_owner: &mut graph_output_owner,
             },
         )
     };
