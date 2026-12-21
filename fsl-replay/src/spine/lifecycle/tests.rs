@@ -4589,8 +4589,11 @@ fn a_rebound_model_node_leaves_the_front_end_as_an_internal_failure_with_no_pack
         .expect("a check refusal names a cause"),
     });
     let failure = failure_of(refusal.into(), &|_| None);
-    let fault = refusal_or_fault(failure)
+    let stopped = refusal_or_fault(failure)
         .expect_err("a rebound node is a fault: the unit yields no refusal and no package");
+    let fsl_replay_spine::spine::lifecycle::FrontEndStop::Fault(fault) = stopped else {
+        panic!("a rebound node is an internal fault: {stopped:?}");
+    };
     assert_eq!(fault.stage(), "S3");
     assert_eq!(fault.invariant(), "model-correspondence-one-to-one");
     assert_eq!(

@@ -125,7 +125,11 @@ fn mixed_item_number_reads_keep_route_storage_bound_and_both_cancellation_source
             &original,
             &counting,
         );
-        assert_eq!(calls.get(), 0, "no row is inspected after the original stop");
+        assert_eq!(
+            calls.get(),
+            0,
+            "no row is inspected after the original stop"
+        );
         for error in [cancelled_original, read(u64::MAX, &cancel)] {
             assert!(matches!(
                 error,

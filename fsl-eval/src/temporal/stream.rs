@@ -1062,19 +1062,28 @@ impl ClauseStream {
         Some(state::encode(self))
     }
 
-    /// The stream of `clause` [`Self::to_state`] wrote as `state`; `None` for
-    /// a state that is not a state form of this clause's stream.
+    /// The stream of `clause` [`Self::to_state`] wrote as `state`.
+    /// Returns `Ok(None)` when `state` is not a state form of this clause's stream.
+    ///
+    /// # Errors
+    ///
+    /// The original [`StreamStop`] if opening the stream stops.
     pub fn from_state(
         clause: &CheckedTemporalClause,
         state: &[u8],
         ctx: &mut EvalContext<'_>,
-    ) -> Option<Self> {
-        let carried = state::decode(state)?;
-        let mut stream = Self::open(clause, ctx).ok()?.ok()?;
+    ) -> Result<Option<Self>, StreamStop> {
+        let Some(carried) = state::decode(state) else {
+            return Ok(None);
+        };
+        let Ok(opened) = Self::open(clause, ctx) else {
+            return Ok(None);
+        };
+        let mut stream = opened?;
         if carried.cells.len() != stream.cells.len()
             || carried.carries.len() != stream.carries.len()
         {
-            return None;
+            return Ok(None);
         }
         stream.cells = carried.cells;
         stream.carries = carried.carries;
@@ -1085,11 +1094,16 @@ impl ClauseStream {
         stream.admitted = carried.admitted;
         stream.stopped = carried.stopped;
         stream.insufficient = match carried.insufficient {
-            Some((at, atom, count, min_count)) => Some(InsufficientDataEvaluation {
-                at: TemporalPosition::new(at),
-                atom: clause.formula().node_id(atom)?,
-                data: super::window::InsufficientData { count, min_count },
-            }),
+            Some((at, atom, count, min_count)) => {
+                let Some(atom) = clause.formula().node_id(atom) else {
+                    return Ok(None);
+                };
+                Some(InsufficientDataEvaluation {
+                    at: TemporalPosition::new(at),
+                    atom,
+                    data: super::window::InsufficientData { count, min_count },
+                })
+            }
             None => None,
         };
         if let Some((limit, value, position)) = carried.window_limit {
@@ -1103,7 +1117,7 @@ impl ClauseStream {
         if carried.failed {
             stream.ended = Some(Ended::Fault(fault("stream-read-failed")));
         }
-        Some(stream)
+        Ok(Some(stream))
     }
 
     /// Whether the stream reads a closed trace of a guarded `on each` clause

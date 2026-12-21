@@ -15,6 +15,7 @@ use fsl_eval::temporal::evidence::{
 };
 use fsl_eval::temporal::Valuation;
 use fsl_foundation::progress::{ProgressClosure, ProgressCompleteness};
+use fsl_foundation::stop_record::StopCause;
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -564,12 +565,16 @@ fn every_stop_is_an_ok_incomplete_result_that_returns_the_requests_ledgers() {
         &mut crate::support::route::root(&cancelled),
     )
     .expect("an Ok result");
-    assert!(matches!(
-        result.result().incomplete.as_ref(),
-        Some(EvidenceIncomplete::Stopped { .. })
-    ));
+    let Some(EvidenceIncomplete::Stopped { record, .. }) = result.result().incomplete.as_ref()
+    else {
+        panic!("expected the execution deadline: {:?}", result.result().incomplete);
+    };
+    assert_eq!(record.cause, StopCause::Deadline);
     assert_eq!(result.result().activation, ActivationState::Unavailable);
+    assert_eq!(result.result().truth, None);
+    assert_eq!(result.result().settlement, None);
     assert_eq!(result.result().ledger, seeded.result().ledger);
+    assert_eq!(result.result().progress_ledger, base.progress_ledger);
     // An evicted required valuation.
     let mut evicted = base.clone();
     evicted.evicted = vec![Evicted::Valuation {

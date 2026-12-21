@@ -19,11 +19,16 @@ use ix_trace_rs::implements;
 /// (`ReplaySource::Input`). A reproduced violation settles
 /// `refuted`, naming `plugin` and keeping the replay result; a replay
 /// that did not reproduce it settles `inconclusive` with `replay-parity`;
-/// a refusal settles through `TerminalValue`'s `From<&ReplayRefusal>`. A
-/// witness-arm result is not a plugin counterexample's replay and
-/// settles `failed`.
+/// an ordinary refusal settles through `TerminalValue`'s
+/// `From<&ReplayRefusal>`. A stop-bearing refusal is returned unchanged in
+/// `Err`, so its original stop remains available to the caller. A witness-arm
+/// result is not a plugin counterexample's replay and settles `failed`.
 ///
 /// Caller-produced replay results cannot issue native standing.
+///
+/// # Errors
+/// Returns the original refusal unchanged when replay stopped or when a
+/// refusal carries a typed stop.
 ///
 /// ```compile_fail,E0308
 /// use fsl_replay_settle::settle::plugin_counterexample_record;
@@ -41,7 +46,7 @@ pub fn plugin_counterexample_record(
     request_index: RequestIndex,
     plugin: BackendId,
     job: fsl_replay_engine::execute::ReplayJob<'_, '_>,
-) -> TerminalRecord {
+) -> Result<TerminalRecord, ReplayRefusal> {
     record_plugin_replay(
         request_index,
         plugin,
@@ -56,7 +61,7 @@ pub(crate) fn record_plugin_replay(
     request_index: RequestIndex,
     plugin: BackendId,
     replay: Result<ReplayResult, ReplayRefusal>,
-) -> TerminalRecord {
+) -> Result<TerminalRecord, ReplayRefusal> {
     let (value, evidence) = match replay {
         Ok(ReplayResult::Input(arm))
             if arm.settlement() == InputSettlement::ReproducedWithoutWitness
@@ -77,12 +82,100 @@ pub(crate) fn record_plugin_replay(
         Ok(ReplayResult::ModelGraph(_)) => (TerminalValue::Failed, None),
         Ok(ReplayResult::ProtocolAnalysis(_)) => (TerminalValue::Failed, None),
         Ok(ReplayResult::Hybrid(_)) => (TerminalValue::Failed, None),
-        Err(refusal) => (TerminalValue::from(&refusal), None),
+        Err(refusal) => match stop_bearing(refusal) {
+            Err(stop) => return Err(stop),
+            Ok(refusal) => (TerminalValue::from(&refusal), None),
+        },
     };
     if matches!(value, TerminalValue::Refuted) {
-        return refuted_record(request_index, plugin, evidence);
+        return Ok(refuted_record(request_index, plugin, evidence));
     }
-    settled_record(request_index, plugin, value, SettledEvidence::default())
+    Ok(settled_record(
+        request_index,
+        plugin,
+        value,
+        SettledEvidence::default(),
+    ))
+}
+
+fn stop_bearing(refusal: ReplayRefusal) -> Result<ReplayRefusal, ReplayRefusal> {
+    use fsl_replay_engine::execute::ReplayRefusal as R;
+    match refusal {
+        original @ (R::Stopped(_)
+        | R::ValueMaterialization(_)
+        | R::CertificateRetention { .. }
+        | R::Admission(fsl_semantics::model::observation::AdmissionFailure::Stopped(
+            _,
+        ))
+        | R::RuntimeValuePathComparison(
+            fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure::Stopped(_),
+        )) => Err(original),
+        R::NativeExpansion(stop) => {
+            if stop.kernel.is_some() || stop.limit.is_some() {
+                Err(R::NativeExpansion(stop))
+            } else {
+                Ok(R::NativeExpansion(stop))
+            }
+        }
+        R::NativeProtocolKey(original) => {
+            use fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal as P;
+            match *original {
+                P::Stopped { stop, .. } => Err(R::ValueMaterialization(stop)),
+                original @ P::RecordedStop(_) => Err(R::NativeProtocolKey(Box::new(original))),
+                P::Key(fsl_eval::simulation::model::ModelKeyError::Stopped(stop)) => {
+                    Err(R::ValueMaterialization(stop))
+                }
+                P::Expansion(fsl_eval::simulation::model::ModelKeyExpansionError::Key(
+                    fsl_eval::simulation::model::ModelKeyError::Stopped(stop),
+                )) => Err(R::ValueMaterialization(stop)),
+                P::Expansion(expansion) => {
+                    use fsl_eval::simulation::model::ModelKeyExpansionError as E;
+                    if matches!(&expansion, E::Expansion(stop) if stop.kernel.is_some() || stop.limit.is_some())
+                    {
+                        Err(R::NativeProtocolKey(Box::new(P::Expansion(expansion))))
+                    } else {
+                        Ok(R::NativeProtocolKey(Box::new(P::Expansion(expansion))))
+                    }
+                }
+                original => Ok(R::NativeProtocolKey(Box::new(original))),
+            }
+        }
+        R::NativeClause(original) => match original.into_stop() {
+            Ok(stop) => Err(R::ValueMaterialization(stop)),
+            Err(original) => Ok(R::NativeClause(Box::new(original))),
+        },
+        R::NativeClausePreparation(original) => match original.into_stop() {
+            Ok(stop) => Err(R::ValueMaterialization(stop)),
+            Err(original) => Ok(R::NativeClausePreparation(Box::new(original))),
+        },
+        R::InitialMapping(mapping) => {
+            if matches!(
+                &mapping.cause,
+                fsl_replay_base::proof_result::refinement_values::EvalFailure::Evaluation(outcome)
+                    if matches!(
+                        outcome.as_ref(),
+                        fsl_eval::simulation::model::ClauseOutcome::KernelStopped(_)
+                    )
+            ) {
+                Err(R::InitialMapping(mapping))
+            } else {
+                Ok(R::InitialMapping(mapping))
+            }
+        }
+        R::ObservedTemporalRefusal(refusal) => {
+            use fsl_eval::temporal::TemporalRefusal as T;
+            if matches!(
+                &refusal,
+                T::NativeConstruction(outcome)
+                    if matches!(outcome.as_ref(), fsl_eval::simulation::model::ClauseOutcome::KernelStopped(_))
+            ) {
+                Err(R::ObservedTemporalRefusal(refusal))
+            } else {
+                Ok(R::ObservedTemporalRefusal(refusal))
+            }
+        }
+        other => Ok(other),
+    }
 }
 
 #[cfg(test)]
@@ -167,6 +260,48 @@ mod retained_cause_tests {
             certification,
             fsl_replay_base::proof_result::Certification::Trusted
         );
+    }
+
+    #[trace("FR-289-AC-3", "FR-289-AC-6")]
+    #[test]
+    fn plugin_replay_returns_the_original_portable_stop() {
+        let original = Box::new(fsl_foundation::stop_record::StopRecord {
+            cause: fsl_foundation::stop_record::StopCause::Cancelled,
+            setting: None,
+            bound: None,
+            needed: None,
+            location: None,
+            call_stack: Vec::new(),
+            position: None,
+            steps: None,
+        });
+        let original_ptr = std::ptr::from_ref(original.as_ref());
+        let result = record_plugin_replay(
+            RequestIndex::new(0),
+            BackendId::new("plugin"),
+            Err(ReplayRefusal::Stopped(original)),
+        );
+        let Err(ReplayRefusal::Stopped(returned)) = result else {
+            panic!("plugin replay must return the original stopped refusal");
+        };
+        assert!(std::ptr::eq(returned.as_ref(), original_ptr));
+    }
+
+    #[trace("FR-289-AC-3", "FR-289-AC-6")]
+    #[test]
+    fn plugin_replay_returns_the_original_nonportable_stop() {
+        let original = filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+            requested_bytes: 73,
+        });
+        let result = record_plugin_replay(
+            RequestIndex::new(0),
+            BackendId::new("plugin"),
+            Err(ReplayRefusal::ValueMaterialization(original.clone())),
+        );
+        assert!(matches!(
+            result,
+            Err(ReplayRefusal::ValueMaterialization(stop)) if stop == original
+        ));
     }
 }
 

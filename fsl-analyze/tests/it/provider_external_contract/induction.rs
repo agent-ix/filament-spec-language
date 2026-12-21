@@ -118,11 +118,13 @@ impl ExternalProvider for InductionProvider {
                 }
                 9 => {
                     let scalar = request.scalar_query_selection(index).unwrap();
+                    let root = crate::route::TestRoot::with_cancel(cancel);
+                    let context = root.exec();
                     let Err(refusal) = provider::encode_scalar_smt_query(
                         &scalar,
                         &fsl_replay::SmtEncodingLimits::default(),
                         output,
-                        &crate::route::TestRoot::with_cancel(cancel).exec(),
+                        &context,
                     ) else {
                         panic!("an induction cannot be encoded as a division query")
                     };

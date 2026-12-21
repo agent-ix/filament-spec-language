@@ -245,7 +245,10 @@ fn scan<M: MemoryModel>(
     let mut states = Vec::new();
     let mut queue = Vec::new();
     let mut seen = Vec::new();
-    let mut held = ctx.builder().reserve(0).map_err(|stop| stop_refusal(ctx, stop))?;
+    let mut held = ctx
+        .builder()
+        .reserve(0)
+        .map_err(|stop| stop_refusal(ctx, stop))?;
     let mut initials = system.initial_iter();
     let mut initial = 0usize;
     while let Some(state) = initials.next_with(ctx) {
@@ -294,7 +297,9 @@ fn scan<M: MemoryModel>(
             let mut prefix = Vec::new();
             let mut cursor = index;
             while let Some((parent, step)) = &states[cursor].parent {
-                owner.admit_projected_nodes(1).map_err(ReplayRefusal::OutputAdmission)?;
+                owner
+                    .admit_projected_nodes(1)
+                    .map_err(ReplayRefusal::OutputAdmission)?;
                 reserve(&mut prefix, &mut held, ctx)?;
                 prefix.push(
                     step.copy_within(ctx.bounds(), ctx.builder())
@@ -359,7 +364,11 @@ fn retain_binding(
     ctx: &EvalContext<'_>,
 ) -> Result<ModelInstance, ReplayRefusal> {
     #[implements("FR-1051-AC-43")]
-    fn text(value: &str, held: &mut filament_exact::StorageLease, ctx: &EvalContext<'_>) -> Result<String, ReplayRefusal> {
+    fn text(
+        value: &str,
+        held: &mut filament_exact::StorageLease,
+        ctx: &EvalContext<'_>,
+    ) -> Result<String, ReplayRefusal> {
         super::reserve_scratch(ctx, held, value.len())?;
         let mut retained = String::new();
         retained.try_reserve_exact(value.len()).map_err(|_| {
@@ -389,7 +398,11 @@ fn cut(limit: ModelCheckLimit, value: usize) -> GlobalConformanceScan {
     }
 }
 
-fn reserve<T>(values: &mut Vec<T>, held: &mut filament_exact::StorageLease, ctx: &EvalContext<'_>) -> Result<(), ReplayRefusal> {
+fn reserve<T>(
+    values: &mut Vec<T>,
+    held: &mut filament_exact::StorageLease,
+    ctx: &EvalContext<'_>,
+) -> Result<(), ReplayRefusal> {
     if values.len() < values.capacity() {
         return Ok(());
     }

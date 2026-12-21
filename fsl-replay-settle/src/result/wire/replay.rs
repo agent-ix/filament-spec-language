@@ -504,10 +504,8 @@ mod tests {
                 fixture.storage(),
             );
             let encoded = replay_result_function_json(&result, None, &wire_limits).unwrap();
-            assert_eq!(
-                &*encoded,
-                &*replay_result_function_json(&result, None, &wire_limits).unwrap()
-            );
+            let repeated = replay_result_function_json(&result, None, &wire_limits).unwrap();
+            assert_eq!(&*encoded, &*repeated);
             let wire: Value = serde_json::from_str(&encoded).unwrap();
             assert_eq!(wire["value"], Value::Null);
             assert_eq!(wire["settlement"], "inconclusive");

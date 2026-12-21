@@ -1751,7 +1751,9 @@ fn a_synthesized_owners_application_item_is_not_replayable() {
             refusal,
             fsl_replay::PluginReplayRefusal::NotReplayable { key: key.clone() }
         );
-        let settled = refusal.record(fsl_replay::RequestIndex::new(0), plugin.clone());
+        let settled = refusal
+            .record(fsl_replay::RequestIndex::new(0), plugin.clone())
+            .expect("a non-replayable owner settles an inconclusive record");
         assert!(matches!(
             (settled.value()).native_value(),
             fsl_replay::TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::ReplayRefused(

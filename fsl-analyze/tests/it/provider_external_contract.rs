@@ -396,11 +396,14 @@ impl ExternalProvider for ScalarQueryProvider {
         let selection = request
             .scalar_query_selection(item.index())
             .expect("the request pairs this exact value target");
+        let root = crate::route::TestRoot::with_cancel(cancel);
+        let exec = root.exec();
+        let before = exec.builder().live();
         let query = provider::encode_scalar_smt_query(
             &selection,
             &fsl_replay::SmtEncodingLimits::default(),
             output_admission,
-            &crate::route::TestRoot::with_cancel(cancel).exec(),
+            &exec,
         )
         .expect("the source-checked div target encodes");
         *self.0.lock().expect("the query record lock") = Some((
@@ -417,7 +420,7 @@ impl ExternalProvider for ScalarQueryProvider {
 }
 
 /// FR-1065 derives canonical zero-divisor bytes from the exact provider item
-/// and charges those retained bytes to the original analyze output owner.
+/// and reserves those retained bytes on the route's storage owner.
 #[trace("FR-1065-AC-1", "FR-1065-AC-4", "FR-1065-AC-9")]
 #[test]
 fn scalar_query_selection_is_request_bound_and_canonical() {

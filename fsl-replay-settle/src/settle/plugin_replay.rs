@@ -25,17 +25,18 @@ use fsl_replay_engine::execute::{process_provider_obligation, BoundEntries, Pari
 use fsl_replay_base::identity::{DeclaredDomain, DefinitionSourceRef};
 use fsl_replay_base::limits::spine_limits::is_replay_wire_stage_setting;
 use fsl_replay_base::limits::CallerLimits;
-use fsl_replay_base::outcome::OutcomeDiagnostic;
+use fsl_replay_base::outcome::{native_allocation_details, OutcomeDiagnostic};
 use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
 use fsl_replay_base::request::{DependencyEntryWire, StateEnvironment};
 use fsl_replay_spine::spine::call_site::value_identity::IdentityEncodeError;
 use fsl_replay_spine::spine::{AdmittedModels, CheckedUnit, EmittedUnit};
 use fsl_replay_base::result::ReplaySource;
+use fsl_replay_base::shared_wire::diagnostic::{stop_allocation_bytes, stop_catalog};
 use fsl_replay_base::witness::CanonicalAssignment;
 use filament_checked::model::capability::Capability;
 use filament_exact::{Identifier, Stop, ValueLimits, ValueType};
 use fsl_foundation::exec::Exec;
-use fsl_foundation::stop_record::StopRecord;
+use fsl_foundation::stop_record::{NotAStop, StopRecord};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::value_path::ObservationIdentity;
@@ -454,7 +455,7 @@ fn dependency_lock(
 
 /// A plugin counterexample [`PluginReplayContext::request`] could not build a
 /// replay request for. [`Self::NotReplayable`] settles the item
-/// `inconclusive`; every other refusal settles it `failed`.
+/// `inconclusive`. A stop carries its route record or original kernel cause.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum PluginReplayRefusal {
     /// The emitted package could not be retained under the caller's replay-input ceiling.
@@ -509,8 +510,6 @@ pub enum PluginReplayRefusal {
         /// The run token that produced this context.
         run: ReplayRunToken,
     },
-    /// An invariant of the checked package failed: consistent inputs never
-    /// reach it. The item settles `failed`.
     /// The caller cancelled, or its deadline ended the request's build.
     #[error("the plugin replay request was cancelled: {0:?}")]
     Cancelled(filament_exact::CancelCause),
@@ -518,27 +517,23 @@ pub enum PluginReplayRefusal {
     /// carried as it arose; it is no verdict.
     #[error("the plugin replay request stopped: {0:?}")]
     Stopped(Box<StopRecord>),
+    /// The original allocation, capacity or semantic stop has no portable record.
+    #[error("the plugin replay request stopped: {0:?}")]
+    NativeStop(Box<Stop>),
     /// An invariant a well-formed request guarantees did not hold.
     #[error("runtime_invariant: plugin replay request: {0:?}")]
     Fault(InternalFault),
 }
 
 impl PluginReplayRefusal {
-    /// A kernel stop building the request: a cancellation is carried as one,
-    /// every other stop as its record. A semantic stop or a failed
-    /// allocation is no route stop: it breaks an established invariant.
+    /// Carry an interruption, a portable route stop, or the original kernel stop.
     fn stopped(stop: Stop, exec: &Exec<'_>) -> Self {
         match stop {
             Stop::Cancelled { cause } => Self::Cancelled(cause),
-            other => exec.stop_record(other).map_or_else(
-                |_| {
-                    Self::Fault(InternalFault::new(
-                        "plugin-replay",
-                        "request-copies-under-the-route-bounds",
-                    ))
-                },
-                Self::Stopped,
-            ),
+            other => match exec.stop_record(other) {
+                Ok(record) => Self::Stopped(record),
+                Err(NotAStop(stop)) => Self::NativeStop(Box::new(stop)),
+            },
         }
     }
 }
@@ -570,6 +565,15 @@ impl PluginReplayRefusal {
             Self::Fault(_) => (Code::RuntimeInvariant, Some("established-invariant-broken")),
             Self::Cancelled(_) => (Code::Cancelled, None),
             Self::Stopped(_) => (Code::ResourceExhausted, None),
+            Self::NativeStop(stop) => {
+                let (code, cause) = stop_catalog(stop);
+                (code, Some(cause))
+            }
+        };
+        let details = match self {
+            Self::NativeStop(stop) => stop_allocation_bytes(stop)
+                .map(|requested| native_allocation_details(requested, None)),
+            _ => None,
         };
         OutcomeDiagnostic::new(
             cause,
@@ -577,15 +581,22 @@ impl PluginReplayRefusal {
             None,
             format!("result item {item_index}: {self}"),
         )
+        .with_details(details)
     }
 
     /// The item's terminal record, naming `plugin`. `NotReplayable` settles
     /// `inconclusive` with `replay-refused` and the code
-    /// `unknown_required_feature`, with no replay result; every other
-    /// refusal settles `failed`, its diagnostic going in the outcome
-    /// document ([`Self::diagnostic`]).
-    pub fn record(&self, request_index: RequestIndex, plugin: BackendId) -> TerminalRecord {
-        match self {
+    /// `unknown_required_feature`, with no replay result. Portable stops
+    /// settle `incomplete` with their original cause.
+    ///
+    /// # Errors
+    /// Returns the original native stop when there is no portable record.
+    pub fn record(
+        self,
+        request_index: RequestIndex,
+        plugin: BackendId,
+    ) -> Result<TerminalRecord, Self> {
+        Ok(match self {
             Self::NotReplayable { .. } => settled_record(
                 request_index,
                 plugin,
@@ -604,17 +615,55 @@ impl PluginReplayRefusal {
             Self::Cancelled(source) => TerminalRecord::incomplete(
                 request_index,
                 plugin,
-                fsl_replay_base::result::terminal_data::IncompleteCause::Cancelled {
-                    source: *source,
-                },
+                fsl_replay_base::result::terminal_data::IncompleteCause::Cancelled { source },
             ),
             Self::Stopped(stop) => TerminalRecord::incomplete(
                 request_index,
                 plugin,
-                fsl_replay_base::result::terminal_data::IncompleteCause::Stopped {
-                    stop: stop.clone(),
-                },
+                fsl_replay_base::result::terminal_data::IncompleteCause::Stopped { stop },
             ),
-        }
+            original @ Self::NativeStop(_) => return Err(original),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PluginReplayRefusal;
+    use filament_exact::{PhysicalStop, Stop};
+    use fsl_foundation::diagnostic::ALLOCATION_FAILED;
+    use fsl_foundation::{BackendId, RequestIndex};
+    use fsl_replay_base::test_support::FixtureContext;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-286-AC-43")]
+    fn native_allocation_keeps_its_stop_and_requested_bytes() {
+        let fixture = FixtureContext::new();
+        let exec = fixture.exec();
+        let stop = Stop::Physical(PhysicalStop::Allocation {
+            requested_bytes: 64,
+        });
+        let refusal = PluginReplayRefusal::stopped(stop.clone(), &exec);
+        let PluginReplayRefusal::NativeStop(original) = &refusal else {
+            panic!("allocation must stay a native stop");
+        };
+        assert_eq!(original.as_ref(), &stop);
+        let original_address = std::ptr::from_ref(original.as_ref());
+
+        let diagnostic = refusal.diagnostic(0);
+        assert_eq!(diagnostic.code(), ALLOCATION_FAILED.code());
+        assert_eq!(diagnostic.cause(), Some(ALLOCATION_FAILED.cause()));
+        let details = diagnostic.details().expect("allocation details survive");
+        assert_eq!(details.len(), 1);
+        assert_eq!(details.get("requested"), Some(&serde_json::json!("64")));
+
+        let Err(PluginReplayRefusal::NativeStop(original)) =
+            refusal.record(RequestIndex::new(0), BackendId::new("test-plugin"))
+        else {
+            panic!("record settlement must return the original allocation stop");
+        };
+        assert_eq!(std::ptr::from_ref(original.as_ref()), original_address);
+        assert_eq!(original.as_ref(), &stop);
     }
 }

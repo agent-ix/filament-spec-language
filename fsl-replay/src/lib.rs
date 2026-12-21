@@ -145,11 +145,11 @@
 //!
 //! ```
 //! use fsl_foundation::BackendId;
-//! use fsl_replay::{ReplayJob, RequestIndex, TerminalRecord};
+//! use fsl_replay::{ReplayJob, ReplayRefusal, RequestIndex, TerminalRecord};
 //! use fsl_replay::settle::plugin_counterexample_record;
 //! use ix_trace_rs::trace;
 //! #[trace("FR-289-AC-3", "FR-289-AC-4")]
-//! fn replay_original(job: ReplayJob<'_, '_>) -> TerminalRecord {
+//! fn replay_original(job: ReplayJob<'_, '_>) -> Result<TerminalRecord, ReplayRefusal> {
 //!     plugin_counterexample_record(RequestIndex::new(0), BackendId::new("backend"), job)
 //! }
 //! ```
