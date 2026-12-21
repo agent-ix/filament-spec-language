@@ -262,6 +262,7 @@ pub(super) fn model_test_error(
 #[implements("FR-752-AC-25", "FR-753-AC-11")]
 pub(super) fn model_input_error(
     original: fsl_eval::simulation::model::ModelBasedTestError,
+    route_ctx: Option<&fsl_eval::context::EvalContext<'_>>,
 ) -> RunCause {
     use fsl_analyze::analyze::document::{
         AnalyzeDocumentError, PackageRunError, PendingFamily, PendingPackageFamily,
@@ -270,6 +271,14 @@ pub(super) fn model_input_error(
         ModelBasedTestError as E, PendingClauseForm, PendingPackageForm,
     };
     use fsl_replay::ReferenceOutputError;
+    let fallback_cancel = filament_exact::Cancel::new();
+    let fallback_bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        &fallback_cancel,
+    );
+    let fallback_ctx =
+        fsl_replay_spine::route::route_ctx(&fallback_bounds, filament_eval::StorageLimits::default());
+    let route_ctx = route_ctx.unwrap_or(&fallback_ctx);
     let reference = |error| {
         super::analyze::analyze_document_cause(AnalyzeDocumentError::ReferenceOutput(Box::new(
             error,
@@ -298,9 +307,10 @@ pub(super) fn model_input_error(
                 original => super::analyze::package_input_refusal(
                     PendingPackageForm::World(Box::new(original)),
                     node.package(),
+                    route_ctx,
                 ),
             },
-            original => super::analyze::package_input_refusal(original, node.package()),
+            original => super::analyze::package_input_refusal(original, node.package(), route_ctx),
         },
         E::PackageProjection { node, failure } => match *failure {
             fsl_package::BareUseProjectionRefusal::Use(original) => {
@@ -310,6 +320,7 @@ pub(super) fn model_input_error(
                 super::analyze::package_input_refusal(
                     PendingPackageForm::World(Box::new(original)),
                     node.package(),
+                    route_ctx,
                 )
             }
         },
@@ -326,11 +337,13 @@ pub(super) fn model_input_error(
                     refusal: Box::new(refusal),
                 },
                 node.package(),
+                route_ctx,
             ),
             PendingClauseForm::Read(fsl_package::BareClauseRefusal::Selection(original)) => {
                 super::analyze::package_input_refusal(
                     PendingPackageForm::World(Box::new(original)),
                     node.package(),
+                    route_ctx,
                 )
             }
             PendingClauseForm::Read(fsl_package::BareClauseRefusal::Stopped(stop)) => {
@@ -347,6 +360,7 @@ pub(super) fn model_input_error(
                     note: None,
                 })),
                 node.package(),
+                route_ctx,
             ),
         },
         _ => RunCause::AnalyzeFault,

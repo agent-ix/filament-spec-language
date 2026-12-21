@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-754: bounded candidate enumeration for value synthesis.
 
-use filament_exact::{Integer, IntegerInterval, NodeKey, Stop, Value as ExactValue, ValueType};
+use filament_exact::{
+    Integer, IntegerArithmetic, IntegerInterval, NodeKey, Outcome, Stop, Value as ExactValue,
+    ValueType,
+};
 use filament_semantic_value::{declaration::TypeEnvironment, enumeration::EnumMemberIndex};
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::ModelKeyExpansionError;
@@ -418,24 +421,96 @@ pub(super) trait CandidateEvaluator {
     fn objective(&mut self, candidate: &ExactValue) -> Result<ExactValue, Halt>;
 }
 
-/// The domain values in ascending order.
-fn ascending(domain: &IntegerInterval) -> impl Iterator<Item = ExactValue> {
-    let upper = domain.upper().clone();
-    std::iter::successors(Some(domain.lower().clone()), |value| {
-        Some(value.add(&Integer::one()))
-    })
-    .take_while(move |value| *value <= upper)
-    .map(ExactValue::Integer)
+/// The domain values in ascending order, copying and advancing each integer
+/// under the evaluation's bounds and storage owner.
+fn ascending<'a>(
+    domain: &IntegerInterval,
+    ctx: &'a RefCell<EvalContext<'_>>,
+) -> Result<CandidateOrder<'a>, Halt> {
+    let (first, upper) = {
+        let ctx = ctx.borrow();
+        (
+            domain
+                .lower()
+                .checked_copy(ctx.bounds(), ctx.builder())
+                .map_err(|stop| halt(&ctx, stop, None))?,
+            domain
+                .upper()
+                .checked_copy(ctx.bounds(), ctx.builder())
+                .map_err(|stop| halt(&ctx, stop, None))?,
+        )
+    };
+    let mut current = Some(first);
+    let mut pending_stop = None;
+    Ok(Box::new(std::iter::from_fn(move || {
+        if let Some(stop) = pending_stop.take() {
+            return Some(Err(stop));
+        }
+        let value = current.take()?;
+        if value > upper {
+            return None;
+        }
+        if value < upper {
+            let one = Integer::one();
+            let ctx = ctx.borrow();
+            match filament_exact::evaluate_integer_arithmetic(
+                IntegerArithmetic::Add(&value, &one),
+                None,
+                ctx.bounds(),
+                ctx.builder(),
+            ) {
+                Outcome::Completed(next) => current = Some(next),
+                Outcome::Stopped(stop) => pending_stop = Some(halt(&ctx, stop, None)),
+            }
+        }
+        Some(Ok((ExactValue::Integer(value), None)))
+    })))
 }
 
-/// The domain values in descending order.
-fn descending(domain: &IntegerInterval) -> impl Iterator<Item = ExactValue> {
-    let lower = domain.lower().clone();
-    std::iter::successors(Some(domain.upper().clone()), |value| {
-        Some(value.sub(&Integer::one()))
-    })
-    .take_while(move |value| *value >= lower)
-    .map(ExactValue::Integer)
+/// The domain values in descending order, copying and advancing each integer
+/// under the evaluation's bounds and storage owner.
+fn descending<'a>(
+    domain: &IntegerInterval,
+    ctx: &'a RefCell<EvalContext<'_>>,
+) -> Result<CandidateOrder<'a>, Halt> {
+    let (first, lower) = {
+        let ctx = ctx.borrow();
+        (
+            domain
+                .upper()
+                .checked_copy(ctx.bounds(), ctx.builder())
+                .map_err(|stop| halt(&ctx, stop, None))?,
+            domain
+                .lower()
+                .checked_copy(ctx.bounds(), ctx.builder())
+                .map_err(|stop| halt(&ctx, stop, None))?,
+        )
+    };
+    let mut current = Some(first);
+    let mut pending_stop = None;
+    Ok(Box::new(std::iter::from_fn(move || {
+        if let Some(stop) = pending_stop.take() {
+            return Some(Err(stop));
+        }
+        let value = current.take()?;
+        if value < lower {
+            return None;
+        }
+        if value > lower {
+            let one = Integer::one();
+            let ctx = ctx.borrow();
+            match filament_exact::evaluate_integer_arithmetic(
+                IntegerArithmetic::Subtract(&value, &one),
+                None,
+                ctx.bounds(),
+                ctx.builder(),
+            ) {
+                Outcome::Completed(next) => current = Some(next),
+                Outcome::Stopped(stop) => pending_stop = Some(halt(&ctx, stop, None)),
+            }
+        }
+        Some(Ok((ExactValue::Integer(value), None)))
+    })))
 }
 
 /// Visit `order` and evaluate each value once, stopping at the first value the
@@ -600,11 +675,9 @@ impl<'a> ValueRun<'a, '_> {
                 Some(objective)
                     if objective.is_candidate && objective.direction == Direction::Maximize =>
                 {
-                    Ok(Box::new(
-                        descending(interval).map(|value| Ok((value, None))),
-                    ))
+                    descending(interval, self.ctx)
                 }
-                _ => Ok(Box::new(ascending(interval).map(|value| Ok((value, None))))),
+                _ => ascending(interval, self.ctx),
             };
         }
         if !matches!(self.domain, ValueType::Composite(_)) {
@@ -1990,7 +2063,12 @@ mod tests {
         limits: SearchLimits,
         satisfies: impl FnMut(&ExactValue) -> Result<bool, Halt>,
     ) -> SearchResult {
-        let order = ascending(&digit_domain()).map(|value| Ok((value, None)));
+        let order = (0_i128..=9).map(|value| {
+            Ok((
+                ExactValue::Integer(fixture_integer_value(value)),
+                None,
+            ))
+        });
         search_domain(order, limits, 0, satisfies).expect("the search is not refused")
     }
 

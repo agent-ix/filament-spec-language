@@ -16,7 +16,7 @@ pub(in crate::command) fn package_run_cause(
 ) -> RunCause {
     match failure {
         PackageRunError::ModelTestPreparation(error) => {
-            crate::command::model_based_test::model_input_error(*error)
+            crate::command::model_based_test::model_input_error(*error, Some(route_ctx))
         }
         PackageRunError::Policy(policy) => RunCause::AnalyzeNotYetImplemented {
             member: "package",
@@ -316,9 +316,15 @@ mod tests {
     use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
     use fsl_eval::simulation::model::PendingPackageForm;
     use fsl_package::input_preparation::InputPreparation;
+    use fsl_replay_base::test_support::prelude::FixtureContext;
     use ix_trace_rs::trace;
 
     fn codec_resource_failures_are_terminal_but_missing_forms_allow_source() {
+        let fixture = FixtureContext::new();
+        let route_ctx = fsl_replay_spine::route::route_ctx(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+        );
         use fsl_package::input_preparation::InputPreparationFailure;
         use fsl_package_base::wire_id::WireGraphPreparationError as Codec;
 
@@ -334,7 +340,7 @@ mod tests {
                 cause,
                 message,
                 ..
-            } = package_run_cause(error, "test")
+            } = package_run_cause(error, "test", &route_ctx)
             else {
                 panic!("codec failures must retain their package cause");
             };
@@ -357,6 +363,11 @@ mod tests {
     #[test]
     #[trace("FR-531-AC-69", "FR-940-AC-67")]
     fn imported_use_and_preparation_stops_never_retry_over_source() {
+        let fixture = FixtureContext::new();
+        let route_ctx = fsl_replay_spine::route::route_ctx(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+        );
         let bounds = fsl_replay_spine::route::route_bounds(
             fsl_replay_base::limits::default_value_limits(),
             &filament_exact::Cancel::new(),
@@ -372,7 +383,9 @@ mod tests {
         let denial = PackageRunError::Input(PendingPackageForm::Preparation(Box::new(stop.into())));
         assert!(!admitted_forms_do_not_cover(&denial));
         assert_eq!(
-            package_run_cause(denial, "test").code().as_str(),
+            package_run_cause(denial, "test", &route_ctx)
+                .code()
+                .as_str(),
             "stage_limit_exceeded"
         );
 
@@ -380,7 +393,8 @@ mod tests {
             fsl_package::UseSourceRefusal::SizeOverflow,
         )));
         assert!(!admitted_forms_do_not_cover(&failure));
-        let RunCause::AnalyzePackage { cause, pointer, .. } = package_run_cause(failure, "test")
+        let RunCause::AnalyzePackage { cause, pointer, .. } =
+            package_run_cause(failure, "test", &route_ctx)
         else {
             panic!("imported consuming-use failure must retain its package cause");
         };

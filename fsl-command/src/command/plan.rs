@@ -131,9 +131,10 @@ pub(super) fn run_bytes(
         super::SourceClockSelections::Available,
         |intake, checked, selections, _, packages, units, _, _, _, _, _| {
             let package = checked.package();
-            let plans = emit_verification_plans(package).map_err(|refusal| {
-                RunCause::AnalyzeEmission(GraphUnavailable::EmitRefused(Box::new(refusal)))
-            })?;
+            let plans = emit_verification_plans(package, intake.bounds(), intake.storage())
+                .map_err(|refusal| {
+                    RunCause::AnalyzeEmission(GraphUnavailable::EmitRefused(Box::new(refusal)))
+                })?;
             let non_plan_form = plan_request
                 .plan
                 .as_deref()
@@ -653,6 +654,12 @@ fn non_plan_declaration_form(
 #[implements("FR-753-AC-11")]
 #[implements("FR-1039-AC-22")]
 pub(super) fn plan_refusal(failure: StageFailure<PlanRefusal>) -> RunCause {
+    let cancel = filament_exact::Cancel::new();
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        &cancel,
+    );
+    let route_ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let refusal = match failure {
         StageFailure::Fault(original) => {
             return RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(original)))
@@ -669,7 +676,7 @@ pub(super) fn plan_refusal(failure: StageFailure<PlanRefusal>) -> RunCause {
             format!("domain {package}::{name} has no retained declaration: domain-declaration-not-retained"),
         ),
         PlanRefusal::PackageInput { package, failure } => {
-            super::analyze::package_input_refusal(*failure, &package)
+            super::analyze::package_input_refusal(*failure, &package, &route_ctx)
         }
         PlanRefusal::InvalidMember { pointer, reason } => refuse(
             Code::InvalidRuntimeInput, &format!("/document{pointer}"), "invalid-value", reason,
@@ -682,7 +689,9 @@ pub(super) fn plan_refusal(failure: StageFailure<PlanRefusal>) -> RunCause {
         ),
         PlanRefusal::OutputAdmission(failure) => RunCause::PlanOutputAdmission(failure),
         PlanRefusal::Stopped(stop) => super::bare_stop(stop),
-        PlanRefusal::ModelBasedTest(error) => super::model_based_test::model_input_error(*error),
+        PlanRefusal::ModelBasedTest(error) => {
+            super::model_based_test::model_input_error(*error, Some(&route_ctx))
+        }
         PlanRefusal::Initial(
             fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
         ) => super::bare_stop(stop),

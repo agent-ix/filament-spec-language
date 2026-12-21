@@ -403,11 +403,15 @@ impl RunError {
                 ])
             }
             RunCause::PlanEncoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(limit)) => {
+                let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+                let locus = limit
+                    .locus()
+                    .and_then(|locus| OutcomeLocus::of(locus, bounds, storage).ok());
                 OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
                     OutcomeDiagnostic::new(
                         Some(limit.kind().catalog_cause()),
                         Code::StageLimitExceeded.as_str(),
-                        limit.locus().map(OutcomeLocus::from),
+                        locus,
                         self.outcome_message(),
                     )
                     .with_details(Some(package_read_limit_details(limit, None))),

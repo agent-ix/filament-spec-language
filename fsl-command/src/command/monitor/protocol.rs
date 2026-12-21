@@ -330,7 +330,7 @@ pub(super) fn run(
             );
             AdmittedAttempt::Settled(match streamed {
                 Ok(summary) => summary,
-                Err(failure) => Err(package_run_cause(failure, &package_name)),
+                Err(failure) => Err(package_run_cause(failure, &package_name, &route_ctx)),
             })
         },
     );
@@ -416,7 +416,7 @@ fn stream_admitted(
             (Ok(settled), None) => monitor
                 .settled_summary(settled)
                 .ok_or(RunCause::AnalyzeFault)?,
-            (Err(failure), None) => return Err(package_run_cause(failure, name)),
+            (Err(failure), None) => return Err(package_run_cause(failure, name, &ctx)),
         }
     };
     Ok(written(&summary, name, &counts))

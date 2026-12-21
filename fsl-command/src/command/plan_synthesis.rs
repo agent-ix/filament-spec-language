@@ -220,6 +220,9 @@ pub(super) fn run(
     );
     let mut ctx =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let render_bounds = fsl_replay_spine::route::route_bounds(*bounds.limits(), cancel);
+    let render_ctx =
+        fsl_replay_spine::route::route_ctx(&render_bounds, filament_eval::StorageLimits::default());
     let request =
         read_request(member, checked, &ctx).map_err(super::synthesis::after_package_read)?;
     if checked.is_hybrid_plan() {
@@ -342,7 +345,13 @@ pub(super) fn run(
             None,
         ),
         |system, rules, result| {
-            render(Some(package.checked().scope()), system, rules, result, &ctx)
+            render(
+                Some(package.checked().scope()),
+                system,
+                rules,
+                result,
+                &render_ctx,
+            )
         },
     )
     .or_else(|failure| {
@@ -539,7 +548,7 @@ pub(super) fn run_package(
     intake: &mut Intake<'_>,
     overrides: &super::RequestOverrides<'_>,
     cancel: &Cancel,
-    ctx: &mut EvalContext<'_>,
+    mut ctx: &mut EvalContext<'_>,
     #[cfg(feature = "test-support")] plan_fault: Option<&fsl_analyze::plan_search::PlanFault>,
 ) -> super::Result<(u8, Json)> {
     use fsl_analyze::plan_adapter::{
@@ -547,6 +556,9 @@ pub(super) fn run_package(
         PlanExecutionError, PlanModelError, PlanRenderFailure,
     };
     use fsl_eval::simulation::model::PackageModelInput;
+    let render_bounds = fsl_replay_spine::route::route_bounds(*ctx.bounds().limits(), cancel);
+    let render_ctx =
+        fsl_replay_spine::route::route_ctx(&render_bounds, filament_eval::StorageLimits::default());
     let request = PlanRequest::read(member, NATIVE_RUN_POINTER, ctx)
         .map_err(|error| request_failure(error, ctx))
         .map_err(super::synthesis::after_package_read)?;
@@ -677,7 +689,7 @@ pub(super) fn run_package(
                 fault: None,
             },
             &mut ctx,
-            |system, rules, result| render(None, system, rules, result, &ctx),
+            |system, rules, result| render(None, system, rules, result, &render_ctx),
         )
         .or_else(|error| match error {
             PlanRenderFailure::Render(original) => Err(original),
@@ -867,7 +879,7 @@ fn run_hybrid_plan(
                                 })
                             })
                             .collect::<Result<Vec<_>, RunCause>>()?;
-                        Ok(RenderedPlan {
+                        Ok::<RenderedPlan, RunCause>(RenderedPlan {
                             steps,
                             states: vec![
                                 json!({"mode": initial_mode}),
@@ -927,7 +939,7 @@ fn source_failure(
         PlanReaderError::Policy(policy) => {
             return plan_rule_failure(Box::new(RuleStop::NativePolicy(policy)));
         }
-        PlanReaderError::Stopped(stop) => return super::ctx_stop(ctx, stop),
+        PlanReaderError::Stopped(stop) => return super::ctx_stop(ctx, stop.clone()),
         error => error,
     };
     let location = match &error {
@@ -940,7 +952,7 @@ fn source_failure(
                 None => method_failure("ordinary native reservation unexpectedly denied"),
             };
         }
-        PlanReaderError::Stopped(stop) => return super::ctx_stop(ctx, stop),
+        PlanReaderError::Stopped(stop) => return super::ctx_stop(ctx, stop.clone()),
         PlanReaderError::UnsupportedForm { location, .. } => location,
         PlanReaderError::UnsupportedResultDomain { location, .. } => location,
         PlanReaderError::NotAPlan(_)
@@ -1215,7 +1227,7 @@ fn render<'a, T: fsl_eval::value::PlanTerms<'a>>(
                 .zip(step.arguments())
                 .map(|((name, _), text)| {
                     let value = rendered_argument(text)?;
-                    Ok((name.clone(), value))
+                    Ok::<(String, Json), RunCause>((name.clone(), value))
                 })
                 .collect::<Result<_, RunCause>>()?;
             Ok(RenderedStep {
@@ -1227,7 +1239,7 @@ fn render<'a, T: fsl_eval::value::PlanTerms<'a>>(
                         let mut delay = super::plan_request::rational(delay, ctx)
                             .map_err(|stop| super::ctx_stop(ctx, stop))?;
                         delay["unit"] = json!(unit);
-                        Ok(delay)
+                        Ok::<Json, RunCause>(delay)
                     })
                     .transpose()?,
                 receiver: step.receiver().map(rendered_argument).transpose()?,

@@ -25,6 +25,9 @@ pub(super) fn execute(
     else {
         unreachable!("the frame adapter is selected only for a frame")
     };
+    let bounds = super::route_bounds(work.accounting, cancel);
+    let route_ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     fsl_replay::spine::run_package_frame(
         &PackageFrameRun {
             package: bare,
@@ -44,9 +47,11 @@ pub(super) fn execute(
         budget,
     )
     .map_err(|failure| match failure {
-        PackageFrameFailure::Model(failure) => {
-            super::super::analyze::package_input_refusal(*failure, bare.package().name())
-        }
+        PackageFrameFailure::Model(failure) => super::super::analyze::package_input_refusal(
+            *failure,
+            bare.package().name(),
+            &route_ctx,
+        ),
         missing @ PackageFrameFailure::MissingContract { .. } => unsupported_over_package(
             "/request/clause/selection",
             "frame-operation-contract",

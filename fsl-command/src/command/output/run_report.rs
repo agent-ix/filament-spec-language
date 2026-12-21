@@ -68,9 +68,12 @@ pub(super) fn spine_run_document(
         }
     };
     let outcome = match outcome {
-        CallOutcome::Completed(value) => types::SpineOutcome::Completed {
-            value: value.form(),
-        },
+        CallOutcome::Completed(value) => {
+            let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+            types::SpineOutcome::Completed {
+                value: value.form(bounds, storage).map_err(super::super::bare_stop)?,
+            }
+        }
         CallOutcome::Refused(CallRefusal::Record {
             code,
             fields,

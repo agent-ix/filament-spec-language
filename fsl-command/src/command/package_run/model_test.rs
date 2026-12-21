@@ -73,7 +73,8 @@ pub(super) fn prepare(
         definition_catalog: admitted.definition_catalog,
         packages: admitted.packages,
         model_limits: stage.model,
-        emit_output_bytes: stage.emit.output_bytes,
+        emit_output_bytes: super::super::overrides::stated_emit(overrides)
+            .unwrap_or_else(|| fsl_replay::spine::PackageEmissionLimits::default().output_bytes),
         work: super::Work::ModelTest(Box::new(Work {
             selection,
             directory: directory.to_owned(),
@@ -101,6 +102,8 @@ pub(super) fn execute(
 ) -> Result<RunResult> {
     let bounds = filament_exact::Bounds::new(*budget.bounds().limits(), cancel.clone());
     let storage = budget.storage().clone();
+    let route =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let model = PackageModelInput::of_item_inputs_cancellable(
         bare,
         None,

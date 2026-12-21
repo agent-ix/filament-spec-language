@@ -4221,13 +4221,24 @@ mod tests {
                 &bare,
                 world.package_provision(),
                 fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+                &mut budget,
             )
             .unwrap();
-            let rows =
-                GeneratePackageRequirementRows::with_supply(admitted, &identities, Some(&equality));
+            let fixture = fsl_replay_base::test_support::FixtureContext::new();
+            let rows = GeneratePackageRequirementRows::with_supply(
+                admitted,
+                &identities,
+                Some(&equality),
+                fixture.bounds(),
+                fixture.storage(),
+            );
             let row_index = rows.row_index_for_claim("CasRefinesCounter", kind).unwrap();
             let subject = fsl_analyze::analyze::document::SubjectSelection::default();
-            let unsupplied = GeneratePackageRequirementRows::new(admitted);
+            let unsupplied = GeneratePackageRequirementRows::new(
+                admitted,
+                fixture.bounds(),
+                fixture.storage(),
+            );
             assert!(
                 matches!(unsupplied.candidate_context(row_index, &subject, Some(&input), None, &mut budget, 1_048_576),
                 Err(GeneratePackageItemError::RouteContextUnavailable { row_index: at,
