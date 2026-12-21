@@ -511,7 +511,8 @@ fn d10_replay(reverse: bool) -> (fsl_replay::StateClauseReplayResult, Vec<u8>) {
             witness: None,
         }),
     };
-    let fixture = FixtureContext::new();
+    let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let envelope = WitnessEnvelope::reconstruct(
         packet,
         ReplayLimits::default(),
@@ -566,7 +567,7 @@ fn d10_replay(reverse: bool) -> (fsl_replay::StateClauseReplayResult, Vec<u8>) {
         &packages,
         &envelope,
         ReplayLimits::default(),
-        &Cancel::new(),
+        &cancel,
     )
     .expect("D10 state clause replays from either reference order");
     (replayed, package_bytes)
