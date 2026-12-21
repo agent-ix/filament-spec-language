@@ -211,7 +211,7 @@ fn with_subject_package_input<R>(
         original.bounds(),
         original.storage(),
     )
-    .expect("the emitted recording package is not interrupted")
+    .unwrap_or_else(|stop| std::panic::panic_any(stop))
     {
         filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => *package,
         other => panic!("the emitted recording package admits: {other:?}"),

@@ -399,7 +399,7 @@ fn a_same_named_refinement_with_another_body_is_not_accepted_on_the_package_rout
                         &certificate,
                     );
                     assert!(
-                        !matches!(outcome, Ok(TemporalCertificateCheck::Accepted)),
+                        matches!(outcome, Ok(TemporalCertificateCheck::Rejected(_))),
                         "a refinement body the package does not declare was accepted: {outcome:?}"
                     );
                 },

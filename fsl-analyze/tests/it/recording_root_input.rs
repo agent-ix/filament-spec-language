@@ -25,7 +25,7 @@ pub(crate) fn caller_root(
         .expect("the original checked model declares the selected object type");
     let object = system
         .written_reference(declared, instance, fixture.bounds(), fixture.storage())
-        .expect("the original reference fits fixture bounds")
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
         .expect("the original model admits the selected object");
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
@@ -43,7 +43,7 @@ pub(crate) fn caller_root(
         Some(&mut output_owner),
         &fsl_foundation::identity_text::WireLimits::new(fixture.bounds(), &output_storage),
     )
-    .expect("the admitted fixture path has a wire representation");
+    .unwrap_or_else(|stop| std::panic::panic_any(stop));
     path.as_object_mut()
         .expect("the existing runtime path writer emits an object")
         .remove("root")

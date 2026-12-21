@@ -450,7 +450,7 @@ fn assert_recording_predicate_parity(ws: &Workspace, bytes: &[u8], document: &Va
         2,
         &mut source_exec,
     )
-    .expect("source subject metadata");
+    .unwrap_or_else(std::panic::panic_any);
     let package = fsl_analyze::protocol_analysis::recording::recording_predicate_package(
         &input,
         &payload,
@@ -458,7 +458,7 @@ fn assert_recording_predicate_parity(ws: &Workspace, bytes: &[u8], document: &Va
         2,
         &mut package_exec,
     )
-    .expect("package subject metadata");
+    .unwrap_or_else(std::panic::panic_any);
     assert!(matches!(source, Some(ExactValue::Boolean(true))));
     match (&package, &source) {
         (Some(ExactValue::Boolean(actual)), Some(ExactValue::Boolean(expected))) => {
@@ -483,7 +483,7 @@ fn assert_recording_predicate_parity(ws: &Workspace, bytes: &[u8], document: &Va
             2,
             &mut root.exec(),
         )
-        .expect("selected subject metadata")
+        .unwrap_or_else(std::panic::panic_any)
         .is_none()
     );
     assert!(
@@ -494,7 +494,7 @@ fn assert_recording_predicate_parity(ws: &Workspace, bytes: &[u8], document: &Va
             2,
             &mut root.exec(),
         )
-        .expect("selected subject metadata")
+        .unwrap_or_else(std::panic::panic_any)
         .is_none()
     );
 }

@@ -118,7 +118,8 @@ fn closed_source_and_package_publish_the_actual_finish_absence_witness_and_repla
             command::with_analyze_execution(&path, RunLimits::default(), &caller_limits(), &crate::analyze_cli_support::Fr290,
                 Vec::new(), &ProviderOptions::default(), &Cancel::new(), |operation| {
                 let (reader, compute) = operation.into_parts();
-                let result = compute.execute().expect("one actual closed recording computation");
+                let result = compute.execute()
+                    .unwrap_or_else(|error| std::panic::panic_any((route.to_owned(), error)));
                 let document = result.value.as_value();
                 let item = &document["items"][0];
                 assert_eq!(item["record"]["result"], "refuted", "{route}: {item}");
@@ -134,16 +135,21 @@ fn closed_source_and_package_publish_the_actual_finish_absence_witness_and_repla
                 let target = fsl_replay::read_native_protocol_node_key(system, budget, &root.exec(),
                     witness["deciding_element"].as_str().expect("actual checked node text"),
                     filament_contract_model::NativeJoinLocus{source:filament_contract_model::NativeJoinLocusSource::PreparationOutput(0), form:"closed-public-witness"})
-                    .expect("original node reader");
+                    .unwrap_or_else(|error| std::panic::panic_any((route.to_owned(), error)));
                 assert_eq!(&target, finish);
                 let bytes = base64::engine::general_purpose::STANDARD.decode(body["recording"].as_str().unwrap()).unwrap();
-                assert_eq!(replay_counterexample(ConformanceReplaySelection::Recording {
+                let replayed = replay_counterexample(ConformanceReplaySelection::Recording {
                     subject, limits: fsl_replay::ReplayLimits::default(), exec: &mut root.exec(),
                     selected_execution_instance: Some(&execution), selected_workflow_bindings: None,
-                }, &ConformanceCounterexample::Recording{recording:bytes,trace_position:None,deciding_node:target}, &mut root.exec()).unwrap(), ConformanceReplay::Reproduced);
+                }, &ConformanceCounterexample::Recording{recording:bytes,trace_position:None,deciding_node:target}, &mut root.exec())
+                    .unwrap_or_else(|error| std::panic::panic_any((route.to_owned(), error)));
+                assert_eq!(replayed, ConformanceReplay::Reproduced);
                 let limits = AnalyzeReadLimits{bytes:16_777_216,items:1,replay_cases:0};
-                reader.read_recording_result(&result.value.to_bytes().unwrap(), limits).expect("the SAME original contextual reader admits its published witness");
-            }).expect("real Source/package original operation");
+                let bytes = result.value.to_bytes()
+                    .unwrap_or_else(|error| std::panic::panic_any((route.to_owned(), error)));
+                reader.read_recording_result(&bytes, limits)
+                    .unwrap_or_else(|error| std::panic::panic_any((route.to_owned(), error)));
+            }).unwrap_or_else(|error| std::panic::panic_any((route.to_owned(), error)));
         },
     );
 }
@@ -269,7 +275,8 @@ fn genuine_source_and_package_complete_proof_withholding_keeps_global_and_prefix
                 command::with_analyze_execution(&path,RunLimits::default(),&caller_limits(),&crate::analyze_cli_support::Fr290,
                 Vec::new(),&ProviderOptions::default(),&Cancel::new(),|operation| {
                 let (reader,compute)=operation.into_parts();
-                let result=compute.execute().expect("one genuine closed Work/Finish computation");
+                let result=compute.execute()
+                    .unwrap_or_else(|error| std::panic::panic_any((route.to_owned(), error)));
                 let item=&result.value.as_value()["items"][0];
                 let label=if required{"inconclusive"}else{"proved"};
                 assert_eq!(item["record"]["result"],label,"{route}: {item}");
@@ -291,9 +298,11 @@ fn genuine_source_and_package_complete_proof_withholding_keeps_global_and_prefix
                     assert_eq!(item["record"]["certification"],"uncertified");
                     ordinary=Some(item.clone());
                 }
-                reader.read_recording_result(&result.value.to_bytes().unwrap(),AnalyzeReadLimits{bytes:16_777_216,items:1,replay_cases:0})
-                    .expect("SAME original contextual reader accepts its actual policy-specific views");
-            }).expect("actual Source/package complete recording request");
+                let bytes = result.value.to_bytes()
+                    .unwrap_or_else(|error| std::panic::panic_any((route.to_owned(), error)));
+                reader.read_recording_result(&bytes,AnalyzeReadLimits{bytes:16_777_216,items:1,replay_cases:0})
+                    .unwrap_or_else(|error| std::panic::panic_any((route.to_owned(), error)));
+            }).unwrap_or_else(|error| std::panic::panic_any((route.to_owned(), error)));
             }
         },
     );
