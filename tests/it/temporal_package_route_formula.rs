@@ -4,6 +4,9 @@
 //! checked clause the package holds, and a clause that cannot be paired by
 //! name is refused at construction.
 
+use std::sync::Arc;
+
+use fsl_eval::simulation::test_route::with_ctx;
 use fsl_eval::temporal::evidence::{
     ClauseFormula, ClauseWork, EvidencePackage, NonValueKind, PackageMismatch, Truth,
 };
@@ -181,11 +184,15 @@ fn the_call_measures_the_package_listing() {
     )
     .expect("the read-back package");
     let [clause] = clause_ids(&package).try_into().expect("one clause");
-    let subject = package.subject(&clause, None).expect("reads");
-    let view = package.temporal_subject(&clause).expect("reads");
+    let subject = with_ctx(|ctx| package.subject(&clause, None, ctx)).expect("reads");
+    let view = package
+        .temporal_subject(&clause, evidence_context.bounds(), evidence_context.storage())
+        .expect("the clause view fits fixture bounds")
+        .expect("reads");
     assert_eq!(
         subject.facts.formula(),
-        &ClauseFormula::of_graph(view.formula_graph())
+        &with_ctx(|ctx| ClauseFormula::of_graph(view.formula_graph(), ctx))
+            .expect("the formula graph fits fixture bounds")
     );
     let source = read
         .source()
@@ -209,10 +216,13 @@ const FIRST_SECOND: &str = "temporal First using t over (c: Config::ConfigVersio
 #[test]
 fn a_clause_reference_at_another_clause_is_refused_at_construction() {
     let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
-    let built = event_clauses(
-        FIRST_SECOND,
-        &[("First", "first-authority"), ("Second", "second-authority")],
-    );
+    let fixture = || {
+        event_clauses(
+            FIRST_SECOND,
+            &[("First", "first-authority"), ("Second", "second-authority")],
+        )
+    };
+    let built = fixture();
     let read = built.read(&built.emission);
     assert!(EvidencePackage::from_emission(
         &built.emission,
@@ -237,9 +247,8 @@ fn a_clause_reference_at_another_clause_is_refused_at_construction() {
         ),
         ("a position beyond the graph", |_| 9),
     ] {
-        let wrong = built
-            .emission
-            .clone()
+        let wrong = Arc::into_inner(fixture().emission)
+            .expect("the clocked emission is owned")
             .with_temporal_clause_refs(at(position));
         assert!(
             matches!(
@@ -309,9 +318,8 @@ fn profile_selections_that_are_not_the_packages_are_refused() {
     let read = built.read(&built.emission);
     let mut selections = built.emission.temporal_rows().profile_selections().to_vec();
     selections.pop();
-    let wrong = built
-        .emission
-        .clone()
+    let wrong = Arc::into_inner(event_clauses(ONLY, &[("Only", "only-authority")]).emission)
+        .expect("the clocked emission is owned")
         .with_temporal_profile_selections(selections);
     assert!(matches!(
         EvidencePackage::from_emission(
@@ -331,11 +339,14 @@ fn profile_selections_that_are_not_the_packages_are_refused() {
 #[test]
 fn bindings_that_are_not_the_packages_are_refused() {
     let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
-    let built = event_clauses(ONLY, &[("Only", "only-authority")]);
+    let fixture = || event_clauses(ONLY, &[("Only", "only-authority")]);
+    let built = fixture();
     let read = built.read(&built.emission);
     let mut bindings = built.emission.temporal_rows().bindings().to_vec();
     bindings[0].clock_name = "another-clock".into();
-    let wrong = built.emission.clone().with_temporal_bindings(bindings);
+    let wrong = Arc::into_inner(fixture().emission)
+        .expect("the clocked emission is owned")
+        .with_temporal_bindings(bindings);
     assert!(matches!(
         EvidencePackage::from_emission(
             &wrong,
@@ -345,7 +356,9 @@ fn bindings_that_are_not_the_packages_are_refused() {
         ),
         Err(PackageMismatch::Bindings)
     ));
-    let none = built.emission.clone().with_temporal_bindings(Vec::new());
+    let none = Arc::into_inner(fixture().emission)
+        .expect("the clocked emission is owned")
+        .with_temporal_bindings(Vec::new());
     assert!(matches!(
         EvidencePackage::from_emission(
             &none,
@@ -387,10 +400,9 @@ fn a_clause_with_an_aggregate_atom_is_read_from_its_samples() {
     .expect("the emission");
     let ids = clause_ids(&package);
     assert_eq!(ids.len(), 2);
-    assert!(
-        ids.iter().all(|id| package.subject(id, None).is_ok()),
-        "the view reads both aggregate clauses"
-    );
+    for id in &ids {
+        with_ctx(|ctx| package.subject(id, None, ctx)).expect("the view reads the aggregate clause");
+    }
     let named = |wanted: &str| {
         let row = package
             .rows()

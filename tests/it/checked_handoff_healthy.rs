@@ -105,15 +105,19 @@ fn checked() -> CheckedUnit {
 
 /// A `Text[0, 128; nfc]` value holding `payload`.
 fn text(payload: &str) -> Value {
-    let admitted = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+    let outcome = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        let payload = TextPayload::construct(&payload, None, ctx.bounds(), ctx.builder())
+            .expect("the text payload fits fixture bounds");
         admit_text(
-            &TextPayload::from_utf8(payload.as_bytes()).expect("valid UTF-8"),
+            &payload,
             &TextType::new(0, 128, TextProfile::Nfc).expect("a text type"),
             ctx.bounds(),
             ctx.builder(),
         )
-    })
-    .expect("the text admits");
+    });
+    let Outcome::Completed(admitted) = outcome else {
+        panic!("the fixture text must admit: {outcome:?}");
+    };
     Value::Text(admitted)
 }
 
@@ -122,8 +126,10 @@ fn text(payload: &str) -> Value {
 fn healthy(unit: &CheckedUnit, total: i64) -> bool {
     let package = unit.package();
     let called = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        let function = QualifiedName::unqualified("twoAndThree", ctx.bounds(), ctx.builder())
+            .expect("the function name fits fixture bounds");
         package.call(
-            &QualifiedName::unqualified("twoAndThree").expect("an identifier"),
+            &function,
             Vec::new(),
             &ObjectEnvironment::default(),
             ctx,
@@ -227,11 +233,9 @@ fn healthy(unit: &CheckedUnit, total: i64) -> bool {
         deleted: Vec::new(),
     };
     let evaluation = fsl_eval::simulation::test_route::with_ctx(|ctx| {
-        package.evaluate_clause(
-            &QualifiedName::unqualified("Healthy").expect("an identifier"),
-            &observations,
-            ctx,
-        )
+        let clause = QualifiedName::unqualified("Healthy", ctx.bounds(), ctx.builder())
+            .expect("the clause name fits fixture bounds");
+        package.evaluate_clause(&clause, &observations, ctx)
     })
     .expect("the clause evaluates");
     match evaluation.evaluation.outcome {
@@ -266,8 +270,14 @@ fn unit_queries_over_duplicate_items_evaluate_on_the_checked_route() {
             .enumerate()
     {
         let called = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            let function = QualifiedName::unqualified(
+                format!("query{index}"),
+                ctx.bounds(),
+                ctx.builder(),
+            )
+            .expect("the query name fits fixture bounds");
             unit.package().call(
-                &QualifiedName::unqualified(format!("query{index}")).expect("an identifier"),
+                &function,
                 Vec::new(),
                 &ObjectEnvironment::default(),
                 ctx,

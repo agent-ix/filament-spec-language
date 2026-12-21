@@ -3,7 +3,10 @@
 //! package read from its bytes alone, `BarePackage` and
 //! `EvidencePackage::from_package`, against the two routes that hold a source.
 
+use std::sync::Arc;
+
 use filament_contract_model::CheckedPackageV2;
+use fsl_eval::simulation::test_route::with_ctx;
 use fsl_eval::temporal::evidence::{ActivationState, EvidencePackage, Truth};
 use fsl_package::{BarePackage, IdentityFileRefusal, IdentityMember, ReadIdentityRows};
 use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
@@ -68,7 +71,6 @@ fn matrix(
     unavailable.anchor = None;
     requests.push(("unavailable".to_owned(), unavailable));
     let usage = run(package, clause, &base)
-        .0
         .expect("the base request evaluates")
         .result()
         .usage;
@@ -120,12 +122,13 @@ fn the_bare_route_gives_the_same_results_and_usage_as_the_source_routes() {
         .expect("bare");
         assert_eq!(emitted.rows(), bytes.rows());
         for clause in clause_ids(&emitted) {
-            let subject = emitted.subject(&clause, None).expect("reads");
+            let subject = with_ctx(|ctx| emitted.subject(&clause, None, ctx)).expect("reads");
             let name = subject.facts.name().to_owned();
             // FR-944-AC-10: the owner selects the package and its clock scale from
             // these members, so the bare route with its bytes selects what the
             // source route does.
-            let bare_subject = bytes.subject(&clause, None).expect("bare reads");
+            let bare_subject =
+                with_ctx(|ctx| bytes.subject(&clause, None, ctx)).expect("bare reads");
             assert_eq!(subject.package_identity, bare_subject.package_identity);
             assert_eq!(
                 subject.canonical_package_bytes,
@@ -186,9 +189,9 @@ fn the_bare_route_gives_the_same_results_and_usage_as_the_source_routes() {
                 ));
             }
             // The facts the evaluator reads are one value on every route.
-            let one = emitted.subject(&clause, None).expect("reads");
-            let two = back.subject(&clause, None).expect("reads");
-            let three = bytes.subject(&clause, None).expect("reads");
+            let one = with_ctx(|ctx| emitted.subject(&clause, None, ctx)).expect("reads");
+            let two = with_ctx(|ctx| back.subject(&clause, None, ctx)).expect("reads");
+            let three = with_ctx(|ctx| bytes.subject(&clause, None, ctx)).expect("reads");
             assert_eq!(one.facts, three.facts);
             assert_eq!(two.facts, three.facts);
             assert_eq!(one.instance_bound, three.instance_bound);
@@ -236,8 +239,8 @@ fn the_progress_binding_names_the_package_and_no_source_label() {
     )
     .expect("bare");
     for clause in clause_ids(&bytes) {
-        let left = emitted.subject(&clause, None).expect("reads");
-        let right = bytes.subject(&clause, None).expect("reads");
+        let left = with_ctx(|ctx| emitted.subject(&clause, None, ctx)).expect("reads");
+        let right = with_ctx(|ctx| bytes.subject(&clause, None, ctx)).expect("reads");
         assert_eq!(right.progress.package, read.admitted().name());
         assert_eq!(left.progress, right.progress);
         assert_eq!(right.progress.clock, right.facts.clock());
@@ -285,7 +288,7 @@ fn a_shared_holds_node_is_one_atom_on_every_route() {
         let [clause] = clause_ids(&bytes).try_into().expect("one clause");
         let mut outcomes = Vec::new();
         for package in [&emitted, &back, &bytes] {
-            let subject = package.subject(&clause, None).expect("reads");
+            let subject = with_ctx(|ctx| package.subject(&clause, None, ctx)).expect("reads");
             assert_eq!(subject.facts.formula().atom_count(), 1, "one atom");
             let asked = evidence_request(package, &clause, None, 4);
             let result = run(package, &clause, &asked);
@@ -365,9 +368,11 @@ fn a_handoff_directory_gives_a_bare_package_and_an_identity_file() {
     let due = clause_ids(&evaluation)
         .into_iter()
         .find(|clause| {
-            evaluation
-                .subject(clause, None)
-                .is_ok_and(|subject| subject.facts.name() == "Due")
+            with_ctx(|ctx| evaluation.subject(clause, None, ctx))
+                .expect("the clause reads")
+                .facts
+                .name()
+                == "Due"
         })
         .expect("Due");
     let asked = evidence_request(&evaluation, &due, None, 3);
@@ -514,7 +519,9 @@ fn a_public_record_projection_requires_its_original_carried_native_witness() {
         .unwrap();
     let descriptor = |index| {
         fsl_package::ProtocolSlotDescriptor::new(
-            graph.key(&protocol.node_id).unwrap(),
+            graph
+                .key(&protocol.node_id, fixture.bounds(), fixture.storage())
+                .expect("the protocol key fits fixture bounds"),
             "captures",
             Some(index),
         )
@@ -1126,8 +1133,7 @@ fn a_record_typed_capture_projects_with_the_source_identities() {
         .collect();
     assert_eq!(declared.len(), 1);
     for package in [&emitted, &back] {
-        let subject = package
-            .subject(&clause, None)
+        let subject = with_ctx(|ctx| package.subject(&clause, None, ctx))
             .expect("the capture projects");
         let held: Vec<_> = subject
             .facts
@@ -1143,8 +1149,7 @@ fn a_record_typed_capture_projects_with_the_source_identities() {
         evidence_context.storage(),
     )
     .expect("bare");
-    let refused = bytes
-        .subject(&clause, None)
+    let refused = with_ctx(|ctx| bytes.subject(&clause, None, ctx))
         .err()
         .expect("no identity rows");
     assert_eq!(
@@ -1154,18 +1159,16 @@ fn a_record_typed_capture_projects_with_the_source_identities() {
     assert_eq!(reason(&refused), "capture-type");
 }
 
-/// Rewrite the emitted bytes of `built` with `edit` and read them back.
+/// Replace the package bytes of an independently emitted fixture.
 fn forged(
-    built: &super::temporal_package_route::Built,
+    emission: Arc<fsl_package::Emission>,
     edit: impl Fn(&mut serde_json::Value),
-) -> fsl_package::Emission {
+) -> Arc<fsl_package::Emission> {
     let mut wire: serde_json::Value =
-        serde_json::from_slice(built.emission.package().bytes()).expect("JSON");
+        serde_json::from_slice(emission.package().bytes()).expect("JSON");
     edit(&mut wire);
-    built
-        .emission
-        .clone()
-        .with_package_bytes(serde_json::to_vec(&wire).expect("encodes"))
+    let emission = Arc::into_inner(emission).expect("the clocked emission is owned");
+    Arc::new(emission.with_package_bytes(serde_json::to_vec(&wire).expect("encodes")))
 }
 
 /// FR-532-AC-12 (name half) and FR-531-AC-6 (profile half): the reasons
@@ -1176,17 +1179,20 @@ fn forged(
 /// is the observable behavior.
 #[test]
 fn the_reader_refuses_the_packages_that_would_meet_the_defensive_reasons() {
-    let built = event_clauses(
-        "temporal Due using t over (c: Config::ConfigVersion) clock \"model-steps\" on origin { \
-         always[0,2] holds(c.versionNumber >= 1) }",
-        &[("Due", "authority")],
-    );
-    let nameless = forged(&built, |wire| {
+    let fixture = || {
+        event_clauses(
+            "temporal Due using t over (c: Config::ConfigVersion) clock \"model-steps\" on origin { \
+             always[0,2] holds(c.versionNumber >= 1) }",
+            &[("Due", "authority")],
+        )
+    };
+    let built = fixture();
+    let nameless = forged(fixture().emission, |wire| {
         wire["temporal_clause_names"] = json!([]);
     });
     let refused = built.try_read(&nameless).err().expect("refused");
     assert!(format!("{refused:?}").contains("/temporal_clause_names"));
-    let infinite = forged(&built, |wire| {
+    let infinite = forged(fixture().emission, |wire| {
         let text = wire.to_string().replace(
             "filament.temporal.event-position.false-extension/v1",
             "filament.temporal.infinite-trace/v1",
@@ -1230,8 +1236,7 @@ fn the_supplied_identity_rows_project_a_record_typed_capture_on_the_bare_route()
     )
     .expect("bare");
     let [clause] = clause_ids(&package).try_into().expect("one clause");
-    let subject = package
-        .subject(&clause, None)
+    let subject = with_ctx(|ctx| package.subject(&clause, None, ctx))
         .expect("the capture projects");
     let held: Vec<_> = subject
         .facts
@@ -1333,12 +1338,12 @@ const ONE_CLAUSE: &str =
     "temporal Due using t over (c: Config::ConfigVersion) clock \"model-steps\" on origin { \
      always[0,3] holds(c.versionNumber >= 1) }";
 
-/// Rewrite the interval of the `always` node of `built`'s package.
+/// Rewrite the interval of the `always` node of an emitted package.
 fn with_interval(
-    built: &super::temporal_package_route::Built,
+    emission: Arc<fsl_package::Emission>,
     interval: serde_json::Value,
-) -> fsl_package::Emission {
-    forged(built, |wire| {
+) -> Arc<fsl_package::Emission> {
+    forged(emission, |wire| {
         for node in wire["semantic_graph"]["nodes"]
             .as_array_mut()
             .expect("nodes")
@@ -1363,7 +1368,8 @@ fn with_interval(
 #[test]
 fn bytes_that_differ_from_the_source_drive_the_bare_result() {
     let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
-    let built = event_clauses(ONE_CLAUSE, &[("Due", "authority")]);
+    let fixture = || event_clauses(ONE_CLAUSE, &[("Due", "authority")]);
+    let built = fixture();
     let genuine_read = built.read(&built.emission);
     let genuine_bare = BarePackage::new(genuine_read.admitted())
         .with_canonical_bytes(genuine_read.canonical_bytes());
@@ -1377,7 +1383,7 @@ fn bytes_that_differ_from_the_source_drive_the_bare_result() {
     let asked = evidence_request(&genuine, &clause, None, 5);
     assert!(run(&genuine, &clause, &asked).is_ok());
 
-    let renamed = forged(&built, |wire| {
+    let renamed = forged(fixture().emission, |wire| {
         wire["temporal_bindings"][0]["clock"]["sequence_authority"] = json!("another-authority");
     });
     let read = built.read(&renamed);
@@ -1409,7 +1415,7 @@ fn bytes_that_differ_from_the_source_drive_the_bare_result() {
 
     // One finite interval replaced by another: the bytes drive the result,
     // and the routes that hold the genuine source refuse the difference.
-    let longer = with_interval(&built, json!({"lower": "0", "upper": "4"}));
+    let longer = with_interval(fixture().emission, json!({"lower": "0", "upper": "4"}));
     let read = built.read(&longer);
     let bare = BarePackage::new(read.admitted()).with_canonical_bytes(read.canonical_bytes());
     let package = EvidencePackage::from_package(
@@ -1449,7 +1455,7 @@ fn bytes_that_differ_from_the_source_drive_the_bare_result() {
         assert_eq!(reason(&refused), "formula-differs");
     }
     // An operator without a finite upper bound is a reader refusal.
-    let unbounded = with_interval(&built, json!({"lower": "0", "upper": null}));
+    let unbounded = with_interval(fixture().emission, json!({"lower": "0", "upper": null}));
     assert!(built.try_read(&unbounded).is_err());
 }
 
@@ -1461,8 +1467,9 @@ fn bytes_that_differ_from_the_source_drive_the_bare_result() {
 #[trace("TC-1331")]
 #[test]
 fn the_reader_refuses_absent_clock_rows_and_a_missing_profile_row() {
-    let built = event_clauses(ONE_CLAUSE, &[("Due", "authority")]);
-    let no_clock = forged(&built, |wire| {
+    let fixture = || event_clauses(ONE_CLAUSE, &[("Due", "authority")]);
+    let built = fixture();
+    let no_clock = forged(fixture().emission, |wire| {
         wire.as_object_mut()
             .expect("object")
             .remove("temporal_bindings");
@@ -1470,7 +1477,7 @@ fn the_reader_refuses_absent_clock_rows_and_a_missing_profile_row() {
     let refused = built.try_read(&no_clock).err().expect("the reader refuses");
     assert!(format!("{refused:?}").contains("TimedNodeReference"));
 
-    let no_profile = forged(&built, |wire| {
+    let no_profile = forged(fixture().emission, |wire| {
         wire["lock"]["profile_selections"] = json!([]);
     });
     let refused = built
@@ -1543,6 +1550,11 @@ fn every_temporal_operator_gives_the_same_result_over_the_three_routes() {
         )
         .expect("bare");
         let [clause] = clause_ids(&bytes).try_into().expect("one clause");
+        let atom_count = with_ctx(|ctx| emitted.subject(&clause, None, ctx))
+            .expect("reads")
+            .facts
+            .formula()
+            .atom_count() as u64;
         for trace in &traces {
             let mut asked = evidence_request(&emitted, &clause, None, 3);
             asked.positions = trace
@@ -1555,15 +1567,7 @@ fn every_temporal_operator_gives_the_same_result_over_the_three_routes() {
                     position: index as u64,
                     valuations: [(0, first.clone()), (1, second.clone())]
                         .into_iter()
-                        .filter(|(atom, _)| {
-                            *atom
-                                < emitted
-                                    .subject(&clause, None)
-                                    .expect("reads")
-                                    .facts
-                                    .formula()
-                                    .atom_count() as u64
-                        })
+                        .filter(|(atom, _)| *atom < atom_count)
                         .collect(),
                     ..EvidencePosition::default()
                 })
@@ -1618,7 +1622,7 @@ fn the_replay_binding_names_the_package_the_source_emits() {
         )
         .expect("bare");
         for clause in clause_ids(&package) {
-            let subject = package.subject(&clause, None).expect("reads");
+            let subject = with_ctx(|ctx| package.subject(&clause, None, ctx)).expect("reads");
             assert_eq!(
                 subject.progress.package,
                 built.replay_package_identity(),
@@ -1806,7 +1810,7 @@ fn the_writer_preserves_a_storage_stop_and_publishes_admitted_sidecars() {
     asked.storage = original_storage;
     let target = scratch.path().join("written");
     write(&asked, &target).expect("ample live storage writes the handoff");
-    let compare = |path, emission, package: &CheckedPackageV2| {
+    let compare = |path: &str, emission, package: &CheckedPackageV2| {
         let identities = fsl_package::identity_rows(emission, package, fixture_bounds(), fixture_storage())
             .expect("identity row projection");
         let equality = fsl_package::equality_witness(emission, package, fixture_bounds(), fixture_storage())
@@ -1929,10 +1933,20 @@ fn a_guard_and_a_holds_term_project_their_ieee_operand_binders_at_the_checkers_l
         .temporal_clause_names()
         .and_then(|rows| rows.first())
         .expect("one named clause");
-    let view = fsl_package::checked_views::temporal_subject(&package, &row.declaration).unwrap();
-    let key = view.declaration_key().expect("a keyed clause");
+    let view = fsl_package::checked_views::temporal_subject(
+        &package,
+        &row.declaration,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("subject reads within fixture bounds")
+    .expect("a temporal subject");
+    let key = view
+        .declaration_key(fixture_bounds(), fixture_storage())
+        .expect("the key fits fixture bounds")
+        .expect("a keyed clause");
     let guard = bare
-        .project_guard(&key)
+        .project_guard(&key, fixture_bounds(), fixture_storage())
         .unwrap_or_else(|failure| panic!("the guard projects: {failure:?}"))
         .expect("the clause writes a guard");
     assert!(
@@ -1945,7 +1959,7 @@ fn a_guard_and_a_holds_term_project_their_ieee_operand_binders_at_the_checkers_l
         .iter()
         .position(|entry| entry.kind() == Some(fsl_package::checked_views::FormulaOperation::Holds))
         .expect("a holds atom");
-    bare.project_holds(&key, position)
+    bare.project_holds(&key, position, fixture_bounds(), fixture_storage())
         .unwrap_or_else(|failure| panic!("the holds term projects: {failure:?}"));
 }
 
@@ -1976,7 +1990,7 @@ fn a_clock_naming_a_declared_non_time_unit_is_refused_on_both_routes() {
         let mut causes = Vec::new();
         for package in [&emitted, &bytes] {
             let clause = clause_ids(package).into_iter().next().expect("a clause");
-            let subject = package.subject(&clause, None).expect("reads");
+            let subject = with_ctx(|ctx| package.subject(&clause, None, ctx)).expect("reads");
             assert_eq!(
                 subject.time_unit_scale,
                 fsl_eval::temporal::evidence::ClockScale::Unreadable,

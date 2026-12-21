@@ -230,6 +230,29 @@ fn a_timed_request_selecting_the_flag_still_refuses_a_closure_step() {
     let node = &world.package.checked().temporal_clauses()[0];
     let request = world.request();
     for selected in [false, true] {
+        let bounds = fixture_bounds();
+        let storage = fixture_storage();
+        let envelope_node = node
+            .identity()
+            .checked_copy(&bounds, &storage)
+            .expect("fixture clause identity copies within bounds");
+        let occurrence_node = node
+            .identity()
+            .checked_copy(&bounds, &storage)
+            .expect("fixture occurrence identity copies within bounds");
+        let role = filament_exact::Role::construct(
+            node.claim().role().as_str().to_owned(),
+            &bounds,
+            &storage,
+        )
+        .expect("fixture claim role copies within bounds");
+        let origin = filament_exact::Origin::construct(
+            role,
+            node.claim().ordinal(),
+            &bounds,
+            &storage,
+        )
+        .expect("fixture claim origin copies within bounds");
         let refused = crate::model_intake_support::replay_model_trace(
             crate::model_settle_support::request(
                 &world.package,
@@ -252,8 +275,8 @@ fn a_timed_request_selecting_the_flag_still_refuses_a_closure_step() {
             },
             &crate::model_settle_support::envelope_at(
                 counterexample.fixture_copy(),
-                node.identity().clone(),
-                fsl_replay::OccurrenceKey::new(node.identity().clone(), node.claim().clone()),
+                envelope_node,
+                fsl_replay::OccurrenceKey::new(occurrence_node, origin),
             ),
             None,
             fsl_replay::ReplayLimits::default(),

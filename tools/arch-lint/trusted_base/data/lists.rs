@@ -75,7 +75,6 @@ pub(super) const B11: &[&str] = &[
     "fsl_replay_certificate_check::request::decoder::decode",
     "fsl_replay_certificate_check::request::decoder::decode_package_route",
     "fsl_replay_certificate_check::request::decoder::decode_model_subject",
-    "fsl_replay_base::limits::spine_limits::default_accounting",
     "fsl_replay_spine::spine::native_result::temporal::undefined_cause",
     "fsl_replay_base::limits::spine_limits::I2_NATIVE_JOIN_STORAGE_DEFAULT",
     "fsl_replay_spine::spine::lifecycle::check",

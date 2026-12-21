@@ -9,15 +9,18 @@ use std::path::{Path, PathBuf};
 use filament_contract_model::{
     read_checked_package, CheckedNodeKind, CheckedPackageDispatchResult, CheckedPackageEvidence,
     CheckedPackageReadLimits, CheckedPackageRefusal, CheckedPackageRefusalCause,
-    CheckedPackageRefusalCode, CheckedPackageV2, ClockConfiguration, ClockExactNumber,
+    CheckedPackageRefusalCode, CheckedPackageRefusalData, CheckedPackageV2, ClockConfiguration,
+    ClockExactNumber,
     ProtocolForm, TemporalForm,
 };
+use filament_exact::{Bounds, Stop, StorageBudget};
 use fsl_command::checked_handoff::{
     compile, evidence, verify, write, write_with, CheckedHandoffRequest, CheckedHandoffSelection,
     Corpus, Environment, Error, ErrorCode, Inventory, InventoryReadError, InventoryRow,
     RealEnvironment, SelectionAxis, SelectionRefusal,
 };
 use fsl_command::package_inputs::{self, ClockSelection, Request};
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 use serde_json::Value;
 
@@ -153,20 +156,24 @@ pub(super) const KINDS: [&str; 3] = ["event_position", "fixed_sample", "timestam
 pub(super) use super::bare_equality::tree;
 
 /// The refusal a reader double gives a package that is not the base.
-fn other_refusal() -> CheckedPackageRefusal {
-    CheckedPackageRefusal {
-        code: CheckedPackageRefusalCode::InvalidPackage,
-        loci: vec![],
-        cause: None,
-        locus: None,
-        contract_version: None,
-        document_pointer: None,
-        extension_detail: None,
-        protocol_detail: None,
-        type_argument_detail: None,
-        selected_function_name: None,
-        clause_occurrence: None,
-    }
+fn other_refusal(bounds: &Bounds, storage: &StorageBudget) -> Result<CheckedPackageRefusal, Stop> {
+    CheckedPackageRefusal::from_data(
+        CheckedPackageRefusalData {
+            code: CheckedPackageRefusalCode::InvalidPackage,
+            loci: vec![],
+            cause: None,
+            locus: None,
+            contract_version: None,
+            document_pointer: None,
+            extension_detail: None,
+            protocol_detail: None,
+            type_argument_detail: None,
+            selected_function_name: None,
+            clause_occurrence: None,
+        },
+        bounds,
+        storage,
+    )
 }
 
 /// The real stages with one injected difference.
@@ -188,18 +195,20 @@ impl Environment for Double {
     fn read(
         &self,
         bytes: &[u8],
-        limits: CheckedPackageReadLimits,
+        limits: fsl_package::V2ReadLimits,
         evidence: &CheckedPackageEvidence,
-    ) -> CheckedPackageDispatchResult {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<CheckedPackageDispatchResult, Stop> {
         let first = self.reads.get() == 0;
         self.reads.set(self.reads.get() + 1);
         if self.refuse_reads || (self.wrong_case_refusal && !first) {
-            return CheckedPackageDispatchResult::Refused(other_refusal());
+            return other_refusal(bounds, storage).map(CheckedPackageDispatchResult::Refused);
         }
         if let (true, Some(substitute)) = (first, &self.substitute_first_read) {
-            return RealEnvironment.read(substitute, limits, evidence);
+            return RealEnvironment.read(substitute, limits, evidence, bounds, storage);
         }
-        RealEnvironment.read(bytes, limits, evidence)
+        RealEnvironment.read(bytes, limits, evidence, bounds, storage)
     }
 
     fn check(
@@ -1207,9 +1216,14 @@ fn the_extreme_rationals_are_package_values() {
 
         let held = evidence(&request(kind, Corpus::None)).unwrap();
         let package = admitted(&files["checked-package.json"], &held);
+        let fixture = FixtureContext::new();
         let mut rational_literals = BTreeMap::new();
         for node in &package.resolved_graph().nodes {
-            let Some(literal) = node.body.literal_read() else {
+            let Some(literal) = node
+                .body
+                .literal_read(fixture.bounds(), fixture.storage())
+                .expect("literal reads within fixture bounds")
+            else {
                 continue;
             };
             if literal.kind != LiteralKind::Rational {
@@ -1257,7 +1271,10 @@ fn the_extreme_rationals_are_package_values() {
                         panic!("{kind}: each Rational bound is named")
                     };
                     assert_eq!(name.as_ref(), expected_name);
-                    let bound = value.literal_read().expect("the bound is a typed literal");
+                    let bound = value
+                        .literal_read(fixture.bounds(), fixture.storage())
+                        .expect("the bound reads within fixture bounds")
+                        .expect("the bound is a typed literal");
                     assert_eq!(
                         package.node_kind(bound.type_id),
                         Some(CheckedNodeKind::ScalarType(ScalarTypeForm::Integer))
@@ -1265,10 +1282,13 @@ fn the_extreme_rationals_are_package_values() {
                     let CheckedLiteralValue::Integer(value) = bound.value else {
                         panic!("{kind}: each Rational bound is an exact integer")
                     };
-                    value.to_string()
+                    value.fixture_to_string()
                 })
                 .collect();
-            rational_literals.insert(format!("{numerator}/{denominator}"), bounds);
+            rational_literals.insert(
+                format!("{}/{}", numerator.fixture_to_string(), denominator.fixture_to_string()),
+                bounds,
+            );
         }
         for (value, expected) in [
             ("-1/2", ratio_bounds),

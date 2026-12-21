@@ -3,7 +3,7 @@
 use super::check;
 use fsl_foundation::Code;
 use fsl_replay::spine::DependencyInput;
-use fsl_replay_base::test_support::prelude::fixture_integer_value;
+use fsl_replay_base::test_support::prelude::{fixture_integer_value, FixtureContext};
 use ix_trace_rs::trace;
 
 #[derive(Clone, Debug)]
@@ -46,7 +46,8 @@ impl Formula {
 #[test]
 #[trace("TC-053")]
 fn accepted_three_variable_guards_never_admit_an_absent_unwrap() {
-    use filament_exact::{OptionValue, Value, ValueType};
+    use filament_exact::{OptionValue, Outcome, Value, ValueType};
+    let fixture = FixtureContext::new();
     let atoms = [Formula::Present, Formula::A, Formula::B];
     let mut formulas = Vec::new();
     for x in &atoms {
@@ -113,13 +114,16 @@ fn accepted_three_variable_guards_never_admit_an_absent_unwrap() {
                             &[None]
                         };
                         for payload in payloads {
-                            let x = match payload {
-                                Some(value) => OptionValue::present(
-                                    ValueType::Integer,
-                                    Value::Integer(fixture_integer_value(i128::from(*value))),
-                                )
-                                .unwrap(),
-                                None => OptionValue::none(ValueType::Integer),
+                            let value = OptionValue::construct(
+                                ValueType::Integer,
+                                payload.map(|value| {
+                                    Value::Integer(fixture_integer_value(i128::from(value)))
+                                }),
+                                fixture.bounds(),
+                                fixture.storage(),
+                            );
+                            let Outcome::Completed(x) = value else {
+                                panic!("the guarded argument fits fixture bounds: {value:?}");
                             };
                             let expected = !formula.holds(present, a, b)
                                 || payload.is_some_and(|value| value > 0);
