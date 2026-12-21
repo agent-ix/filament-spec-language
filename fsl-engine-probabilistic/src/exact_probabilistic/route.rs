@@ -255,8 +255,8 @@ pub trait FundedProbability<'a>: ProbabilityFunding<'a> {
         &mut self,
         input: fsl_replay_base::probability_certificate::vocabulary::DigitalProductKeyInput,
         unit: &filament_exact::NodeKey,
-        true_sum: &filament_exact::Rational,
-        total_sum: &filament_exact::Rational,
+        true_sum: &super::item::Q,
+        total_sum: &super::item::Q,
         identity: IdentityLimits,
     ) -> Result<fsl_replay_base::product_action::ProbabilityProductKey, ModelKeyError>;
 

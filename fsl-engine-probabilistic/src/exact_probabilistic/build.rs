@@ -9,7 +9,7 @@ use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError, Undecid
 use std::collections::{BTreeMap, VecDeque};
 
 use super::item::ItemExec;
-use super::route::ProbabilityOperations;
+use super::route::{ProbabilityFunding, ProbabilityOperations};
 use filament_checked::model::probabilistic::CheckedPredicate;
 use filament_checked::model::task::Workload;
 use filament_exact::{Cancel, Identifier, ObjectReference, Value, ValueType};
