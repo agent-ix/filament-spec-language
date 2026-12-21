@@ -295,6 +295,7 @@ fn cancelling_a_long_run_claim_is_never_unbuilt() {
                     &engines,
                     vec![item],
                     cancel,
+                    &crate::route::TestRoot::with_cancel(cancel).exec(),
                     fsl_replay::CertificationPolicy::AdmitAny,
                     &mut output_admission,
                 )

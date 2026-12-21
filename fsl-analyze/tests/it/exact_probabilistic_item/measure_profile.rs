@@ -1634,10 +1634,12 @@ fn settle_mean_document(
     {
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         analyze_items(
             &Engines::fsl().unwrap(),
             vec![item],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -2687,10 +2689,12 @@ fn a_slack_mean_bound_emits_the_checked_policy_and_refuses_the_old_optimizer_pol
     let result = {
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         analyze_items(
             &Engines::fsl().unwrap(),
             vec![item],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -3301,6 +3305,7 @@ fn measure_and_vacuity_limits_settle_incomplete_without_certification() {
             );
             let mut output_admission =
                 crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+            let analysis_root = crate::route::TestRoot::new();
             analyze_items(
                 &engines,
                 vec![exact_probabilistic_item(
@@ -3308,7 +3313,8 @@ fn measure_and_vacuity_limits_settle_incomplete_without_certification() {
                     request,
                     crate::route::value_limits(),
                 )],
-                &Cancel::new(),
+                analysis_root.bounds().cancel(),
+                &analysis_root.exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -3339,7 +3345,7 @@ fn measure_and_vacuity_limits_settle_incomplete_without_certification() {
 
 #[trace("FR-1043-AC-10", "FR-203-AC-11")]
 #[test]
-fn vacuity_cancellation_at_the_checker_boundary_retains_its_typed_cause() {
+fn vacuity_cancellation_retains_its_typed_cause() {
     let world = World::new(&retry(&claim(
         "Q",
         "Steady",
@@ -3361,6 +3367,7 @@ fn vacuity_cancellation_at_the_checker_boundary_retains_its_typed_cause() {
                     crate::route::value_limits(),
                 )],
                 cancel,
+                &crate::route::TestRoot::with_cancel(cancel).exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -3376,40 +3383,25 @@ fn vacuity_cancellation_at_the_checker_boundary_retains_its_typed_cause() {
             certification: Certification::Certified
         }
     ));
-    for cutoff in [1] {
-        let slot = Arc::new(OnceLock::<Cancel>::new());
-        let weak = Arc::downgrade(&slot);
-        let polls = Arc::new(AtomicU32::new(0));
-        let seen = Arc::clone(&polls);
-        let cancel = Cancel::observing(move || {
-            if seen.fetch_add(1, Ordering::Relaxed) + 1 == cutoff {
-                weak.upgrade()
-                    .unwrap()
-                    .get()
-                    .unwrap()
-                    .cancel(CancelCause::Deadline);
-            }
-        });
-        slot.set(cancel.clone()).unwrap();
-        let stopped = run(&cancel);
-        let terminal = stopped
-            .terminal()
-            .unwrap_or_else(|| panic!("{:?}", stopped.settlement));
-        assert!(
-            matches!(
-                terminal.value().native_value(),
-                TerminalValue::Incomplete(IncompleteCause::Cancelled {
-                    source: CancelCause::Deadline
-                })
-            ),
-            "cutoff{cutoff}: {:?}",
-            stopped.settlement
-        );
-        assert!(terminal.exact_certificate_document().is_none());
-        assert!(
-            stopped.exact_probabilistic.is_none() && stopped.probabilistic_counterexample.is_none()
-        );
-    }
+    let fixture = FixtureContext::new().with_deadline();
+    let stopped = run(fixture.bounds().cancel());
+    let terminal = stopped
+        .terminal()
+        .unwrap_or_else(|| panic!("{:?}", stopped.settlement));
+    assert!(
+        matches!(
+            terminal.value().native_value(),
+            TerminalValue::Incomplete(IncompleteCause::Cancelled {
+                source: CancelCause::Deadline
+            })
+        ),
+        "{:?}",
+        stopped.settlement
+    );
+    assert!(terminal.exact_certificate_document().is_none());
+    assert!(
+        stopped.exact_probabilistic.is_none() && stopped.probabilistic_counterexample.is_none()
+    );
 }
 
 #[trace("TC-3152", "FR-1043-AC-9", "FR-202-AC-28")]

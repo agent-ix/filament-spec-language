@@ -1730,8 +1730,9 @@ fn the_limits_and_cancellation_stop_the_run() {
 
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
+    let fixture = FixtureContext::new().with_cancel(cancel);
     let run = world
-        .run_single(unsampled(), None, &cancel)
+        .run_single(unsampled(), None, fixture.bounds().cancel())
         .expect("not refused");
     let ExistentialOutcome::NoDecision {
         end: RunEnd::StoppedShared { cause, limit: None },

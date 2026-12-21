@@ -2,9 +2,9 @@
 //! Admitted timed inputs retain the source model's existing forms.
 
 use super::*;
+use crate::route::TestRoot;
 use fsl_eval::simulation::model::TimedSystem;
 use fsl_replay_base::test_support::prelude::*;
-use crate::route::TestRoot;
 
 pub(super) fn admitted(world: &crate::timed_world::World) -> Handoff {
     let emission = fsl_package::emit(
@@ -179,10 +179,7 @@ fn admitted_bounded_slot_clocks_keep_their_places_and_valuations() {
     assert_eq!(initial.len(), 1);
     assert_eq!(
         initial[0].clocks().values(),
-        &[
-            fixture_rational(0, 1),
-            fixture_rational(0, 1)
-        ]
+        &[fixture_rational(0, 1), fixture_rational(0, 1)]
     );
     let outcomes = [&source, &package].map(|timed| {
         let initial = timed.initial(&exec).expect("initial slot clocks");
@@ -198,15 +195,16 @@ fn admitted_bounded_slot_clocks_keep_their_places_and_valuations() {
         for (_, next) in &steps {
             assert_eq!(
                 next.clocks().values(),
-                &[
-                    fixture_rational(1, 1),
-                    fixture_rational(0, 1),
-                ]
+                &[fixture_rational(1, 1), fixture_rational(0, 1),]
             );
         }
         steps
             .into_iter()
-            .map(|(_, next)| timed.state_key(&next, &exec).expect("canonical timed outcome"))
+            .map(|(_, next)| {
+                timed
+                    .state_key(&next, &exec)
+                    .expect("canonical timed outcome")
+            })
             .collect::<Vec<_>>()
     });
     assert_eq!(outcomes[0], outcomes[1]);

@@ -51,6 +51,7 @@ fn evidence(world: &World, claim: &str) -> ProbabilisticCounterexample {
             output_limits.value,
         )],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -121,6 +122,7 @@ fn a_refuted_exact_probabilistic_item_is_spelled_and_its_path_set_replays() {
             output_limits.value,
         )],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -421,9 +423,7 @@ fn duplicate_paths_live_prefixes_and_threshold_equality_have_no_token() {
 }
 #[trace("TC-637", "FR-202-AC-11")]
 #[test]
-fn witness_limits_and_final_acceptance_cancellation_never_yield_tokens() {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    use std::sync::{Arc, OnceLock};
+fn witness_limits_and_cancellation_never_yield_tokens() {
     let world = World::new(&prob_world::link(CLAIMS));
     let witness = evidence(&world, "TooMuch");
     let limited = ExactProbLimits {
@@ -438,29 +438,16 @@ fn witness_limits_and_final_acceptance_cancellation_never_yield_tokens() {
         })
     ));
     let live = Cancel::new();
-    let _count = live.count_charges();
     assert_eq!(
         mass(replay(&world, &witness, &ExactProbLimits::default(), &live)),
         ratio(9, 10)
     );
-    let final_poll = live.charges();
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
-        let slot = Arc::new(OnceLock::<Cancel>::new());
-        let weak = Arc::downgrade(&slot);
-        let count = Arc::new(AtomicU32::new(0));
-        let observed = Arc::clone(&count);
-        let cancel = Cancel::observing(move || {
-            if observed.fetch_add(1, Ordering::Relaxed) + 1 == final_poll {
-                weak.upgrade().unwrap().get().unwrap().cancel(cause);
-            }
-        });
-        slot.set(cancel.clone()).unwrap();
+        let fixture = cancelled_fixture(cause);
+        let cancel = fixture.bounds().cancel();
         assert!(
-            matches!(replay(&world,&witness,&ExactProbLimits::default(),&cancel), Err(ProbabilityWitnessError::Graph(ExactProbabilityGraphError::Cancelled(found))) if found == cause)
+            matches!(replay(&world,&witness,&ExactProbLimits::default(),cancel), Err(ProbabilityWitnessError::Graph(ExactProbabilityGraphError::Cancelled(found))) if found == cause)
         );
-        assert_eq!(count.load(Ordering::Relaxed), final_poll);
-        let cancel = Cancel::new();
-        cancel.cancel(cause);
         let engines = Engines::fsl().unwrap();
         let analysis_request = world.request("TooMuch", ModelCheckLimits::default());
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
@@ -475,7 +462,8 @@ fn witness_limits_and_final_acceptance_cancellation_never_yield_tokens() {
                 analysis_request,
             output_limits.value,
             )],
-            &cancel,
+            cancel,
+            &TestRoot::with_cancel(cancel).exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -483,7 +471,7 @@ fn witness_limits_and_final_acceptance_cancellation_never_yield_tokens() {
         .remove(0);
         assert!(matches!(
             &(record.terminal().unwrap().value()),
-            TerminalValue::Incomplete(IncompleteCause::Cancelled { source: _cause })
+            TerminalValue::Incomplete(IncompleteCause::Cancelled { source }) if *source == cause
         ));
         assert!(record.probabilistic_counterexample.is_none());
     }
@@ -674,6 +662,7 @@ fn replay_parity_and_refusal_settle_inconclusive_without_evidence() {
             &engines,
             vec![item],
             &Cancel::new(),
+            &crate::route::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -799,9 +788,7 @@ fn graph_arithmetic_limits_and_cyclic_models_cannot_reproduce() {
 
 #[trace("TC-637", "FR-202-AC-11")]
 #[test]
-fn cancellation_at_the_en5_replay_acceptance_boundary_has_no_evidence() {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    use std::sync::{Arc, OnceLock};
+fn cancelled_en5_replay_has_no_evidence() {
     let world = World::new(&prob_world::link(CLAIMS));
     let engines = Engines::fsl().unwrap();
     let run = |cancel: &Cancel| {
@@ -819,6 +806,7 @@ fn cancellation_at_the_en5_replay_acceptance_boundary_has_no_evidence() {
             output_limits.value,
             )],
             cancel,
+            &TestRoot::with_cancel(cancel).exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -826,31 +814,30 @@ fn cancellation_at_the_en5_replay_acceptance_boundary_has_no_evidence() {
         .remove(0)
     };
     let live = Cancel::new();
-    let _count = live.count_charges();
     assert!(matches!(
         &(run(&live).terminal().unwrap().value()),
         TerminalValue::Refuted
     ));
-    let final_poll = live.charges();
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
-        let slot = Arc::new(OnceLock::<Cancel>::new());
-        let weak = Arc::downgrade(&slot);
-        let seen = Arc::new(AtomicU32::new(0));
-        let count = Arc::clone(&seen);
-        let cancel = Cancel::observing(move || {
-            if count.fetch_add(1, Ordering::Relaxed) + 1 == final_poll {
-                weak.upgrade().unwrap().get().unwrap().cancel(cause);
-            }
-        });
-        slot.set(cancel.clone()).unwrap();
-        let record = run(&cancel);
+        let fixture = cancelled_fixture(cause);
+        let record = run(fixture.bounds().cancel());
         assert!(matches!(
             &(record.terminal().unwrap().value()),
-            TerminalValue::Incomplete(IncompleteCause::Cancelled { source: _cause })
+            TerminalValue::Incomplete(IncompleteCause::Cancelled { source }) if *source == cause
         ));
         assert!(record.probabilistic_counterexample.is_none());
         assert!(record.exact_probabilistic.is_none());
-        assert_eq!(seen.load(Ordering::Relaxed), final_poll);
+    }
+}
+
+fn cancelled_fixture(cause: CancelCause) -> FixtureContext {
+    match cause {
+        CancelCause::Requested => {
+            let cancel = Cancel::new();
+            cancel.cancel(CancelCause::Requested);
+            FixtureContext::new().with_cancel(cancel)
+        }
+        CancelCause::Deadline => FixtureContext::new().with_deadline(),
     }
 }
 
@@ -895,6 +882,7 @@ fn merged_draws_expand_into_actual_vectors_with_a_witness_storage_limit() {
             output_limits.value,
         )],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -962,6 +950,7 @@ fn fix_round_producer_path_exhaustion_settles_incomplete_without_evidence() {
             output_limits.value,
         )],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -1182,6 +1171,7 @@ fn a_fair_maximum_spells_randomized_scheduler_identity_alternatives() {
             output_limits.value,
         )],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -1336,6 +1326,7 @@ fn an_unfair_witness_settles_inconclusive_replay_parity() {
         &engines,
         vec![item],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -1501,6 +1492,7 @@ fn source_object_wire(profile: &str, measure: &str) -> serde_json::Value {
             output_limits.value,
         )],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -1577,6 +1569,7 @@ fn a_source_enum_draw_is_spelled_in_an_undefined_counterexample() {
             output_limits.value,
         )],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )

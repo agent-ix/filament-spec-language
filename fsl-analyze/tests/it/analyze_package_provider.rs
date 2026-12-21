@@ -8,12 +8,13 @@
 use fsl_semantics::check::capability_wire;
 use std::sync::{Arc, Mutex};
 
-use filament_exact::{Integer, Value};
+use filament_exact::Value;
 use fsl_analyze::analyze::{BackendTool, Engine};
 use fsl_analyze::provider::{
     ExternalProvider, ProviderPluginInput, ProviderRequest, ProviderVerdict,
 };
 use fsl_route::Mode;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_integer_value, fixture_storage};
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
 
@@ -40,6 +41,23 @@ struct Spy {
     seen: Arc<Mutex<Vec<Json>>>,
 }
 
+fn copy_verdict(verdict: &ProviderVerdict) -> ProviderVerdict {
+    match verdict {
+        ProviderVerdict::Proved => ProviderVerdict::Proved,
+        ProviderVerdict::Unknown => ProviderVerdict::Unknown,
+        ProviderVerdict::Refuted { counterexample } => ProviderVerdict::Refuted {
+            counterexample: counterexample.iter().map(|value| {
+                value.checked_copy(fixture_bounds(), fixture_storage())
+                    .expect("the fixture assignment fits")
+            }).collect(),
+        },
+        ProviderVerdict::RefutedUnusable { reason } => ProviderVerdict::RefutedUnusable {
+            reason: *reason,
+        },
+        other => panic!("unexpected fixture verdict {other:?}"),
+    }
+}
+
 impl ExternalProvider for Spy {
     fn settle(
         &self,
@@ -55,7 +73,7 @@ impl ExternalProvider for Spy {
                 .lock()
                 .expect("the spy's log")
                 .push(serde_json::to_value(request).expect("the request serializes"));
-            let answers = answers(request, vec![self.verdict.clone(); request.items().len()]);
+            let answers = answers(request, request.items().iter().map(|_| copy_verdict(&self.verdict)));
             match self.diagnostic.as_ref() {
                 Some(diagnostic) => answers
                     .into_iter()
@@ -135,7 +153,7 @@ fn both(
 ) -> (Outcome, Outcome) {
     let body = format!("{declarations}{}", bounded());
     let ws = Workspace::new(name);
-    let (engine, seen) = spy(verdict.clone());
+    let (engine, seen) = spy(copy_verdict(verdict));
     let source = analyze_with_providers(&counter_request(&ws, &body, items.clone()), vec![engine]);
     let source = Outcome {
         run: source,
@@ -143,7 +161,7 @@ fn both(
     };
     let (members, _) = package_selection(&ws, &request_members(Some(items.clone())));
     let document = json!({"format": "native-analyze/1", "request": members});
-    let (engine, seen) = spy(verdict.clone());
+    let (engine, seen) = spy(copy_verdict(verdict));
     let package = analyze_with_providers(
         &ws.write("analyze-package.json", document.to_string().as_bytes()),
         vec![engine],
@@ -160,7 +178,7 @@ fn both_contract(name: &str, items: &Json, verdict: &ProviderVerdict) -> (Outcom
     let body = bounded();
     let ws = Workspace::new(name);
     let capability = filament_checked::model::capability::Capability::OperationContract;
-    let (engine, seen) = spy_for(verdict.clone(), capability);
+    let (engine, seen) = spy_for(copy_verdict(verdict), capability);
     let source = analyze_with_providers(&counter_request(&ws, &body, items.clone()), vec![engine]);
     let source = Outcome {
         run: source,
@@ -168,7 +186,7 @@ fn both_contract(name: &str, items: &Json, verdict: &ProviderVerdict) -> (Outcom
     };
     let (members, _) = package_selection(&ws, &request_members(Some(items.clone())));
     let document = json!({"format": "native-analyze/1", "request": members});
-    let (engine, seen) = spy_for(verdict.clone(), capability);
+    let (engine, seen) = spy_for(copy_verdict(verdict), capability);
     let package = analyze_with_providers(
         &ws.write("analyze-package.json", document.to_string().as_bytes()),
         vec![engine],
@@ -197,7 +215,7 @@ fn assert_parity(name: &str, declarations: &str, items: &Json, verdict: &Provide
 }
 
 fn integer(n: i128) -> Value {
-    Value::Integer(Integer::from(n))
+    Value::Integer(fixture_integer_value(n))
 }
 
 fn item(claim: &str) -> Json {
@@ -984,13 +1002,16 @@ mod admitted_real_cg {
                         match check_value_target(
                             target,
                             std::num::NonZeroU64::new(1000).unwrap(),
-                            cancel,
+                            &mut crate::route::TestRoot::with_cancel(cancel).exec(),
                         )
                         .expect("the fixture has finite native parameter domains")
                         {
                             ValueOutcome::Proved { .. } => ProviderVerdict::Proved,
                             ValueOutcome::Refuted(found) => ProviderVerdict::Refuted {
-                                counterexample: found.assignment().to_vec(),
+                                counterexample: found.assignment().iter().map(|value| {
+                                    value.checked_copy(fixture_bounds(), fixture_storage())
+                                        .expect("the native assignment fits the fixture")
+                                }).collect(),
                             },
                             other => panic!(
                             "the real native checker must decide the bounded fixture: {other:?}"

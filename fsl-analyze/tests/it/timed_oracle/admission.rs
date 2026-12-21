@@ -137,6 +137,7 @@ fn settle(world: &World, claim: &str) -> (AnalyzeRecord, fsl_foundation::budget:
         &engines,
         vec![item],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -294,6 +295,7 @@ fn unbounded_mixed_stop_keeps_original_instancing_and_cancel_precedence() {
                 output_limits.value,
             )],
             cancel,
+            &crate::route::TestRoot::with_cancel(cancel).exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -335,9 +337,8 @@ fn unbounded_mixed_stop_keeps_original_instancing_and_cancel_precedence() {
         "{diagnostic:?}"
     );
     assert_eq!(record.region_cause, None);
-    let cancel = Cancel::new();
-    cancel.cancel(filament_exact::CancelCause::Deadline);
-    let record = run(&world, world.request(), &cancel);
+    let fixture = FixtureContext::new().with_deadline();
+    let record = run(&world, world.request(), fixture.bounds().cancel());
     assert!(matches!(
         record.terminal().expect("cancellation record").value(),
         TerminalValue::Incomplete(IncompleteCause::Cancelled {
@@ -419,6 +420,7 @@ fn an_unbuilt_route_over_no_initial_state_settles_no_initial_state() {
         &Engines::fsl().expect("the linked engines are admitted"),
         vec![item],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -559,6 +561,7 @@ fn a_missing_universe_of_either_claim_type_precedes_the_other_types_outcome() {
                 output_limits.value,
             )],
             &Cancel::new(),
+            &crate::route::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -574,7 +577,7 @@ fn a_missing_universe_of_either_claim_type_precedes_the_other_types_outcome() {
         let checker = fsl_replay::ProbabilityCheckSubject::from_checked(
             &world.package,
             input,
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the subject admits");
         let item = claim_identity(claim).expect("the claim's identity");
@@ -648,6 +651,7 @@ fn an_unbuilt_on_each_route_settles_its_instancing_outcome_first() {
                 output_limits.value,
             )],
             &Cancel::new(),
+            &crate::route::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )

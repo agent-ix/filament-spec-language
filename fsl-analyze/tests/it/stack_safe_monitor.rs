@@ -8,9 +8,10 @@
 //! quietly.
 
 use filament_checked::construct;
-use filament_checked::model::temporal::{FormulaNode, FormulaNodeId};
+use filament_checked::model::temporal::{CheckedInterval, FormulaNode, FormulaNodeId};
+use filament_semantic_value::bound::TimedInterval;
 use fsl_analyze::monitor_entries::{render, spec_from_plan, EntrySpec, Expr};
-use fsl_replay::{MonitorProgram, SubformulaId, TimedMonitorPlan};
+use fsl_replay::{MonitorAtom, MonitorProgram, SubformulaId, TimedMonitorPlan};
 use fsl_replay_base::test_support::{FixtureCheckedCopy, FixtureContext};
 use ix_trace_rs::trace;
 
@@ -59,6 +60,30 @@ fn rebuilt(
     temporal: usize,
     operand: usize,
 ) -> TimedMonitorPlan {
+    let fixture = FixtureContext::new();
+    let copy_interval = |interval: &Option<CheckedInterval>| {
+        interval.as_ref().map(|interval| match interval {
+            CheckedInterval::Steps(steps) => CheckedInterval::Steps(*steps),
+            CheckedInterval::Timed(timed) => {
+                let copied = match timed.upper() {
+                    Some(upper) => TimedInterval::new(
+                        timed.lower().fixture_copy(),
+                        timed.lower_closed(),
+                        upper.fixture_copy(),
+                        timed.upper_closed(),
+                        fixture.bounds(),
+                        fixture.storage(),
+                    ),
+                    None => TimedInterval::unbounded(
+                        timed.lower().fixture_copy(),
+                        timed.lower_closed(),
+                        fixture.bounds(),
+                    ),
+                };
+                CheckedInterval::Timed(copied.expect("the fixture interval readmits"))
+            }
+        })
+    };
     let program = plan.program();
     let arena = program.evaluator_formula().nodes();
     let (old, node) = arena
@@ -71,7 +96,7 @@ fn rebuilt(
                 index,
                 FormulaNode::Unary {
                     operator: *operator,
-                    interval: interval.clone(),
+                    interval: copy_interval(interval),
                     operand: id(operand),
                 },
             )),
@@ -87,13 +112,33 @@ fn rebuilt(
         }
     };
     let formula = construct::checked_formula(nodes, id(root));
+    let source = program.formula();
+    let source = construct::checked_formula(
+        source.nodes().iter().map(|node| match node {
+            FormulaNode::Holds => FormulaNode::Holds,
+            FormulaNode::Unary { operator, interval, operand } => FormulaNode::Unary {
+                operator: *operator,
+                interval: copy_interval(interval),
+                operand: *operand,
+            },
+            other => panic!("unexpected deadline formula node {other:?}"),
+        }).collect(),
+        source.root(),
+    );
     let program = MonitorProgram::new(
         SubformulaId::new(root),
-        program.formula().clone(),
+        source,
         formula,
         program.activation(),
-        program.atoms().to_vec(),
-        program.guard().map(|(body, slots)| (body.clone(), slots)),
+        program.atoms().iter().map(|atom| MonitorAtom::new(
+            atom.id(),
+            atom.body().checked_copy(fixture.bounds(), fixture.storage()).expect("the deadline atom copies"),
+            atom.slots(),
+        )).collect(),
+        program.guard().map(|(body, slots)| (
+            body.checked_copy(fixture.bounds(), fixture.storage()).expect("the deadline guard copies"),
+            slots,
+        )),
     );
     TimedMonitorPlan::new(
         plan.subject().clone(),

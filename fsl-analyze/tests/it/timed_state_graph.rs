@@ -562,7 +562,7 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
     let zones = fsl_analyze::zone_check::explore_timed_state_graph(
         &timed,
         fsl_analyze::zone_check::ZoneCheckLimits::default(),
-        &filament_exact::Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     );
     let zones = zones.expect("the zone graph keeps the undefined finding");
     assert_eq!(zones.undefined.len(), 1, "{zones:?}");
@@ -608,7 +608,7 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
         claim,
         Some(&over),
         fsl_analyze::zone_check::ZoneCheckLimits::default(),
-        &filament_exact::Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("decide the claim over the graph");
     assert!(
@@ -642,7 +642,7 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
             claim,
             Some(&over),
             fsl_analyze::zone_check::ZoneCheckLimits::default(),
-            &filament_exact::Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
         .unwrap_or_else(|error| panic!("decide {name}: {error:?}"));
         assert!(
@@ -676,7 +676,7 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
         never,
         Some(&never_over),
         fsl_analyze::zone_check::ZoneCheckLimits::default(),
-        &filament_exact::Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("decide the earlier trap");
     assert!(
@@ -709,7 +709,7 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
         undefined_target,
         Some(&target_over),
         fsl_analyze::zone_check::ZoneCheckLimits::default(),
-        &filament_exact::Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("decide the undefined predicate");
     assert!(
@@ -773,7 +773,7 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
         &timed,
         10_000,
         100_000,
-        &filament_exact::Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     );
     let digital = digital.expect("the digital graph keeps the undefined finding");
     assert!(!digital.undefined.is_empty(), "{digital:?}");
@@ -829,7 +829,7 @@ fn timed_state_graph_routes_retain_undefined_terminal_readings() {
     let zones = fsl_analyze::zone_check::explore_timed_state_graph(
         &timed,
         fsl_analyze::zone_check::ZoneCheckLimits::default(),
-        &filament_exact::Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("zone exploration retains the terminal undefined reading");
     assert!(
@@ -875,7 +875,7 @@ fn timed_state_graph_routes_retain_undefined_terminal_readings() {
         claim,
         Some(&over),
         fsl_analyze::zone_check::ZoneCheckLimits::default(),
-        &filament_exact::Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("decide the claim over terminal undefined evidence");
     assert!(
@@ -887,7 +887,7 @@ fn timed_state_graph_routes_retain_undefined_terminal_readings() {
         &timed,
         10_000,
         100_000,
-        &filament_exact::Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("digital exploration retains the terminal undefined reading");
     assert!(
@@ -938,7 +938,7 @@ fn timed_state_graph_routes_refute_an_undefined_state_constraint() {
     let zones = fsl_analyze::zone_check::explore_timed_state_graph(
         &timed,
         fsl_analyze::zone_check::ZoneCheckLimits::default(),
-        &filament_exact::Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("zone exploration reaches the undefined constraint state");
     let claim = world
@@ -975,7 +975,7 @@ fn timed_state_graph_routes_refute_an_undefined_state_constraint() {
         Some(&over),
         Some("C"),
         fsl_analyze::zone_check::ZoneCheckLimits::default(),
-        &filament_exact::Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("decide the selected constraint");
     assert!(
@@ -988,7 +988,7 @@ fn timed_state_graph_routes_refute_an_undefined_state_constraint() {
         &timed,
         10_000,
         100_000,
-        &filament_exact::Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("digital exploration reaches the undefined constraint state");
     assert!(digital.nodes.iter().any(|node| {
@@ -1323,7 +1323,7 @@ fn settle_over_base_with(
             invocation: None,
         },
         &crate::analyze_cli_support::Fr290,
-        &filament_exact::Cancel::new(),
+        &Cancel::new(),
     )
 }
 
@@ -1882,7 +1882,6 @@ fn decide_listing(
     fsl_replay::ZoneCertificateVerdict,
     Option<fsl_replay::StateGraphCertificateDecision>,
 ) {
-    use filament_exact::{Cancel, Integer};
     use fsl_analyze::zone_check::{explore_timed_state_graph, Bound, ZoneCheckLimits};
     use fsl_eval::simulation::model::TimedSystem;
     use fsl_route::deadlock::{ItemObligation, ObligationKind};
@@ -1895,8 +1894,12 @@ fn decide_listing(
     let system = world.system();
     let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
         .expect("timed subject");
-    let graph = explore_timed_state_graph(&timed, ZoneCheckLimits::default(), &Cancel::new())
-        .expect("closed graph");
+    let graph = explore_timed_state_graph(
+        &timed,
+        ZoneCheckLimits::default(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("closed graph");
     // Phase 0 holds every time up to 1 ms, in units of 1 ms.
     for clock in 1..3 {
         assert_eq!(
@@ -1983,7 +1986,7 @@ fn decide_listing(
             ),
             reductions: Default::default(),
         },
-        scale: Integer::one(),
+        scale: fixture_integer_value(1),
         lu_bounds: fsl_replay::LuBounds {
             lower: vec![
                 Some(fixture_integer_value(10)),
@@ -2035,7 +2038,7 @@ fn decide_listing(
             max_certificate_edges,
             ..fsl_replay::CertificateCheckLimits::default()
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .map(|checked| checked.into_observations())
     .expect("a checked certificate")
@@ -2142,7 +2145,6 @@ fn the_checker_decides_unique_path_and_possible_on_valuations() {
 #[trace("TC-2412", "FSpec-FR-712-AC-10")]
 #[test]
 fn the_decision_lists_whole_nodes_of_e_p_and_a_trapped_node() {
-    use filament_exact::Cancel;
     use fsl_analyze::zone_check::{
         decide_timed_state_graph, explore_timed_state_graph, TimedStateGraphDecision,
         ZoneCheckLimits,
@@ -2157,8 +2159,12 @@ fn the_decision_lists_whole_nodes_of_e_p_and_a_trapped_node() {
     let system = world.system();
     let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
         .expect("timed subject");
-    let graph = explore_timed_state_graph(&timed, ZoneCheckLimits::default(), &Cancel::new())
-        .expect("closed graph");
+    let graph = explore_timed_state_graph(
+        &timed,
+        ZoneCheckLimits::default(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("closed graph");
     assert_eq!((graph.nodes.len(), graph.edges.len()), (3, 2));
     let claim = world
         .package
@@ -2186,7 +2192,7 @@ fn the_decision_lists_whole_nodes_of_e_p_and_a_trapped_node() {
         claim,
         Some(&over),
         ZoneCheckLimits::default(),
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("decided");
     let TimedStateGraphDecision::Refuted {
@@ -2218,7 +2224,6 @@ fn the_decision_lists_whole_nodes_of_e_p_and_a_trapped_node() {
 #[trace("TC-2412", "FR-852-AC-33")]
 #[test]
 fn a_budget_the_graph_fills_stops_the_decision() {
-    use filament_exact::Cancel;
     use fsl_analyze::zone_check::{
         decide_timed_state_graph, explore_timed_state_graph, ZoneCheckLimit, ZoneCheckLimits,
         ZoneCheckRefusal, ZoneStop,
@@ -2271,10 +2276,17 @@ fn a_budget_the_graph_fills_stops_the_decision() {
         ),
     ] {
         let graph =
-            explore_timed_state_graph(&timed, limits, &Cancel::new()).expect("the graph fits");
+            explore_timed_state_graph(&timed, limits, &mut crate::route::TestRoot::new().exec())
+                .expect("the graph fits");
         assert_eq!((graph.nodes.len(), graph.edges.len()), (3, 2));
-        let decided =
-            decide_timed_state_graph(&timed, &graph, claim, Some(&over), limits, &Cancel::new());
+        let decided = decide_timed_state_graph(
+            &timed,
+            &graph,
+            claim,
+            Some(&over),
+            limits,
+            &mut crate::route::TestRoot::new().exec(),
+        );
         assert!(matches!(
             decided,
             Err(ZoneCheckRefusal::Stopped(ZoneStop::LimitReached(actual))) if actual == limit
@@ -2299,7 +2311,6 @@ fn a_budget_the_graph_fills_stops_the_decision() {
 #[trace("TC-2412", "FR-852-AC-33")]
 #[test]
 fn the_producer_charges_each_pair_a_subtraction_reads() {
-    use filament_exact::Cancel;
     use fsl_analyze::zone_check::{
         decide_timed_state_graph, explore_timed_state_graph, ZoneCheckLimit, ZoneCheckLimits,
         ZoneCheckRefusal, ZoneStop,
@@ -2316,8 +2327,12 @@ fn the_producer_charges_each_pair_a_subtraction_reads() {
     let system = world.system();
     let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
         .expect("timed subject");
-    let graph = explore_timed_state_graph(&timed, ZoneCheckLimits::default(), &Cancel::new())
-        .expect("closed graph");
+    let graph = explore_timed_state_graph(
+        &timed,
+        ZoneCheckLimits::default(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("closed graph");
     let claim = world
         .package
         .checked()
@@ -2343,7 +2358,14 @@ fn the_producer_charges_each_pair_a_subtraction_reads() {
             max_symbolic_transitions: budget,
             ..ZoneCheckLimits::default()
         };
-        decide_timed_state_graph(&timed, &graph, claim, Some(&over), limits, &Cancel::new())
+        decide_timed_state_graph(
+            &timed,
+            &graph,
+            claim,
+            Some(&over),
+            limits,
+            &mut crate::route::TestRoot::new().exec(),
+        )
     };
     assert!(decide(TOTAL).is_ok());
     assert!(matches!(
@@ -2405,7 +2427,7 @@ fn trap_and_pair_decision(guard: &str) -> fsl_analyze::zone_check::TimedStateGra
     let graph = fsl_analyze::zone_check::explore_timed_state_graph(
         &timed,
         limits,
-        &filament_exact::Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the zone graph is explored");
     let claim = world
@@ -2441,7 +2463,7 @@ fn trap_and_pair_decision(guard: &str) -> fsl_analyze::zone_check::TimedStateGra
         claim,
         Some(&over),
         limits,
-        &filament_exact::Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the claim is decided")
 }
@@ -2535,7 +2557,7 @@ fn pair_order_decision(
     let graph = fsl_analyze::zone_check::explore_timed_state_graph(
         &timed,
         limits,
-        &filament_exact::Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the zone graph is explored");
     let claim = world
@@ -2571,7 +2593,7 @@ fn pair_order_decision(
         claim,
         Some(&over),
         limits,
-        &filament_exact::Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the claim is decided")
 }
@@ -2879,7 +2901,7 @@ fn fr852_gap_analyze(_name: &str, source: &str, items: Value) -> Fr852GapRun {
                     form: &form,
                     method,
                 },
-                &filament_exact::Cancel::new(),
+                &Cancel::new(),
                 &mut output_admission,
             )
             .expect("the state-graph analysis request admits its output")
@@ -3220,7 +3242,7 @@ fn fr852_gap_zone_decision_distinguishes_terminal_and_constraint_loci() {
         let zones = fsl_analyze::zone_check::explore_timed_state_graph(
             &timed,
             fsl_analyze::zone_check::ZoneCheckLimits::default(),
-            &filament_exact::Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("zone exploration reaches the undefined state");
         let claim = world
@@ -3258,7 +3280,7 @@ fn fr852_gap_zone_decision_distinguishes_terminal_and_constraint_loci() {
             Some(&over),
             constraint,
             fsl_analyze::zone_check::ZoneCheckLimits::default(),
-            &filament_exact::Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("decide the state-graph item");
         let fsl_analyze::zone_check::TimedStateGraphDecision::Undefined { reading, .. } = decision

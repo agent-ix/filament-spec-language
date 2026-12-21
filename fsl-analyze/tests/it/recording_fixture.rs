@@ -11,7 +11,7 @@ use fsl_eval::simulation::protocol::{
 };
 use fsl_eval::simulation::TransitionSystem;
 use fsl_replay::{RuntimeValuePath, ValuePathSubject};
-use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, FixtureContext};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
@@ -408,11 +408,13 @@ pub(crate) fn native_prefix_step(
     transition: &ProtocolTransition,
     next: &ProtocolState<Sc>,
 ) -> Option<Value> {
+    let bounds = native_fixture_bounds(system);
+    let exec = fsl_replay_spine::route::route_ctx(&bounds, crate::route::storage());
     let key = system
         .encoded_state_key(
             next,
             system.identity_limits(),
-            &crate::route::TestRoot::new().exec(),
+            &exec,
         )
         .ok()?;
     let mut step = json!({
@@ -426,6 +428,13 @@ pub(crate) fn native_prefix_step(
         step["send_record"] = fsl_replay::shared_wire::protocol_send_record_wire(send)?;
     }
     Some(step)
+}
+
+fn native_fixture_bounds(system: &ProtocolSystem<'_, Sc>) -> filament_exact::Bounds {
+    match system.model().input().reference_budget() {
+        Some((owner, _)) => owner.lock().expect("original native owner").bounds().clone(),
+        None => FixtureContext::new().bounds().clone(),
+    }
 }
 
 /// Supply the required recording selection and caller root without replacing

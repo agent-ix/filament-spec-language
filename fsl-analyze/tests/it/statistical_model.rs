@@ -638,6 +638,7 @@ fn a_candidate_stop_and_a_cancelled_request_settle_incomplete() {
 
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Requested);
+    let fixture = FixtureContext::new().with_cancel(cancel);
     let cancelled = check_sampled(
         sampled_request(
             &local_claim,
@@ -648,7 +649,7 @@ fn a_candidate_stop_and_a_cancelled_request_settle_incomplete() {
             StatisticalLimits::default(),
         ),
         &mut TraceSampler::new(TracePattern::AlwaysHolds),
-        &Numbers::under(TestRoot::with_cancel(&cancel).bounds(), fixture_storage()),
+        &Numbers::under(fixture.bounds(), fixture.storage()),
     )
     .expect("the cancelled request retains its cause");
     assert!(matches!(
@@ -1188,13 +1189,13 @@ fn warm_model_sample_observes_cancellation_before_its_cached_read() {
             (1, ModelSampleEvent::Evaluating) => {
                 // Trace 0 populated the predicate cache. The zero-horizon
                 // trace 1 reads the same position without another expansion.
+                assert_eq!(observed_cancel.cause(), None);
                 observed_cancel.cancel(CancelCause::Requested);
-                assert_eq!(observed_cancel.tripped(), None);
             }
             (1, ModelSampleEvent::Finished) => {
                 // The cache read must observe the request before delivering
                 // its result to the merger, which may complete a decision.
-                assert_eq!(observed_cancel.tripped(), Some(CancelCause::Requested));
+                assert_eq!(observed_cancel.cause(), Some(CancelCause::Requested));
             }
             _ => {}
         },
@@ -4232,6 +4233,7 @@ fn exact_outcome(world: &crate::timed_world::World, name: &str) -> String {
         &engines,
         vec![item],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::RequireCertified,
         &mut output_admission,
     )
@@ -6059,6 +6061,7 @@ mod time_window_exact {
             &engines,
             vec![item],
             &Cancel::new(),
+            &crate::route::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )

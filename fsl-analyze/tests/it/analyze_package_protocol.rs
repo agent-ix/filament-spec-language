@@ -3,6 +3,7 @@
 //! source-checked package and its admitted handoff bytes.
 
 use crate::fill::CellStarts as _;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::FixtureCheckedCopy};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -269,6 +270,7 @@ fn package_protocol_graph_with_snapshot<M: crate::fill::Explored + Clone>(
         &bare,
         &documents.packages,
         ModelNormalizationLimits::default(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
     )
     .expect("package model");
     let mut model = crate::fill::model_subject(
@@ -298,6 +300,7 @@ fn package_protocol_graph_with_snapshot<M: crate::fill::Explored + Clone>(
         ModelSystem::new(source.model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("source model"),
         &source,
         memory.clone(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("source roles");
     if let Some(bound) = max_live_instances {
@@ -316,6 +319,7 @@ fn package_protocol_graph_with_snapshot<M: crate::fill::Explored + Clone>(
         ModelSystem::new(package.model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("package model"),
         &package,
         memory,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("package roles");
     if let Some(bound) = max_live_instances {
@@ -641,7 +645,9 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
             subject.model.simulation.clone(),
             &subject.protocol,
             &subject.over,
+            &mut crate::route::TestRoot::new().exec(),
         )
+        .expect("the checked protocol reference admission fits")
         .expect("the checked protocol subject"),
         roles: subject
             .roles
@@ -667,7 +673,6 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        &filament_exact::Cancel::new(),
         &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the real deadlock checks");
@@ -762,9 +767,9 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
         crate::model_settle_support::envelope_at(payload, node.clone(), occurrence.clone())
     };
     let legitimate = crate::model_intake_support::replay_protocol_trace(
-        wire.clone(),
+        wire.fixture_copy(),
         &trace_subject,
-        &envelope(valid.clone()),
+        &envelope(valid.fixture_copy()),
         None,
         ReplayLimits::default(),
     )
@@ -774,7 +779,7 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
         ModelTraceObservation::Reproduced { .. }
     ));
     let forged = [other, unknown].map(|replacement| {
-        let mut payload = valid.clone();
+        let mut payload = valid.fixture_copy();
         payload.prefix[at].transition = replacement;
         payload
     });
@@ -793,9 +798,14 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
         snapshots: &documents.snapshots,
         limits: &fsl_replay::CallerLimits::default(),
     };
-    let wire_replay =
-        fsl_replay::replay_protocol_wire(&wire_source, &trace_subject, &wire_payload, &occurrence)
-            .expect("wire replay reconstructs the actual typed actor");
+    let wire_replay = fsl_replay::replay_protocol_wire(
+        &wire_source,
+        &trace_subject,
+        &wire_payload,
+        &occurrence,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("wire replay reconstructs the actual typed actor");
     assert!(matches!(
         wire_replay.settlement(),
         ModelTraceObservation::Reproduced { .. }
@@ -818,9 +828,9 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
         .iter()
         .map(|payload| {
             refuse(crate::model_intake_support::replay_protocol_trace(
-                wire.clone(),
+                wire.fixture_copy(),
                 &trace_subject,
-                &envelope(payload.clone()),
+                &envelope(payload.fixture_copy()),
                 None,
                 ReplayLimits::default(),
             ))
@@ -838,7 +848,7 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
     let replay_package = |payload| {
         replay_protocol_trace_from_package(
             fsl_replay::ReplayRequestInput {
-                wire: package_wire.clone(),
+                wire: package_wire.fixture_copy(),
                 packages: &packages,
             },
             HandoffSupply {
@@ -852,7 +862,7 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
             fsl_replay::ReplayControls {
                 reference_budget: None,
                 replay_limits: ReplayLimits::default(),
-                cancel: &replay_cancel,
+                ctx: &mut crate::route::TestRoot::with_cancel(&replay_cancel).exec(),
             },
         )
     };
@@ -2437,7 +2447,10 @@ fn copy_capacity_subject<'a>(
     fsl_eval::model_subject::ProtocolSubject {
         model: fsl_eval::model_subject::ModelSubject {
             simulation: subject.model.simulation.clone(),
-            proof_bounds: subject.model.proof_bounds.clone(),
+            proof_bounds: subject.model.proof_bounds.iter().map(|bound| {
+                bound.checked_copy(fixture_bounds(), fixture_storage())
+                    .expect("fixture proof bound copies")
+            }).collect(),
         },
         protocol: subject.protocol.clone(),
         over: subject.over.clone(),
@@ -2505,6 +2518,7 @@ fn with_capacity_subjects(
         &bare,
         &documents.packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
     )
     .expect("native input");
     let mut package = copy_capacity_subject(&source);
@@ -2543,7 +2557,6 @@ fn capacity_outcome(
             limits: fsl_replay::ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        &filament_exact::Cancel::new(),
         &mut crate::route::TestRoot::new().exec(),
     )
 }
@@ -2751,7 +2764,7 @@ fn package_symbolic_capacity_replay_readmits_the_recorded_binding() {
         let replay = |subject: &fsl_replay::ProtocolTraceSubject| {
             fsl_replay::replay_protocol_trace_from_package(
                 fsl_replay::ReplayRequestInput {
-                    wire: wire.clone(),
+                    wire: wire.fixture_copy(),
                     packages: &packages,
                 },
                 fsl_replay::HandoffSupply {
@@ -2766,7 +2779,7 @@ fn package_symbolic_capacity_replay_readmits_the_recorded_binding() {
                 fsl_replay::ReplayControls {
                     reference_budget: None,
                     replay_limits: fsl_replay::ReplayLimits::default(),
-                    cancel: &replay_cancel,
+                    ctx: &mut crate::route::TestRoot::with_cancel(&replay_cancel).exec(),
                 },
             )
         };
@@ -2891,7 +2904,7 @@ fn protocol_replay_over_an_unbounded_root_requires_a_bound_on_both_routes() {
             max_live_instances: None,
         };
         let from_source = crate::model_intake_support::replay_protocol_trace(
-            wire.clone(),
+            wire.fixture_copy(),
             &subject,
             &envelope,
             None,
@@ -2919,7 +2932,7 @@ fn protocol_replay_over_an_unbounded_root_requires_a_bound_on_both_routes() {
             fsl_replay::ReplayControls {
                 reference_budget: None,
                 replay_limits: fsl_replay::ReplayLimits::default(),
-                cancel: &replay_cancel,
+                ctx: &mut crate::route::TestRoot::with_cancel(&replay_cancel).exec(),
             },
         );
         for (route, replayed) in [("source", from_source), ("package", from_package)] {
@@ -4283,7 +4296,7 @@ fn prove_reads_native_diagnostics_on_route(route: &str) {
     let ws = Workspace::new(&format!("prove-native-diagnostic-read-{route}"));
     let grant = DiagnosticGrant {
         retained_bytes: 0,
-        scalar_limits: fsl_replay::spine::default_value_limits(),
+        scalar_limits: fsl_foundation::default_value_limits(),
         max_candidates: 1_000_000,
     };
     let body = sb_unit(&sb_run("", "release", "acquire"));
@@ -4637,6 +4650,7 @@ fn a_helper_call_attempt_has_equal_tso_results_and_footprints() {
         &bare,
         &documents.packages,
         ModelNormalizationLimits::default(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
     )
     .expect("the package model admits");
     let mut model = documents
@@ -4660,12 +4674,14 @@ fn a_helper_call_attempt_has_equal_tso_results_and_footprints() {
         ModelSystem::new(source.model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("source model admits"),
         &source,
         Tso::default(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("source protocol builds");
     let package_system = ProtocolSystem::new_package(
         ModelSystem::new(package.model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("package model admits"),
         &package,
         Tso::default(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("package protocol builds");
     for step in ["Both/left/L/Sx", "Both/right/R/Sy"] {
@@ -5353,13 +5369,11 @@ fn package_native_each_without_temporal_requirements_retains_bound_metadata() {
             );
             let mut output_admission =
                 crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-            let cancel = filament_exact::Cancel::new();
             let record = fsl_replay::settle_protocol_check(
                 outcome,
                 fsl_replay::ProtocolSettlementRequest {
                     certificate: &certificate,
                     limits: &limits,
-                    cancel: &cancel,
                     clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                     replay: Err(fsl_replay::ReplayRefusal::Fault(
                         filament_semantic_value::catalog::InternalFault::new(
@@ -5368,6 +5382,7 @@ fn package_native_each_without_temporal_requirements_retains_bound_metadata() {
                     )),
                 },
                 &mut output_admission,
+                &mut crate::route::TestRoot::new().exec(),
             )
             .expect("the false activation guard settles without a native construction stop");
             assert_eq!(record.label(), fsl_replay::ResultLabel::Proved);

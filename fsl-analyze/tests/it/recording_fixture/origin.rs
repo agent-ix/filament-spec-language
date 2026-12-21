@@ -10,10 +10,12 @@ use fsl_eval::simulation::model::{ModelSystem, PackageModelInput, ReferenceBudge
 use fsl_eval::simulation::protocol::{
     ProtocolState, ProtocolSystem, ProtocolTransition, ResolvedMemory, Sc, Status, StepKind,
 };
-use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
-use fsl_package::{AnalysisView, BarePackage, BareSupply, EmitLimits, V2ReadLimits};
+use fsl_eval::simulation::{InitialStream, SubjectSystem, TransitionSystem};
+use fsl_package::{AnalysisView, BarePackage, BareSupply, EmitLimits};
+use fsl_replay_base::test_support::prelude::{FixtureContext, FixtureNumberExt};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
+use super::native_fixture_bounds;
 
 // This supplied runtime identity is independent of all native ordinals.
 pub(crate) const EXECUTION_INSTANCE: &[u8] = b"w-1";
@@ -50,17 +52,22 @@ finish Done as (d: Boolean) { d };
 "#;
 
 pub(crate) fn original_controls() -> (ReferenceBudget, Cancel) {
+    let fixture = FixtureContext::new();
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        1_000_000_000,
+    );
     (
         (
-            Arc::new(Mutex::new(NativeJoinBudget::new(
-                1_000_000_000,
-                1_000_000_000,
-            ))),
+            Arc::new(Mutex::new(
+                NativeJoinBudget::new(1_000_000_000, 1_000_000_000)
+                    .with_execution(fixture.bounds(), &storage),
+            )),
             IdentityLimits {
                 input_bytes: 8_000_000,
             },
         ),
-        Cancel::new(),
+        fixture.bounds().cancel().clone(),
     )
 }
 
@@ -295,13 +302,11 @@ pub(crate) fn with_fixture_routes_and_unbound_subject_for(
         .input
         .clone()
         .with_reference_budget(Arc::clone(&source_budget.0), source_budget.1);
-    let source_model = ModelSystem::new(
-        source.model.simulation.clone(),
-        &mut crate::route::TestRoot::new().exec(),
-    )
+    let source_root = crate::route::TestRoot::with_cancel(&source_cancel);
+    let mut source_exec = source_root.exec();
+    let source_model = ModelSystem::new(source.model.simulation.clone(), &mut source_exec)
     .expect("source model");
-    source_model.cancel_plan_with(&source_cancel);
-    let source_system = ProtocolSystem::new(source_model, &source, Sc)
+    let source_system = ProtocolSystem::new(source_model, &source, Sc, &mut source_exec)
         .expect("source protocol")
         .with_identity_limits(source_budget.1);
     inspect(
@@ -324,16 +329,17 @@ pub(crate) fn with_fixture_routes_and_unbound_subject_for(
         .through_original_operation(),
     )
     .expect("actual checked source emission");
+    let (package_budget, package_cancel) = original_controls();
     let identities = fsl_package::identity_rows(
         &emission,
         compiled.admitted(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        &mut package_budget.0.lock().expect("original package owner"),
     )
     .expect("owner-produced identity rows");
     let equality = fsl_package::equality_witness(
         &emission,
         compiled.admitted(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        &mut package_budget.0.lock().expect("original package owner"),
     )
     .expect("owner-produced equality witness");
     let bare = BarePackage::new(compiled.admitted())
@@ -342,17 +348,17 @@ pub(crate) fn with_fixture_routes_and_unbound_subject_for(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            &mut package_budget.0.lock().expect("original package owner"),
         )
         .expect("admitted original package supply");
     let input = PackageModelInput::of(
         &bare,
         documents.packages(),
         source.model.simulation.limits.normalization,
+        &mut package_budget.0.lock().expect("original package owner"),
     )
     .expect("package model input");
     let mut package = documents.subject(compiled.checked(), protocol);
-    let (package_budget, package_cancel) = original_controls();
     package.model.simulation.input = input
         .input()
         .with_reference_budget(Arc::clone(&package_budget.0), package_budget.1);
@@ -369,13 +375,11 @@ pub(crate) fn with_fixture_routes_and_unbound_subject_for(
         .expect("remove original source before package execution");
     std::fs::remove_dir_all(ws.path("handoff/sources"))
         .expect("remove retained source before package execution");
-    let package_model = ModelSystem::new(
-        package.model.simulation.clone(),
-        &mut crate::route::TestRoot::new().exec(),
-    )
+    let package_root = crate::route::TestRoot::with_cancel(&package_cancel);
+    let mut package_exec = package_root.exec();
+    let package_model = ModelSystem::new(package.model.simulation.clone(), &mut package_exec)
     .expect("package model");
-    package_model.cancel_plan_with(&package_cancel);
-    let package_system = ProtocolSystem::new_package(package_model, &package, Sc)
+    let package_system = ProtocolSystem::new_package(package_model, &package, Sc, &mut package_exec)
         .expect("package protocol")
         .with_identity_limits(package_budget.1);
     inspect(
@@ -433,8 +437,10 @@ pub(crate) fn advance(
     state: &ProtocolState<Sc>,
     select: impl Fn(&ProtocolTransition) -> bool,
 ) -> (ProtocolTransition, ProtocolState<Sc>) {
+    let bounds = native_fixture_bounds(system);
+    let mut exec = fsl_replay_spine::route::route_ctx(&bounds, crate::route::storage());
     let (expansion, cut) = system
-        .successors_bounded(state)
+        .successors_bounded(state, &mut exec)
         .expect("genuine bounded expansion");
     assert_eq!(cut, Default::default(), "no hidden method-bound cut");
     assert!(
@@ -460,8 +466,10 @@ pub(crate) fn raw_step(
     transition: &ProtocolTransition,
     next: &ProtocolState<Sc>,
 ) -> Value {
+    let bounds = native_fixture_bounds(system);
+    let exec = fsl_replay_spine::route::route_ctx(&bounds, crate::route::storage());
     let key = system
-        .encoded_state_key(next, system.identity_limits())
+        .encoded_state_key(next, system.identity_limits(), &exec)
         .expect("original native concrete post-state writer");
     let mut raw = json!({
         "transition": fsl_replay::shared_wire::protocol_transition_wire(transition)
@@ -518,12 +526,12 @@ fn authored_checkpoint_with_retry(
     final_checkpoint: FinalCheckpoint,
     retry_failed_first: bool,
 ) -> Value {
-    let (selector, mut state) = system
-        .initial_iter()
-        .enumerate()
-        .next()
-        .map(|(selector, initial)| (selector, initial.expect("authentic initial state")))
-        .expect("an enumerated initial selector");
+    let root = crate::route::TestRoot::with_cancel(cancel);
+    let mut exec = root.exec();
+    let selector = 0;
+    let mut state = system.initial_iter().next_with(&mut exec)
+        .expect("an enumerated initial selector")
+        .expect("authentic initial state");
     let mut instances = system.recording_instances(&state);
     let native_instance = instances.next().expect("the one genuine origin instance");
     assert!(instances.next().is_none());
@@ -645,7 +653,7 @@ fn authored_checkpoint_with_retry(
             step.kind() == StepKind::CEnd
                 && matches!(step.binder_record(), Some(NativeValue::Composite(record))
                 if matches!(record.slots(), [FieldValue::Present(NativeValue::Integer(actual))]
-                    if actual.to_string() == balance))
+                    if actual.fixture_to_string() == balance))
         });
         let mut recovery = authored_observation(
             "recovery",
@@ -691,7 +699,7 @@ fn authored_checkpoint_with_retry(
         budget,
         selector,
         &steps,
-        cancel,
+        &mut exec,
         |verified| {
             assert_eq!(verified.len(), prefix.len());
             let final_state = verified
