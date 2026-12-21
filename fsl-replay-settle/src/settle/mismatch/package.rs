@@ -3,7 +3,7 @@
 
 use filament_contract_model::{
     CheckedComponentClause, CheckedEnvironmentSupplies, CheckedFairnessGranularity,
-    CheckedFairnessKind, NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource,
+    CheckedFairnessKind, NativeJoinLocus, NativeJoinLocusSource,
 };
 use filament_exact::{Identifier, NodeKey, Stop, StorageLease};
 use filament_exact::{Bounds, StorageBudget};
@@ -15,7 +15,7 @@ use fsl_semantics::check::{
 use ix_trace_rs::implements;
 
 use super::{
-    interface_mismatch_over, InterfaceMismatch, MismatchClauseFairness, MismatchFacts,
+    InterfaceMismatch, MismatchClauseFairness, MismatchFacts,
     MismatchNeed, MismatchRefusal, MismatchSupply,
 };
 
@@ -122,7 +122,8 @@ impl From<PackagePropertyRefusal> for PackageMismatchRefusal {
 }
 
 struct Work<'a> {
-    budget: &'a mut NativeJoinBudget,
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
     locus: NativeJoinLocus,
     /// The working storage the read holds, admitted against the caller's
     /// storage before each buffer grows.
@@ -132,9 +133,7 @@ struct Work<'a> {
 impl Work<'_> {
     /// One step of the read: the caller's cancellation and deadline.
     fn visit(&mut self) -> Result<(), PackageMismatchRefusal> {
-        self.budget
-            .bounds()
-            .poll()
+        self.bounds.poll()
             .map_err(PackageMismatchRefusal::Stopped)
     }
     /// Admit `bytes` more working storage before a buffer grows.
@@ -195,7 +194,7 @@ impl Work<'_> {
         let key = owner
             .structural_key(node)
             .ok_or(PackageMismatchRefusal::Selection)?;
-        keys.try_key(key, self.budget.bounds(), self.budget.storage(), self.locus)
+        keys.try_key(key, self.bounds, self.storage, self.locus)
             .map_err(|error| match error {
                 StructuralKeyMaterializationError::Wire(error) => error.into(),
                 StructuralKeyMaterializationError::Allocation(error) => error.into(),
@@ -222,7 +221,7 @@ fn clause<'a, 'p>(
     keys: &mut StructuralKeys,
     work: &mut Work<'_>,
 ) -> Result<usize, PackageMismatchRefusal> {
-    let reference = view.clause(target, work.budget.bounds(), work.budget.storage())?;
+    let reference = view.clause(target, work.bounds, work.storage)?;
     let mut owner = None;
     for candidate in root.dependency_views() {
         work.visit()?;
@@ -248,8 +247,8 @@ fn clause<'a, 'p>(
     let name_text = work.text(name.name.as_ref())?;
     let fairness = owner.temporal_clause_constraints_bounded(
         &name.declaration,
-        work.budget.bounds(),
-        work.budget.storage(),
+        work.bounds,
+        work.storage,
     )?;
     work.room(rows)?;
     let position = rows.len();
@@ -397,20 +396,11 @@ struct Supply {
     granularity: filament_semantic_value::fairness::FairnessGranularity,
 }
 
-/// Read the original admitted declaration and call the same reason-major
-/// kernel used by source settlement. No prepared caller facts are accepted.
-#[implements("FR-289-AC-3", "FR-1051-AC-43", "FR-940-AC-64", "FSpec-FR-492-AC-13")]
-pub(super) fn check(
-    root: &BarePackage<'_>,
-    claim: &filament_semantic_value::provenance::OccurrenceKey,
-    budget: &mut NativeJoinBudget,
-) -> Result<Option<InterfaceMismatch>, PackageMismatchRefusal> {
-    read(root, claim, budget, None).map(|read| read.mismatch)
-}
 
 /// Read the original admitted declaration through bounded package readers.
 /// The branch is declaration-only: callers needing a selected component form
 /// must use a bounded form reader before settling that separate operation.
+#[implements("FR-289-AC-3", "FR-1051-AC-43", "FR-940-AC-64", "FSpec-FR-492-AC-13")]
 pub(super) fn check_bounded(
     root: &BarePackage<'_>,
     claim: &filament_semantic_value::provenance::OccurrenceKey,
@@ -575,10 +565,8 @@ fn read_bounded(
         let contexts = view.supply_contexts(supply, bounds, storage)?;
         let context = root.model_context_bounded(&contexts, bounds, storage)?;
         let text = work.text(&supply.operation)?;
-        let operation = Identifier::construct(text, bounds, storage).map_err(|stop| match stop {
-            Stop::Semantic(_) => PackageMismatchRefusal::Selection,
-            other => PackageMismatchRefusal::Stopped(other),
-        })?;
+        let operation = Identifier::construct(text, bounds, storage)
+            .map_err(PackageMismatchRefusal::Stopped)?;
         work.room(&mut supplies)?;
         work.retain(std::mem::size_of::<NodeKey>())?;
         supplies.push(Supply {
@@ -659,9 +647,10 @@ pub(in crate::settle) fn component<'a, 'p>(
     root: &'a BarePackage<'p>,
     claim: &filament_semantic_value::provenance::OccurrenceKey,
     slot: usize,
-    budget: &mut NativeJoinBudget,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Result<ComponentFacts<'a>, InterfaceMismatch>, PackageMismatchRefusal> {
-    let read = read(root, claim, budget, Some(slot)).map_err(PackageMismatchRefusal::propagate_stop)?;
+    let read = read(root, claim, bounds, storage, Some(slot)).map_err(PackageMismatchRefusal::propagate_stop)?;
     match read.mismatch {
         Some(mismatch) => Ok(Err(mismatch)),
         None => read
@@ -681,15 +670,15 @@ pub(in crate::settle) fn component<'a, 'p>(
 fn read<'a, 'p>(
     root: &'a BarePackage<'p>,
     claim: &filament_semantic_value::provenance::OccurrenceKey,
-    budget: &mut NativeJoinBudget,
+    bounds: &Bounds,
+    storage: &StorageBudget,
     selected_slot: Option<usize>,
 ) -> Result<Read<'a>, PackageMismatchRefusal> {
-    let lease = budget
-        .storage()
-        .reserve(0)
+    let lease = storage.reserve(0)
         .map_err(PackageMismatchRefusal::Stopped)?;
     let mut work = Work {
-        budget,
+        bounds,
+        storage,
         locus: NativeJoinLocus {
             source: NativeJoinLocusSource::Package,
             form: "composition_mismatch_facts",
@@ -712,8 +701,8 @@ fn read<'a, 'p>(
     }
     let view = root.composition(
         selected.ok_or(PackageMismatchRefusal::Selection)?,
-        work.budget.bounds(),
-        work.budget.storage(),
+        work.bounds,
+        work.storage,
     )?;
     if root.package().admission_binding() != view.package().admission_binding()
         || view.source().occurrence.node() != claim.node()
@@ -726,7 +715,7 @@ fn read<'a, 'p>(
     work.reserve(&mut authored, count)?;
     // Member attribution and its owned source region are paid by this native
     // reader; move them instead of copying or reconstructing attribution.
-    for member in view.members(work.budget.bounds(), work.budget.storage()) {
+    for member in view.members(work.bounds, work.storage) {
         let member = member?;
         authored.push(member.into_parts());
     }
@@ -802,8 +791,8 @@ fn read<'a, 'p>(
     }
     let components = fsl_semantics::check::strongly_connected_components_bounded(
         &successors,
-        work.budget.bounds(),
-        work.budget.storage(),
+        work.bounds,
+        work.storage,
     )?;
     for component in components {
         work.visit()?;
@@ -830,14 +819,11 @@ fn read<'a, 'p>(
             },
             _ => continue,
         };
-        let contexts = view.supply_contexts(supply, work.budget.bounds(), work.budget.storage())?;
-        let context = root.model_context_bounded(&contexts, work.budget.bounds(), work.budget.storage())?;
+        let contexts = view.supply_contexts(supply, work.bounds, work.storage)?;
+        let context = root.model_context_bounded(&contexts, work.bounds, work.storage)?;
         let text = work.text(&supply.operation)?;
-        let operation = Identifier::construct(text, work.budget.bounds(), work.budget.storage())
-            .map_err(|stop| match stop {
-                Stop::Semantic(_) => PackageMismatchRefusal::Selection,
-                other => PackageMismatchRefusal::Stopped(other),
-            })?;
+        let operation = Identifier::construct(text, work.bounds, work.storage)
+            .map_err(PackageMismatchRefusal::Stopped)?;
         work.room(&mut supplies)?;
         supplies.push(Supply {
             context: context.node().clone(),
@@ -889,14 +875,15 @@ fn read<'a, 'p>(
             granularity: supply.granularity,
         });
     }
-    let mismatch = interface_mismatch_over(
+    let mismatch = super::interface_mismatch_bounded(
         MismatchFacts {
             needs: &need_refs,
             declared: &declared_refs,
             clauses: &clause_refs,
             supplies: &supply_refs,
         },
-        work.budget,
+        work.bounds,
+        work.storage,
     )?;
     let component = if mismatch.is_none() {
         if let Some(slot) = selected_slot {
@@ -910,15 +897,17 @@ fn read<'a, 'p>(
                 .ok_or(PackageMismatchRefusal::Selection)?;
             let selected = clauses.swap_remove(at);
             let target =
-                view.component_subject(&selected.reference.component, work.budget.bounds(), work.budget.storage())?;
+                view.component_subject(&selected.reference.component, work.bounds, work.storage)?;
             if target.owner().admission_binding() != selected.owner.package().admission_binding() {
                 return Err(PackageMismatchRefusal::Selection);
             }
             let model =
-                root.model_context_bounded(std::slice::from_ref(&target), work.budget.bounds(), work.budget.storage())?;
+                root.model_context_bounded(std::slice::from_ref(&target), work.bounds, work.storage)?;
             let mut forms = selected
                 .owner
-                .temporal_clause_forms_with_budget(&[selected.name], work.budget)?;
+                .temporal_clause_forms_bounded(
+                    &[selected.name], work.bounds, work.storage,
+                )?;
             if forms.len() != 1 {
                 return Err(PackageMismatchRefusal::Selection);
             }
@@ -951,7 +940,7 @@ fn read<'a, 'p>(
                 return Err(PackageMismatchRefusal::Selection);
             }
             if form
-                .property_form_bounded(work.budget.bounds(), work.budget.storage())?
+                .property_form_bounded(work.bounds, work.storage)?
                 .is_none()
             {
                 return Err(PackageMismatchRefusal::Selection);

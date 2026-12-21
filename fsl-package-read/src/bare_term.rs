@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use filament_contract_model::{
     CheckedFairnessGranularity, CheckedFairnessKind, CheckedFairnessTarget, CheckedNodeId,
     CheckedNodeKind, CheckedOperationMember, CheckedSemanticNodeV2, CheckedTerm,
-    CheckedTraversalBudget, NativeJoinBudget, NativeJoinLocus, ProtocolForm, SelectedExactIdentity,
+    CheckedTraversalBudget, NativeJoinLocus, ProtocolForm, SelectedExactIdentity,
     StateForm, TemporalForm,
 };
 use filament_exact::{Bounds, EffectiveId, NodeKey, StorageBudget};
@@ -2548,14 +2548,15 @@ impl<'p> BarePackage<'p> {
     ///
     /// # Errors
     /// Rejects foreign/copied naming rows, preserves unsupported clause facts,
-    /// and retains the original first unpaid native charge without a new meter.
+    /// and preserves the caller's original stop.
     #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
-    pub fn temporal_clause_forms_with_budget(
+    pub fn temporal_clause_forms_bounded(
         &self,
         rows: &[&filament_contract_model::TemporalClauseName],
-        budget: &mut NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Vec<fsl_semantics::check::PackageClauseForm>, BareClauseFormRefusal> {
-        self.temporal_clause_forms_for_use(rows, budget)
+        self.temporal_clause_forms_for_use(rows, bounds, storage)
     }
 
     #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
@@ -2563,11 +2564,11 @@ impl<'p> BarePackage<'p> {
     fn temporal_clause_forms_for_use(
         &self,
         rows: &[&filament_contract_model::TemporalClauseName],
-        owner: &mut NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Vec<fsl_semantics::check::PackageClauseForm>, BareClauseFormRefusal> {
-        // The ledger stays open while the owner is lent to the interval cursor.
-        let (bounds, storage) = (owner.bounds().clone(), owner.storage().clone());
-        let mut ledger = NativeLedger::new(&bounds, &storage)
+        // The ledger and interval cursor draw from the same live storage owner.
+        let mut ledger = NativeLedger::new(bounds, storage)
             .map_err(crate::row_ledger::stopped("temporal_clause_forms"))?;
         let budget = &mut ledger;
         let locus = native_row::start(budget, "temporal_clause_forms")?;
@@ -2650,7 +2651,7 @@ impl<'p> BarePackage<'p> {
                 let copied = {
                     let cursor = self
                         .package()
-                        .use_locations_with_budget(&interval_root, owner);
+                        .use_locations_bounded(&interval_root, bounds, storage);
                     match cursor {
                         Err(filament_contract_model::CheckedUseLocationReadError::MissingRoot)
                             if entry.interval.is_none() =>
@@ -2736,15 +2737,16 @@ impl<'p> BarePackage<'p> {
         Ok(forms)
     }
 
-    /// Read a clause form using the original caller allowance and exact claim.
+    /// Read a clause form under the caller's bounds and the exact claim.
     #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     #[implements("FR-531-AC-72")]
     pub fn temporal_clause_form_for_use(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        budget: &mut NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<fsl_semantics::check::PackageClauseForm, BareClauseFormRefusal> {
-        self.temporal_form_for_use(claim, budget)
+        self.temporal_form_for_use(claim, bounds, storage)
     }
 
     /// Read intervals and exact atom spans of one actual claim.
@@ -2753,22 +2755,24 @@ impl<'p> BarePackage<'p> {
     pub fn temporal_clause_run_form_for_use(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        budget: &mut NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<fsl_semantics::check::PackageClauseForm, BareClauseFormRefusal> {
-        self.temporal_form_for_use(claim, budget)
+        self.temporal_form_for_use(claim, bounds, storage)
     }
 
     #[implements("FR-531-AC-65", "FR-531-AC-69")]
     fn temporal_form_for_use(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        budget: &mut NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<fsl_semantics::check::PackageClauseForm, BareClauseFormRefusal> {
         let root = self.temporal_use_root(
             claim,
             filament_contract_model::CheckedUseLocationSlot::Formula,
-            budget.bounds(),
-            budget.storage(),
+            bounds,
+            storage,
         )?;
         let row = self
             .package()
@@ -2777,7 +2781,7 @@ impl<'p> BarePackage<'p> {
             .flatten()
             .find(|row| row.declaration == root.declaration && row.occurrence == root.occurrence)
             .ok_or(crate::checked_views::ViewRefusal::UnresolvedClause)?;
-        self.temporal_clause_forms_for_use(&[row], budget)?
+        self.temporal_clause_forms_for_use(&[row], bounds, storage)?
             .pop()
             .ok_or_else(|| crate::checked_views::ViewRefusal::UnresolvedClause.into())
     }

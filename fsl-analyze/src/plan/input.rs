@@ -78,7 +78,9 @@ impl<'a> ResolvedPlan<'a> {
         let order = execution_order(document)?;
         let budget = match &owner {
             PlanPackage::Source(_) => (
-                std::sync::Arc::new(std::sync::Mutex::new(limits.read.native_join_budget())),
+                std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+                    exec.bounds(), exec.builder(),
+                )),
                 crate::analyze::reference_output::identity_limits(limits),
             ),
             PlanPackage::Package(package) => package

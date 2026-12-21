@@ -2513,7 +2513,7 @@ mod original_context_tests {
             .expect("original source binding");
         let bare = fixture.bare(&mut native).expect("actual admitted owner");
         let mut admitted =
-            PlannerDeclaration::from_admitted_node(&bare, source.node(), &mut native)
+            PlannerDeclaration::from_admitted_node(&bare, source.node(), native.bounds(), native.storage())
                 .expect("actual admitted declaration");
         admitted
             .bind_original_requests(

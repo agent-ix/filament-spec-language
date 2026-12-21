@@ -77,7 +77,7 @@ fn clause_fact_inventory_step_interval() {
     let admitted =
         fsl_package::admit_checked_package(&bytes, &models, fsl_package::V2ReadLimits::fixture())
             .expect("strict package admission");
-    let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
+    let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identities = fsl_package::ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).expect("identity bytes"),
         &admitted,
@@ -535,7 +535,7 @@ fn assert_package_only_progressed(ws: &Workspace, source: &Run, trace: &Value) {
     let admitted =
         fsl_package::admit_checked_package(&bytes, &models, fsl_package::V2ReadLimits::fixture())
             .expect("strict package admission");
-    let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
+    let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identities = fsl_package::ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).expect("identities"),
         &admitted,

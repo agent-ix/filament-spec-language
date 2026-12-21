@@ -679,8 +679,7 @@ mod tc235_path_tests {
         let parameter = path(InvocationBinding::Parameter("flags".to_owned()));
         let mut owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: 1_000_000,
-                output_bytes: 1_000_000,
+                projected_nodes: 1_000_000,
             },
         );
         assert_eq!(
@@ -819,8 +818,7 @@ mod tc235_path_tests {
         let (bounds, storage) = crate::shared_wire::serde_context();
         let mut owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: 1_000,
-                output_bytes: 1_000,
+                projected_nodes: 1_000,
             },
         );
         assert!(
@@ -847,8 +845,7 @@ mod tc235_path_tests {
         // owner under the same caps.
         let mut second = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: 1_000,
-                output_bytes: 1_000,
+                projected_nodes: 1_000,
             },
         );
         assert!(
@@ -863,8 +860,7 @@ mod tc235_path_tests {
         );
         let mut denied = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: 0,
-                output_bytes: 1_000,
+                projected_nodes: 0,
             },
         );
         assert!(matches!(
@@ -877,7 +873,7 @@ mod tc235_path_tests {
             ),
             Err(
                 fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure::Admission(
-                    fsl_foundation::budget::OutputAdmissionFailure::Work { limit: 0, .. }
+                    fsl_foundation::budget::OutputAdmissionFailure::ProjectedNodes { limit: 0, .. }
                 )
             )
         ));

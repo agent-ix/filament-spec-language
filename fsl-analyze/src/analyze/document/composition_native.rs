@@ -157,7 +157,6 @@ pub(super) fn settle_natives(
         fsl_replay_base::certificate::subject::vocabulary::SubjectPackage<'_>,
         &fsl_replay_base::certificate::subject::vocabulary::SubjectBinding<'_>,
     )>,
-    original: Option<&fsl_eval::simulation::model::ReferenceBudget>,
     exec: Option<&fsl_eval::context::EvalContext<'_>>,
     output: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<BTreeMap<RequestIndex, NativeMembers>, AnalyzeDocumentError> {
@@ -230,7 +229,6 @@ pub(super) fn settle_natives(
                     counterexamples,
                     echoes,
                     subject.ok_or(AnalyzeDocumentError::Fault)?,
-                    original,
                     exec,
                     output,
                     plan,
@@ -403,7 +401,6 @@ fn native_record(
         fsl_replay_base::certificate::subject::vocabulary::SubjectPackage<'_>,
         &fsl_replay_base::certificate::subject::vocabulary::SubjectBinding<'_>,
     ),
-    original: Option<&fsl_eval::simulation::model::ReferenceBudget>,
     exec: Option<&fsl_eval::context::EvalContext<'_>>,
     output: &mut fsl_foundation::budget::OutputAdmission,
     plan: &NativePlan,
@@ -555,11 +552,6 @@ fn native_record(
                     use fsl_replay::settle::composition::{
                         settle_package_component_refutation, ComponentRefutationRefusal,
                     };
-                    let mut ledger = original
-                        .ok_or(AnalyzeDocumentError::Fault)?
-                        .0
-                        .lock()
-                        .map_err(|_| AnalyzeDocumentError::Fault)?;
                     let issued = settle_package_component_refutation(
                         index,
                         backend.clone(),
@@ -568,7 +560,6 @@ fn native_record(
                         slot,
                         fsl_replay::settle::premise::PremiseDecision::native(row),
                         subject.1,
-                        &mut ledger,
                         exec.bounds(),
                         exec.builder(),
                     );

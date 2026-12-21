@@ -51,16 +51,14 @@ fn evaluate(
             context.native_join_budget.as_ref().map(|budget| {
                 fsl_eval::temporal::PackageUseContext {
                     claim: &context.claim,
-                    budget: budget.as_ref(),
                 }
             }),
         )
-    } else if let Some(budget) = context.native_join_budget.as_ref() {
+    } else if context.native_join_budget.is_some() {
         fsl_eval::temporal::evaluate_package_finite_window_for_use(
             window_input,
             fsl_eval::temporal::PackageUseContext {
                 claim: &context.claim,
-                budget: budget.as_ref(),
             },
         )
     } else {
@@ -457,7 +455,7 @@ pub(super) fn run(
                     "the progressed trace has a finite shape",
                 )
             })?;
-            let mut observed = if let Some(budget) = context.native_join_budget.as_ref() {
+            let mut observed = if context.native_join_budget.is_some() {
                 fsl_eval::temporal::evaluate_package_positions_decisive_for_use(
                     fsl_eval::temporal::PackagePositionsInput {
                         evaluator: context.evaluator,
@@ -469,7 +467,6 @@ pub(super) fn run(
                     },
                     fsl_eval::temporal::PackageUseContext {
                         claim: &context.claim,
-                        budget: budget.as_ref(),
                     },
                 )
             } else {

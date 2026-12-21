@@ -1747,28 +1747,14 @@ mod tests {
             );
         }
         let unknown_declaration = serde_json::Value::Null;
-        let cancel = fsl_replay::Cancel::new();
-        let bounds = fsl_replay_spine::route::route_bounds(
-            fsl_replay_base::limits::default_value_limits(),
-            &cancel,
-        );
-        let exec = fsl_replay_spine::route::route_exec(&bounds);
-        let read = super::LeafRead {
-            limits: fsl_replay::ReplayLimits::default(),
-            bounds: exec.bounds(),
-            storage: exec.storage().budget(),
-        };
-        let expected = super::witness_with(&unknown_declaration, "/value", &graph, &read)
-            .err()
-            .unwrap()
-            .request("/value");
         for value in [
             json!({"kind":"tuple", "declaration":unknown_declaration, "components":[{"kind":"unknown"}]}),
             json!({"kind":"union", "declaration":unknown_declaration, "member":"Arm", "components":[{"kind":"unknown"}]}),
         ] {
             let refused = super::witness(&value, "/value", &graph).err().unwrap();
             assert_eq!(
-                refused.message, expected.message,
+                refused.message,
+                "invalid type: null, expected a flat node ID object",
                 "tuple and union declarations still refuse before child intake"
             );
         }

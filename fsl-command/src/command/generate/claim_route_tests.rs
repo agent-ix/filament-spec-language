@@ -316,12 +316,12 @@ fn function_claim_join_preserves_its_storage_stop() {
             .expect("the function claim resolves before storage is exhausted");
         let subject = inputs.subject().clone();
         let read_limit = inputs.limits().read.work;
-        let owner = inputs.native_join_budget().storage().clone();
+        let owner = context.storage();
         let _reserved = owner
             .reserve(owner.bound() - owner.live())
             .expect("the fixture can reserve the remaining live storage");
         let failure = inputs
-            .route_context_for(&route, 0, &subject, read_limit, context.bounds(), &owner)
+            .route_context_for(&route, 0, &subject, read_limit, context.bounds(), owner)
             .expect_err("the function identity join requires more storage");
         assert!(
             matches!(

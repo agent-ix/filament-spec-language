@@ -45,7 +45,7 @@ fn with_domain(
         inputs,
         case.supplies,
         |checked, emission, admitted| {
-            let mut budget = V2ReadLimits::bounded(16_777_216).native_join_budget();
+            let mut budget = V2ReadLimits::bounded(16_777_216).native_join_budget(fsl_replay_base::test_support::fixture_bounds());
             let identities = fsl_package::identity_rows(emission, admitted, &mut budget).unwrap();
             let equality = fsl_package::equality_witness(emission, admitted, &mut budget).unwrap();
             let bare = BarePackage::new(admitted)
@@ -459,7 +459,7 @@ fn missing_dispatch_table_refuses_by_name_instead_of_using_the_declared_body() {
         let CheckedPackageDispatchResult::AdmittedV2(admitted) = read_checked_package(&bytes, limits.for_ir(), &evidence) else {
             panic!("an absent row is distinct from an ill-formed table")
         };
-        let mut budget = limits.native_join_budget();
+        let mut budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
         let identities = fsl_package::identity_rows(emission, &admitted, &mut budget).unwrap();
         let bare = BarePackage::new(&admitted).with_supply(BareSupply {
             identities: &identities,

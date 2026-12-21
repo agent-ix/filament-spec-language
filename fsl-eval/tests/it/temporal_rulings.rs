@@ -1449,7 +1449,7 @@ fn package_twin_occurrences_authenticate_clock_rows_by_key() {
         .declaration
         .clone();
     let evidence =
-        EvidencePackage::from_read(&read, &mut V2ReadLimits::fixture().native_join_budget())
+        EvidencePackage::from_read(&read, &crate::support::route::bounds(), &crate::support::route::builder(crate::support::route::STORAGE_BYTES))
             .expect("the evaluator reads package rows");
     let subject = evidence
         .subject(&declaration, Some(&claim(3)), &crate::ctx())

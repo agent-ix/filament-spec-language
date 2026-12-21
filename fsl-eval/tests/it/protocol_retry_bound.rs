@@ -418,10 +418,11 @@ fn package_protocol_forms_two_attempt_compensation_graph_and_footprints_match_so
         fsl_package::SourceWitnessSupplier::new(&emission),
     )
     .expect("the authentic package admits");
-    let budget = || V2ReadLimits::fixture().native_join_budget();
-    let identities = fsl_package::identity_rows(&emission, read.admitted(), &mut budget())
+    let (witness_bounds, witness_storage) = fsl_package_base::V2ReadLimits::fixture()
+        .execution_resources(&filament_exact::Cancel::new());
+    let identities = fsl_package::identity_rows(&emission, read.admitted(), &witness_bounds, &witness_storage)
         .expect("identity witness");
-    let equality = fsl_package::equality_witness(&emission, read.admitted(), &mut budget())
+    let equality = fsl_package::equality_witness(&emission, read.admitted(), &witness_bounds, &witness_storage)
         .expect("equality witness");
     let bare = BarePackage::new(read.admitted())
         .with_supply(
@@ -429,14 +430,16 @@ fn package_protocol_forms_two_attempt_compensation_graph_and_footprints_match_so
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget(),
+            &witness_bounds,
+            &witness_storage,
         )
         .expect("the selected witnesses admit");
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         &fixture.packages,
         ModelNormalizationLimits::default(),
-        &mut budget(),
+        &witness_bounds,
+        &witness_storage,
     )
     .expect("package model input");
     let mut native = subject(&fixture);
@@ -552,10 +555,11 @@ fn package_route_resolves_authored_root_and_refuses_unknown_protocol_targets() {
         fsl_package::SourceWitnessSupplier::new(&emission),
     )
     .expect("the authentic package admits");
-    let budget = || V2ReadLimits::fixture().native_join_budget();
-    let identities = fsl_package::identity_rows(&emission, read.admitted(), &mut budget())
+    let (witness_bounds, witness_storage) = fsl_package_base::V2ReadLimits::fixture()
+        .execution_resources(&filament_exact::Cancel::new());
+    let identities = fsl_package::identity_rows(&emission, read.admitted(), &witness_bounds, &witness_storage)
         .expect("identity witness");
-    let equality = fsl_package::equality_witness(&emission, read.admitted(), &mut budget())
+    let equality = fsl_package::equality_witness(&emission, read.admitted(), &witness_bounds, &witness_storage)
         .expect("equality witness");
     let bare = BarePackage::new(read.admitted())
         .with_supply(
@@ -563,14 +567,16 @@ fn package_route_resolves_authored_root_and_refuses_unknown_protocol_targets() {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget(),
+            &witness_bounds,
+            &witness_storage,
         )
         .expect("the selected witnesses admit");
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         &fixture.packages,
         ModelNormalizationLimits::default(),
-        &mut budget(),
+        &witness_bounds,
+        &witness_storage,
     )
     .expect("package model input");
     let mut native = subject(&fixture);

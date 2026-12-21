@@ -4,8 +4,8 @@
 use super::*;
 use crate::{BareSupply, ReadEqualityRows, ReadIdentityRows};
 use filament_checked::model::probabilistic::{Bound, ProbForm};
-use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
-use filament_exact::{CancelCause, Integer};
+use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
+use filament_exact::{Cancel, CancelCause, Integer};
 use fsl_package_base::{wire_id::WireGraph, V2ReadLimits};
 use ix_trace_rs::trace;
 
@@ -35,13 +35,13 @@ const FOREIGN: Fixture = Fixture {
 
 fn with_fixture<R>(
     fixture: &Fixture,
-    original: &mut NativeJoinBudget,
     check: impl FnOnce(&BarePackage<'_>, &TimedReadContext<'_, '_>) -> R,
 ) -> R {
+    let (bounds, storage) = V2ReadLimits::fixture().execution_resources(&Cancel::new());
     let packages = fsl_model_intake::package_input(
         fixture.domains.iter().copied(),
-        original.bounds(),
-        original.storage(),
+        &bounds,
+        &storage,
     )
     .unwrap();
     let admitted = crate::package_admission::admit_checked_package(
@@ -50,12 +50,14 @@ fn with_fixture<R>(
         V2ReadLimits::fixture(),
     )
     .unwrap();
-    let identities = ReadIdentityRows::read(fixture.identities, &admitted, original).unwrap();
+    let identities = ReadIdentityRows::read(
+        fixture.identities, &admitted, &bounds, &storage,
+    ).unwrap();
     let equality = ReadEqualityRows::read(
         fixture.equality,
         &admitted,
-        original.bounds(),
-        original.storage(),
+        &bounds,
+        &storage,
     )
     .unwrap();
     let bare = BarePackage::new(&admitted)
@@ -64,11 +66,13 @@ fn with_fixture<R>(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            original,
+            &bounds,
+            &storage,
         )
         .unwrap();
-    let mut preparation = crate::input_preparation::InputPreparation::of(
-        original,
+    let mut preparation = crate::input_preparation::InputPreparation::new(
+        &bounds,
+        &storage,
         NativeJoinLocus {
             source: NativeJoinLocusSource::Package,
             form: "timed-model-input",
@@ -116,12 +120,12 @@ fn decode(
 }
 
 fn number(value: u64) -> Rational {
-    let budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
+    let (bounds, storage) = V2ReadLimits::fixture().execution_resources(&Cancel::new());
     Rational::from_parts(
         &Integer::from(value),
         &Integer::from(1u64),
-        budget.bounds(),
-        budget.storage(),
+        &bounds,
+        &storage,
     )
     .unwrap()
 }
@@ -132,8 +136,7 @@ fn predicate_policy_requires_the_graph_of_the_held_package() {
     use crate::input_preparation::InputPreparation;
     use filament_contract_model::{CheckedOperandEntry, ScalarTypeForm};
 
-    let mut original = V2ReadLimits::fixture().native_join_budget();
-    with_fixture(&PLACES, &mut original, |bare, context| {
+    with_fixture(&PLACES, |bare, context| {
         let claim = occurrence(bare, context, "Alpha");
         let held = bare.package();
         let graph = held.resolved_graph();
@@ -222,9 +225,10 @@ fn predicate_policy_requires_the_graph_of_the_held_package() {
             source: NativeJoinLocusSource::Package,
             form: "timed-model-input",
         };
-        let cancelled = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        cancelled.bounds().cancel().cancel(CancelCause::Deadline);
-        let mut limited = InputPreparation::of(&cancelled, locus);
+        let cancel = Cancel::new();
+        let (bounds, storage) = V2ReadLimits::fixture().execution_resources(&cancel);
+        cancel.cancel(CancelCause::Deadline);
+        let mut limited = InputPreparation::new(&bounds, &storage, locus);
         for keys in [&crossed, context.keys] {
             let Err(ProbabilityReadFailure::Preparation(failure)) =
                 bare.probability_claim_policy(&claim, context.roots, keys, &mut limited)
@@ -245,8 +249,7 @@ fn predicate_policy_requires_the_graph_of_the_held_package() {
 #[trace("FR-940-AC-67")]
 #[test]
 fn predicate_policy_preserves_the_original_cancellation() {
-    let mut original = NativeJoinBudget::new(u64::MAX, u64::MAX);
-    with_fixture(&PLACES, &mut original, |bare, context| {
+    with_fixture(&PLACES, |bare, context| {
         let occurrence = occurrence(bare, context, "Alpha");
         let (_, read, _) = bare
             .probability_claim_read_in(&occurrence, ProbabilityRoute::Timed(context))
@@ -297,8 +300,7 @@ fn predicate_policy_preserves_the_original_cancellation() {
 #[trace("FR-254-AC-14", "FR-230-AC-32")]
 #[test]
 fn clock_parts_preserve_the_original_place_order_and_package_predicates() {
-    let mut original = V2ReadLimits::fixture().native_join_budget();
-    with_fixture(&PLACES, &mut original, |bare, context| {
+    with_fixture(&PLACES, |bare, context| {
         let [root] = context.roots else {
             panic!("one timed owner")
         };
@@ -369,8 +371,7 @@ fn model_root<'a>(
 #[trace("FR-254-AC-14", "FR-230-AC-32")]
 #[test]
 fn the_decoder_rejects_a_foreign_place_model_without_losing_real_parts() {
-    let mut original = V2ReadLimits::fixture().native_join_budget();
-    with_fixture(&FOREIGN, &mut original, |bare, context| {
+    with_fixture(&FOREIGN, |bare, context| {
         let left = model_root(bare, context, "example/config-version");
         let right = model_root(bare, context, "example/other-config");
         for name in ["LeftClock", "RightClock"] {
@@ -414,8 +415,7 @@ fn the_decoder_rejects_a_foreign_place_model_without_losing_real_parts() {
 #[trace("FR-254-AC-14")]
 #[test]
 fn the_decoder_requires_its_joined_witness_while_policy_needs_no_witness() {
-    let mut original = V2ReadLimits::fixture().native_join_budget();
-    with_fixture(&PLACES, &mut original, |bare, context| {
+    with_fixture(&PLACES, |bare, context| {
         let claim = occurrence(bare, context, "Alpha");
         assert_eq!(decode(bare, &claim, context).unwrap().occurrence, claim);
         let without = BarePackage::new(bare.package());
@@ -447,8 +447,7 @@ fn the_decoder_requires_its_joined_witness_while_policy_needs_no_witness() {
 #[trace("FR-254-AC-16", "FR-1012-AC-24")]
 #[test]
 fn ordinary_projection_refuses_a_physical_clock_predicate_at_its_original_node() {
-    let mut original = V2ReadLimits::fixture().native_join_budget();
-    with_fixture(&PLACES, &mut original, |bare, context| {
+    with_fixture(&PLACES, |bare, context| {
         let claim = occurrence(bare, context, "Alpha");
         let source = &bare.package().resolved_graph().nodes[14].node_id;
         assert_eq!(
@@ -456,8 +455,8 @@ fn ordinary_projection_refuses_a_physical_clock_predicate_at_its_original_node()
             CheckedNodeKind::Expression(ExpressionForm::ClockPredicate),
         );
         let predicate = context.key(source).unwrap();
-        let plain = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        let Err(rejected) = bare.project_probability_predicate_node(&claim, &predicate, plain.bounds(), plain.storage()) else {
+        let (bounds, storage) = V2ReadLimits::fixture().execution_resources(&Cancel::new());
+        let Err(rejected) = bare.project_probability_predicate_node(&claim, &predicate, &bounds, &storage) else {
             panic!("ordinary projection must refuse the original physical clock predicate");
         };
         let BareSelectionFailure::Unsupported(view) = rejected else {

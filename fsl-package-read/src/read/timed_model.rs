@@ -1530,8 +1530,9 @@ fn project_place(
 fn fixture_funded<T>(
     project: impl FnOnce(&funding::Funding<'_, '_>) -> Result<T, TimedModelError>,
 ) -> Result<T, TimedModelError> {
-    let execution = fsl_package_base::V2ReadLimits::fixture().native_join_budget();
-    project(&funding::Funding::unfunded(execution.bounds(), execution.storage()))
+    let (bounds, storage) = fsl_package_base::V2ReadLimits::fixture()
+        .execution_resources(&filament_exact::Cancel::new());
+    project(&funding::Funding::unfunded(&bounds, &storage))
 }
 
 #[cfg(test)]

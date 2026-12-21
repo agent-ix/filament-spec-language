@@ -222,7 +222,12 @@ fn a_domain_package_is_the_i1_input_as_in_the_spine() {
         "/../tests/fixtures/spine-model.semantic-ir.json"
     ))
     .unwrap();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .unwrap();
     let text = format!(
         "{HEADER}model M = \"acme/orders\";\n\
          function small using v(x: Int[0, 9]): Boolean pure {{ x < 5 }}\n"
@@ -235,8 +240,12 @@ fn a_domain_package_is_the_i1_input_as_in_the_spine() {
             path: "unit.native",
             bytes: text.as_bytes(),
         },
-        &fsl_model_intake::package_input([document.as_slice()])
-            .expect("fixture model packages admit"),
+        &fsl_model_intake::package_input(
+            [document.as_slice()],
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("fixture model packages admit"),
         &DependencyInput::default(),
         limits(1 << 20),
         ReplayLimits::default(),

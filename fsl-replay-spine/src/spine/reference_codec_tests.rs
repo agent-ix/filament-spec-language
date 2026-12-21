@@ -1231,7 +1231,7 @@ fn source_object_catalogs_borrow_genuine_rows_on_checked_and_admitted_routes() {
             &mut joins,
         )
         .unwrap();
-    let input = PackageModelInput::of_source_objects_bounded(
+    let input = PackageModelInput::of_source_objects(
         &bare,
         &packages,
         ModelNormalizationLimits::default(),

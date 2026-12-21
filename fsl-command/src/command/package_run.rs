@@ -35,7 +35,7 @@ pub struct PreparedPackageRun {
     package_bytes: Vec<u8>,
     identities: Option<fsl_package::ReadIdentityRows>,
     equality: Option<fsl_package::ReadEqualityRows>,
-    budget: filament_contract_model::NativeJoinBudget,
+    budget: fsl_eval::simulation::model::ReferenceExecution,
     definition_catalog: fsl_semantics::library::bundle::DefinitionCatalog,
     packages: fsl_semantics::model::intake::ModelPackageInput,
     model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
@@ -224,7 +224,7 @@ pub(super) struct AdmittedCommandPackage {
     pub(super) package_bytes: Vec<u8>,
     pub(super) identities: Option<fsl_package::ReadIdentityRows>,
     pub(super) equality: Option<fsl_package::ReadEqualityRows>,
-    pub(super) budget: filament_contract_model::NativeJoinBudget,
+    pub(super) budget: fsl_eval::simulation::model::ReferenceExecution,
     pub(super) definition_catalog: fsl_semantics::library::bundle::DefinitionCatalog,
     pub(super) packages: fsl_semantics::model::intake::ModelPackageInput,
     pub(super) model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
@@ -313,35 +313,10 @@ pub(super) fn unsupported_over_package(pointer: &str, reason: &str, message: &st
 #[implements("FR-1039-AC-7", "FR-110-AC-16", "FR-255-AC-51", "FR-286-AC-42")]
 #[ix_trace_rs::string_edge]
 fn package_refusal(refusal: fsl_package::PackageAdmissionRefusal) -> RunCause {
-    use filament_exact::{CancelCause, PhysicalStop, Stop};
-    match refusal.reader_failure.as_deref() {
-        Some(fsl_package::PackageAdmissionReaderFailure::Stopped(Stop::Physical(
-            PhysicalStop::Allocation { requested_bytes },
-        ))) => {
-            return RunCause::AnalyzePackage {
-                code: fsl_foundation::Code::RuntimeInvariant,
-                cause: None,
-                pointer: None,
-                message: format!(
-                    "host allocation failed while reading the package: requested {requested_bytes} bytes"
-                ),
-            };
-        }
-        // The caller's cancellation stopped the read: the run's stop, with
-        // its cause.
-        Some(fsl_package::PackageAdmissionReaderFailure::Stopped(Stop::Cancelled { cause })) => {
-            let cause = match cause {
-                CancelCause::Requested => "requested",
-                CancelCause::Deadline => "deadline",
-            };
-            return RunCause::AnalyzePackage {
-                code: fsl_foundation::Code::Cancelled,
-                cause: Some(cause.to_owned()),
-                pointer: Some("/request/package".to_owned()),
-                message: format!("cancelled/{cause} at /request/package"),
-            };
-        }
-        _ => {}
+    if let Some(fsl_package::PackageAdmissionReaderFailure::Stopped(stop)) =
+        refusal.reader_failure.as_deref()
+    {
+        return RunCause::NativeStop(stop.clone());
     }
     if let Some(fsl_package::PackageAdmissionReaderFailure::CatalogUnavailable(error)) =
         refusal.reader_failure.as_deref()
@@ -841,7 +816,7 @@ struct ClauseInputs<'packages, 'sources> {
 fn execute_clause(
     bare: &fsl_package::BarePackage<'_>,
     inputs: ClauseInputs<'_, '_>,
-    mut budget: filament_contract_model::NativeJoinBudget,
+    mut budget: fsl_eval::simulation::model::ReferenceExecution,
     work: ClauseWork,
     emit_output_bytes: u64,
     cancel: &filament_exact::Cancel,
@@ -874,7 +849,8 @@ fn execute_clause(
             bare,
             packages,
             model_limits,
-            &mut budget,
+            ctx.bounds(),
+            ctx.builder(),
         )
     } else {
         fsl_eval::simulation::model::PackageModelInput::of_bounded(
@@ -886,7 +862,9 @@ fn execute_clause(
         )
     }
     .map_err(|refusal| package_model_failure(&ctx, "clause.selection", refusal))?;
-    let native_join_budget = std::sync::Arc::new(std::sync::Mutex::new(budget));
+    let native_join_budget = std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+        ctx.bounds(), ctx.builder(),
+    ));
     let model = model.with_reference_budget(
         std::sync::Arc::clone(&native_join_budget),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
@@ -964,7 +942,7 @@ fn execute_clause(
 fn execute_state(
     bare: &fsl_package::BarePackage<'_>,
     inputs: ClauseInputs<'_, '_>,
-    mut budget: filament_contract_model::NativeJoinBudget,
+    mut budget: fsl_eval::simulation::model::ReferenceExecution,
     value_limits: filament_exact::ValueLimits,
     work: StateWork,
     emit_output_bytes: u64,
@@ -992,7 +970,9 @@ fn execute_state(
     )
     .map_err(|refusal| package_model_failure(&ctx, "clause.selection", refusal))?
     .with_reference_budget(
-        std::sync::Arc::new(std::sync::Mutex::new(budget)),
+        std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+            ctx.bounds(), ctx.builder(),
+        )),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
     let input = fsl_replay::PackageModelCheckInput::from(model.input());
@@ -1330,7 +1310,7 @@ fn admit_core_cached<'d>(
     cancel: &filament_exact::Cancel,
 ) -> Result<(
     AdmissionCore,
-    filament_contract_model::NativeJoinBudget,
+    fsl_eval::simulation::model::ReferenceExecution,
     super::Intake<'d>,
 )> {
     super::poll_cancel(cancel)?;
@@ -1349,7 +1329,7 @@ fn admit_core_cached<'d>(
             )?
             .with_cancel(cancel);
             intake.remaining = core.remaining;
-            let budget = run_join_budget(&stage.imports, cancel);
+            let budget = run_join_budget(intake.bounds(), intake.storage());
             (core, budget, intake)
         }
         None => {
@@ -1373,7 +1353,7 @@ fn admit_core_cached<'d>(
 
 fn finish_admit_files(
     core: AdmissionCore,
-    budget: filament_contract_model::NativeJoinBudget,
+    budget: fsl_eval::simulation::model::ReferenceExecution,
     intake: &mut super::Intake<'_>,
     request: &wire::Request,
     files: &[&str],
@@ -1473,7 +1453,7 @@ fn admit_core<'d>(
     cancel: &filament_exact::Cancel,
 ) -> Result<(
     AdmissionCore,
-    filament_contract_model::NativeJoinBudget,
+    fsl_eval::simulation::model::ReferenceExecution,
     super::Intake<'d>,
 )> {
     #[cfg(feature = "test-support")]
@@ -1592,13 +1572,14 @@ fn admit_core<'d>(
             .map_err(package_refusal)?;
             super::handoff::supply_extension_definitions(&mut evidence, &definition_catalog)
                 .map_err(super::handoff::AdmissionFailure::for_run)?;
-            let mut budget = run_join_budget(&limits, cancel);
+            let budget = run_join_budget(intake.bounds(), intake.storage());
             let admitted = fsl_package::admit_checked_package_with_catalog(
                 &bytes,
                 &evidence,
                 &definition_catalog,
                 limits,
-                &mut budget,
+                budget.bounds(),
+                budget.storage(),
             )
             .map_err(package_refusal)?;
             for (index, identity) in supplied.keys().enumerate() {
@@ -1859,7 +1840,7 @@ fn execute_inner(
     )?;
     let bare = fsl_package::BarePackage::new(&package)
         .with_canonical_bytes(&package_bytes)
-        .with_dependency_artifacts(&dependencies, &mut budget)
+        .with_dependency_artifacts(&dependencies, budget.bounds(), budget.storage())
         .and_then(|package| {
             package
                 .with_supply(
@@ -1867,7 +1848,8 @@ fn execute_inner(
                         identities: &identities,
                         equality: equality.as_ref(),
                     },
-                    &mut budget,
+                    budget.bounds(),
+                    budget.storage(),
                 )
                 .map_err(fsl_package_base::DependencyJoinRefusal::from)
         })
@@ -2311,7 +2293,7 @@ struct ValueCall<'a> {
     settle: &'a super::settle::Settle<'a>,
     certification: CertificationPolicy,
     limits: fsl_analyze::analyze::AnalyzeLimits,
-    budget: filament_contract_model::NativeJoinBudget,
+    budget: fsl_eval::simulation::model::ReferenceExecution,
     read_limits: fsl_package_base::V2ReadLimits,
     definition_catalog: &'a fsl_semantics::library::bundle::DefinitionCatalog,
     bounds: &'a filament_exact::Bounds,
@@ -2353,11 +2335,16 @@ fn settle_value_call(
     };
     let mut graph = fsl_analyze::analyze::DocumentGraphs::of_bytes(
         bytes,
-        read_limits,
         identity_limits,
-        settle.cancel,
+        context.bounds(),
+        context.builder(),
     )
-    .map_err(|_| RunCause::AnalyzeFault)?;
+    .map_err(|error| match error {
+        fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => {
+            super::ctx_stop(context, stop)
+        }
+        fsl_package_base::wire_id::BoundedWireGraphError::Graph(_) => RunCause::AnalyzeFault,
+    })?;
     let resolved = super::settle::resolve_held_claims_in(&graph, requirements, context)?;
     let super::settle::ValueCallItems { items, selections } = super::settle::value_call_items(
         bare,
@@ -2394,7 +2381,6 @@ fn settle_value_call(
             items: Some(&selections),
             engines: settle.engines,
             limits,
-            budget,
             certification,
             invocation: None,
             source_observation: None,
@@ -2415,7 +2401,7 @@ pub(super) struct PreparedValueInvariants {
     dependencies: Vec<fsl_package::DependencyArtifact>,
     identities: Option<fsl_package::ReadIdentityRows>,
     equality: Option<fsl_package::ReadEqualityRows>,
-    budget: filament_contract_model::NativeJoinBudget,
+    budget: fsl_eval::simulation::model::ReferenceExecution,
     packages: fsl_semantics::model::intake::ModelPackageInput,
     model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
     request: fsl_replay::spine::ValueInvariantsBatchRequest,
@@ -2592,7 +2578,7 @@ pub(super) fn execute_value_invariants(
         route_ctx.builder(),
     )?;
     let bare = fsl_package::BarePackage::new(&package)
-        .with_dependency_artifacts(&dependencies, &mut budget)
+        .with_dependency_artifacts(&dependencies, budget.bounds(), budget.storage())
         .and_then(|package| {
             package
                 .with_supply(
@@ -2600,7 +2586,8 @@ pub(super) fn execute_value_invariants(
                         identities: &identities,
                         equality: equality.as_ref(),
                     },
-                    &mut budget,
+                    budget.bounds(),
+                    budget.storage(),
                 )
                 .map_err(fsl_package_base::DependencyJoinRefusal::from)
         })
@@ -2819,18 +2806,15 @@ fn prepare_claim(
     })
 }
 
-/// The stage's native-join budget for one selection of the run: its read
-/// limits and live storage owner, observing the run's own cancellation
+/// The stage's bounds and storage for one selection of the run, observing
+/// the run's own cancellation.
 /// (R8). Every selection of an items request starts from the same limits a
 /// standalone run's read holds; the read keeps no storage live after it.
 fn run_join_budget(
-    limits: &fsl_package_base::V2ReadLimits,
-    cancel: &filament_exact::Cancel,
-) -> filament_contract_model::NativeJoinBudget {
-    let budget = limits.native_join_budget();
-    let bounds = filament_exact::Bounds::new(*budget.bounds().limits(), cancel.clone());
-    let storage = budget.storage().clone();
-    budget.with_execution(&bounds, &storage)
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> fsl_eval::simulation::model::ReferenceExecution {
+    fsl_eval::simulation::model::ReferenceExecution::new(bounds, storage)
 }
 
 #[cfg(test)]
@@ -2844,11 +2828,10 @@ mod run_join_budget_tests {
     fn a_selection_budget_holds_the_read_limits_and_the_run_cancel() {
         let stage = fsl_replay::spine::SpineLimits::default();
         let cancel = filament_exact::Cancel::new();
-        let budget = run_join_budget(&stage.imports, &cancel);
-        let fresh = stage.imports.native_join_budget();
-        assert_eq!(budget.visit_limit(), fresh.visit_limit());
-        assert_eq!(budget.storage().bound(), fresh.storage().bound());
-        assert_eq!(budget.bounds().limits(), fresh.bounds().limits());
+        let (bounds, storage) = stage.imports.execution_resources(&cancel);
+        let budget = run_join_budget(&bounds, &storage);
+        assert_eq!(budget.storage().bound(), storage.bound());
+        assert_eq!(budget.bounds().limits(), bounds.limits());
         assert!(budget.bounds().poll().is_ok());
         cancel.cancel(filament_exact::CancelCause::Requested);
         assert_eq!(

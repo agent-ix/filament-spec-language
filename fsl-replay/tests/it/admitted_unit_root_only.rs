@@ -13,8 +13,8 @@ use filament_exact::{Quantity, Rational, Value, ValueType};
 use filament_semantic_value::declaration::{TypeEnvironment, TypeEnvironmentLimits};
 use filament_semantic_value::quantity::{convert_quantity, ConvertedValue, QuantityTarget};
 use fsl_replay::{
-    compile_admitted, AdmittedContext, AdmittedUnit, DependencyInput, ReplayLimits,
-    SourceIdentity, StageLimits,
+    compile_admitted, AdmittedContext, AdmittedUnit, DependencyInput, ReplayLimits, SourceIdentity,
+    StageLimits,
 };
 use fsl_replay_base::test_support::{
     fixture_bounds, fixture_identifier, fixture_rational, fixture_storage,
@@ -29,7 +29,7 @@ const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
      function f using v(a: Quantity<m>, b: Quantity<km>): Boolean pure { true }\n";
 
 fn context() -> AdmittedContext {
-    let native = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
     compile_admitted(
         fsl_replay::CompileRequest::new(
             fsl_replay::CompileUnit {
@@ -43,7 +43,7 @@ fn context() -> AdmittedContext {
             StageLimits::default(),
             ReplayLimits::default(),
         ),
-        &native,
+        &fixture.exec(),
     )
     .expect("the unit compiles")
     .into_parts()
@@ -73,7 +73,9 @@ fn a_consumer_builds_a_quantity_conversion_from_admitted_units() {
     let context = context();
     let (m, km) = (unit(&context, "m"), unit(&context, "km"));
     assert_ne!(m.id(), km.id());
-    assert!(m.converts_to(km));
+    assert!(m
+        .converts_to(km, fixture_bounds(), fixture_storage())
+        .expect("unit comparison completes"));
 
     let types = TypeEnvironment::bounded(
         Vec::new(),
@@ -83,7 +85,12 @@ fn a_consumer_builds_a_quantity_conversion_from_admitted_units() {
         fixture_storage(),
     )
     .expect("an empty environment")
-    .with_units(context.unit_table().clone());
+    .with_units(
+        context
+            .unit_table()
+            .checked_copy(fixture_bounds(), fixture_storage())
+            .expect("the fixture unit table copies"),
+    );
     let metres = Quantity::new(rational(5, 1), m.id());
     assert!(types
         .admits(
@@ -123,5 +130,16 @@ fn a_consumer_builds_a_quantity_conversion_from_admitted_units() {
         conversion.value(),
         &ConvertedValue::Exact(rational(5, 1000))
     );
-    assert_eq!(conversion.unit().id().expect("an id"), km.id());
+    assert_eq!(
+        conversion
+            .unit()
+            .id(
+                filament_canonical::Limits::new(1 << 20),
+                fixture_bounds(),
+                fixture_storage()
+            )
+            .expect("identification completes")
+            .expect("an id"),
+        km.id()
+    );
 }

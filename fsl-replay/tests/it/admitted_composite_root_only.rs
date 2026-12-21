@@ -10,8 +10,8 @@
 
 use filament_exact::{FieldValue, Presence, Value, ValueType};
 use filament_semantic_value::declaration::{
-    CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment,
-    TypeEnvironmentLimits, UnionMemberDeclaration,
+    CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment, TypeEnvironmentLimits,
+    UnionMemberDeclaration,
 };
 use fsl_replay::{
     compile_admitted, AdmittedCompositeForm, AdmittedContext, DependencyInput, NodeKey,
@@ -50,7 +50,7 @@ const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
      union Wrap { Plain, Boxed(Shape) }\n";
 
 fn context() -> AdmittedContext {
-    let native = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
     compile_admitted(
         fsl_replay::CompileRequest::new(
             fsl_replay::CompileUnit {
@@ -64,7 +64,7 @@ fn context() -> AdmittedContext {
             StageLimits::default(),
             ReplayLimits::default(),
         ),
-        &native,
+        &fixture.exec(),
     )
     .expect("the unit compiles")
     .into_parts()

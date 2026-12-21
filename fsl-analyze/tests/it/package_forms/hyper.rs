@@ -281,6 +281,8 @@ fn package_hyper_local_aliases_preserve_component_values() {
                 fixture_storage(),
             )
             .expect("equality rows");
+            let mut budget =
+                limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
             let bare = BarePackage::new(&admitted)
                 .with_supply(
                     BareSupply {

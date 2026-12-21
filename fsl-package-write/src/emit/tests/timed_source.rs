@@ -398,7 +398,8 @@ fn a_checked_time_source_emits_and_reads_back_its_resolved_nodes() {
         .selected_rows()
         .exact_identities(
             &admitted,
-            &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+            &bounds,
+            &storage,
         )
         .expect("the model declaration and field rows join admission");
     let projected = admitted
@@ -680,7 +681,8 @@ fn an_authentic_selected_model_unit_round_trips_in_required_identity_handoff() {
     let rows = crate::emit::identity_rows::identity_rows(
         &emission,
         &package,
-        &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+        &bounds,
+        &storage,
     )
     .unwrap();
     let unit_index = rows
@@ -695,7 +697,7 @@ fn an_authentic_selected_model_unit_round_trips_in_required_identity_handoff() {
         crate::ReadIdentityRows::read(
             &bytes,
             &package,
-            &mut crate::V2ReadLimits::fixture().native_join_budget()
+            &bounds, &storage
         )
         .unwrap(),
         rows
@@ -707,7 +709,7 @@ fn an_authentic_selected_model_unit_round_trips_in_required_identity_handoff() {
         crate::ReadIdentityRows::read(
             &crate::emit::tests::wire_bytes(&kind).unwrap(),
             &package,
-            &mut crate::V2ReadLimits::fixture().native_join_budget()
+            &bounds, &storage
         ),
         Err(crate::IdentityFileRefusal::Malformed {
             member: crate::IdentityMember::ExactIdentity
@@ -720,7 +722,7 @@ fn an_authentic_selected_model_unit_round_trips_in_required_identity_handoff() {
         crate::ReadIdentityRows::read(
             &crate::emit::tests::wire_bytes(&foreign).unwrap(),
             &package,
-            &mut crate::V2ReadLimits::fixture().native_join_budget()
+            &bounds, &storage
         ),
         Err(crate::IdentityFileRefusal::Unjoined {
             member: crate::IdentityMember::Declarations,
@@ -733,7 +735,7 @@ fn an_authentic_selected_model_unit_round_trips_in_required_identity_handoff() {
         crate::ReadIdentityRows::read(
             &crate::emit::tests::wire_bytes(&wrong).unwrap(),
             &package,
-            &mut crate::V2ReadLimits::fixture().native_join_budget()
+            &bounds, &storage
         ),
         Err(crate::IdentityFileRefusal::Unjoined {
             member: crate::IdentityMember::Declarations,
@@ -1069,8 +1071,13 @@ fn a_declared_unit_reads_alike_on_the_reader_and_literal_routes() {
     else {
         panic!("the genuine unit package admits");
     };
-    let mut budget = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
-    let rows = crate::emit::identity_rows::identity_rows(&emission, &package, &mut budget).unwrap();
+    let (bounds, storage) = crate::emit::tests::execution();
+    let rows = crate::emit::identity_rows::identity_rows(
+        &emission,
+        &package,
+        &bounds,
+        &storage,
+    ).unwrap();
     let (declaration, declared) = rows
         .declarations()
         .iter()
@@ -1081,7 +1088,7 @@ fn a_declared_unit_reads_alike_on_the_reader_and_literal_routes() {
             _ => None,
         })
         .expect("a producer-issued declared unit row");
-    let selected = rows.selected(&package, &mut budget).unwrap();
+    let selected = rows.selected(&package, &bounds, &storage).unwrap();
     let expected = ValueType::Quantity(declared);
 
     let read = route_types_of(&package, &emission, selected, &declaration)

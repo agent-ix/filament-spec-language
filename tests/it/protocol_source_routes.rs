@@ -200,34 +200,25 @@ fn parts_saga_observations_distinguish_tracked_untracked_and_third_rework() {
 }
 
 fn assessed_root() -> fsl_replay::protocol_analysis::AssessedRootDraft {
-    use filament_exact::{
-        EffectiveId, NodeKey, ObjectId, ObjectReference, OriginalDeclarationKey, PathSegment,
-        UniverseId,
-    };
+    use filament_exact::{EffectiveId, OriginalDeclarationKey, UniverseId};
+    use fsl_replay_base::test_support::{fixture_bounds, fixture_object_reference, fixture_storage};
+
+    let (bounds, storage) = (fixture_bounds(), fixture_storage());
+    let universe = UniverseId::construct(job_universe_key(), bounds, storage).unwrap();
+    let declaration = OriginalDeclarationKey::construct(
+        "example/parts".to_owned(),
+        "ix://example/parts/Job".to_owned(),
+        bounds,
+        storage,
+    )
+    .unwrap();
+    let effective = EffectiveId::construct(None, declaration, bounds, storage).unwrap();
     fsl_replay::protocol_analysis::AssessedRootDraft {
         observation: Some(filament_semantic_value::value_path::ObservationIdentity {
             authority: "example".into(),
             identity: "ix://example/parts/data/saga-start".into(),
         }),
-        object: Some(ObjectReference::new(
-            UniverseId::new(
-                NodeKey::new(
-                    "example/parts",
-                    vec![
-                        PathSegment::Text("model".into()),
-                        PathSegment::Text("object_type".into()),
-                        PathSegment::Text("ix://example/parts/Job".into()),
-                    ],
-                    0,
-                )
-                .unwrap(),
-            ),
-            EffectiveId::new(
-                None,
-                OriginalDeclarationKey::new("example/parts", "ix://example/parts/Job"),
-            ),
-            ObjectId::new("j1").unwrap(),
-        )),
+        object: Some(fixture_object_reference(universe, effective, "j1")),
     }
 }
 
@@ -550,9 +541,10 @@ fn source_projection_refutes_a_choice_hidden_from_the_target() {
     assert_eq!(witness.merge_evidence.len(), 1, "{witness:?}");
 }
 
-pub(super) fn root_wire() -> Value {
-    use filament_exact::{NodeKey, PathSegment};
-    let universe = NodeKey::new(
+fn job_universe_key() -> filament_exact::NodeKey {
+    use filament_exact::PathSegment;
+
+    fsl_replay_base::test_support::fixture_key(
         "example/parts",
         vec![
             PathSegment::Text("model".into()),
@@ -561,9 +553,19 @@ pub(super) fn root_wire() -> Value {
         ],
         0,
     )
+}
+
+pub(super) fn root_wire() -> Value {
+    use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
+
+    let universe = fsl_foundation::node_wire::node_key_to_text(
+        &job_universe_key(),
+        fixture_bounds(),
+        fixture_storage(),
+    )
     .unwrap();
     json!({"observation":{"authority":"example","identity":"ix://example/parts/data/saga-start"},
-        "subject":{"tag":"object","universe":fsl_foundation::node_wire::node_key_to_text(&universe).unwrap(),
+        "subject":{"tag":"object","universe":universe.as_str(),
             "type":serde_json::to_string(&json!([{"package":"example/parts","node":"ix://example/parts/Job"}])).unwrap(),
             "object_identity":"j1"}})
 }

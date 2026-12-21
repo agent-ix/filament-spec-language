@@ -107,8 +107,10 @@ fn sides(world: &World<'_>, position: &RefinementPosition) -> Vec<String> {
         .iter()
         .map(|state| {
             let object = &state.populations.values().next().expect("a population")["r"];
-            match &object.fields[&field] {
-                Value::Integer(integer) => integer.to_string(),
+            match object.fields[&field].as_ref() {
+                Value::Integer(integer) => {
+                    fsl_replay_base::test_support::FixtureNumberExt::fixture_to_string(integer)
+                }
                 other => panic!("an integer side, got {other:?}"),
             }
         })

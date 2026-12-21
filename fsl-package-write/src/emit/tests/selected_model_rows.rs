@@ -476,6 +476,7 @@ fn selected_tuple_rows_match_emitted_model_nodes_and_skip_absent_nodes() {
 /// IR refuses the same tuple when its producer witness is omitted.
 #[test]
 fn selected_tuple_row_projects_the_admitted_type_and_missing_row_refuses() {
+    let (bounds, storage) = crate::emit::tests::execution();
     use crate::read::read_checked_package_v2;
     use crate::V2ReadLimits;
     use filament_contract_model::ExactTypeProjectionErrorCode;
@@ -497,7 +498,8 @@ fn selected_tuple_row_projects_the_admitted_type_and_missing_row_refuses() {
         .selected_rows()
         .exact_identities(
             &admitted,
-            &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+            &bounds,
+            &storage,
         )
         .expect("the selected declaration and field rows join admission");
 
@@ -555,7 +557,7 @@ fn model_tuple_and_union_rows_round_trip_and_project_their_exact_identities() {
     .expect("the emitted package admits");
     let admitted = read_package.into_value().admitted;
     let budget = || NativeJoinBudget::new(10_000_000, 10_000_000);
-    let rows = crate::emit::identity_rows::identity_rows(&emission, &admitted, &mut budget())
+    let rows = crate::emit::identity_rows::identity_rows(&emission, &admitted, &bounds, &storage)
         .expect("the writer includes complete selected-model witnesses");
     let bytes = rows
         .to_bytes(&admitted, &bounds, &storage)
@@ -571,7 +573,7 @@ fn model_tuple_and_union_rows_round_trip_and_project_their_exact_identities() {
         "two writes of equal input are byte-identical"
     );
 
-    let read = ReadIdentityRows::read(&bytes, &admitted, &mut budget())
+    let read = ReadIdentityRows::read(&bytes, &admitted, &bounds, &storage)
         .expect("tuple and union rows join against the admitted package");
     assert_eq!(
         read.model_tuples(),
@@ -584,7 +586,7 @@ fn model_tuple_and_union_rows_round_trip_and_project_their_exact_identities() {
         bytes
     );
     let identities = read
-        .selected(&admitted, &mut budget())
+        .selected(&admitted, &bounds, &storage)
         .expect("the complete identity rows project");
     let projected = admitted
         .project_selected_type_declarations(
@@ -614,7 +616,7 @@ fn model_tuple_and_union_rows_round_trip_and_project_their_exact_identities() {
         ReadIdentityRows::read(
             &serde_json::to_vec(&missing_tuples).unwrap(),
             &admitted,
-            &mut budget()
+            &bounds, &storage
         ),
         Err(IdentityFileRefusal::Malformed {
             member: crate::IdentityMember::ModelTuples
@@ -629,7 +631,7 @@ fn model_tuple_and_union_rows_round_trip_and_project_their_exact_identities() {
         ReadIdentityRows::read(
             &serde_json::to_vec(&missing_unions).unwrap(),
             &admitted,
-            &mut budget()
+            &bounds, &storage
         ),
         Err(IdentityFileRefusal::Malformed {
             member: crate::IdentityMember::ModelUnions
@@ -642,7 +644,7 @@ fn model_tuple_and_union_rows_round_trip_and_project_their_exact_identities() {
         ReadIdentityRows::read(
             &serde_json::to_vec(&malformed_tuple).unwrap(),
             &admitted,
-            &mut budget()
+            &bounds, &storage
         ),
         Err(IdentityFileRefusal::Malformed {
             member: crate::IdentityMember::ModelTuples
@@ -654,7 +656,7 @@ fn model_tuple_and_union_rows_round_trip_and_project_their_exact_identities() {
         ReadIdentityRows::read(
             &serde_json::to_vec(&foreign_tuple).unwrap(),
             &admitted,
-            &mut budget()
+            &bounds, &storage
         ),
         Err(IdentityFileRefusal::Native(_))
     ));

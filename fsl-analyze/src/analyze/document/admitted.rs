@@ -466,13 +466,9 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         CompositionSettlementRefusal,
     > {
         let (original, cancel) = self.original_context()?;
-        let native = original
-            .0
-            .lock()
-            .map_err(|_| CompositionSettlementRefusal::BudgetPoisoned)?;
         Ok((
-            filament_exact::Bounds::new(*native.bounds().limits(), cancel.clone()),
-            native.storage().clone(),
+            filament_exact::Bounds::new(*original.0.bounds().limits(), cancel.clone()),
+            original.0.storage().clone(),
             original.1,
         ))
     }
@@ -750,15 +746,10 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         }
         let node = self.composition_node(request_index)?;
         let (bounds, storage, identity_limits) = self.planner_resources()?;
-        let (original, _) = self.original_context()?;
-        let mut declaration = {
-            let mut native = original
-                .0
-                .lock()
-                .map_err(|_| CompositionSettlementRefusal::BudgetPoisoned)?;
-            fsl_replay::planner::PlannerDeclaration::from_admitted_node(package, &node, &mut native)
-                .map_err(CompositionSettlementRefusal::AdmittedDeclaration)?
-        };
+        let mut declaration = fsl_replay::planner::PlannerDeclaration::from_admitted_node(
+            package, &node, &bounds, &storage,
+        )
+        .map_err(CompositionSettlementRefusal::AdmittedDeclaration)?;
         declaration
             .bind_original_requests(
                 self.selection.requests(),
