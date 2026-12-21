@@ -455,6 +455,7 @@ mod deep_tests {
             stop:
                 filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit {
                     bound,
+                    requested: filament_exact::Needed::Exact(requested),
                     ..
                 }),
             locus: Some(locus),
@@ -463,9 +464,10 @@ mod deep_tests {
             panic!("original storage stop: {error:?}")
         };
         assert_eq!(bound, STORAGE);
+        assert!(requested > STORAGE);
         assert_eq!(locus.form, "planner_json_member");
         assert!(
-            original.0.lock().unwrap().storage().live() <= STORAGE,
+            storage.live() <= STORAGE,
             "the growing retained paths are leased before allocation"
         );
     }

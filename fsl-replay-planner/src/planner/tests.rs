@@ -19,8 +19,9 @@ use super::*;
 use fsl_replay_base::outcome::label::ItemLabel;
 use fsl_replay_base::proof_result::{
     Certification, FslOnlyCause, InconclusiveCause, PluginResultRefusal, PremiseOutcome,
-    ProofBasis, RetainedUncertifiedProof, TerminalValue, TransferReason,
+    ProofBasis, RetainedOutput, RetainedUncertifiedProof, TerminalValue, TransferReason,
 };
+use fsl_replay_base::test_support::FixtureContext;
 use fsl_replay_certificate_check::proof_result::plugin_read::read_plugin_inconclusive_cause;
 use fsl_replay_settle::TerminalRecord;
 use std::sync::Arc;
@@ -1107,10 +1108,16 @@ fn planner_only_causes_are_refused_in_every_provider_entry_and_written_by_the_pl
 #[trace("FSpec-FR-331-AC-87")]
 #[test]
 fn retained_uncertified_proof_serializes_the_original_basis_and_certification() {
-    let source = Arc::new(TerminalValue::Proved {
-        basis: ProofBasis::BoundedComplete { depth: 7 },
-        certification: Certification::Trusted,
-    });
+    let fixture = FixtureContext::new();
+    let source = RetainedOutput::admit(
+        TerminalValue::Proved {
+            basis: ProofBasis::BoundedComplete { depth: 7 },
+            certification: Certification::Trusted,
+        },
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the native proof fits the fixture storage");
     let proof = RetainedUncertifiedProof::new(source).expect("an uncertified proof source");
     let cause = PlannerCause::Inconclusive(InconclusiveCause::RetainedProofNotCertified(proof));
 
@@ -1130,10 +1137,16 @@ fn retained_uncertified_proof_serializes_the_original_basis_and_certification() 
 #[trace("FR-529-AC-12", "FSpec-FR-492-AC-8", "FSpec-FR-331-AC-87")]
 #[test]
 fn retained_shared_byte_cap_serializes_effective_uncertified_certification() {
-    let source = Arc::new(TerminalValue::Proved {
-        basis: ProofBasis::BoundedComplete { depth: 7 },
-        certification: Certification::Certified,
-    });
+    let fixture = FixtureContext::new();
+    let source = RetainedOutput::admit(
+        TerminalValue::Proved {
+            basis: ProofBasis::BoundedComplete { depth: 7 },
+            certification: Certification::Certified,
+        },
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the native proof fits the fixture storage");
     let original_basis = source.proof_view().expect("original proof").0;
     let capped = TerminalValue::Shared(Arc::clone(&source)).cap_certification_from_bytes();
     let (basis, certification) = capped.proof_view().expect("capped proof view");
@@ -1144,7 +1157,9 @@ fn retained_shared_byte_cap_serializes_effective_uncertified_certification() {
         Certification::Certified
     );
 
-    let proof = RetainedUncertifiedProof::new(Arc::new(capped))
+    let capped = RetainedOutput::admit(capped, fixture.bounds(), fixture.storage())
+        .expect("the capped proof fits the same fixture storage");
+    let proof = RetainedUncertifiedProof::new(capped)
         .expect("the effective byte-read proof is uncertified");
     let cause = PlannerCause::Inconclusive(InconclusiveCause::RetainedProofNotCertified(proof));
 

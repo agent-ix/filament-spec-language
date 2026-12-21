@@ -118,9 +118,22 @@ pub struct CheckedHandoffRequest {
     pub emit: package_inputs::Request,
     /// The corpus to add.
     pub corpus: Corpus,
-    /// The caller-owned storage budget for handoff admission and witness
-    /// materialization (FR-531, FR-358).
-    pub native_join_storage: filament_exact::StorageBudget,
+    /// The writer's value limits and the caller's cancellation handle.
+    pub bounds: filament_exact::Bounds,
+    /// The caller-owned storage budget for the handoff request (FR-531, FR-358).
+    pub storage: filament_exact::StorageBudget,
+}
+
+impl CheckedHandoffRequest {
+    fn execution(&self) -> fsl_foundation::exec::Exec<'_> {
+        fsl_foundation::exec::Exec::route_root(
+            &self.bounds,
+            fsl_foundation::exec::StorageOwner::new(
+                self.storage.clone(),
+                fsl_replay_spine::route::BUILDER_BYTES_SETTING,
+            ),
+        )
+    }
 }
 
 /// A stable code for an [`Error`].
@@ -175,7 +188,7 @@ pub enum Error {
     },
     /// The compiler refused the request or an input could not be read.
     #[error("{0}")]
-    Compile(#[from] package_inputs::Error),
+    Compile(package_inputs::Error),
     /// Contract IR's reader refused the emitted package.
     #[error(
         "the reader refused the emitted package: {}",
@@ -468,9 +481,18 @@ pub fn write_with(
             path: directory.display().to_string(),
         });
     }
-    let compiled = package_inputs::compile(parser, &request.emit)?;
-    let cancel = filament_exact::Cancel::new();
-    stage_compiled(request, directory, environment, compiled, None, &cancel)?.publish(directory)
+    let exec = request.execution();
+    let compiled = package_inputs::compile(parser, &request.emit, &exec)?;
+    stage_compiled(request, directory, environment, compiled, None, &exec)?.publish(directory)
+}
+
+impl From<package_inputs::Error> for Error {
+    fn from(error: package_inputs::Error) -> Self {
+        match error {
+            package_inputs::Error::Stopped(stop) => Self::Stopped(stop),
+            other => Self::Compile(other),
+        }
+    }
 }
 
 pub(crate) use tree::StagedTree;
@@ -490,9 +512,9 @@ pub(crate) fn stage_compiled_from_command(
     compiled: EmittedPackageInputs,
     expected_package: &[u8],
     source_file: &str,
-    cancel: &filament_exact::Cancel,
 ) -> Result<StagedTree, Error> {
-    poll_cancel(cancel)?;
+    let exec = request.execution();
+    poll_cancel(exec.bounds().cancel())?;
     if tree::exists(directory) {
         return Err(Error::Exists {
             path: directory.display().to_string(),
@@ -510,7 +532,7 @@ pub(crate) fn stage_compiled_from_command(
         &RealEnvironment,
         compiled,
         Some(source_file),
-        cancel,
+        &exec,
     )
 }
 
@@ -521,35 +543,26 @@ fn stage_compiled(
     environment: &dyn Environment,
     compiled: EmittedPackageInputs,
     command_source_file: Option<&str>,
-    cancel: &filament_exact::Cancel,
+    exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<StagedTree, Error> {
+    let cancel = exec.bounds().cancel();
     poll_cancel(cancel)?;
-    // The staging route's root: the default value limits over the caller's
-    // cancellation handle, with the route's builder storage.
-    let bounds = route_bounds(cancel);
-    let exec = fsl_foundation::exec::Exec::route_root(
-        &bounds,
-        fsl_foundation::exec::StorageOwner::new(
-            request.native_join_storage.clone(),
-            fsl_replay_spine::route::BUILDER_BYTES_SETTING,
-        ),
-    );
-    let bytes = compiled.emitted.package().bytes().to_vec();
-    let (evidence, dependencies) = acquire_evidence(&compiled, &exec)?;
+    let bytes = compiled.emitted.package().bytes();
+    let (evidence, dependencies) = acquire_evidence(&compiled, exec)?;
     poll_cancel(cancel)?;
     let limits = fsl_package_base::V2ReadLimits::bounded(1 << 24)
         .with_artifact_bytes(usize::try_from(READ_LIMITS.bytes).unwrap_or(usize::MAX));
     let package = admit(
         environment
-            .read(&bytes, limits, &evidence, exec.bounds(), exec.storage().budget())
+            .read(bytes, limits, &evidence, exec.bounds(), exec.storage().budget())
             .map_err(Error::Stopped)?,
     )?;
     let selection = CheckedHandoffSelection::derive(
         &compiled,
         &request.emit,
-        &bytes,
+        bytes,
         command_source_file,
-        &exec,
+        exec,
     )?;
     environment
         .check(&selection, &package)
@@ -557,15 +570,16 @@ fn stage_compiled(
             detail: refusal.to_string(),
         })?;
     poll_cancel(cancel)?;
-    let mut files = tree::Files::new();
-    files.insert("checked-package.json", bytes.clone())?;
+    let mut files = tree::Files::new(exec.bounds(), exec.storage().budget());
+    files.copy("checked-package.json", bytes)?;
     let plans = fsl_package::emit_verification_plans(
         compiled.checked.package(),
         exec.bounds(),
         exec.storage().budget(),
     )
-    .map_err(|refusal| Error::ReadBackDiffers {
-        detail: refusal.to_string(),
+    .map_err(|refusal| match refusal {
+        fsl_package::EmitRefusal::Stopped(stop) => Error::Stopped(*stop),
+        other => Error::ReadBackDiffers { detail: other.to_string() },
     })?;
     for (index, plan) in plans.iter().enumerate() {
         poll_cancel(cancel)?;
@@ -583,7 +597,7 @@ fn stage_compiled(
         command_source_file,
     )?;
     files.insert("selection.json", selection.to_bytes()?)?;
-    files.insert("inventory.json", inventory_file(&compiled, &bytes, &exec)?)?;
+    files.insert("inventory.json", inventory_file(&compiled, bytes, exec)?)?;
     let manifest = DependencyManifest {
         format: DEPENDENCIES_FORMAT,
         dependencies: dependencies
@@ -602,16 +616,16 @@ fn stage_compiled(
     for (index, (_, dependency)) in dependencies.iter().enumerate() {
         poll_cancel(cancel)?;
         let directory = format!("dependencies/{index}");
-        files.insert(
+        files.copy(
             &format!("{directory}/checked-package.json"),
-            dependency.emission.package().bytes().to_vec(),
+            dependency.emission.package().bytes(),
         )?;
         files.insert(
             &format!("{directory}/identities.json"),
             emission_identity_file(
                 &dependency.emission,
                 &dependency.package,
-                &exec,
+                exec,
             )?,
         )?;
         files.insert(
@@ -619,27 +633,27 @@ fn stage_compiled(
             emission_equality_file(
                 &dependency.emission,
                 &dependency.package,
-                &exec,
+                exec,
             )?,
         )?;
     }
     files.insert(
         "identities.json",
-        emission_identity_file(compiled.emitted.emission(), &package, &exec)?,
+        emission_identity_file(compiled.emitted.emission(), &package, exec)?,
     )?;
     poll_cancel(cancel)?;
     files.insert(
         "equality.json",
-        emission_equality_file(compiled.emitted.emission(), &package, &exec)?,
+        emission_equality_file(compiled.emitted.emission(), &package, exec)?,
     )?;
     if request.corpus == Corpus::Standard {
         poll_cancel(cancel)?;
         let cases = corpus::build(
-            &bytes,
+            bytes,
             &selection,
             &evidence,
             environment,
-            &exec,
+            exec,
         )?;
         for (path, contents) in cases.files()? {
             files.insert(&path, contents)?;
@@ -905,21 +919,21 @@ fn emission_equality_file(
 /// The exact input bytes under `sources/` and `models/`.
 #[implements("FR-517-AC-34", "FR-517-AC-35")]
 fn insert_inputs(
-    files: &mut tree::Files,
+    files: &mut tree::Files<'_>,
     compiled: &EmittedPackageInputs,
     source: &Path,
     command_source_file: Option<&str>,
 ) -> Result<(), Error> {
     let unit_file = source_file::unit_file(source, command_source_file)?;
-    files.insert(&unit_file, compiled.source.clone())?;
+    files.copy(&unit_file, &compiled.source)?;
     for library in &compiled.libraries {
-        files.insert(
+        files.copy(
             &source_file::library_file(&library.path)?,
-            library.bytes.clone(),
+            &library.bytes,
         )?;
     }
     for (index, model) in compiled.models.iter().enumerate() {
-        files.insert(&format!("models/{index}.json"), model.clone())?;
+        files.copy(&format!("models/{index}.json"), model)?;
     }
     Ok(())
 }
@@ -929,7 +943,9 @@ fn insert_inputs(
 #[ix_trace_rs::implements("NFR-141-AC-10")]
 pub fn evidence(request: &CheckedHandoffRequest) -> Result<CheckedPackageEvidence, Error> {
     let parser = fsl_cst::ParserContext::new();
-    read_evidence(&package_inputs::compile(&parser, &request.emit)?)
+    let exec = request.execution();
+    let compiled = package_inputs::compile(&parser, &request.emit, &exec)?;
+    acquire_evidence(&compiled, &exec).map(|(evidence, _)| evidence)
 }
 
 /// The compiler's evidence, the domain package documents the writer holds,
@@ -1087,7 +1103,11 @@ predicate Ready using v (ready: Boolean): Boolean { ready }
                 out: None,
             },
             corpus: checked_handoff::Corpus::None,
-            native_join_storage: filament_exact::StorageBudget::new(
+            bounds: filament_exact::Bounds::new(
+                fsl_replay_base::limits::default_value_limits(),
+                filament_exact::Cancel::new(),
+            ),
+            storage: filament_exact::StorageBudget::new(
                 filament_exact::StorageClass::Builder,
                 1 << 28,
             ),

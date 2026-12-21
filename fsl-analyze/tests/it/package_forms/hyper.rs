@@ -42,15 +42,15 @@ fn slots(
 #[trace("TC-2958", "FR-940-AC-17", "FR-487-AC-3")]
 #[test]
 fn package_hyper_atom_has_source_values() {
-    let (ws, handoff, mut budget) = handoff_of("package-hyper-atom", ASYMMETRIC);
+    let (ws, handoff, bounds, storage) = handoff_of("package-hyper-atom", ASYMMETRIC);
     let bare = BarePackage::new(&handoff.admitted)
         .with_supply(
             BareSupply {
                 identities: &handoff.identities,
                 equality: handoff.equality.as_ref(),
             },
-            fixture_bounds(),
-            fixture_storage(),
+            &bounds,
+            &storage,
         )
         .expect("the handoff supply joins");
     let source_package = handoff.compiled.checked();
@@ -105,15 +105,15 @@ fn package_hyper_atom_has_source_values() {
 #[trace("TC-2958", "FR-940-AC-17")]
 #[test]
 fn package_hyper_atom_preserves_absent_object_outcomes() {
-    let (_ws, handoff, mut budget) = handoff_of("package-hyper-absent", ASYMMETRIC);
+    let (_ws, handoff, bounds, storage) = handoff_of("package-hyper-absent", ASYMMETRIC);
     let bare = BarePackage::new(&handoff.admitted)
         .with_supply(
             BareSupply {
                 identities: &handoff.identities,
                 equality: handoff.equality.as_ref(),
             },
-            fixture_bounds(),
-            fixture_storage(),
+            &bounds,
+            &storage,
         )
         .expect("the handoff supply joins");
     let source_package = handoff.compiled.checked();
@@ -188,15 +188,15 @@ fn package_hyper_atom_preserves_absent_object_outcomes() {
 #[trace("TC-2958", "FR-487-AC-3")]
 #[test]
 fn package_hyper_atom_refuses_wrong_binding_shapes() {
-    let (_ws, handoff, mut budget) = handoff_of("package-hyper-shape", ASYMMETRIC);
+    let (_ws, handoff, bounds, storage) = handoff_of("package-hyper-shape", ASYMMETRIC);
     let bare = BarePackage::new(&handoff.admitted)
         .with_supply(
             BareSupply {
                 identities: &handoff.identities,
                 equality: handoff.equality.as_ref(),
             },
-            fixture_bounds(),
-            fixture_storage(),
+            &bounds,
+            &storage,
         )
         .expect("the handoff supply joins");
     let source = &handoff.compiled.checked().checked().hyper_clauses()[0];

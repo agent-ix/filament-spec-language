@@ -156,7 +156,7 @@ fn both_model_inputs_require_the_declaring_fairness_owner() {
 #[trace("FR-940-AC-82")]
 #[test]
 fn fair_forms_still_refuse_bounded_aligned_and_existential_tail_cases() {
-    let (_ws, handoff, mut budget) = handoff_of(
+    let (_ws, handoff, bounds, storage) = handoff_of(
         "package-hyper-fair-limits",
         "hyper Fair using t0 over behaviours (c: M::Counter) \
          forall trace a of M forall trace b of M fair weak M::Counter::inc; \
@@ -168,8 +168,8 @@ fn fair_forms_still_refuse_bounded_aligned_and_existential_tail_cases() {
                 identities: &handoff.identities,
                 equality: handoff.equality.as_ref(),
             },
-            fixture_bounds(),
-            fixture_storage(),
+            &bounds,
+            &storage,
         )
         .expect("supply joins");
     let clause = &handoff.compiled.checked().checked().hyper_clauses()[0];

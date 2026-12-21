@@ -24,6 +24,7 @@ use crate::command::{AnalyzeReadError, RunResult};
 pub struct RecordingAttachment<'result> {
     _result: &'result RunResult,
     names: RecordingNames,
+    _storage: filament_exact::StorageLease,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -38,10 +39,15 @@ pub(crate) struct RecordingNames {
 }
 
 impl<'result> RecordingAttachment<'result> {
-    pub(crate) fn from_projection(result: &'result RunResult, names: RecordingNames) -> Self {
+    pub(crate) fn from_projection(
+        result: &'result RunResult,
+        names: RecordingNames,
+        storage: filament_exact::StorageLease,
+    ) -> Self {
         Self {
             _result: result,
             names,
+            _storage: storage,
         }
     }
 

@@ -268,14 +268,14 @@ fn admitted_task_input_preserves_original_cancellation_and_live_storage() {
             owner.refinement_model(),
             input.operations,
             &selected,
-            original.bounds(),
-            original.storage(),
+            original_bounds,
+            storage,
         )
         .expect("same retained task input under the original allowance");
     for collection in &tasks {
         for claim in collection.claims() {
             let occurrence =
-                fsl_semantics::source::schedule_claim_occurrence(claim, original.bounds(), storage)
+                fsl_semantics::source::schedule_claim_occurrence(claim, original_bounds, storage)
                     .expect("retained occurrence within original bounds")
                     .expect("retained claim occurrence");
             assert_eq!(Some(collection), input.task_sets_for(&occurrence));
@@ -289,8 +289,8 @@ fn admitted_task_input_preserves_original_cancellation_and_live_storage() {
         owner.refinement_model(),
         input.operations,
         &selected,
-        original.bounds(),
-        original.storage(),
+        original_bounds,
+        storage,
     );
     assert!(
         matches!(refusal, Err(fsl_package::TaskInputRefusal::Preparation(
@@ -304,8 +304,8 @@ fn admitted_task_input_preserves_original_cancellation_and_live_storage() {
             owner.refinement_model(),
             input.operations,
             &selected,
-            original.bounds(),
-            original.storage(),
+            original_bounds,
+            storage,
         )
         .expect("released storage admits the same original tasks");
     assert_eq!(retried, tasks);
