@@ -157,9 +157,16 @@ fn admitted_dimension_equivalence_preserves_exact_root_ratio_and_wrong_kind() {
     let filament_exact::Outcome::Completed(converted) = converted else {
         panic!("the exact conversion completes: {converted:?}");
     };
+    let expected_integer_ratio = Rational::from_parts(
+        &Integer::from(3_i64),
+        &Integer::from(1_i64),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("expected integer ratio");
     assert_eq!(
         converted.value(),
-        &ConvertedValue::Exact(integer_ratio)
+        &ConvertedValue::Exact(expected_integer_ratio)
     );
 
     assert_eq!(
