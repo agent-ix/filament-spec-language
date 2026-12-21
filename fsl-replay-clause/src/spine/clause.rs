@@ -385,9 +385,11 @@ fn canonical_condition_record_fields(
 ) -> Result<BTreeMap<filament_exact::NodeKey, Vec<String>>, filament_exact::Stop> {
     let mut records = BTreeMap::new();
     for root in conditions {
+        ctx.bounds().poll()?;
         let mut pending = vec![*root];
         let mut visited = std::collections::HashSet::new();
         while let Some(node) = pending.pop() {
+            ctx.bounds().poll()?;
             if !visited.insert(node.id()) {
                 continue;
             }
@@ -417,7 +419,10 @@ fn canonical_condition_record_fields(
                 ctx.bounds(),
                 ctx.builder(),
             )?;
-            pending.extend(children.into_iter().map(|child| node.at(child)));
+            for child in children {
+                ctx.bounds().poll()?;
+                pending.push(node.at(child));
+            }
         }
     }
     Ok(records)
@@ -430,9 +435,11 @@ fn canonical_condition_union_members(
 ) -> Result<BTreeMap<filament_exact::NodeKey, Vec<String>>, filament_exact::Stop> {
     let mut unions = BTreeMap::new();
     for root in conditions {
+        ctx.bounds().poll()?;
         let mut pending = vec![*root];
         let mut visited = std::collections::HashSet::new();
         while let Some(node) = pending.pop() {
+            ctx.bounds().poll()?;
             if !visited.insert(node.id()) {
                 continue;
             }
@@ -467,7 +474,10 @@ fn canonical_condition_union_members(
                 ctx.bounds(),
                 ctx.builder(),
             )?;
-            pending.extend(children.into_iter().map(|child| node.at(child)));
+            for child in children {
+                ctx.bounds().poll()?;
+                pending.push(node.at(child));
+            }
         }
     }
     Ok(unions)
@@ -480,9 +490,11 @@ fn canonical_condition_functions(
 ) -> Result<BTreeMap<usize, String>, filament_exact::Stop> {
     let mut functions = BTreeMap::new();
     for root in conditions {
+        ctx.bounds().poll()?;
         let mut pending = vec![*root];
         let mut visited = std::collections::HashSet::new();
         while let Some(node) = pending.pop() {
+            ctx.bounds().poll()?;
             if !visited.insert(node.id()) {
                 continue;
             }
@@ -502,7 +514,10 @@ fn canonical_condition_functions(
                 ctx.bounds(),
                 ctx.builder(),
             )?;
-            pending.extend(children.into_iter().map(|child| node.at(child)));
+            for child in children {
+                ctx.bounds().poll()?;
+                pending.push(node.at(child));
+            }
         }
     }
     Ok(functions)
@@ -515,6 +530,7 @@ fn canonical_condition_declarations(
 ) -> Result<BTreeMap<filament_exact::NodeKey, String>, filament_exact::Stop> {
     let mut declarations = BTreeMap::new();
     for (key, declaration) in graph.semantic_graph().source_enum_declarations() {
+        ctx.bounds().poll()?;
         declarations.insert(
             key.clone(),
             format!(
@@ -530,9 +546,11 @@ fn canonical_condition_declarations(
         );
     }
     for root in conditions {
+        ctx.bounds().poll()?;
         let mut pending = vec![*root];
         let mut visited = std::collections::HashSet::new();
         while let Some(node) = pending.pop() {
+            ctx.bounds().poll()?;
             if !visited.insert(node.id()) {
                 continue;
             }
@@ -584,7 +602,10 @@ fn canonical_condition_declarations(
                 ctx.bounds(),
                 ctx.builder(),
             )?;
-            pending.extend(children.into_iter().map(|child| node.at(child)));
+            for child in children {
+                ctx.bounds().poll()?;
+                pending.push(node.at(child));
+            }
         }
     }
     Ok(declarations)
