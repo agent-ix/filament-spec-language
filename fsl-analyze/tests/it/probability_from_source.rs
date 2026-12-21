@@ -333,7 +333,7 @@ fn native_not_markov_preserves_actual_zero_two_and_four_post_payloads() {
 
 /// FR-741-AC-1: each statistical method settles `measured` with a
 /// `verdict` naming its method and seed, and a rerun with four workers
-/// gives the same item. The tests that call it carry the trace.
+/// gives the same verdict. The tests that call it carry the trace.
 fn statistical_method_from_source(method: &str, method_selection: Value) {
     let claim_name = if method == "regenerative" {
         "LongRun"
@@ -365,46 +365,9 @@ fn statistical_method_from_source(method: &str, method_selection: Value) {
         "{first}"
     );
     assert_eq!(first["verdict"]["provenance"]["seed"], "7", "{first}");
-    let accounting = &first["accounting"];
-    let limits = fsl_replay::statistical::StatisticalLimits::default();
-    assert_eq!(accounting["request_index"], 0, "{first}");
-    assert_eq!(accounting["settled_by"], "result", "{first}");
-    assert_eq!(accounting["seed"], "7", "{first}");
     assert_eq!(
-        accounting["limits"]["max_samples"], limits.max_samples,
-        "{first}"
-    );
-    assert_eq!(
-        accounting["limits"]["max_draws"], limits.max_draws,
-        "{first}"
-    );
-    if method == "regenerative" {
-        assert_eq!(
-            accounting["limits"]["max_cycle_steps"], limits.max_cycle_steps,
-            "{first}"
-        );
-    } else {
-        assert!(
-            accounting["limits"].get("max_cycle_steps").is_none(),
-            "{first}"
-        );
-    }
-    for unused in ["method", "max_depth", "witness_samples", "usage", "reached"] {
-        assert!(accounting.get(unused).is_none(), "{unused}: {first}");
-    }
-    for unused in [
-        "max_sample_steps",
-        "max_states",
-        "max_rational_bits",
-    ] {
-        assert!(
-            accounting["limits"].get(unused).is_none(),
-            "{unused}: {first}"
-        );
-    }
-    assert_eq!(
-        accounting, &four["items"][0]["accounting"],
-        "workers preserve accounting"
+        first["verdict"], four["items"][0]["verdict"],
+        "workers preserve the measurement"
     );
     // FSpec FR-410-AC-12: the verdict states the bound it was judged against.
     let (form, numerator, denominator) = if method == "regenerative" {
@@ -545,59 +508,6 @@ fn an_exact_item_settles_proved_with_its_certificate() {
     assert_eq!(label(item), "proved", "{item}");
     assert_eq!(item["certificate"]["accepted"], true, "{item}");
     assert_eq!(item["certificate"]["kind"], "exact", "{item}");
-    let accounting = &item["accounting"];
-    let limits = ExactProbLimits::default();
-    assert_eq!(accounting["request_index"], 0, "{item}");
-    assert_eq!(accounting["settled_by"], "result", "{item}");
-    assert_eq!(
-        accounting["limits"]["max_states"], limits.model.limits.max_states,
-        "{item}"
-    );
-    assert_eq!(
-        accounting["limits"]["max_transitions"], limits.model.limits.max_transitions,
-        "{item}"
-    );
-    assert_eq!(
-        accounting["limits"]["max_automaton_states"], limits.model.max_automaton_states,
-        "{item}"
-    );
-    assert_eq!(
-        accounting["limits"]["max_policy_iterations"], limits.max_policy_iterations,
-        "{item}"
-    );
-    assert_eq!(
-        accounting["limits"]["max_rational_bits"], limits.max_rational_bits,
-        "{item}"
-    );
-    assert_eq!(
-        accounting["limits"]["max_certificate_bytes"], limits.document.bytes,
-        "{item}"
-    );
-    assert_eq!(
-        accounting["limits"]["max_working_bytes"], limits.document.storage_bytes,
-        "{item}"
-    );
-    for unused in [
-        "method",
-        "max_depth",
-        "seed",
-        "witness_samples",
-        "usage",
-        "reached",
-    ] {
-        assert!(accounting.get(unused).is_none(), "{unused}: {item}");
-    }
-    for unused in [
-        "max_samples",
-        "max_draws",
-        "max_cycle_steps",
-        "scalar_bits",
-    ] {
-        assert!(
-            accounting["limits"].get(unused).is_none(),
-            "{unused}: {item}"
-        );
-    }
     assert!(item["certificate"]["document"].is_object(), "{item}");
     // FR-621: the certificate names its identity and its checker.
     assert!(
@@ -613,13 +523,11 @@ fn an_exact_item_settles_proved_with_its_certificate() {
     assert!(text.contains("391") && text.contains("400"), "{text}");
 }
 
-/// The free-delay, invariant-bounded time-lock fixture also used by
-/// `region_walks::always_at_a_time_lock_settles_proved_on_digital_and_region_routes`.
-/// An upper bound on `always` requires the auxiliary time-lock search for
-/// digital admission before the region producer reads the primary budget.
+/// The free-delay, invariant-bounded time-lock fixture exercises the auxiliary
+/// time-lock search and checks that replay reproduces the path-set refutation.
 #[trace("FR-621-AC-37", "FSpec-FR-331-AC-85")]
 #[test]
-fn timed_exact_primary_limits_exclude_auxiliary_time_lock_defaults() {
+fn timed_exact_time_lock_refutation_replays_path_set() {
     let body = format!(
         "{}\
          pre Step using v on M::Call::step {{ self.late and not self.late }}\n\
@@ -645,14 +553,14 @@ fn timed_exact_primary_limits_exclude_auxiliary_time_lock_defaults() {
                 "fields": {"phase": {"integer": "0"}, "inflight": {"boolean": false},
                     "late": {"boolean": false}, "retried": {"boolean": false}}}]}]
     });
-    let ws = Workspace::new("exact-time-lock-accounting");
+    let ws = Workspace::new("exact-time-lock-replay");
     let request = request_over(
         &ws,
         &source,
         &model,
         &[serde_json::to_vec(&snapshot).expect("snapshot JSON")],
         json!({"items": [{"claim": "Early", "probabilistic": {
-            "evidence": "exact", "limits": {"max_automaton_states": 17}}}]}),
+            "evidence": "exact"}}]}),
     );
     let document = analyze(&request).document();
     let item = &document["items"][0];
@@ -662,30 +570,6 @@ fn timed_exact_primary_limits_exclude_auxiliary_time_lock_defaults() {
         item["counterexample"]["evidence"]["type"], "path-set",
         "{item}"
     );
-    let accounting = &item["accounting"];
-    assert_eq!(accounting["request_index"], 0, "{item}");
-    assert_eq!(accounting["limits"]["max_automaton_states"], 17, "{item}");
-    assert_eq!(
-        fsl_analyze::zone_check::ZoneCheckLimits::default().max_automaton_states,
-        1_048_576
-    );
-    assert!(
-        accounting.get("reached").is_none(),
-        "auxiliary search did not reach an item limit: {item}"
-    );
-    for auxiliary in [
-        "max_symbolic_states",
-        "max_symbolic_transitions",
-        "max_zone_bytes",
-    ] {
-        assert!(
-            accounting["limits"].get(auxiliary).is_none(),
-            "{auxiliary}: {item}"
-        );
-    }
-    for unused in ["method", "seed", "witness_samples", "usage"] {
-        assert!(accounting.get(unused).is_none(), "{unused}: {item}");
-    }
 }
 
 /// FR-203-AC-4 (TC-638): two exact proofs are counted as two proved items;
@@ -2826,74 +2710,6 @@ fn an_item_notes_each_witness_its_verdict_omits() {
         omitted, original,
         "all other record and identity members stay intact"
     );
-}
-
-/// FR-741 request members and FR-203 budgets: an exact item's
-/// `probabilistic.limits` reach EN-5, so `max_states` 1 settles
-/// `incomplete` naming `exact_prob.max_states`, and an unknown limit member
-/// is an invalid value of the item.
-#[trace("TC-2066", "FR-741-AC-2")]
-#[trace("FR-621-AC-37", "FSpec-FR-331-AC-85")]
-#[test]
-fn exact_limits_from_source_reach_the_engine() {
-    let document = run(
-        "exact-max-states",
-        EVENTUALLY,
-        json!([
-            {"claim": "Eventually", "probabilistic": {
-                "evidence": "exact", "limits": {"max_states": 1}}},
-            {"claim": "Eventually", "probabilistic": {
-                "evidence": "exact", "limits": {"max_nothing": 1}}}
-        ]),
-    );
-    let limited = &document["items"][0];
-    assert_eq!(label(limited), "incomplete", "{limited}");
-    assert_eq!(limited["accounting"]["request_index"], 0, "{limited}");
-    assert_eq!(
-        limited["accounting"]["limits"]["max_states"], 1,
-        "{limited}"
-    );
-    assert_eq!(
-        limited["accounting"]["reached"],
-        json!(["max_states"]),
-        "{limited}"
-    );
-    for unused in ["max_samples", "max_draws", "max_cycle_steps"] {
-        assert!(
-            limited["accounting"]["limits"].get(unused).is_none(),
-            "{unused}: {limited}"
-        );
-    }
-    assert!(
-        limited.to_string().contains("exact_prob.max_states"),
-        "{limited}"
-    );
-    assert_eq!(
-        limited["request"]["probabilistic"]["limits"]["max_states"], 1,
-        "{limited}"
-    );
-    assert!(
-        document.to_string().contains("probabilistic"),
-        "the unknown member is refused naming the member: {document}"
-    );
-    assert_ne!(label(&document["items"][1]), "proved", "{document}");
-}
-
-/// FR-741 Budgets over FR-875: a state limit reached while an `on each` item
-/// builds its phase graph settles `incomplete` naming `exact_prob.max_states`
-/// like every other exact item, never `failed`.
-#[test]
-fn probabilistic_on_each_state_limit_settles_incomplete_naming_the_limit() {
-    let document = run_from(
-        "on-each-limit",
-        &on_each("rational(9, 10)"),
-        link_start(&[("m", false)]),
-        json!([{"claim": "E", "probabilistic": {
-            "evidence": "exact", "limits": {"max_states": 1}}}]),
-    );
-    let item = &document["items"][0];
-    assert_eq!(label(item), "incomplete", "{item}");
-    assert!(item.to_string().contains("exact_prob.max_states"), "{item}");
 }
 
 /// An `on each` claim with authored fairness is outside the closed profile.

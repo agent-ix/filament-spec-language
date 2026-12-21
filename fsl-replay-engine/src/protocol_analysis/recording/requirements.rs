@@ -244,6 +244,30 @@ pub(super) fn undecided_requirement_detail(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    #[ix_trace_rs::trace("FR-277-AC-4")]
+    fn call_kernel_stop_keeps_exact_raw_stop_in_native_prefix_refusal() {
+        use filament_exact::{Needed, PhysicalStop, Stop};
+        use fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal;
+
+        let stop = Stop::Physical(PhysicalStop::Capacity {
+            requested: Needed::Exact(37),
+        });
+        let Err(refusal) = super::carry_call_stop(RunRefusal::KernelStop(stop.clone())) else {
+            panic!("a raw kernel Stop must become a stopped native prefix refusal");
+        };
+
+        assert!(matches!(
+            refusal.native_prefix(),
+            Some(NativeProtocolPrefixRefusal::Stopped {
+                stop: actual,
+                locus: None,
+            }) if actual == &stop
+        ));
+    }
+
     #[test]
     fn monitor_failure_detail_omits_debug_variant_payload() {
         let refusal = super::source_failure("Safety");

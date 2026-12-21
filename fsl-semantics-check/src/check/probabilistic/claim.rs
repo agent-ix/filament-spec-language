@@ -2282,6 +2282,7 @@ impl Pass<'_, '_> {
         }
         let checked = match build_formula(formula, &operators, self.exact()) {
             Ok(checked) => checked,
+            Err(fsl_foundation::diagnostic::StageFailure::Stopped(stop)) => return Err(stop),
             Err(fsl_foundation::diagnostic::StageFailure::Refused(refusal)) => {
                 if let CheckCause::Stopped(stop) = *refusal.cause {
                     return Err(stop);

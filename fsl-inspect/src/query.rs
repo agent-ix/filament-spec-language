@@ -338,6 +338,7 @@ fn lift<C>(
         StageFailure::Refused(cause) => StageFailure::Refused(wrap(cause)),
         StageFailure::RefusedWithPayload(cause, ()) => StageFailure::Refused(wrap(*cause)),
         StageFailure::Cancelled(cause) => StageFailure::Cancelled(cause),
+        StageFailure::Stopped(stop) => StageFailure::Stopped(stop),
         StageFailure::Fault(fault) => StageFailure::Fault(fault),
     }
 }

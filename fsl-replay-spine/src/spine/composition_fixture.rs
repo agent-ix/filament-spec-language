@@ -29,6 +29,25 @@ pub struct ComposedUnit {
     pub models: AdmittedModels,
 }
 
+#[derive(Debug)]
+/// A fixture composition's refusal, cancellation, raw stop, or internal fault.
+pub enum ComposeFailure {
+    /// The front end refused the source or reached a configured limit.
+    Compile(Box<CompileRefusal>),
+    /// The caller's cancellation handle stopped the composition.
+    Cancelled(filament_exact::CancelCause),
+    /// A bounded kernel operation stopped; retain its exact cause.
+    Stopped(filament_exact::Stop),
+    /// An internal invariant failed.
+    Fault(filament_semantic_value::catalog::InternalFault),
+}
+
+impl From<Box<CompileRefusal>> for ComposeFailure {
+    fn from(refusal: Box<CompileRefusal>) -> Self {
+        Self::Compile(refusal)
+    }
+}
+
 impl std::fmt::Debug for ComposedUnit {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
@@ -51,7 +70,7 @@ pub fn compose(
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     dependencies: &DependencyInput,
     limits: SpineLimits,
-) -> Result<ComposedUnit, Box<CompileRefusal>> {
+) -> Result<ComposedUnit, ComposeFailure> {
     compose_in_mode(
         source,
         path,
@@ -86,7 +105,7 @@ pub fn compose_in_mode(
     dependencies: &DependencyInput,
     limits: SpineLimits,
     modes: ComposeModes<'_>,
-) -> Result<ComposedUnit, Box<CompileRefusal>> {
+) -> Result<ComposedUnit, ComposeFailure> {
     let ComposeModes {
         check_mode,
         function_modes,
@@ -98,8 +117,10 @@ pub fn compose_in_mode(
         fsl_replay_spine::route::DEFAULT_BUILDER_BYTES,
     );
     let refusal = |failure| match refusal_or_fault(failure) {
-        Ok(refusal) => refusal,
-        Err(fault) => panic!("the front end faulted: {fault:?}"),
+        Ok(refusal) => ComposeFailure::Compile(refusal),
+        Err(crate::spine::FrontEndStop::Cancelled(cause)) => ComposeFailure::Cancelled(cause),
+        Err(crate::spine::FrontEndStop::Kernel(stop)) => ComposeFailure::Stopped(stop),
+        Err(crate::spine::FrontEndStop::Fault(fault)) => ComposeFailure::Fault(fault),
     };
     let parsed = parse(
         &ParseRequest {

@@ -61,6 +61,8 @@ pub struct ProviderResults {
     pub counterexamples: Vec<ItemCounterexample>,
     /// Diagnostics admitted from provider results, associated with their item indices.
     pub diagnostics: Vec<(RequestIndex, fsl_replay::OutcomeDiagnostic)>,
+    /// A raw kernel stop that made the whole provider run incomplete.
+    pub stopped: Option<filament_exact::Stop>,
     /// One request-scoped output owner shared by repeated document projections.
     output_admission: std::cell::RefCell<fsl_foundation::budget::OutputAdmission>,
     /// The caller-bounded context used by later item and document projection.
@@ -235,6 +237,7 @@ pub fn run(
                 records: outcome.records,
                 counterexamples: outcome.counterexamples,
                 diagnostics: outcome.diagnostics,
+                stopped: None,
                 output_admission: std::cell::RefCell::new(
                     fsl_foundation::budget::OutputAdmission::new(
                         fsl_foundation::budget::OutputAdmissionLimits {
@@ -246,18 +249,26 @@ pub fn run(
             }
         }
         Err(failure) => {
-            let (cause, diagnostic) = match failure {
+            let (cause, diagnostic, stopped) = match failure {
+                StageFailure::Stopped(stop) => (
+                    Some(ProofRefusalCause::IncompleteInput),
+                    stop_catalog(&stop),
+                    Some(stop),
+                ),
                 StageFailure::Refused(AnalyzeRefusal::EffectDecision(refusal)) => (
                     Some(ProofRefusalCause::InvalidInput),
                     CatalogCode::new("invalid_runtime_input", refusal.cause().as_str()),
+                    None,
                 ),
                 StageFailure::Refused(AnalyzeRefusal::DiagnosticGrantRequired { .. }) => (
                     Some(ProofRefusalCause::InvalidInput),
                     CatalogCode::new("invalid_runtime_input", "missing-member"),
+                    None,
                 ),
                 StageFailure::Refused(AnalyzeRefusal::Provision(refusal)) => (
                     Some(ProofRefusalCause::IncompleteInput),
                     refusal.catalog_code(),
+                    None,
                 ),
                 StageFailure::Refused(AnalyzeRefusal::Package(refusal)) => (
                     Some(if refusal.code == Code::ResourceExhausted {
@@ -266,27 +277,30 @@ pub fn run(
                         ProofRefusalCause::InvalidInput
                     }),
                     CatalogCode::new(refusal.code.as_str(), refusal.catalog_cause()),
+                    None,
                 ),
                 StageFailure::Refused(
                     AnalyzeRefusal::Binding(failure) | AnalyzeRefusal::Document(failure),
                 ) => match failure {
                     fsl_semantics::model::observation::AdmissionFailure::Refused(record) => {
-                        (Some(ProofRefusalCause::InvalidInput), record.catalog)
+                        (Some(ProofRefusalCause::InvalidInput), record.catalog, None)
                     }
                     fsl_semantics::model::observation::AdmissionFailure::Incomplete(record) => {
-                        (Some(ProofRefusalCause::IncompleteInput), record.catalog)
+                        (Some(ProofRefusalCause::IncompleteInput), record.catalog, None)
                     }
                     fsl_semantics::model::observation::AdmissionFailure::Fault(fault) => {
-                        (None, fault.catalog_code())
+                        (None, fault.catalog_code(), None)
                     }
                     fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => (
                         Some(ProofRefusalCause::IncompleteInput),
                         stop_catalog(&stop),
+                        None,
                     ),
                 },
                 _ => (
                     None,
                     CatalogCode::new("runtime_invariant", "established-invariant-broken"),
+                    None,
                 ),
             };
             let records = items
@@ -307,6 +321,7 @@ pub fn run(
                 records,
                 counterexamples: Vec::new(),
                 diagnostics: Vec::new(),
+                stopped,
                 output_admission: std::cell::RefCell::new(
                     fsl_foundation::budget::OutputAdmission::new(
                         fsl_foundation::budget::OutputAdmissionLimits {

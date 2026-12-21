@@ -77,18 +77,6 @@ fn a_union_unit_recompiles_to_its_emitted_package() {
         ),
         &fixture.exec(),
     )
-    let recompiled = compile_package(fsl_replay::CompileRequest::new(
-        fsl_replay::CompileUnit {
-            source: identity(),
-            package_name: "union-nodes".to_owned(),
-            path: "unit.native",
-            bytes: original.sources()[0].text().as_bytes(),
-        },
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &DependencyInput::default(),
-        stages,
-        ReplayLimits::default(),
-    ), &fixture.exec())
     .expect("the retained source recompiles");
     assert_eq!(recompiled.package().bytes(), original.package().bytes());
 }

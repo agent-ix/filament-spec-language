@@ -640,6 +640,7 @@ fn compile(
         use fsl_foundation::diagnostic::StageFailure;
         let settlement = match &error {
             StageFailure::Cancelled(_)
+            | StageFailure::Stopped(_)
             | StageFailure::Limit(_)
             | StageFailure::LimitWithPayload(..) => Settlement::NotCompared,
             StageFailure::Fault(_) => Settlement::ToolFailure,
