@@ -62,7 +62,6 @@ impl Polynomial {
         }
     }
 
-    #[cfg(test)]
     pub(super) fn constant_sign(&self) -> Option<Ordering> {
         if self.0.keys().any(|powers| !powers.is_empty()) {
             return None;
@@ -76,7 +75,6 @@ impl Polynomial {
         }))
     }
 
-    #[cfg(test)]
     pub(super) fn variable(coordinate: usize) -> Self {
         let mut powers = vec![0; coordinate + 1];
         powers[coordinate] = 1;
@@ -253,7 +251,8 @@ impl Polynomial {
             let mut powers = Self::copy_powers(p, meter)?;
             let desired = powers.len().max(coordinate + 1);
             if desired > powers.len() {
-                meter.growth(&mut powers, desired - powers.len())?;
+                let missing = desired - powers.len();
+                meter.growth(&mut powers, missing)?;
                 while powers.len() < desired {
                     meter.poll()?;
                     powers.push(0);
