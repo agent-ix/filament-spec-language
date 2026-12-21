@@ -327,10 +327,16 @@ fn en_1_is_no_candidate_and_a_budget_stops_the_zone_search() {
     );
     let item = limited.item(0);
     assert_eq!(label(&item), "incomplete", "{item}");
+    assert_eq!(item["record"]["cause"]["kind"], "limit-reached", "{item}");
     assert_eq!(item["record"]["cause"]["limit"], "max_states", "{item}");
+    assert_eq!(item["record"]["cause"]["value"], 1, "{item}");
+    assert_eq!(
+        item["record"]["cause"]["setting"],
+        "model_check.max_states",
+        "{item}"
+    );
     assert_eq!(item["accounting"]["limits"]["max_symbolic_states"], 1);
     assert_eq!(item["accounting"]["limits"]["max_states"], 1);
-    assert_eq!(item["accounting"]["reached"], json!(["max_states"]));
     assert!(
         item["accounting"]["limits"]
             .get("max_certificate_bytes")
