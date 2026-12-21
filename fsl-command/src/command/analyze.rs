@@ -584,7 +584,7 @@ pub(super) fn dependency_join_cause(refusal: fsl_package_base::DependencyJoinRef
 /// admitted package's own rows is an internal fault.
 fn package_composition_cause(
     _node: &fsl_package::CheckedNodeId,
-    refusal: &fsl_replay::planner::PackageCompositionRefusal,
+    refusal: fsl_replay::planner::PackageCompositionRefusal,
 ) -> RunCause {
     let fsl_replay::planner::PackageCompositionRefusal::Stopped { stop, .. } = refusal else {
         return RunCause::AnalyzeFault;
@@ -1168,7 +1168,7 @@ mod package_intake_tests {
             },
             locus: None,
         };
-        let cause = package_composition_cause(&node, &refusal);
+        let cause = package_composition_cause(&node, refusal);
         assert_eq!(cause.code().as_str(), "stage_limit_exceeded");
         assert_eq!(cause.category().exit_code(), 22);
         let RunCause::AnalyzePackage { message, .. } = cause else {
@@ -1187,7 +1187,7 @@ mod package_intake_tests {
             },
             locus: None,
         };
-        let cause = package_composition_cause(&node, &cancelled);
+        let cause = package_composition_cause(&node, cancelled);
         assert_eq!(cause.code().as_str(), "cancelled");
         let RunCause::SpineRun(refusal) = cause else {
             panic!("a cancelled projection keeps its typed run stop");
@@ -1197,7 +1197,7 @@ mod package_intake_tests {
             fsl_replay::spine::RunRefusal::Cancelled(filament_exact::CancelCause::Deadline)
         ));
         assert!(matches!(
-            package_composition_cause(&node, &PackageCompositionRefusal::Member),
+            package_composition_cause(&node, PackageCompositionRefusal::Member),
             RunCause::AnalyzeFault
         ));
     }
@@ -4059,7 +4059,7 @@ pub(super) fn analyze_document_cause(error: AnalyzeDocumentError) -> RunCause {
             RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Stopped(record)))
         }
         AnalyzeDocumentError::Kernel(stop) => input_stop_cause(
-            &stop,
+            stop,
             "analyze admission kernel operation stopped".to_owned(),
         ),
         AnalyzeDocumentError::CauseCodec(error) => {
