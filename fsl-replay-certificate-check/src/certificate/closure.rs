@@ -361,11 +361,17 @@ fn check_model(
         Ok(clause) => clause,
         Err(settled) => return settled,
     };
-    let letters = clause
+    let letters = match clause
         .as_ref()
         .map(|clause| clause.letters(&system, limits.identity, exec))
         .transpose()
-        .map_err(|_| fault("the-checked-clause-has-letters"))?;
+    {
+        Ok(letters) => letters,
+        Err(fsl_eval::simulation::model::LettersRefusal::Stopped(stop)) => {
+            return finish(Err(Halt::Kernel(stop)), &*exec);
+        }
+        Err(_) => return Err(fault("the-checked-clause-has-letters")),
+    };
     let item = own_item(
         &request.item,
         clause
@@ -755,11 +761,17 @@ fn check_protocol_system<M: MemoryModel>(
         Ok(clause) => clause,
         Err(settled) => return settled,
     };
-    let letters = clause
+    let letters = match clause
         .as_ref()
         .map(|clause| clause.letters(model, limits.identity, exec))
         .transpose()
-        .map_err(|_| fault("the-checked-clause-has-letters"))?;
+    {
+        Ok(letters) => letters,
+        Err(fsl_eval::simulation::model::LettersRefusal::Stopped(stop)) => {
+            return finish(Err(Halt::Kernel(stop)), &*exec);
+        }
+        Err(_) => return Err(fault("the-checked-clause-has-letters")),
+    };
     let item = own_item(
         &request.item.as_ref(),
         clause
@@ -900,7 +912,9 @@ fn check_system<S: ClauseConstraints>(
     })();
     let (mut instances, capture_nodes) = match prepared {
         Ok(instances) => instances,
-        Err(ItemRefusal::ClauseRoot(ClauseRootRefusal::Stopped(stop))) => {
+        Err(
+            ItemRefusal::Stopped(stop) | ItemRefusal::ClauseRoot(ClauseRootRefusal::Stopped(stop)),
+        ) => {
             return finish(Err(Halt::Kernel(stop)), &*exec);
         }
         Err(ItemRefusal::Unbounded(refusal)) => {
@@ -910,13 +924,22 @@ fn check_system<S: ClauseConstraints>(
     };
     // FR-125 Instancing orders the refusals: an unbounded root (above), then
     // no initial state, then no instance.
-    if system
+    let first_initial = match system
         .initial_iter()
         .next_with(exec)
+        .map(|initial| initial.map_err(Into::<ProtocolRefusal>::into))
         .transpose()
-        .map_err(|error| ClosureRefusal::Protocol(error.into()))?
-        .is_none()
     {
+        Ok(initial) => initial,
+        Err(refusal @ ProtocolRefusal::InitialStop(_)) => {
+            // Initial construction has an ExpansionStop, which carries more
+            // than a kernel Stop. Keep it intact through the refusal/finish
+            // boundary instead of reducing it to Halt::Kernel.
+            return finish(Err(ClosureRefusal::Protocol(refusal).into()), &*exec);
+        }
+        Err(error) => return Err(ClosureRefusal::Protocol(error)),
+    };
+    if first_initial.is_none() {
         return Err(ClosureRefusal::NoInitialState);
     }
     if instances.is_empty() {
@@ -2745,9 +2768,9 @@ fn own_clause<'p>(
 ) -> Result<Option<OwnClause<'p>>, Result<TemporalCertificateCheck, ClosureRefusal>> {
     match own_item_clause(package, item, exec) {
         Ok(clause) => Ok(clause),
-        Err(ItemRefusal::ClauseRoot(ClauseRootRefusal::Stopped(stop))) => {
-            Err(finish(Err(Halt::Kernel(stop)), exec))
-        }
+        Err(
+            ItemRefusal::Stopped(stop) | ItemRefusal::ClauseRoot(ClauseRootRefusal::Stopped(stop)),
+        ) => Err(finish(Err(Halt::Kernel(stop)), exec)),
         Err(refusal) => Err(Err(refusal.into())),
     }
 }

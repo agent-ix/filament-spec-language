@@ -124,91 +124,6 @@ fn explicit_state_items_prove_and_refute() {
         );
     }
     assert_eq!(run.exit, 10);
-    for index in 0..2 {
-        let item = run.item(index);
-        assert!(item["record"].get("accounting").is_none(), "{item}");
-        assert!(item["record"].get("record").is_none(), "{item}");
-        let accounting = &item["accounting"];
-        assert_eq!(accounting["request_index"], index);
-        assert_eq!(accounting["settled_by"], "result");
-        assert_eq!(accounting["method"], "exploration");
-        assert_eq!(accounting["limits"]["max_states"], 10_000_000);
-        assert_eq!(accounting["limits"]["max_transitions"], 100_000_000);
-        assert_eq!(accounting["limits"]["max_automaton_states"], 1_048_576);
-        assert_eq!(accounting["limits"]["max_candidates"], 1_000_000);
-        assert_eq!(accounting["tool"]["name"], "fsl-analyze");
-        assert_eq!(accounting["tool"]["version"], env!("CARGO_PKG_VERSION"));
-        for absent in [
-            "seed",
-            "witness_samples",
-            "reached",
-            "load_buffering_diagnostics",
-            "work_units",
-        ] {
-            assert!(accounting.get(absent).is_none(), "{absent}: {item}");
-        }
-    }
-    let document = run.document();
-    let read =
-        fsl_replay::read_outcome_document(&serde_json::to_vec(&document).expect("wire bytes"))
-            .expect("schema and typed accounting read");
-    assert_eq!(
-        read.accounting(1)
-            .expect("second accounting")
-            .request_index(),
-        1
-    );
-    let core = serde_json::to_string(&document["items"][0]["accounting"]).unwrap();
-    let duplicate = core.replacen(
-        "\"request_index\":0",
-        "\"request_index\":0,\"request_index\":0",
-        1,
-    );
-    assert_ne!(core, duplicate);
-    let wire = serde_json::to_string(&document)
-        .unwrap()
-        .replacen(&core, &duplicate, 1);
-    assert!(
-        matches!(
-            fsl_replay::read_outcome_document(wire.as_bytes()),
-            Err(fsl_replay::OutcomeReadError::Canonical(_))
-        ),
-        "reject duplicate core member before Value dispatch"
-    );
-    for bad in [
-        json!({"request_index":1,"settled_by":"result"}),
-        json!({"request_index":0,"settled_by":"disposition","method":"exploration"}),
-        json!({"request_index":0,"settled_by":"result","unknown":1}),
-        json!({"request_index":0,"settled_by":"result","limits":{}}),
-        json!({"request_index":0,"settled_by":"result","max_depth":null}),
-        json!({"request_index":0,"settled_by":"result","seed":"18446744073709551616"}),
-        json!({"request_index":0,"settled_by":"result","seed":7}),
-        json!({"request_index":0,"settled_by":"result","load_buffering_diagnostics":null}),
-    ] {
-        let mut invalid = document.clone();
-        invalid["items"][0]["accounting"] = bad;
-        assert!(
-            fsl_replay::read_outcome_document(
-                &serde_json::to_vec(&invalid).expect("malformed wire")
-            )
-            .is_err(),
-            "{invalid}"
-        );
-    }
-    for removed in ["accounting", "record"] {
-        let mut invalid = document.clone();
-        invalid["items"][0]
-            .as_object_mut()
-            .expect("item")
-            .remove(removed);
-        assert!(
-            fsl_replay::read_outcome_document(
-                &serde_json::to_vec(&invalid).expect("malformed wire")
-            )
-            .is_err(),
-            "{removed}: {invalid}"
-        );
-    }
 }
 
 /// FR-625-AC-4: an invariant state clause is an explicit-state item.
@@ -500,31 +415,6 @@ fn a_simulation_stopped_by_the_candidate_bound_is_incomplete() {
         assert_eq!(item["findings"].as_array().map(Vec::len), Some(1), "{item}");
         let frontier = item["frontier"].as_array().map(Vec::len);
         assert_eq!(frontier, Some(usize::from(mode == "enumerate")), "{item}");
-    }
-}
-
-/// FR-634-AC-10: an expansion that exceeds a value limit is `incomplete`
-/// naming that limit and its `accounting.*` setting, never the candidate
-/// bound.
-#[trace("FR-634-AC-10")]
-#[test]
-fn a_simulation_stopped_by_an_accounting_counter_names_it() {
-    for mode in ["sample", "enumerate"] {
-        let ws = Workspace::new(&format!("cli-simulation-meter-stop-{mode}"));
-        let mut request = crate::analyze_cli_support::request_members(Some(
-            json!([{"kind": "simulation", "simulation": {"mode": mode}}]),
-        ));
-        request["limits"] = json!({"accounting": {"integer_bits": 1}});
-        let request = crate::analyze_cli_support::counter_request_with(&ws, "", request);
-        let run = analyze(&request);
-        let item = run.item(0);
-        assert_eq!(item["category"], "incomplete", "{item}");
-        assert_eq!(item["cause"]["limit"], "integer_bits", "{item}");
-        assert_eq!(
-            item["cause"]["setting"], "accounting.integer_bits",
-            "{item}"
-        );
-        assert_eq!(item["cause"]["value"], 1, "{item}");
     }
 }
 

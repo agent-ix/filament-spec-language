@@ -1126,9 +1126,11 @@ fn both_routes_give_the_evaluator_the_same_formula() {
     .expect("the read-back package");
     let due = clause_ids(&back)
         .into_iter()
-        .find(|clause| {
-            back.subject(clause, None, &evidence_context)
-                .is_ok_and(|subject| subject.facts.name() == "Due")
+        .find_map(|clause| {
+            let subject = back
+                .subject(&clause, None, &evidence_context)
+                .expect("the bounded subject read completes");
+            (subject.facts.name() == "Due").then_some(clause)
         })
         .expect("Due");
     let view = back.temporal_subject(&due, evidence_context.bounds(), evidence_context.builder())

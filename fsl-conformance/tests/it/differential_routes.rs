@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Generated comparisons for routes that build the same timed probability.
 
-use filament_exact::Cancel;
 use fsl_analyze::exact_probabilistic::ProductRefusal;
 use fsl_analyze::exact_probabilistic::{
     build_product, build_product_with_region_route, decide_reachability, ExactProbLimits,
@@ -122,10 +121,17 @@ fn route(model: &GeneratedModel, region: bool) -> RouteResult<TimedObservation, 
         claim,
         limits: ExactProbLimits::default(),
     };
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let ctx = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
+    let item =
+        fsl_analyze::exact_probabilistic::ItemExec::new(ctx, request.limits.max_state_edge_visits);
     let build = if region {
-        build_product_with_region_route(request, &Cancel::new(), NativeProbabilityOperations)
+        build_product_with_region_route(request, &item, item.cancel(), NativeProbabilityOperations)
     } else {
-        build_product(request, &Cancel::new(), NativeProbabilityOperations)
+        build_product(request, &item, item.cancel(), NativeProbabilityOperations)
     };
     let product = match build {
         Ok(ProbBuild::Built(product)) => product,
@@ -137,7 +143,7 @@ fn route(model: &GeneratedModel, region: bool) -> RouteResult<TimedObservation, 
     let limits = ExactProbLimits::default();
     let mut objectives = Vec::with_capacity(2);
     for objective in [UnboundedObjective::Min, UnboundedObjective::Max] {
-        match decide_reachability(&product, &target, objective, &limits, &Cancel::new()) {
+        match decide_reachability(&product, &target, objective, &limits, &item) {
             Ok(result) => match result.values.get(start) {
                 Some(ExtRational::Finite(_)) => objectives.push(ObjectiveResult {
                     result,

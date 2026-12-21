@@ -128,6 +128,114 @@ fn the_private_fold_checks_its_own_invariants_before_steps_rejections_and_other_
 }
 
 #[test]
+#[trace("TC-551", "FR-146-AC-8", "FR-289-AC-3", "FSpec-FR-331-AC-87")]
+fn aggregate_safety_retains_the_original_incomplete_hypothesis() {
+    use crate::model_check::step_records::{
+        settle_step_simulations, StepRecordResult, StepSimulationItem,
+    };
+    use fsl_foundation::{BackendId, RequestIndex};
+    use fsl_replay_base::contract_check::vocabulary::ContractReplayRequest;
+    use fsl_replay_certificate_check::certificate::subject::checked_subject;
+    use std::num::NonZeroU64;
+
+    let world = World::new(&format!(
+        "{}\ninvariant CasInv using inf on Impl::Counter at current {{ self.tmpA <= self.value }}\n\
+         pre PeekReady using v on Impl::Counter::peek {{ true }}\n",
+        cas_refines_counter(),
+    ));
+    with_request(&world, |request| {
+        let selected = smt_request(request);
+        let fixture = FixtureContext::new();
+        let mut eval = fsl_replay_spine::route::route_ctx(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+        );
+        let backend = BackendId::new("contract-checker");
+        let entries = world.refinement().facts().step_simulations();
+        let mut issue = |claim, index, limit| {
+            let native = ContractReplayRequest {
+                subject: checked_subject(&request.concrete.simulation, Vec::new())
+                    .expect("the original concrete subject names its package"),
+                claim,
+                abstract_initial: request.abstract_.simulation.initial.clone(),
+            };
+            let report = fsl_engine_arms::contract_check::check_contract_record(
+                &native,
+                None,
+                NonZeroU64::new(limit).unwrap(),
+                &mut eval,
+            )
+            .expect("the original contract request admits");
+            let (record, _, refusal) = crate::settle::settle_contract_report(
+                RequestIndex::new(index),
+                backend.clone(),
+                report,
+                eval.route(),
+            )
+            .expect("the native record is retained");
+            assert!(refusal.is_none(), "{refusal:?}");
+            record
+        };
+        let records = entries
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| {
+                StepRecordResult::from_terminal(issue(entry.occurrence().clone(), index, 1_000_000))
+                    .expect("the original step row retains its custody")
+            })
+            .collect();
+        let node = &entries[0].record().hypotheses[0];
+        let clause = selected
+            .package
+            .checked()
+            .state_clauses()
+            .iter()
+            .find(|clause| clause.identity() == node)
+            .expect("the hypothesis belongs to this refinement");
+        let occurrence = OccurrenceKey::new(node.clone(), clause.claim().clone());
+        let (hypothesis, original) = issue(occurrence, entries.len(), 1)
+            .try_share_value(eval.bounds(), eval.builder())
+            .expect("the original incomplete value can be shared");
+        assert!(matches!(
+            hypothesis.value().incomplete_cause(),
+            Some(IncompleteCause::LimitReached {
+                limit: ModelCheckLimit::ContractCheckMaxCases,
+                value: 1,
+                required: None,
+            })
+        ));
+        let settled = settle_step_simulations(
+            StepSimulationItem {
+                request: &selected,
+                backend,
+                records,
+                certificate: None,
+                hypotheses: vec![hypothesis],
+                certificate_limits: CertificateCheckLimits::default(),
+                replay_initial: None,
+                source_read: None,
+                output_owner: output_owner(),
+            },
+            &mut eval,
+        )
+        .expect("the original rows and hypothesis settle");
+        assert_eq!(settled.records().len(), entries.len());
+        assert!(settled
+            .records()
+            .iter()
+            .all(|record| record.value().proof_view().is_some()));
+        let safety = settled.safety();
+        assert!(std::ptr::eq(safety.value, original.as_ref().as_ref()));
+        assert_eq!(safety.basis, SettlementBasis::Unavailable);
+        assert_eq!(safety.truth, Truth::Unavailable);
+        let TerminalValue::Shared(retained) = settled.into_safety().value else {
+            panic!("the original retained value is moved into aggregate safety");
+        };
+        assert!(Arc::ptr_eq(&retained, &original));
+    });
+}
+
+#[test]
 #[trace("TC-551", "FR-146-AC-8")]
 fn the_private_fold_preserves_stopped_source_identity_and_fault_and_other_row_order() {
     let world = World::new(&cas_refines_counter());
