@@ -9,7 +9,7 @@ use fsl_analyze::contract_check::{check_contract, ContractOutcome, ContractReque
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::PackageModelInput;
 use fsl_package::{BarePackage, BareSupply, EmitLimits, V2ReadLimits};
-use fsl_replay_base::test_support::prelude::*;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -105,7 +105,7 @@ fn with_owner(world: &World, run: impl FnOnce(&PackageModelInput<'_>)) {
 /// Native issuance preserves the actual invariant owner on both input routes.
 #[test]
 #[trace("FR-289-AC-3", "FR-1030-AC-13", "FSpec-FR-485-AC-2")]
-fn native_invariant_issuer_keeps_scope_and_first_output_denial_on_both_routes() {
+fn native_invariant_issuer_keeps_scope_on_source_and_package_routes() {
     use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_engine_arms::contract_check::check_contract_record;
     use fsl_replay::contract_check::{ContractForm, ContractReplayRequest, ContractSubject};
@@ -162,7 +162,7 @@ fn native_invariant_issuer_keeps_scope_and_first_output_denial_on_both_routes() 
                 fsl_foundation::RequestIndex::new(0),
                 fsl_foundation::BackendId::new("contract-checker"),
                 report,
-                ctx.exec_mut(),
+                ctx.route(),
             )
             .expect("the original owner retains the same native report");
             assert!(witness.is_none() && refusal.is_none());
