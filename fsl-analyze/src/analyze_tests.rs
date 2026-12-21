@@ -249,14 +249,18 @@ mod tests {
             form: Some(request::ItemForm::Temporal(temporal)),
         };
 
+        let root = crate::test_context::TestRoot::new();
+        let exec = root.exec();
+
         assert!(matches!(
             protocol_item::model_subject_replay_route(
                 &model,
                 &binding,
                 fsl_route::request::ItemKind::RaceFreedom,
                 Some(&protocol),
+                &exec,
             ),
-            Some(None)
+            Ok(Some(None))
         ));
         assert!(!claim_requires_function_invocation(
             &model,
@@ -624,10 +628,13 @@ mod tests {
         engines
             .with(engine_all("native"))
             .expect("one registered engine");
+        let root = crate::test_context::TestRoot::with_cancel(&request);
+        let exec = root.exec();
         let records = analyze_items_with_diagnostics(
             &engines,
             items,
             &request,
+            &exec,
             CertificationPolicy::AdmitAny,
             Some(grant),
             &mut output_admission,
@@ -703,6 +710,7 @@ mod tests {
             &engines,
             inactive,
             &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
             CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -729,6 +737,7 @@ mod tests {
             &engines,
             active,
             &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
             CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -756,6 +765,7 @@ mod tests {
             &engines,
             active,
             &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
             CertificationPolicy::AdmitAny,
             Some(zero),
             &mut output_admission,
@@ -1091,6 +1101,7 @@ mod tests {
                 &engines,
                 vec![item],
                 &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -1168,6 +1179,7 @@ mod tests {
             &engines,
             items,
             &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1252,6 +1264,7 @@ mod tests {
             &engines,
             items,
             &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1299,6 +1312,7 @@ mod tests {
             &engines,
             items,
             &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1325,6 +1339,7 @@ mod tests {
             &engines,
             items,
             &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1390,6 +1405,7 @@ mod tests {
             &engines,
             items,
             &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1457,6 +1473,7 @@ mod tests {
             &engines,
             items,
             &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1497,6 +1514,7 @@ mod tests {
                 &Engines::default(),
                 vec![AnalyzeItem::unadapted(RequestIndex::new(7), kind, None)],
                 &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -1616,6 +1634,7 @@ mod tests {
                 &ran,
             )],
             &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1724,6 +1743,7 @@ mod tests {
                 &engines,
                 vec![item],
                 &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
                 certification,
                 &mut output_admission,
             )
@@ -1779,6 +1799,7 @@ mod tests {
                 &ran,
             )],
             &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1804,6 +1825,7 @@ mod tests {
                 &ran,
             )],
             &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1849,6 +1871,7 @@ mod tests {
                 ),
             ],
             &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1879,6 +1902,7 @@ mod tests {
                 &engines,
                 vec![item],
                 &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -1977,6 +2001,7 @@ mod tests {
                     &engines,
                     vec![item],
                     &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
                     fsl_replay::CertificationPolicy::AdmitAny,
                     &mut output_admission,
                 )
@@ -2101,6 +2126,7 @@ mod tests {
                 &engines,
                 vec![item],
                 &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -2194,6 +2220,7 @@ mod tests {
                 &engines,
                 vec![item],
                 &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -2230,6 +2257,7 @@ mod tests {
                 &engines,
                 vec![item],
                 &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -2273,6 +2301,7 @@ mod tests {
             &engines,
             vec![refusing(refused)],
             &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -2313,6 +2342,7 @@ mod tests {
                 &engines,
                 vec![refusing(refusal)],
                 &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -2405,6 +2435,7 @@ mod tests {
             &engines,
             vec![refusing(move || Refusal::Failed(wrong))],
             &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -2448,6 +2479,7 @@ mod tests {
             &engines,
             vec![item(0, |_| failed())],
             &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -2484,10 +2516,13 @@ mod tests {
                 failed()
             }),
         ];
+        let root = crate::test_context::TestRoot::with_cancel(&cancel);
+        let exec = root.exec();
         let records = analyze_items(
             &engines,
             items,
             &cancel,
+            &exec,
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -2547,6 +2582,7 @@ mod tests {
             &engines,
             vec![item],
             &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -2603,6 +2639,7 @@ mod tests {
             &engines,
             vec![item],
             &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -2788,10 +2825,13 @@ mod tests {
                 failed()
             },
         );
+        let root = crate::test_context::TestRoot::with_cancel(&cancel);
+        let exec = root.exec();
         let records = analyze_items(
             &engines,
             vec![item],
             &cancel,
+            &exec,
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -2810,6 +2850,7 @@ mod tests {
                 |_| failed(),
             )],
             &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
