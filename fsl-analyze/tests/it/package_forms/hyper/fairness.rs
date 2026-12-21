@@ -81,11 +81,21 @@ fn both_model_inputs_require_the_declaring_fairness_owner() {
         let limits = fsl_package::V2ReadLimits::fixture();
         let admitted = fsl_package::admit_checked_package(&bytes, &packages, limits)
             .expect("both names are visible in Child");
+        let identities = fsl_package::identity_rows(
+            &emission,
+            &admitted,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("original owner identities");
+        let equality = fsl_package::equality_witness(
+            &emission,
+            &admitted,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("equality rows");
         let mut budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
-        let identities = fsl_package::identity_rows(&emission, &admitted, &mut budget)
-            .expect("original owner identities");
-        let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget)
-            .expect("equality rows");
         let bare = BarePackage::new(&admitted)
             .with_supply(
                 BareSupply {

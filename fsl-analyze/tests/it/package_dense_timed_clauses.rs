@@ -44,11 +44,21 @@ fn named_time_lock_certificate_is_equal_and_checked_under_each_owner() {
     let admitted =
         fsl_package::admit_checked_package(bytes, source.packages, V2ReadLimits::fixture())
             .expect("strict package admission");
+    let identities = fsl_package::identity_rows(
+        &emission,
+        &admitted,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("identities");
+    let equality = fsl_package::equality_witness(
+        &emission,
+        &admitted,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("equality");
     let mut budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
-    let identities =
-        fsl_package::identity_rows(&emission, &admitted, &mut budget).expect("identities");
-    let equality =
-        fsl_package::equality_witness(&emission, &admitted, &mut budget).expect("equality");
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {
@@ -390,11 +400,21 @@ fn package_model_clause_retains_timed_binding_and_classification() {
             V2ReadLimits::fixture(),
         )
         .expect("admit producer bytes");
+        let identities = fsl_package::identity_rows(
+            &emission,
+            &admitted,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("identities");
+        let equality = fsl_package::equality_witness(
+            &emission,
+            &admitted,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("equality");
         let mut budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
-        let identities =
-            fsl_package::identity_rows(&emission, &admitted, &mut budget).expect("identities");
-        let equality =
-            fsl_package::equality_witness(&emission, &admitted, &mut budget).expect("equality");
         let bare = BarePackage::new(&admitted)
             .with_supply(
                 BareSupply {

@@ -9,7 +9,7 @@ use fsl_analyze::contract_check::{check_contract, ContractOutcome, ContractReque
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::PackageModelInput;
 use fsl_package::{BarePackage, BareSupply, EmitLimits, V2ReadLimits};
-use fsl_replay_base::test_support::prelude::*;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -70,9 +70,21 @@ fn with_owner(world: &World, run: impl FnOnce(&PackageModelInput<'_>)) {
         V2ReadLimits::fixture(),
     )
     .unwrap();
+    let identities = fsl_package::identity_rows(
+        &emission,
+        &admitted,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .unwrap();
+    let equality = fsl_package::equality_witness(
+        &emission,
+        &admitted,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .unwrap();
     let mut budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
-    let identities = fsl_package::identity_rows(&emission, &admitted, &mut budget).unwrap();
-    let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget).unwrap();
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {
@@ -90,15 +102,12 @@ fn with_owner(world: &World, run: impl FnOnce(&PackageModelInput<'_>)) {
     run(&owner);
 }
 
-/// Native issuance preserves the actual invariant owner on both input routes;
-/// its newly prepared copies use the original projected-node and output-byte
-/// limits.
+/// Native issuance preserves the actual invariant owner on both input routes.
 #[test]
 #[trace("FR-289-AC-3", "FR-1030-AC-13", "FSpec-FR-485-AC-2")]
-fn native_invariant_issuer_keeps_scope_and_first_output_denial_on_both_routes() {
+fn native_invariant_issuer_keeps_scope_on_source_and_package_routes() {
     use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_engine_arms::contract_check::check_contract_record;
-    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
     use fsl_replay::contract_check::{ContractForm, ContractReplayRequest, ContractSubject};
     use fsl_replay::{Certification, SubjectPackage};
     use fsl_replay_base::contract_check::vocabulary::ContractRefusal;
@@ -143,33 +152,7 @@ fn native_invariant_issuer_keeps_scope_and_first_output_denial_on_both_routes() 
                 filament_eval::StorageLimits::default(),
             );
             let max_cases = std::num::NonZeroU64::new(1000).unwrap();
-            let mut denied = OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 1,
-                output_bytes: 1_000_000,
-            });
-            denied.admit_work(1).unwrap();
-            let refusal = check_contract_record(&request, None, max_cases, &mut ctx, &mut denied)
-                .err()
-                .expect("the first new projected node exceeds the output bound");
-            assert!(
-                matches!(
-                    refusal,
-                    ContractRefusal::OutputAdmission(OutputAdmissionFailure::Work {
-                        limit: 1,
-                        consumed: 1,
-                        requested: 1
-                    })
-                ),
-                "the original first denial remains typed: {refusal:?}"
-            );
-            assert_eq!(denied.work_units(), 1);
-            assert_eq!(denied.output_bytes(), 0);
-
-            let mut output = OutputAdmission::new(OutputAdmissionLimits {
-                work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-                output_bytes: 10_000_000,
-            });
-            let report = check_contract_record(&request, None, max_cases, &mut ctx, &mut output)
+            let report = check_contract_record(&request, None, max_cases, &mut ctx)
                 .expect("the same real request is funded");
             assert!(matches!(
                 report.outcome(),
@@ -179,7 +162,6 @@ fn native_invariant_issuer_keeps_scope_and_first_output_denial_on_both_routes() 
                 fsl_foundation::RequestIndex::new(0),
                 fsl_foundation::BackendId::new("contract-checker"),
                 report,
-                &mut output,
                 ctx.route(),
             )
             .expect("the original owner retains the same native report");
@@ -229,19 +211,10 @@ fn native_invariant_issuer_keeps_scope_and_first_output_denial_on_both_routes() 
                 ),
                 ..request
             };
-            let mut untouched = OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 0,
-                output_bytes: 0,
-            });
             assert!(matches!(
-                check_contract_record(&foreign, None, max_cases, &mut ctx, &mut untouched),
+                check_contract_record(&foreign, None, max_cases, &mut ctx),
                 Err(ContractRefusal::Admission)
             ));
-            assert_eq!(
-                untouched.work_units(),
-                0,
-                "selection refuses before any new copy"
-            );
         }
     });
 }

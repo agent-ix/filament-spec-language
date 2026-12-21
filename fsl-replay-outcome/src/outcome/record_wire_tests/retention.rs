@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Retained terminal values written as outcome items.
 
+use crate::retention_fixtures::{original, reduction_buffer, uncertified_proof};
+use filament_exact::{StorageBudget, StorageClass};
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+use fsl_foundation::identity_text::WireLimits;
 use fsl_replay_base::proof_result::RetainedUncertifiedProofExt as _;
-use crate::retention_fixtures::{
-    original, owner, reduction_buffer, uncertified_proof,
-};
-use fsl_replay_settle::settle::settlement::TerminalRecordSettlement;
 use fsl_replay_base::proof_result::*;
 use fsl_replay_base::result::terminal_data::IncompleteCause;
-use fsl_foundation::budget::OutputAdmission;
+use fsl_replay_base::test_support::fixture_bounds;
 use ix_trace_rs::trace;
 use std::sync::Arc;
 
@@ -23,9 +23,13 @@ fn terminal_retention_has_native_wire_label_and_preserves_record_storage() {
     use crate::outcome::OutcomeItem;
     use fsl_foundation::RequestIndex;
     use fsl_replay_settle::TerminalRecord;
-    let mut output = owner(65536);
+    let mut output = OutputAdmission::new(OutputAdmissionLimits {
+        projected_nodes: 1024,
+    });
+    let storage = StorageBudget::new(StorageClass::Retained, 65536);
+    let wire_limits = WireLimits::new(fixture_bounds(), &storage);
     let (left, right) = original()
-        .try_split_for_retention(&mut output)
+        .try_split_for_retention(wire_limits.bounds, wire_limits.storage)
         .expect("admitted source");
     let native = left.native_value() as *const TerminalValue;
     let owned = TerminalRecord::from_nonrefuting_value(
@@ -41,9 +45,11 @@ fn terminal_retention_has_native_wire_label_and_preserves_record_storage() {
         owned.value().measured_bytes()
     );
     let shared_wire =
-        OutcomeItem::wire_from_terminal_using(&record, &mut output).expect("shared native wire");
+        OutcomeItem::wire_from_terminal_using(&record, &mut output, &wire_limits)
+            .expect("shared native wire");
     let owned_wire =
-        OutcomeItem::wire_from_terminal_using(&owned, &mut output).expect("owned native wire");
+        OutcomeItem::wire_from_terminal_using(&owned, &mut output, &wire_limits)
+            .expect("owned native wire");
     assert_eq!(shared_wire, owned_wire);
     assert_eq!(shared_wire["result"], "unsupported");
     assert_eq!(shared_wire["cause"]["kind"], "recovery-view");
@@ -95,19 +101,23 @@ fn shared_terminal_observations_preserve_scalar_verdict_and_evidence_guards() {
     // Public storage may wrap a scalar even though the splitting policy
     // keeps it inline. Admit those fixture sources on the same real owner
     // so normalization is tested independently of that optimization.
-    fn retained(value: TerminalValue, output: &mut OutputAdmission) -> TerminalValue {
-        output
-            .admit_output_materialization(TerminalValue::retention_bytes())
-            .expect("fixture source storage is admitted");
-        TerminalValue::Shared(Arc::new(value))
+    fn retained(value: TerminalValue, wire: &WireLimits<'_>) -> TerminalValue {
+        TerminalValue::Shared(
+            RetainedOutput::admit(value, wire.bounds, wire.storage)
+                .expect("fixture source storage is admitted"),
+        )
     }
-    let mut output = owner(65536);
+    let mut output = OutputAdmission::new(OutputAdmissionLimits {
+        projected_nodes: 1024,
+    });
+    let storage = StorageBudget::new(StorageClass::Retained, 65536);
+    let wire_limits = WireLimits::new(fixture_bounds(), &storage);
     let proof = retained(
         TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Certified,
         },
-        &mut output,
+        &wire_limits,
     );
     assert!(matches!(proof.proof_basis(), Some(ProofBasis::Exhaustive)));
     assert_eq!(proof.certification(), Some(Certification::Certified));
@@ -124,7 +134,8 @@ fn shared_terminal_observations_preserve_scalar_verdict_and_evidence_guards() {
         RequestIndex::new(0), BackendId::new("backend"), proof,
     ).expect("the shared proof is nonrefuting");
     let wire =
-        OutcomeItem::wire_from_terminal_using(&source, &mut output).expect("original proof wire");
+        OutcomeItem::wire_from_terminal_using(&source, &mut output, &wire_limits)
+            .expect("original proof wire");
     assert_eq!(wire["result"], "proved");
     assert_eq!(wire["certification"], "certified");
 
@@ -133,7 +144,7 @@ fn shared_terminal_observations_preserve_scalar_verdict_and_evidence_guards() {
         BackendId::new("backend"),
         retained(
             TerminalValue::Unsupported(UnavailabilityCause::Disposition),
-            &mut output,
+            &wire_limits,
         ),
     ).expect("non-refuted outcome");
     assert!(record.settled_by_disposition());
@@ -143,7 +154,7 @@ fn shared_terminal_observations_preserve_scalar_verdict_and_evidence_guards() {
     );
     assert!(record.disposition_detail().is_some());
 
-    let refuted = retained(TerminalValue::Refuted, &mut output);
+    let refuted = retained(TerminalValue::Refuted, &wire_limits);
     assert!(matches!(
         TerminalRecord::from_nonrefuting_value(
             RequestIndex::new(2),
@@ -157,7 +168,7 @@ fn shared_terminal_observations_preserve_scalar_verdict_and_evidence_guards() {
         TerminalValue::Incomplete(IncompleteCause::Cancelled {
             source: filament_exact::CancelCause::Requested,
         }),
-        &mut output,
+        &wire_limits,
     );
     assert!(matches!(
         cancelled.incomplete_cause(),
@@ -165,7 +176,7 @@ fn shared_terminal_observations_preserve_scalar_verdict_and_evidence_guards() {
             source: filament_exact::CancelCause::Requested
         })
     ));
-    let observed = output.output_bytes();
+    let observed = storage.live();
     assert_eq!(
         cancelled.category(),
         filament_semantic_value::catalog::Category::Incomplete
@@ -173,7 +184,7 @@ fn shared_terminal_observations_preserve_scalar_verdict_and_evidence_guards() {
     assert!(cancelled.proof_basis().is_none());
     assert!(cancelled.certification().is_none());
     assert_eq!(
-        output.output_bytes(),
+        storage.live(),
         observed,
         "borrowing a source materializes nothing"
     );
@@ -192,13 +203,17 @@ fn certification_policy_retains_basis_once_and_wire_view_keeps_same_source() {
     ).expect("uncertified proof"));
     let address = record.as_ref() as *const TerminalRecord;
     let basis = reduction_buffer(record.value());
-    let mut output = owner(65536);
+    let mut output = OutputAdmission::new(OutputAdmissionLimits {
+        projected_nodes: 1024,
+    });
+    let storage = StorageBudget::new(StorageClass::Retained, 65536);
+    let wire_limits = WireLimits::new(fixture_bounds(), &storage);
     let mut record = record
-        .require_certified(&mut output)
+        .require_certified(wire_limits.bounds, wire_limits.storage)
         .expect("the existing owner admits one retained source");
     assert!(std::ptr::eq(record.as_ref(), address));
     assert_eq!(
-        output.output_bytes(),
+        storage.live(),
         u64::try_from(TerminalValue::retention_bytes()).unwrap()
     );
     let TerminalValue::Inconclusive(InconclusiveCause::RetainedProofNotCertified(proof)) =
@@ -213,7 +228,7 @@ fn certification_policy_retains_basis_once_and_wire_view_keeps_same_source() {
     assert_eq!(reductions.as_ptr(), basis);
     let lifetime = Arc::downgrade(proof.source());
     assert_eq!(lifetime.strong_count(), 1);
-    let item = OutcomeItem::from_terminal_using(&mut record, &mut output)
+    let item = OutcomeItem::from_terminal_using(&mut record, &mut output, &wire_limits)
         .expect("the same owner funds the canonical output");
     assert_eq!(
         lifetime.strong_count(),

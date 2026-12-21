@@ -32,9 +32,13 @@ mod tests {
         }
 
         let cause = filament_semantic_value::incomplete::UnavailableObservation::new(7);
-        let result = loop_value_outcome(FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(
-            Box::new(cause),
-        )));
+        let result = crate::simulation::test_route::with_ctx(|ctx| {
+            loop_value_outcome(
+                FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(Box::new(cause))),
+                ctx,
+            )
+        })
+        .expect("the semantic family outcome has no kernel stop");
         let Err(ProtocolLoopProofFailure::FamilyIncomplete(actual)) = result else {
             panic!("the shared source/package conversion preserves the family incomplete")
         };
@@ -43,7 +47,8 @@ mod tests {
         assert_eq!(actual.cause, "missing-required-valuation");
         assert_eq!(actual.occurrence_index, Some(7));
         assert!(actual.value_path.is_none());
-        let actual = project_owned(actual);
+        assert!(matches!(actual.fields, IncompleteFields::Unprojected));
+        assert!(actual.source.is_some());
 
         let value = value_outcome(filament_eval::Evaluation {
             outcome: FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(Box::new(
@@ -63,7 +68,7 @@ mod tests {
         assert_eq!(value.cause, actual.cause);
         assert_eq!(value.occurrence_index, actual.occurrence_index);
         let value = project_owned(*value);
-        assert_eq!(value.fields, actual.fields);
+        assert!(matches!(value.fields, IncompleteFields::Projected(None)));
     }
 
     /// The same root fault is reported within budget and never constructed

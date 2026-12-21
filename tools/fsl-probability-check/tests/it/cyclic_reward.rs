@@ -49,7 +49,7 @@ fn a_partial_cyclic_reward_lower_needs_no_ranking_or_counterpart() {
     };
     assert_eq!(
         lower.value(),
-        &filament_exact::Rational::from_integer(2_i64.into())
+        &super::fixture_rational(2, 1)
     );
     let [claim] = requests.as_slice() else {
         panic!("one claim-side document without a counterpart: {requests:?}");

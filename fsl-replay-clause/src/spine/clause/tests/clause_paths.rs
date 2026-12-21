@@ -70,12 +70,7 @@ fn object(observations: &AdmittedObservations) -> ValuePathSubject {
 #[trace("TC-1040", "FR-107-AC-7", "FR-107-AC-8", "FR-107-AC-9")]
 #[test]
 fn an_object_receivers_reads_are_located_at_its_declared_identity() {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     let unit = config_version_unit();
     let mut docs = documents();
     let h = docs.current_snapshot("H", 1, Some(2));
@@ -138,12 +133,7 @@ fn an_object_receivers_reads_are_located_at_its_declared_identity() {
 #[trace("TC-1040", "FR-107-AC-9")]
 #[test]
 fn a_read_under_pre_is_located_in_the_pre_observation() {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     let unit = config_version_unit();
     let mut docs = documents();
     let invocation = docs.invocation("changed", 2, 3);
@@ -170,12 +160,7 @@ fn a_read_under_pre_is_located_in_the_pre_observation() {
 #[trace("TC-1040", "FR-107-AC-7", "FR-107-AC-10")]
 #[test]
 fn a_parameter_read_is_rooted_at_the_invocation_and_absent_without_one() {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     let (base, _) = config_version_step3_unit_and_packages();
     let unit = unit_for(
         format!(

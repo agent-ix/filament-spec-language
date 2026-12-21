@@ -3,7 +3,7 @@
 
 use super::{PendingPackageForm, UnavailableSourceModels};
 use filament_contract_model::{
-    CheckedNodeId, NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource,
+    CheckedNodeId, NativeJoinLocus, NativeJoinLocusSource,
 };
 use filament_exact::{Bounds, Cancel, CancelCause, Stop, StorageBudget, StorageClass};
 use fsl_package_read::input_preparation::{InputPreparation, InputPreparationFailure};
@@ -71,7 +71,7 @@ fn fixture(
         .unwrap();
     let mut original = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let (_, unavailable) =
-        UnavailableSourceModels::read(&bare, true, true, &mut original, None)
+        UnavailableSourceModels::read_bounded(&bare, true, true, original.bounds(), original.storage(), None)
             .unwrap();
     let mut found = Vec::new();
     for claim in bare.package().schedulability_claims() {
@@ -204,7 +204,8 @@ fn task_availability_observes_the_caller_cancellation_through_the_owner() {
         let (key, ordinal) = selected_claim(bare);
         // This direct constructor reaches the selected_tasks=None availability
         // filter; the getter is the same caller used by the package frontend.
-        let mut owner_budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
+        let owner_bounds = bounds(false);
+        let owner_storage = StorageBudget::new(StorageClass::Workspace, 1 << 30);
         let owner = super::super::PackageModelInput::of_trace_input_for_refinements(
             super::super::TraceInputRequest {
                 dense_observer: None,
@@ -214,7 +215,7 @@ fn task_availability_observes_the_caller_cancellation_through_the_owner() {
                 timed_trace: false,
                 source_objects: true,
                 retain_unavailable_sources: true,
-                owner: super::super::InputBudget::Native(&owner_budget),
+                owner: super::super::InputBudget::Bounded(&owner_bounds, &owner_storage),
                 refinements: None,
                 selected_tasks: None,
                 held_keys: None,

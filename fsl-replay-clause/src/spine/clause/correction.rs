@@ -437,6 +437,8 @@ mod retention_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use filament_exact::{Needed, PhysicalStop, Stop, StorageBudget, StorageClass};
+    use fsl_replay_base::test_support::FixtureContext;
     use fsl_replay_spine::spine::read_evidence_ledger;
     use ix_trace_rs::trace;
 
@@ -451,7 +453,7 @@ mod tests {
 
     #[test]
     #[trace("FR-526-AC-3", "FSpec-FR-331-AC-87")]
-    fn correction_ledger_materialization_preserves_source_and_cumulative_admission() {
+    fn correction_ledger_materialization_preserves_source_and_reserves_live_storage() {
         let source = serde_json::json!({
             "format": EVIDENCE_LEDGER_FORMAT,
             "results": [entry("first", 1), entry("third", 0)]
@@ -476,26 +478,22 @@ mod tests {
                 },
             },
         };
-        let bytes = serde_json::to_vec(&projection).unwrap().len();
-        let work = u64::try_from(bytes).unwrap() * 4;
-        let mut denied = OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: u64::try_from(bytes).unwrap(),
-        });
+        let bytes = length_amount(serde_json::to_vec(&projection).unwrap().len());
+        let fixture = FixtureContext::new();
+        let denied = StorageBudget::new(StorageClass::Retained, bytes - 1);
+        let mut denied_lease = denied.reserve(0).unwrap();
         assert!(matches!(
-            materialize_ledger(&projection, &mut denied),
-            Err(NativeRunResultError::Witness(
-                fsl_replay_base::result::CauseCodecError::OutputAdmission(
-                    fsl_foundation::budget::OutputAdmissionFailure::Work { limit: 0, .. }
-                )
-            ))
+            materialize_ledger(&projection, fixture.bounds(), &mut denied_lease),
+            Err(NativeRunResultError::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
+                class: StorageClass::Retained,
+                bound,
+                requested: Needed::Exact(requested),
+            }))) if bound == bytes - 1 && requested == bytes
         ));
-        assert_eq!(denied.output_bytes(), 0);
-        let mut owner = OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: work,
-            output_bytes: u64::try_from(bytes).unwrap(),
-        });
-        let written = materialize_ledger(&projection, &mut owner).unwrap();
+        assert_eq!(denied.live(), 0);
+        let storage = StorageBudget::new(StorageClass::Retained, bytes);
+        let mut lease = storage.reserve(0).unwrap();
+        let written = materialize_ledger(&projection, fixture.bounds(), &mut lease).unwrap();
         assert_eq!(written["results"][0]["result_identity"], "r2");
         assert_eq!(written["results"][0]["input_identity"], "changed-input");
         assert_eq!(
@@ -504,14 +502,20 @@ mod tests {
         );
         assert_eq!(written["results"][1], source["results"][1]);
         read_evidence_ledger(&serde_json::to_vec(&written).unwrap())
-            .expect("the funded replacement remains the closed ledger form");
-        assert_eq!(owner.output_bytes(), u64::try_from(bytes).unwrap());
+            .expect("the retained replacement remains the closed ledger form");
+        assert_eq!(storage.live(), bytes);
+        let mut other_lease = storage.reserve(0).unwrap();
         assert!(matches!(
-            materialize_ledger(&projection, &mut owner),
-            Err(NativeRunResultError::Witness(fsl_replay_base::result::CauseCodecError::OutputAdmission(
-                fsl_foundation::budget::OutputAdmissionFailure::OutputBytes { consumed, .. }
-            ))) if consumed == u64::try_from(bytes).unwrap()
+            materialize_ledger(&projection, fixture.bounds(), &mut other_lease),
+            Err(NativeRunResultError::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
+                class: StorageClass::Retained,
+                bound,
+                requested: Needed::Exact(requested),
+            }))) if bound == bytes && requested == 2 * bytes
         ));
+        drop(written);
+        drop(lease);
+        assert_eq!(storage.live(), 0);
         assert_eq!(
             serde_json::to_vec(&serde_json::to_value(&ledger).unwrap()).unwrap(),
             source_bytes

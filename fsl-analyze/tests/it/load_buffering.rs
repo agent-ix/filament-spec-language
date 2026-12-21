@@ -398,6 +398,8 @@ fn load_buffering_warnings_survive_terminal_conversion_and_the_shared_reader() {
     let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let root = crate::route::TestRoot::new();
+    let exec = root.exec();
 
     let shape = format!("{} {}", load("Lx", "X", "relaxed"), store("Sy", "Y"));
     let case = Case::with_three_cells(&unit(&shape));
@@ -419,7 +421,8 @@ fn load_buffering_warnings_survive_terminal_conversion_and_the_shared_reader() {
             settled,
             RequestIndex::new(0),
             BackendId::new("en-1"),
-            &mut output_admission,
+            root.bounds(),
+            exec.storage(),
             |diagnostics| {
                 assert!(
                     diagnostics.is_none(),
@@ -432,8 +435,12 @@ fn load_buffering_warnings_survive_terminal_conversion_and_the_shared_reader() {
         assert!(
             matches!((terminal.value(), settled.value().native_value()), (TerminalValue::Proved { basis, certification }, TerminalValue::Proved { basis: native_basis, certification: native_certification }) if basis == native_basis && certification == native_certification)
         );
-        let wire = OutcomeItem::wire_from_terminal_using(&terminal, &mut output_admission)
-            .expect("the terminal outcome writes");
+        let wire = OutcomeItem::wire_from_terminal_using(
+            &terminal,
+            &mut output_admission,
+            &fsl_foundation::identity_text::WireLimits::new(root.bounds(), exec.storage()),
+        )
+        .expect("the terminal outcome writes");
         if model != Ra {
             assert!(
                 wire["accounting"].get("warnings").is_none(),
@@ -459,9 +466,12 @@ fn load_buffering_warnings_survive_terminal_conversion_and_the_shared_reader() {
         assert!(
             matches!((with_cross_check.value(), settled.value().native_value()), (TerminalValue::Proved { basis, certification }, TerminalValue::Proved { basis: native_basis, certification: native_certification }) if basis == native_basis && certification == native_certification)
         );
-        let combined =
-            OutcomeItem::wire_from_terminal_using(&with_cross_check, &mut output_admission)
-                .expect("combined warnings write");
+        let combined = OutcomeItem::wire_from_terminal_using(
+            &with_cross_check,
+            &mut output_admission,
+            &fsl_foundation::identity_text::WireLimits::new(root.bounds(), exec.storage()),
+        )
+        .expect("combined warnings write");
         assert_eq!(
             combined["accounting"]["warnings"],
             serde_json::json!([
@@ -513,6 +523,8 @@ fn completed_shapes(
         BackendProviderSource, DiagnosticItemContext, DiagnosticReadContext, OutcomeItem,
         ReplayLimits, RequestIndex,
     };
+    let root = crate::route::TestRoot::new();
+    let exec = root.exec();
     let facts = [DiagnosticItemContext {
         request_index: RequestIndex::new(0),
         applicable,
@@ -569,7 +581,11 @@ fn completed_shapes(
     assert_eq!(actual, expected);
     drop(read);
     let mut terminal = provider.items.pop().expect("the same original terminal");
-    let item = OutcomeItem::from_terminal_using(&mut terminal, output_admission)
+    let item = OutcomeItem::from_terminal_using(
+        &mut terminal,
+        output_admission,
+        &fsl_foundation::identity_text::WireLimits::new(root.bounds(), exec.storage()),
+    )
         .expect("the original outcome projects under its request owner");
     let bytes =
         fsl_analyze::analyze::document::test_support_prove_item(&terminal, &item, output_admission)
@@ -619,10 +635,20 @@ fn with_strict_package_input<Output>(
     )
     .expect("strict package admission");
     let mut budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
-    let identities =
-        fsl_package::identity_rows(&emission, &admitted, &mut budget).expect("identity supply");
-    let equality =
-        fsl_package::equality_witness(&emission, &admitted, &mut budget).expect("equality supply");
+    let identities = fsl_package::identity_rows(
+        &emission,
+        &admitted,
+        budget.bounds(),
+        budget.storage(),
+    )
+    .expect("identity supply");
+    let equality = fsl_package::equality_witness(
+        &emission,
+        &admitted,
+        budget.bounds(),
+        budget.storage(),
+    )
+    .expect("equality supply");
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {
@@ -771,6 +797,8 @@ fn load_buffering_warnings_survive_cross_check_disagreement() {
     let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let root = crate::route::TestRoot::new();
+    let exec = root.exec();
     use fsl_foundation::{BackendId, RequestIndex};
     use fsl_replay::{CrossCheck, CrossCheckRun, CrossCheckVerdict, OutcomeItem};
 
@@ -840,11 +868,15 @@ fn load_buffering_warnings_survive_cross_check_disagreement() {
         assert_eq!(actual_warnings.len(), expected_warnings.len());
         for (actual, expected) in actual_warnings.iter().zip(&expected_warnings) {
             assert!(actual
-                .equal_using(expected, &mut output_admission)
+                .equal_using(expected, root.bounds())
                 .expect("the original request admits warning parity"));
         }
-        let wire =
-            OutcomeItem::wire_from_terminal_using(&disagreed, &mut output_admission).unwrap();
+        let wire = OutcomeItem::wire_from_terminal_using(
+            &disagreed,
+            &mut output_admission,
+            &fsl_foundation::identity_text::WireLimits::new(root.bounds(), exec.storage()),
+        )
+        .unwrap();
         assert_eq!(
             wire["accounting"]["warnings"],
             serde_json::to_value(expected_warnings).unwrap()
@@ -869,6 +901,8 @@ fn load_buffering_warning_payloads_obey_the_envelope_input_bound() {
     let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let root = crate::route::TestRoot::new();
+    let exec = root.exec();
     let shape = format!("{} {}", load("Lx", "X", "relaxed"), store("Sy", "Y"));
     let case = Case::with_three_cells(&unit(&shape));
     let settled = record(&case, Ra, &mut output_admission);
@@ -955,7 +989,8 @@ fn load_buffering_warning_payloads_obey_the_envelope_input_bound() {
         settled,
         RequestIndex::new(0),
         BackendId::new("en-1"),
-        &mut output_admission,
+        root.bounds(),
+        exec.storage(),
         |diagnostics| {
             assert!(
                 diagnostics.is_none(),
@@ -971,7 +1006,7 @@ fn load_buffering_warning_payloads_obey_the_envelope_input_bound() {
         // admitted by the same canonical native retention operation, without
         // replacing fields on the authentic model-check result.
         let (_, returned, value, source) = fsl_replay::RecordWarnings::from(warnings)
-            .try_split_with_value(original_value, &mut output_admission)
+            .try_split_with_value(original_value, root.bounds(), exec.storage())
             .expect("the same original owner admits this warning observation");
         original_value = returned;
         let mut terminal = fsl_replay_base::proof_result::TerminalRecord::decoded_observation(
@@ -2148,7 +2183,7 @@ fn scoped_native_raw_family_keeps_original_refusal_prefix_point_and_projection_e
 fn assert_native_warnings(
     actual: &[RecordWarning],
     expected: &[RecordWarning],
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    _output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) {
     use fsl_replay::{shared_wire::TransitionIdentity, RecordedWarningView};
     fn view(warning: &RecordWarning) -> RecordedWarningView<TransitionIdentity<'_>> {
@@ -2162,9 +2197,10 @@ fn assert_native_warnings(
         }
     }
     assert_eq!(actual.len(), expected.len());
+    let root = crate::route::TestRoot::new();
     for (actual, expected) in actual.iter().zip(expected) {
         assert!(view(actual)
-            .equal_using(&view(expected), output_owner)
+            .equal_using(&view(expected), root.bounds())
             .expect("the same parent request admits native warning comparison"));
     }
 }

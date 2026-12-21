@@ -28,8 +28,7 @@ mod tests {
     fn a_poisoned_output_owner_is_a_typed_comparison_stop() {
         let (bounds, storage) = crate::test_support::context();
         let owner = std::sync::Mutex::new(OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 10,
-            output_bytes: 1024,
+            projected_nodes: 10,
         }));
         let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let _guard = owner.lock().expect("request owner starts available");

@@ -110,12 +110,12 @@ fn emitted(
 /// The artifact of `declarations` emitted under `name`, with its witness files.
 fn artifact(name: &str, declarations: &str) -> DependencyArtifact {
     let (emission, package) = emitted(name, declarations);
-    let mut budget = join_budget();
+    let fixture = FixtureContext::new();
     let identities =
-        fsl_package_read::source_read::identity_rows(emission.emission(), &package, &mut budget)
+        fsl_package_read::source_read::identity_rows(emission.emission(), &package, fixture.bounds(), fixture.storage())
             .expect("identity rows");
     let equality =
-        fsl_package_read::source_read::equality_witness(emission.emission(), &package, &mut budget)
+        fsl_package_read::source_read::equality_witness(emission.emission(), &package, fixture.bounds(), fixture.storage())
             .expect("equality rows");
     let fixture = FixtureContext::new();
     let identity_bytes = identities

@@ -135,16 +135,19 @@ protocol Lazy using p over (input: Boolean) on origin {
                 fsl_package::EmitLimits::fixture(),
             )
             .expect("actual checked emission strictly reads");
+            let (bounds, storage) = crate::test_support::context();
             let identities = fsl_package::identity_rows(
                 read.emission(),
                 read.admitted(),
-                &mut V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
+                &bounds,
+                &storage,
             )
             .expect("native identities");
             let equality = fsl_package::equality_witness(
                 read.emission(),
                 read.admitted(),
-                &mut V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
+                &bounds,
+                &storage,
             )
             .expect("native equality witness");
             let bare = BarePackage::new(read.admitted())

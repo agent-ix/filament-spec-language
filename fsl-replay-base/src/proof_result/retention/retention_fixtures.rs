@@ -1,17 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #![cfg(test)]
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_replay_base::model_check::outcome::{AppliedReduction, Proviso};
 use fsl_replay_base::proof_result::{
     Certification, ProofBasis, TerminalValue, UnavailabilityCause,
 };
-
-pub fn owner(bytes: u64) -> OutputAdmission {
-    OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 1024,
-        output_bytes: bytes,
-    })
-}
 
 pub fn original() -> TerminalValue {
     TerminalValue::Unsupported(UnavailabilityCause::RecoveryView {

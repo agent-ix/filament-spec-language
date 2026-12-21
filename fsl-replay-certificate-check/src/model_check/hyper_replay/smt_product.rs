@@ -189,13 +189,12 @@ fn order_bounds(
 mod tests {
     use super::*;
     use fsl_foundation::bound::{DomainKind, FiniteBound, ProofBound};
-    use fsl_foundation::budget::{OutputAdmissionFailure, OutputAdmissionLimits};
     use fsl_replay_base::test_support::fixture_key;
     use ix_trace_rs::trace;
 
     #[test]
     #[trace("FR-1051-AC-43", "FSpec-FR-331-AC-87")]
-    fn canonical_bound_ordering_stops_at_the_original_owner_denial() {
+    fn canonical_bound_ordering_is_stable_after_bounded_polling() {
         let domain = filament_semantic_value::bound::DomainKey::Node {
             node: fixture_key(
                 "p",
@@ -212,40 +211,10 @@ mod tests {
             )
             .unwrap()
         });
-        for allowance in 0..=3 {
-            let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-                work_units: allowance,
-                output_bytes: 4096,
-            });
-            let mut rows = [&bounds[2], &bounds[1], &bounds[0]];
-            let result = order_bounds(&mut rows, &mut owner);
-            if allowance == 3 {
-                result.expect("the three canonical comparisons are funded");
-                assert_eq!(rows, [&bounds[0], &bounds[1], &bounds[2]]);
-            } else {
-                assert!(matches!(
-                    result,
-                    Err(ReplayRefusal::OutputAdmission(OutputAdmissionFailure::Work {
-                        limit, consumed, requested: 1,
-                    })) if limit == allowance && consumed == allowance
-                ));
-            }
-        }
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 3,
-            output_bytes: 4096,
-        });
-        owner.admit_work(3).unwrap();
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
         let mut rows = [&bounds[2], &bounds[1], &bounds[0]];
-        assert!(matches!(
-            order_bounds(&mut rows, &mut owner),
-            Err(ReplayRefusal::OutputAdmission(
-                OutputAdmissionFailure::Work {
-                    limit: 3,
-                    consumed: 3,
-                    requested: 1,
-                }
-            ))
-        ));
+        order_bounds(&mut rows, &ctx).expect("the bounded route completes canonical ordering");
+        assert_eq!(rows, [&bounds[0], &bounds[1], &bounds[2]]);
     }
 }

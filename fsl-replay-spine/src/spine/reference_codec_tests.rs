@@ -221,7 +221,7 @@ fn reference_catalog_genuine_config_version_source_and_admitted_roundtrip() {
     );
     let read = read.expect("source emission and strict package admission");
     let mut joins = NativeJoinBudget::new(10_000_000, 10_000_000);
-    let source_catalog = ReferenceCatalog::from_source(&read, system.reference_model(), &mut joins)
+    let source_catalog = ReferenceCatalog::from_source(&read, system.reference_model(), &bounds, &storage)
         .expect("source-authenticated catalog");
     let codec =
         ReferenceCodec::new(&source_catalog, &system).expect("actual runtime owner binding");
@@ -638,9 +638,9 @@ fn reference_catalog_genuine_config_version_source_and_admitted_roundtrip() {
             ..
         })
     ));
-    let identities = fsl_package::identity_rows(&emission, read.admitted(), &mut joins)
+    let identities = fsl_package::identity_rows(&emission, read.admitted(), &bounds, &storage)
         .expect("actual emitted identity witness");
-    let equality = fsl_package::equality_witness(&emission, read.admitted(), &mut joins)
+    let equality = fsl_package::equality_witness(&emission, read.admitted(), &bounds, &storage)
         .expect("actual emitted equality witness");
     let identity_bytes = identities.to_bytes(read.admitted(), &bounds, &storage).unwrap();
     let equality_bytes = equality.to_bytes(read.admitted(), &bounds, &storage).unwrap();
@@ -658,7 +658,7 @@ fn reference_catalog_genuine_config_version_source_and_admitted_roundtrip() {
             &mut joins,
         )
         .expect("the actual emitted supply joins on the same finite native budget");
-    let package_input = PackageModelInput::of(&bare, &packages, limits.model, &mut joins)
+    let package_input = PackageModelInput::of_bounded(&bare, &packages, limits.model, &bounds, &storage)
         .expect("real admitted package model input");
     let package_system = ModelSystem::new(request(
         package_input.input(),
@@ -672,7 +672,8 @@ fn reference_catalog_genuine_config_version_source_and_admitted_roundtrip() {
         read.admitted(),
         &models,
         package_system.reference_model(),
-        &mut joins,
+        &bounds,
+        &storage,
     )
     .expect("model-stage authenticated admitted catalog");
     let package_observation = package_system
@@ -1015,9 +1016,7 @@ fn source_object_catalogs_borrow_genuine_rows_on_checked_and_admitted_routes() {
         BarePackage, BareSupply, EmitLimits, ReadEqualityRows, ReadIdentityRows, ReferenceCatalog,
         ReferenceCatalogError, V2ReadLimits,
     };
-    use fsl_semantics::model::accounting::{
-        ModelNormalizationLimits, NormalizationChargePoint, NormalizationLimitKind,
-    };
+    use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::domain_package::DomainPackageRecord;
     use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, ObservationLimits};
     use filament_contract_model::NativeJoinBudget;
@@ -1118,12 +1117,9 @@ fn source_object_catalogs_borrow_genuine_rows_on_checked_and_admitted_routes() {
         .iter()
         .find(|owner| owner.view().model_selection().identity == source.model_selection.identity)
         .unwrap();
-    let before = owner.consumed(NormalizationLimitKind::WorkUnits);
-    let mut joins = fsl_package::NativeJoinBudget::new(10_000_000, 10_000_000);
     let catalog =
-        ReferenceCatalog::from_checked_model(checked, system.reference_model(), &mut joins)
+        ReferenceCatalog::from_checked_model(checked, system.reference_model(), &bounds, &storage)
             .unwrap();
-    assert!(owner.consumed(NormalizationLimitKind::WorkUnits) > before);
     let declaration = catalog
         .declarations()
         .iter()
@@ -1143,7 +1139,6 @@ fn source_object_catalogs_borrow_genuine_rows_on_checked_and_admitted_routes() {
         owner
     ));
     let native = system.object_reference(&derived, "c", &ctx).unwrap();
-    let cancel = Cancel::new();
     let observation = system
         .observe(
             system
@@ -1175,7 +1170,8 @@ fn source_object_catalogs_borrow_genuine_rows_on_checked_and_admitted_routes() {
     let foreign_catalog = ReferenceCatalog::from_checked_model(
         &foreign.package,
         system.reference_model(),
-        &mut joins,
+        &bounds,
+        &storage,
     )
     .unwrap();
     assert!(
@@ -1192,10 +1188,14 @@ fn source_object_catalogs_borrow_genuine_rows_on_checked_and_admitted_routes() {
             ..
         })
     ));
-    let mut denied = fsl_package::NativeJoinBudget::new(0, 10_000_000);
+    let cancel = Cancel::new();
+    cancel.cancel(filament_exact::CancelCause::Requested);
+    let cancelled = filament_exact::Bounds::new(crate::route::test_limits(), cancel);
     assert!(matches!(
-        ReferenceCatalog::from_checked_model(checked, system.reference_model(), &mut denied),
-        Err(ReferenceCatalogError::Denied(_))
+        ReferenceCatalog::from_checked_model(checked, system.reference_model(), &cancelled, &storage),
+        Err(ReferenceCatalogError::Denied(filament_exact::Stop::Cancelled {
+            cause: filament_exact::CancelCause::Requested,
+        }))
     ));
 
     let emission = fsl_package::emit(
@@ -1214,10 +1214,11 @@ fn source_object_catalogs_borrow_genuine_rows_on_checked_and_admitted_routes() {
         fsl_package::SourceWitnessSupplier::new(&emission),
     )
     .unwrap();
-    let identities = fsl_package::identity_rows(&emission, read.admitted(), &mut joins).unwrap();
-    let equality = fsl_package::equality_witness(&emission, read.admitted(), &mut joins).unwrap();
+    let identities = fsl_package::identity_rows(&emission, read.admitted(), &bounds, &storage).unwrap();
+    let equality = fsl_package::equality_witness(&emission, read.admitted(), &bounds, &storage).unwrap();
     let identity_bytes = identities.to_bytes(read.admitted(), &bounds, &storage).unwrap();
     let equality_bytes = equality.to_bytes(read.admitted(), &bounds, &storage).unwrap();
+    let mut joins = fsl_package::NativeJoinBudget::new(10_000_000, 10_000_000);
     let identities = ReadIdentityRows::read(&identity_bytes, read.admitted(), &mut joins).unwrap();
     let equality = ReadEqualityRows::read(&equality_bytes, read.admitted(), &bounds, &storage).unwrap();
     let bare = BarePackage::new(read.admitted())
@@ -1230,10 +1231,14 @@ fn source_object_catalogs_borrow_genuine_rows_on_checked_and_admitted_routes() {
             &mut joins,
         )
         .unwrap();
-    let mut joins = NativeJoinBudget::new(10_000_000, 10_000_000);
-    let input =
-        PackageModelInput::of_source_objects(&bare, &packages, ModelNormalizationLimits::default(), &mut joins)
-            .unwrap();
+    let input = PackageModelInput::of_source_objects_bounded(
+        &bare,
+        &packages,
+        ModelNormalizationLimits::default(),
+        &bounds,
+        &storage,
+    )
+    .unwrap();
     // Source identity rows rebuild types, not populations. This genuine
     // admitted runtime can encode a native declaration reference; it has
     // no observation granting restoration of an object.
@@ -1247,7 +1252,7 @@ fn source_object_catalogs_borrow_genuine_rows_on_checked_and_admitted_routes() {
     ), &mut ctx)
     .unwrap();
     let admitted_catalog =
-        ReferenceCatalog::from_bare_model(&bare, admitted.reference_model(), &mut joins).unwrap();
+        ReferenceCatalog::from_bare_model(&bare, admitted.reference_model(), &bounds, &storage).unwrap();
     let admitted_owner = admitted
         .reference_normalized_models()
         .iter()
@@ -1283,26 +1288,17 @@ fn source_object_catalogs_borrow_genuine_rows_on_checked_and_admitted_routes() {
             ..
         })
     ));
-    let mut denied = fsl_package::NativeJoinBudget::new(10_000_000, 0);
+    let denied = StorageBudget::new(StorageClass::Builder, 0);
     assert!(matches!(
-        ReferenceCatalog::from_bare_model(&bare, admitted.reference_model(), &mut denied),
-        Err(ReferenceCatalogError::Projection(error))
-            if error.code == filament_contract_model::ExactTypeProjectionErrorCode::ExhaustedWork
+        ReferenceCatalog::from_bare_model(&bare, admitted.reference_model(), &bounds, &denied),
+        Err(ReferenceCatalogError::Denied(filament_exact::Stop::Physical(
+            filament_exact::PhysicalStop::WorkspaceLimit {
+                class: StorageClass::Builder,
+                bound: 0,
+                ..
+            }
+        )))
     ));
-    let limit = owner.view().effective_limits().work_units;
-    let remaining = limit - owner.consumed(NormalizationLimitKind::WorkUnits);
-    owner
-        .charge_reference_work(NormalizationChargePoint::ReferenceCatalog, remaining)
-        .unwrap();
-    assert!(matches!(
-        ReferenceCatalog::from_checked_model(checked, system.reference_model(), &mut joins),
-        Err(ReferenceCatalogError::Normalization(_))
-    ));
-    assert_eq!(
-        owner.consumed(NormalizationLimitKind::WorkUnits),
-        limit,
-        "denial never resets or replaces the original meter"
-    );
 }
 
 /// Every reference form a direct call restores against a complete

@@ -266,11 +266,21 @@ fn package_hyper_local_aliases_preserve_component_values() {
             let admitted =
                 fsl_package::admit_checked_package(emission.package().bytes(), &packages, limits)
                     .expect("the strict reader admits the Linked bytes");
-            let mut budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
-            let identities = fsl_package::identity_rows(&emission, &admitted, &mut budget)
+            let identities = fsl_package::identity_rows(
+                &emission,
+                &admitted,
+                fixture_bounds(),
+                fixture_storage(),
+            )
                 .expect("identity rows");
-            let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget)
-                .expect("equality rows");
+            let equality = fsl_package::equality_witness(
+                &emission,
+                &admitted,
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .expect("equality rows");
+            let mut budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
             let bare = BarePackage::new(&admitted)
                 .with_supply(
                     BareSupply {

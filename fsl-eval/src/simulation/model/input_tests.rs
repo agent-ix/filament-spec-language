@@ -389,7 +389,8 @@ mod tests {
         let source_catalog = fsl_package::ReferenceCatalog::from_checked_model(
             &checked,
             source.reference_model(),
-            &mut joins,
+            &bounds,
+            &storage,
         )
         .unwrap();
         assert_runtime_catalog_owner(&source, &source_catalog);
@@ -409,9 +410,9 @@ mod tests {
         )
         .unwrap();
         let identities =
-            fsl_package::identity_rows(&emission, read.admitted(), &mut joins).unwrap();
+            fsl_package::identity_rows(&emission, read.admitted(), &bounds, &storage).unwrap();
         let equality =
-            fsl_package::equality_witness(&emission, read.admitted(), &mut joins).unwrap();
+            fsl_package::equality_witness(&emission, read.admitted(), &bounds, &storage).unwrap();
         let identity_bytes = identities
             .to_bytes(read.admitted(), &bounds, &storage)
             .unwrap();
@@ -438,11 +439,12 @@ mod tests {
                 &mut joins,
             )
             .unwrap();
-        let prepared = PackageModelInput::of(
+        let prepared = PackageModelInput::of_bounded(
             &bare,
             &packages,
             fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-            &mut joins,
+            joins.bounds(),
+            joins.storage(),
         )
         .unwrap();
         let input = prepared.input();
@@ -466,7 +468,8 @@ mod tests {
         let admitted_catalog = fsl_package::ReferenceCatalog::from_admitted_model(
             read.admitted(),
             admitted.reference_model(),
-            &mut joins,
+            &bounds,
+            &storage,
         )
         .unwrap();
         assert_runtime_catalog_owner(&admitted, &admitted_catalog);
@@ -509,6 +512,7 @@ mod tests {
     #[trace("FR-940-AC-61", "FR-621-AC-31")]
     #[test]
     fn source_runtime_owner_and_available_invariant_survive_graph_only_emission() {
+        let (bounds, storage) = crate::test_support::context();
         let extra = "record Sample { ok: Boolean; }\ntemporal Unused using ep over (s: Sample) clock \"events\" on origin { always[0, 1] holds(s.ok) }\n";
         let (checked, packages) = owner_fixture(
             "profile ep = \"filament.temporal.event-position.false-extension/v1\";",
@@ -534,11 +538,11 @@ mod tests {
             )
         })
         .unwrap();
-        let mut joins = fsl_package::NativeJoinBudget::new(10_000_000, 10_000_000);
         let catalog = fsl_package::ReferenceCatalog::from_checked_model(
             &checked,
             system.reference_model(),
-            &mut joins,
+            &bounds,
+            &storage,
         )
         .unwrap();
         assert_runtime_catalog_owner(&system, &catalog);
