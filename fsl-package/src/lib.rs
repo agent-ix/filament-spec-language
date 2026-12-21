@@ -268,7 +268,7 @@ pub use filament_contract_model::{
     CheckedArtifactRef, CheckedIntervalEnd, CheckedNodeId, CheckedNodeOwner, CheckedOccurrence,
     CheckedOccurrenceRole, CheckedOperationInterval, CheckedOperationRational, CheckedPackageV2,
     CheckedSelection, CheckedSourceMapEntry, ClockConfiguration, ClockExactNumber,
-    ExactTypeProjection, ExactTypeProjectionError, ExactTypeProjectionErrorCode, NativeJoinBudget,
+    ExactTypeProjection, ExactTypeProjectionError, ExactTypeProjectionErrorCode,
     ProtocolCorrelationReadError, ProtocolCorrelationRow, SelectedExactIdentities,
     SelectedModelUnionPayload, SelectedModelUnionRow, TemporalBinding,
     UnavailableCorrelationProvenance, CHECKED_PACKAGE_V2,

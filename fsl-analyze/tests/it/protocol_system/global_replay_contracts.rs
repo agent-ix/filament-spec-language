@@ -6,6 +6,8 @@ use crate::route::TestRoot;
 use filament_checked::model::capability::Capability;
 use filament_semantic_value::catalog::CatalogCoded;
 use fsl_analyze::analyze::{ClaimItem, ItemForm, TemporalItem};
+use fsl_eval::simulation::model::ReferenceExecution;
+use std::sync::Arc;
 use fsl_analyze::protocol_analysis::conformance::{
     replay_counterexample, ConformanceCounterexample, ConformanceReplay, ConformanceReplaySelection,
 };
@@ -401,20 +403,47 @@ fn diagnostic_global_replay_preserves_original_cancellation_and_byte_ceiling_on_
     );
 }
 
-/// Seed the original join from the actual checked-package read on the caller's
-/// route. A zero visit limit refuses a real reader visit and latches its locus.
-fn reference_execution(
+/// Admit the checked package on the route whose resources the replay retains.
+fn checked_reference_resources(
+    case: &Case,
+    route: &ProtocolSubject<'_>,
+    clocks: &[TemporalClockSelection],
     exec: &fsl_eval::context::EvalContext<'_>,
-) -> std::sync::Arc<fsl_eval::simulation::model::ReferenceExecution> {
-    std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+) -> Arc<ReferenceExecution> {
+    use filament_contract_model::{
+        read_checked_package_bounded, CheckedPackageDispatchResult, CheckedPackageReadLimits,
+    };
+    let emission = fsl_package::emit(
+        &case.checked,
+        &fsl_package::EmitRequest {
+            temporal_selections: Some(clocks),
+            ..fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
+        },
+    )
+    .expect("the original checked package emits");
+    let mut evidence = emission.evidence().clone();
+    for (identity, document) in route.model.simulation.packages.iter() {
+        evidence
+            .insert_domain_package_document(
+                identity.clone(),
+                document.to_json_bytes().into_boxed_slice(),
+            )
+            .expect("the original model evidence");
+    }
+    let read = read_checked_package_bounded(
+        emission.package().bytes(),
+        CheckedPackageReadLimits::bounded(),
+        &evidence,
         exec.bounds(),
         exec.builder(),
-    ))
+    );
+    assert!(matches!(read, CheckedPackageDispatchResult::AdmittedV2(_)));
+    Arc::new(ReferenceExecution::new(exec.bounds(), exec.builder()))
 }
 
-fn certificate_with_native_join<'a>(
+fn certificate_with_reference_resources<'a>(
     route: &ProtocolSubject<'a>,
-    budget: &std::sync::Arc<fsl_eval::simulation::model::ReferenceExecution>,
+    budget: &Arc<ReferenceExecution>,
     limits: &ModelCheckLimits,
 ) -> fsl_replay::ProtocolCertificateRequest<'a> {
     let mut native = crate::package_protocol_forms::copied_subject(route);
@@ -443,6 +472,104 @@ fn certificate_with_native_join<'a>(
     checked
 }
 
+fn assert_original_cancellation(refusal: &ReplayRefusal) {
+    assert!(
+        matches!(
+            refusal,
+            ReplayRefusal::Stopped(record)
+                if record.cause == fsl_foundation::stop_record::StopCause::Cancelled
+        ),
+        "the original requested cancellation is preserved: {refusal:?}"
+    );
+}
+
+#[test]
+#[trace("FR-991-AC-5", "FR-1051-AC-43")]
+fn diagnostic_global_replay_retains_requested_cancellation_on_both_routes() {
+    use std::error::Error as _;
+    let case = pending_case();
+    let selected = selection(&case);
+    crate::package_protocol_forms::with_routes(
+        &case.checked,
+        || case.subject("P"),
+        "P",
+        |source, package, clocks| {
+            for route in [source, package] {
+                let limits = ModelCheckLimits::default();
+                let original = fsl_analyze::model_check::protocol_certificate_request(
+                    crate::package_protocol_forms::copied_subject(route),
+                    &TestRoot::new().exec(),
+                    &[],
+                    ModelCheckItem::DeadlockFreedom,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .expect("certificate request stays within route bounds")
+                .expect("the original checked protocol");
+                let original_request = request(&original.subject, &selected, &limits);
+                let mut output = owner();
+                let payload = witness(&original_request, &mut output, &Cancel::new());
+                for cancelled in [false, true] {
+                    let cancel = Cancel::new();
+                    let root = TestRoot::with_cancel(&cancel);
+                    let mut exec = root.exec();
+                    let budget = checked_reference_resources(&case, route, clocks, &exec);
+                    let checked = certificate_with_reference_resources(route, &budget, &limits);
+                    let request = request(&checked.subject, &selected, &limits);
+                    if cancelled {
+                        cancel.cancel(filament_exact::CancelCause::Requested);
+                        let refusal =
+                            fsl_replay::replay_global_conformance(&request, &payload, &mut exec)
+                                .expect_err("replay observes the original requested cancellation");
+                        assert_original_cancellation(&refusal);
+                        let diagnostic = replay_counterexample(
+                            ConformanceReplaySelection::Protocol(&request),
+                            &ConformanceCounterexample::Protocol(Box::new(payload.fixture_copy())),
+                            &mut exec,
+                        )
+                        .expect_err("the wrapper preserves the same cancellation");
+                        let original = diagnostic
+                            .source()
+                            .and_then(|error| error.downcast_ref::<ReplayRefusal>())
+                            .expect("the diagnostic retains its native cause");
+                        assert_original_cancellation(original);
+                        assert!(matches!(
+                            check_global_conformance_pending(&request, &mut output, &mut exec),
+                            Ok(GlobalConformanceScan::Stopped {
+                                cause: fsl_replay::IncompleteCause::Cancelled {
+                                    source: filament_exact::CancelCause::Requested,
+                                },
+                                limit: None,
+                            })
+                        ));
+                        let repeated =
+                            fsl_replay::replay_global_conformance(&request, &payload, &mut exec)
+                                .expect_err("the original route remains cancelled");
+                        assert_original_cancellation(&repeated);
+                    } else {
+                        for _ in 0..2 {
+                            let replay = fsl_replay::replay_global_conformance(
+                                &request, &payload, &mut exec,
+                            )
+                            .expect("the original owner reproduces the pending delivery");
+                            assert!(matches!(
+                                replay.settlement(),
+                                ModelTraceObservation::Reproduced { .. }
+                            ));
+                        }
+                        assert!(matches!(
+                            check_global_conformance_pending(&request, &mut output, &mut exec),
+                            Ok(GlobalConformanceScan::Pending(_))
+                        ));
+                    }
+                }
+            }
+        },
+    );
+}
+
 /// Storage may stop subject reconstruction, expansion, or the native key.
 /// Every route carries the actual builder limit through one of those typed
 /// boundaries.
@@ -450,6 +577,12 @@ fn assert_global_storage_stop(refusal: &ReplayRefusal) {
     use filament_exact::{PhysicalStop, Stop, StorageClass};
     use fsl_replay::NativeProtocolPrefixRefusal;
     use fsl_semantics::model::observation::AdmissionFailure;
+    if let ReplayRefusal::Stopped(record) = refusal {
+        assert_eq!(record.cause, fsl_foundation::stop_record::StopCause::StorageLimit);
+        assert_eq!(record.setting, Some(fsl_replay_spine::route::BUILDER_BYTES_SETTING));
+        assert_eq!(record.bound, Some(0));
+        return;
+    }
     let stop = match refusal {
         ReplayRefusal::ValueMaterialization(stop)
         | ReplayRefusal::Admission(AdmissionFailure::Stopped(stop)) => Some(stop),
@@ -499,7 +632,7 @@ fn global_replay_preserves_tso_and_ra_storage_bounds_on_both_routes() {
             &case.checked,
             || case.subject("Fill"),
             "Fill",
-            |source, package, _| {
+            |source, package, clocks| {
                 for route in [source, package] {
                     let cancel = Cancel::new();
                     let ModelCheckOutcome::Violated { counterexample, .. } =
@@ -522,8 +655,12 @@ fn global_replay_preserves_tso_and_ra_storage_bounds_on_both_routes() {
                         }
                         let mut exec =
                             fsl_replay_spine::route::route_ctx(fixture.bounds(), storage);
-                        let budget = reference_execution(&exec);
-                        let checked = certificate_with_native_join(route, &budget, &limits);
+                        let budget = if resource == "storage" {
+                            Arc::new(ReferenceExecution::new(exec.bounds(), exec.builder()))
+                        } else {
+                            checked_reference_resources(&case, route, clocks, &exec)
+                        };
+                        let checked = certificate_with_reference_resources(route, &budget, &limits);
                         let request = request(&checked.subject, &selected, &limits);
                         let result = fsl_replay::replay_global_conformance(
                             &request,
@@ -623,37 +760,54 @@ fn diagnostic_global_replay_keeps_ordinary_deadlock_and_exact_blocked_comparison
 
 #[test]
 #[trace("FR-1051-AC-43", "FR-991-AC-5")]
-fn global_settlement_reproduces_original_violation_on_both_routes() {
+fn global_settlement_retains_requested_cancellation_on_both_routes() {
     let case = Case::new(&fill_unit("self.v = 0", ""), &[0]);
     let selected = selection_of(&case, "Fill");
     crate::package_protocol_forms::with_routes(
         &case.checked,
         || case.subject("Fill"),
         "Fill",
-        |source, package, _| {
+        |source, package, clocks| {
             for route in [source, package] {
-                let cancel = Cancel::new();
-                let limits = ModelCheckLimits::default();
-                let outcome = native_outcome(route, &cancel);
-                assert!(matches!(
-                    &outcome,
-                    ModelCheckOutcome::Violated { counterexample, .. }
-                    if !counterexample.blocked.is_empty()
-                ));
-                let root = TestRoot::with_cancel(&cancel);
-                let mut exec = root.exec();
-                let budget = reference_execution(&exec);
-                let checked = certificate_with_native_join(route, &budget, &limits);
-                let request = request(&checked.subject, &selected, &limits);
-                let record = fsl_replay::settle_global_conformance(
-                    outcome,
-                    &request,
-                    &mut owner(),
-                    &mut exec,
-                )
-                .expect("the original owner reproduces the genuine violation");
-                assert_eq!(record.label(), ResultLabel::Refuted);
-                assert!(record.counterexample().is_some());
+                for cancelled in [false, true] {
+                    let cancel = Cancel::new();
+                    let limits = ModelCheckLimits::default();
+                    let outcome = native_outcome(route, &cancel);
+                    assert!(
+                        matches!(&outcome, ModelCheckOutcome::Violated { counterexample, .. }
+                        if !counterexample.blocked.is_empty())
+                    );
+                    let root = TestRoot::with_cancel(&cancel);
+                    let mut exec = root.exec();
+                    let budget = checked_reference_resources(&case, route, clocks, &exec);
+                    let checked = certificate_with_reference_resources(route, &budget, &limits);
+                    let request = request(&checked.subject, &selected, &limits);
+                    if cancelled {
+                        cancel.cancel(filament_exact::CancelCause::Requested);
+                    }
+                    let settled = fsl_replay::settle_global_conformance(
+                        outcome,
+                        &request,
+                        &mut owner(),
+                        &mut exec,
+                    );
+                    if cancelled {
+                        let error = settled.expect_err("settlement preserves requested cancellation");
+                        let fsl_replay::ModelCheckSettlementError::ReplayMaterialization(original) =
+                            error
+                        else {
+                            panic!(
+                                "the settlement error carries the typed replay refusal: {error:?}"
+                            );
+                        };
+                        assert_original_cancellation(&original);
+                    } else {
+                        let record =
+                            settled.expect("the original owner reproduces the genuine violation");
+                        assert_eq!(record.label(), ResultLabel::Refuted);
+                        assert!(record.counterexample().is_some());
+                    }
+                }
             }
         },
     );

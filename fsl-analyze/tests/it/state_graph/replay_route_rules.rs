@@ -408,8 +408,16 @@ fn a_digital_trap_is_reproduced_only_for_a_target_the_checkers_graph_cannot_reac
     );
     let settlement =
         |name: &'static str| match from_source(&world, &Evidence::TrapOf(name), timing(true)) {
-            Ok(ReplayResult::ModelGraph(replayed)) => Some(replayed.settlement),
+            Ok(ReplayResult::ModelGraph(replayed)) => match replayed.settlement {
+                GraphReplaySettlement::Stopped(reached) => {
+                    panic!("bounded graph replay stop must remain observable: {reached:?}")
+                }
+                settlement => Some(settlement),
+            },
             Ok(other) => panic!("a model-graph result, got {other:?}"),
+            Err(ReplayRefusal::Stopped(stop)) => {
+                panic!("bounded replay stop must remain observable: {stop:?}")
+            }
             Err(_) => None,
         };
     assert!(matches!(

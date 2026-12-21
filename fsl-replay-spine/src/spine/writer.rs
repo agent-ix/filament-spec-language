@@ -5,13 +5,13 @@
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
-use filament_exact::Cancel;
+use filament_exact::{Bounds, Cancel, StorageBudget};
 use fsl_package_base::internal::source::ProtocolProvision;
 use fsl_package_base::{
     CheckedPackage, Emission, EmitLimits, EmitRefusal, Import, LinkRefusal, TemporalClockSelection,
 };
 use fsl_semantics::check::{
-    SourceCheckedGraph, SourcePreparation, SourcePreparedCheckRefusal, SourceUseRefusal,
+    ContextSourcePreparedCheckRefusal, SourceCheckedGraph, SourcePreparation, SourceUseRefusal,
 };
 use fsl_semantics::library::LibraryName;
 
@@ -22,13 +22,13 @@ pub(super) mod private {
         ) -> Option<filament_contract_model::CheckedOccurrence>;
 
         fn begin_for_e4(
-            limits: fsl_package_base::EmitLimits,
-            cancel: &filament_exact::Cancel,
+            _limits: fsl_package_base::EmitLimits,
+            _cancel: &filament_exact::Cancel,
         ) -> Option<Self>
         where
             Self: super::SourceWriter,
         {
-            Some(<Self as super::SourceWriter>::begin(limits, cancel))
+            None
         }
 
         fn protocols_for_e4<'a>(
@@ -67,8 +67,8 @@ pub(super) mod private {
 /// ```compile_fail,E0277
 /// # use ix_trace_rs::trace;
 /// # use std::collections::BTreeMap;
-/// # use filament_exact::Cancel;
-/// # use fsl_semantics::check::{SourceCheckedGraph, SourcePreparation, SourcePreparedCheckRefusal, SourceUseRefusal};
+/// # use filament_exact::{Bounds, Cancel, StorageBudget};
+/// # use fsl_semantics::check::{ContextSourcePreparedCheckRefusal, SourceCheckedGraph, SourcePreparation, SourceUseRefusal};
 /// # use fsl_semantics::library::LibraryName;
 /// # use fsl_package_base::{CheckedPackage, Emission, EmitLimits, EmitRefusal, Import, LinkRefusal, TemporalClockSelection};
 /// # use fsl_package_base::internal::source::ProtocolProvision;
@@ -76,12 +76,12 @@ pub(super) mod private {
 /// struct Foreign;
 /// impl SourceWriter for Foreign {
 ///
-///     fn begin(limits: EmitLimits, cancel: &Cancel) -> Self { unreachable!() }
+///     fn begin(limits: EmitLimits, bounds: &Bounds, storage: &StorageBudget) -> Self { unreachable!() }
 ///
 ///     fn prepare(
 ///         &mut self,
 ///         request: SourcePreparation<'_>,
-///     ) -> Result<(), SourcePreparedCheckRefusal<EmitRefusal>> { unreachable!() }
+///     ) -> Result<(), ContextSourcePreparedCheckRefusal<EmitRefusal>> { unreachable!() }
 ///
 ///     fn source_refusal(refusal: SourceUseRefusal<EmitRefusal>) -> EmitRefusal { unreachable!() }
 ///
@@ -135,13 +135,13 @@ pub(super) mod private {
 /// the model inputs, evaluator, checking mode, bounds and cancellation.
 pub trait SourceWriter: Sized + private::WriterBinding {
     /// Start one operation with the specified allowance.
-    fn begin(limits: EmitLimits, cancel: &Cancel) -> Self;
+    fn begin(limits: EmitLimits, bounds: &Bounds, storage: &StorageBudget) -> Self;
 
     /// Prepare the declarations under this operation's budget.
     fn prepare(
         &mut self,
         request: SourcePreparation<'_>,
-    ) -> Result<(), SourcePreparedCheckRefusal<EmitRefusal>>;
+    ) -> Result<(), ContextSourcePreparedCheckRefusal<EmitRefusal>>;
 
     /// Preserve the original cause of a refused capture.
     fn source_refusal(refusal: SourceUseRefusal<EmitRefusal>) -> EmitRefusal;
@@ -199,10 +199,6 @@ impl private::WriterBinding for fsl_package::UseEmissionBudget {
         fsl_package::checked_occurrence(origin)
     }
 
-    fn begin_for_e4(_limits: EmitLimits, _cancel: &Cancel) -> Option<Self> {
-        None
-    }
-
     fn protocols_for_e4<'a>(
         owner: Option<&'a mut Self>,
         package: &'a CheckedPackage,
@@ -237,15 +233,15 @@ impl private::WriterBinding for fsl_package::UseEmissionBudget {
 
 #[cfg(any(test, feature = "fsl-package"))]
 impl SourceWriter for fsl_package::UseEmissionBudget {
-    fn begin(limits: EmitLimits, cancel: &Cancel) -> Self {
-        Self::new(limits, cancel)
+    fn begin(limits: EmitLimits, bounds: &Bounds, storage: &StorageBudget) -> Self {
+        Self::for_execution(limits, bounds, storage)
     }
 
     fn prepare(
         &mut self,
         request: SourcePreparation<'_>,
-    ) -> Result<(), SourcePreparedCheckRefusal<EmitRefusal>> {
-        self.prepare(request)
+    ) -> Result<(), ContextSourcePreparedCheckRefusal<EmitRefusal>> {
+        self.prepare_source_in_context(request)
     }
 
     fn source_refusal(refusal: SourceUseRefusal<EmitRefusal>) -> EmitRefusal {

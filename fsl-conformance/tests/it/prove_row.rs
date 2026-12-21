@@ -2,14 +2,16 @@
 //! TC-1393: the FSL half of `prove` yields an item of each kind.
 
 use filament_semantic_value::catalog::CatalogCode;
+use fsl_foundation::identity_text::WireLimits;
 use fsl_foundation::RequestIndex;
 use fsl_qualification::{OutcomeKind, Report, Verb};
 use fsl_replay::{ItemLabel, TerminalValue, UnavailabilityCause};
+use fsl_replay_base::test_support::FixtureContext;
 use ix_trace_rs::trace;
 
 use crate::support::{
     assert_no_counterexample, assert_one_formula_counterexample, assert_same_item, outcome_of,
-    output_owner, written,
+    written,
 };
 
 /// Each applicable cell of `prove` (FSL half) yields one FR-286 item of its
@@ -129,10 +131,11 @@ fn analyze_and_prove_write_the_same_item() {
             Report::Item(item) => item.as_ref(),
             Report::Document(document) => document.items().first().expect("prove writes one item"),
         };
+        let fixture = FixtureContext::new();
         assert_same_item(
             analyzed_item,
             proved_item,
-            &mut output_owner(),
+            &WireLimits::new(fixture.bounds(), fixture.storage()),
             &format!("{kind:?}"),
         );
     }

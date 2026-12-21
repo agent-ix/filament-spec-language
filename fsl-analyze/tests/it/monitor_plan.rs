@@ -1085,7 +1085,8 @@ fn spine_plan(
     )
     .unwrap_or_else(fail)
     .into_value();
-    let models = spine::select(&parsed, &packages, limits.model, &cancel)
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
+    let models = spine::select(&parsed, &packages, limits.model, fixture.bounds(), fixture.storage())
         .unwrap_or_else(fail)
         .into_value();
     let checked = spine::check(
@@ -1095,7 +1096,8 @@ fn spine_plan(
             &models,
             dependencies,
             limits,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .unwrap_or_else(fail)

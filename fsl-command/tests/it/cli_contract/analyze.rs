@@ -80,7 +80,11 @@ fn write_counter_handoff(case: &Case, package_name: &str) {
                 out: None,
             },
             corpus: Corpus::None,
-            native_join_storage: StorageBudget::new(StorageClass::Builder, 1 << 24),
+            bounds: filament_exact::Bounds::new(
+                fsl_replay_base::limits::default_value_limits(),
+                filament_exact::Cancel::new(),
+            ),
+            storage: StorageBudget::new(StorageClass::Builder, 1 << 24),
         },
         &case.path("handoff"),
     )

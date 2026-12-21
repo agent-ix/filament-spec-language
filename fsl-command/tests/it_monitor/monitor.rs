@@ -758,29 +758,31 @@ fn monitor_agrees_with_layer_6_replay() {
     }
 }
 
-/// FR-283-AC-12: an exhausted integer-bit value bound is incomplete.
+/// FR-283-AC-12: an exhausted integer-bit value bound propagates its stop.
 #[trace("TC-766", "FR-283-AC-12")]
 #[test]
-fn an_exhausted_integer_bit_bound_is_incomplete() {
+fn an_exhausted_integer_bit_bound_propagates_stop() {
     let mut world = world(&[("P", "", ALWAYS_SMALL)]);
-    let prefix = world.positions("w", &[0, 1, 2]);
+    let prefix = world.positions("w", &[0, 0, 0]);
     let trace = json!({"format": TRACE_FORMAT, "prefix": prefix}).to_string();
-    let accounting = ValueLimits {
+    let value_limits = ValueLimits {
         integer_bits: 0,
         ..UNLIMITED
     };
-    let outcome = world
-        .run(&["P"], trace.as_bytes(), accounting, &Cancel::new())
-        .expect("the request completes");
-    assert_eq!(outcome.records[0].verdict, MonitorVerdict::Incomplete);
-    assert_eq!(outcome.records[0].category, Category::Incomplete);
-    assert_eq!(outcome.records[0].report().disposition.exit_code(), 22);
-    let ClauseDisposition::Temporal(TemporalVerdict::Incomplete(incomplete)) =
-        &outcome.records[0].report().disposition
-    else {
-        panic!("an incomplete verdict");
+    let refusal = refused(world.run(&["P"], trace.as_bytes(), value_limits, &Cancel::new()));
+    let MonitorRefusal::Admission { position: 0, failure } = refusal else {
+        panic!("the first position carries the value-limit stop: {refusal:?}");
     };
-    assert_eq!(incomplete.setting, Some("value.integer_bits"));
+    assert!(matches!(
+        *failure,
+        fsl_semantics::model::observation::AdmissionFailure::Stopped(
+            filament_exact::Stop::ValueLimit {
+                limit: filament_exact::LimitKind::IntegerBits,
+                bound: 0,
+                ..
+            }
+        )
+    ));
 }
 /// FR-275: a cancelled request stops with its cause and no record.
 #[test]

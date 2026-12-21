@@ -135,7 +135,7 @@ fn original_effective_identity_reaches_native_requests() {
         "../../../examples/model-identity/current.json"
     ))
     .unwrap();
-    snapshot["populations"][0]["objects"][0]["fields"]["field"]["integer"] = json!("8");
+    snapshot["populations"][0]["objects"][0]["fields"]["reading"]["integer"] = json!("8");
     std::fs::write(
         directory.path().join("current.json"),
         serde_json::to_vec(&snapshot).unwrap(),
@@ -157,9 +157,9 @@ fn original_effective_identity_reaches_native_requests() {
 
     let conflict = "language \"ix:native\" edition \"1-draft\";
         domain \"example/identity\";
-        object Base { inherited: Integer; field: Integer; }
-        object Mid extends Base { field: Integer redefines Base::field; }
-        object Other extends Base { field: Integer redefines Base::field; }
+        object Base { inherited: Integer; reading: Integer; }
+        object Mid extends Base { reading: Integer redefines Base::reading; }
+        object Other extends Base { reading: Integer redefines Base::reading; }
         object Leaf extends Mid, Other {}
         population leaves: Leaf;";
     std::fs::write(directory.path().join("model.fsl"), conflict).unwrap();

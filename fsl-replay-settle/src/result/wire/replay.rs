@@ -505,8 +505,8 @@ mod tests {
             );
             let encoded = replay_result_function_json(&result, None, &wire_limits).unwrap();
             assert_eq!(
-                encoded,
-                replay_result_function_json(&result, None, &wire_limits).unwrap()
+                &*encoded,
+                &*replay_result_function_json(&result, None, &wire_limits).unwrap()
             );
             let wire: Value = serde_json::from_str(&encoded).unwrap();
             assert_eq!(wire["value"], Value::Null);

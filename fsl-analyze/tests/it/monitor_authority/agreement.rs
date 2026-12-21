@@ -15,6 +15,7 @@ use fsl_foundation::progress::{
     ContradictedDimension, LedgerBinding, ObservedPosition, ProgressAssertion, ProgressClosure,
     ProgressCompleteness, ProgressValue,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use ix_trace_rs::trace;
 
 fn id(value: &str) -> Identity {
@@ -211,10 +212,12 @@ fn position(label: &str, stamp: u64) -> ObservedPosition {
 fn ledger_binding() -> LedgerBinding {
     LedgerBinding {
         package: "package:agreement".to_owned(),
-        clause: filament_exact::NodeKey::new(
-            "package:agreement",
+        clause: filament_exact::NodeKey::construct(
+            "package:agreement".to_owned(),
             vec![filament_exact::PathSegment::Text("Clause".to_owned())],
             0,
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("a clause identity"),
         occurrence: 0,

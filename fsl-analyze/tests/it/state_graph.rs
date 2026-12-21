@@ -4354,9 +4354,26 @@ fn bound<'a>(result: &'a StateGraphRun, index: usize) -> Vec<Option<&'a ObjectRe
 }
 
 pub(crate) fn copy_bound_reference(reference: &Option<ObjectReference>) -> Option<ObjectReference> {
+    let bounds = fixture_bounds();
+    let storage = fixture_storage();
     reference.as_ref().map(|reference| {
-        reference
-            .checked_copy(fixture_bounds(), fixture_storage())
+        let universe = filament_exact::UniverseId::construct(
+            reference.universe().root_type().clone(),
+            &bounds,
+            &storage,
+        )
+        .expect("the fixture's bound universe fits");
+        let object_type = reference
+            .object_type()
+            .checked_copy(&bounds, &storage)
+            .expect("the fixture's bound object type fits");
+        let object = filament_exact::ObjectId::construct(
+            reference.object().as_str().to_owned(),
+            &bounds,
+            &storage,
+        )
+        .expect("the fixture's bound object identity fits");
+        ObjectReference::construct(universe, object_type, object, &bounds, &storage)
             .expect("the fixture's bound reference fits")
     })
 }

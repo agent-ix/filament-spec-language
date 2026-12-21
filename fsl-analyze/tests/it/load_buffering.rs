@@ -1096,7 +1096,13 @@ fn native_diagnostic_grant_and_usage_conform_to_the_delivered_shared_schema() {
             max_candidates: cap,
         };
         let document = serde_json::to_value(grant).unwrap();
-        crate::provider_schema_support::assert_valid(&schema, &document, "native diagnostic grant");
+        let delivered =
+            crate::provider_schema_support::with_max_frontier_visits(document.clone(), cap);
+        crate::provider_schema_support::assert_valid(
+            &schema,
+            &delivered,
+            "native diagnostic grant",
+        );
         assert_eq!(document["retained_bytes"], cap.to_string());
         assert_eq!(
             document["expansion_limits"]["max_candidates"],
@@ -1111,7 +1117,9 @@ fn native_diagnostic_grant_and_usage_conform_to_the_delivered_shared_schema() {
         );
         let mut malformed = document;
         malformed["scalar_limits"]["integer_bits"] = serde_json::json!(cap);
-        assert!(!schema.is_valid(&malformed));
+        let malformed_delivered =
+            crate::provider_schema_support::with_max_frontier_visits(malformed.clone(), cap);
+        assert!(!schema.is_valid(&malformed_delivered));
         assert!(serde_json::from_value::<DiagnosticGrant>(malformed).is_err());
 
         let owner = grant.budget(&Cancel::new());

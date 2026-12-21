@@ -17,6 +17,7 @@ pub struct UseEmissionBudget {
     state: Arc<Mutex<fsl_package_base::UseEmissionBudgetState>>,
     bounds: Bounds,
     storage: StorageBudget,
+    use_location_storage: u64,
 }
 
 impl UseEmissionBudget {
@@ -30,10 +31,16 @@ impl UseEmissionBudget {
             .value_limits();
         let bounds = Bounds::new(values, cancel.clone());
         let storage = StorageBudget::new(StorageClass::Workspace, limits.use_location_storage);
+        Self::for_execution(limits, &bounds, &storage)
+    }
+
+    /// Retain the live caller's execution through source checking and emission.
+    pub fn for_execution(limits: EmitLimits, bounds: &Bounds, storage: &StorageBudget) -> Self {
         Self::from_shared(Arc::new(Mutex::new(
             fsl_package_base::UseEmissionBudgetState {
-                bounds,
-                storage,
+                bounds: bounds.clone(),
+                storage: storage.clone(),
+                use_location_storage: limits.use_location_storage,
                 prepared_graph: None,
                 retention_grant: None,
             },
@@ -63,6 +70,7 @@ impl UseEmissionBudget {
         Self {
             bounds: held.bounds.clone(),
             storage: held.storage.clone(),
+            use_location_storage: held.use_location_storage,
             state,
         }
     }
@@ -97,7 +105,7 @@ impl UseEmissionBudget {
 
     pub(crate) fn matches_context(&self, limits: EmitLimits, cancel: &Cancel) -> bool {
         self.bounds.cancel() == cancel
-            && self.storage.bound() == limits.use_location_storage
+            && self.use_location_storage == limits.use_location_storage
     }
     /// Preserve a prepared capture's original denial in the emitter envelope.
     pub fn source_refusal(error: SourceUseRefusal<EmitRefusal>) -> EmitRefusal {
@@ -166,7 +174,8 @@ impl UseEmissionBudget {
         ))
     }
 
-    pub(super) fn prepare_source_in_context(
+    /// Admit source captures under the route resources in the preparation.
+    pub fn prepare_source_in_context(
         &mut self,
         request: fsl_semantics::check::SourcePreparation<'_>,
     ) -> Result<(), fsl_semantics::check::ContextSourcePreparedCheckRefusal<EmitRefusal>> {

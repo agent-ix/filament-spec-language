@@ -60,5 +60,6 @@ fn monitor_returns_each_applicable_kind() {
         (exit, incomplete["result"].as_str()),
         (22, Some("incomplete"))
     );
-    assert_eq!(incomplete["cause"]["limit"], "work_units");
+    assert_eq!(incomplete["cause"]["setting"], "value.value_occurrences");
+    assert_eq!(incomplete["cause"]["bound"], "0");
 }

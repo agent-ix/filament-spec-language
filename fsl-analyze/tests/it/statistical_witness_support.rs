@@ -120,9 +120,7 @@ pub(crate) fn copy_provenance(provenance: &StatisticalProvenance) -> Statistical
                 initial: test.initial,
                 binding: test.binding.clone(),
                 reference: test.reference.as_ref().map(|reference| {
-                    reference
-                        .checked_copy(fixture_bounds(), fixture_storage())
-                        .expect("the fixture's test reference copies")
+                    copy_reference(reference, fixture_bounds(), fixture_storage())
                 }),
                 binding_wire: test.binding_wire.clone(),
                 traces: test.traces,
@@ -178,15 +176,11 @@ pub(crate) fn copy_witness_with_system(
     let fixture = FixtureContext::new();
     let bounds = fixture.bounds();
     let storage = fixture.storage();
-    let copy_reference = |reference: &filament_exact::ObjectReference| {
-        reference
-            .checked_copy(bounds, storage)
-            .expect("the reference copies within fixture limits")
-    };
+    let copy = |reference| copy_reference(reference, bounds, storage);
     ProbabilisticCounterexample {
         item: witness.item.clone(),
-        binding: witness.binding.as_ref().map(copy_reference),
-        instance: witness.instance.as_ref().map(copy_reference),
+        binding: witness.binding.as_ref().map(copy),
+        instance: witness.instance.as_ref().map(copy),
         initial: system
             .clone_state_within(&witness.initial, Default::default(), bounds, storage)
             .expect("the initial state copies within fixture limits"),
@@ -224,4 +218,29 @@ pub(crate) fn copy_witness_with_system(
             .collect(),
         subsystem: witness.subsystem.clone(),
     }
+}
+
+fn copy_reference(
+    reference: &filament_exact::ObjectReference,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> filament_exact::ObjectReference {
+    let universe = filament_exact::UniverseId::construct(
+        reference.universe().root_type().clone(),
+        bounds,
+        storage,
+    )
+    .expect("the fixture universe fits the route bounds");
+    let object_type = reference
+        .object_type()
+        .checked_copy(bounds, storage)
+        .expect("the fixture object type fits the route bounds");
+    let object = filament_exact::ObjectId::construct(
+        reference.object().as_str().to_owned(),
+        bounds,
+        storage,
+    )
+    .expect("the fixture object identifier fits the route bounds");
+    filament_exact::ObjectReference::construct(universe, object_type, object, bounds, storage)
+        .expect("the fixture reference fits the route bounds")
 }

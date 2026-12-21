@@ -386,7 +386,7 @@ fn assert_recording_predicate_parity(ws: &Workspace, bytes: &[u8], document: &Va
     use fsl_eval::simulation::model::PackageModelInput;
     use fsl_package::{BarePackage, BareSupply, ReadEqualityRows, ReadIdentityRows};
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     let compiled = fsl_command::checked_handoff::compile(&ws.path(HANDOFF))
         .expect("the genuine producer handoff compiles");
@@ -427,7 +427,10 @@ fn assert_recording_predicate_parity(ws: &Workspace, bytes: &[u8], document: &Va
     )
     .expect("native package input admits")
     .with_reference_budget(
-        std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(witness_bounds, &witness_storage)),
+        Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+            witness_bounds,
+            &witness_storage,
+        )),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
     let input = owner.input();
