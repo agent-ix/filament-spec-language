@@ -323,6 +323,8 @@ fn small_admitted_root_family_completes_exact_handoff() {
         filament_semantic_value::unit::compound_unit_id(
             roots.iter().map(|root| (root, &exponent)),
             filament_canonical::Limits::new(64),
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("compound unit identity stays within fixture bounds")
     else {

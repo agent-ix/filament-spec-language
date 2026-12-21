@@ -24,8 +24,7 @@ const PEEK: &str = "pre PeekReady using v on Impl::Counter::peek { true }\n";
 
 fn owner() -> OutputAdmission {
     OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 100_000_000,
-        output_bytes: 100_000_000,
+        projected_nodes: 100_000_000,
     })
 }
 
@@ -55,14 +54,19 @@ fn original_row_parent_retains_its_own_cause_despite_matching_foreign_handle_met
             }) if value.to_owned() == limit as u64)
             );
         }
-        let (first, source) = first.try_share_value(&mut output).unwrap();
-        let (_other, foreign) = other.try_share_value(&mut output).unwrap();
+        let root = crate::route::TestRoot::new();
+        let exec = root.exec();
+        let (first, source) = first.try_share_value(exec.bounds(), exec.builder()).unwrap();
+        let (_other, foreign) = other.try_share_value(exec.bounds(), exec.builder()).unwrap();
         assert!(!std::sync::Arc::ptr_eq(&source, &foreign));
         records[1] = StepRecordResult::from_terminal(first).unwrap();
         let settled = settle(request, records, None, Vec::new(), output).unwrap();
-        assert!(std::ptr::eq(settled.records()[1].value(), source.as_ref()));
-        assert!(std::ptr::eq(settled.safety().value, source.as_ref()));
-        let (items, aggregate) = settled.into_outcome_items().unwrap();
+        assert!(std::ptr::eq(
+            settled.records()[1].value(),
+            source.as_ref().as_ref(),
+        ));
+        assert!(std::ptr::eq(settled.safety().value, source.as_ref().as_ref()));
+        let (items, aggregate) = settled.into_outcome_items(&exec).unwrap();
         assert_eq!(items[1]["result"], "incomplete");
         let TerminalValue::Shared(retained) = aggregate.value() else {
             panic!("aggregate consumes only this parent's original retained cause")
@@ -174,10 +178,12 @@ fn genuine_initial_replay_refutes_only_the_aggregate_and_never_a_per_query_row()
         &format!("{}\n{PEEK}", cas_refines_counter()),
     );
     with_request(&world, |request| {
-        let concrete = world.concrete_system(crate::refinement_fixture::UNLIMITED);
-        let abstract_ = world.abstract_system(crate::refinement_fixture::UNLIMITED);
+        let root = crate::route::TestRoot::new();
+        let mut exec = root.exec();
+        let concrete = world.concrete_system(&mut exec);
+        let abstract_ = world.abstract_system(&mut exec);
         let states = concrete
-            .initial_states()
+            .initial_states(&exec)
             .expect("the original native initial domain");
         let fsl_replay::StepVerdict::Fails(failure) = fsl_replay::refinement::check_initial(
             &world.refinement(),
@@ -185,6 +191,7 @@ fn genuine_initial_replay_refutes_only_the_aggregate_and_never_a_per_query_row()
             &abstract_,
             0,
             states[0].state(),
+            &mut exec,
         ) else {
             panic!("the original concrete one cannot map to abstract zero")
         };
@@ -252,7 +259,7 @@ fn genuine_initial_replay_refutes_only_the_aggregate_and_never_a_per_query_row()
             fsl_replay::SettlementBasis::DecisiveCounterexample
         );
         let (items, aggregate) = settled
-            .into_outcome_items()
+            .into_outcome_items(&exec)
             .expect("the original owner funds row presentation before aggregate extraction");
         assert_eq!(items.len(), 8);
         assert!(matches!(

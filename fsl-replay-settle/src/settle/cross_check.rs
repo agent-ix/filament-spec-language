@@ -226,7 +226,7 @@ mod shared_value_tests {
     use fsl_replay_base::proof_result::certificate_locus::{CertificateLocus, QueryPart};
     use fsl_replay_base::proof_result::certificate_rule::CertificateRule;
     use fsl_replay_base::proof_result::settling::storage_value;
-    use fsl_replay_base::proof_result::SharedCertificateLocus;
+    use fsl_replay_base::proof_result::{RetainedOutput, SharedCertificateLocus};
     use fsl_replay_base::result::ReplayResultVerdict;
     use ix_trace_rs::trace;
     use std::sync::Arc;
@@ -251,6 +251,7 @@ mod shared_value_tests {
             let TerminalValue::Shared(original) = original else {
                 panic!("the fixture must exercise admitted shared native storage");
             };
+            let live = storage.live();
             let record = settled_record(
                 RequestIndex::new(7),
                 BackendId::new("cvc5"),
@@ -274,6 +275,7 @@ mod shared_value_tests {
             assert_eq!(record.request_index(), RequestIndex::new(7));
             assert_eq!(record.backend(), Some(&BackendId::new("cvc5")));
             assert!(record.cross_check().is_none());
+            assert_eq!(storage.live(), live);
         }
     }
 
@@ -296,6 +298,7 @@ mod shared_value_tests {
         else {
             panic!("the fixture retains a native parity disagreement");
         };
+        let live = storage.live();
         let refused = TerminalRecord::from_plugin_inconclusive(
             RequestIndex::new(7),
             BackendId::new("plugin"),
@@ -342,6 +345,7 @@ mod shared_value_tests {
             assert_eq!(record.request_index(), RequestIndex::new(7));
             assert_eq!(record.backend(), Some(&BackendId::new("cvc5")));
             assert!(record.cross_check().is_none());
+            assert_eq!(storage.live(), live);
         }
     }
 
@@ -367,12 +371,10 @@ mod shared_value_tests {
                 rule: CertificateRule::ShapeMismatch,
                 at,
             });
-            // Retain the native row under the same storage budget as its
-            // certificate locus before settling through it.
-            let (native, value) = native.try_split_for_retention(bounds, &storage).unwrap();
-            let TerminalValue::Shared(original) = native else {
-                panic!("the native certificate row is retained");
-            };
+            // Exercise shared storage for a rejection whose locus already has its own lease.
+            let original = RetainedOutput::admit(native, bounds, &storage).unwrap();
+            let value = TerminalValue::Shared(Arc::clone(&original));
+            let live = storage.live();
             let record = settled_record(
                 RequestIndex::new(9),
                 BackendId::new("cvc5"),
@@ -395,6 +397,7 @@ mod shared_value_tests {
                 record.cross_check().map(|check| check.verdict),
                 (verdict != CrossCheckVerdict::Proved).then_some(verdict)
             );
+            assert_eq!(storage.live(), live);
         }
     }
 }
@@ -403,6 +406,7 @@ mod shared_value_tests {
 mod proof_view_tests {
     use super::*;
     use filament_exact::{StorageBudget, StorageClass};
+    use fsl_replay_base::proof_result::RetainedOutput;
     use ix_trace_rs::trace;
     use std::sync::Arc;
 
@@ -420,18 +424,16 @@ mod proof_view_tests {
                 basis: ProofBasis::BoundedComplete { depth: 5 },
                 certification: Certification::Certified,
             };
-            let (native, value) = value.try_split_for_retention(bounds, &storage).unwrap();
-            let TerminalValue::Shared(original) = native else {
-                panic!("the proof source is admitted before capping");
-            };
+            let original = RetainedOutput::admit(value, bounds, &storage).unwrap();
             let original_basis = std::ptr::from_ref(original.proof_basis().unwrap());
-            let value = value.cap_certification_from_bytes();
+            let value = TerminalValue::Shared(Arc::clone(&original)).cap_certification_from_bytes();
             assert_eq!(value.certification(), Some(Certification::Uncertified));
             assert_eq!(original.certification(), Some(Certification::Certified));
             assert!(matches!(
                 original.proof_basis(),
                 Some(ProofBasis::BoundedComplete { depth: 5 })
             ));
+            let live = storage.live();
             let record = settled_record(
                 RequestIndex::new(7),
                 BackendId::new("cvc5"),
@@ -462,6 +464,7 @@ mod proof_view_tests {
                 }) if *cross_check == verdict && tool == "z3")
                 );
             }
+            assert_eq!(storage.live(), live);
         }
     }
 }

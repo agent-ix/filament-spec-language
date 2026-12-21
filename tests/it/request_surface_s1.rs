@@ -729,7 +729,7 @@ fn the_parse_outcome_reports_the_parsed_unit() {
         .collect();
     assert_eq!(
         settings,
-        ["s1.input_bytes", "s1.tokens", "s1.nodes", "s1.work_units"]
+        ["s1.input_bytes", "s1.tokens", "s1.nodes"]
     );
     assert_eq!(report["usage"][0]["used"], FIXTURE.len().to_string());
 

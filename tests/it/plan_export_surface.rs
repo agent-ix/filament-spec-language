@@ -3157,6 +3157,10 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
         &limits,
         &mut exec,
     );
+    let wire_storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        limits.subject.emit.use_location_storage,
+    );
     let key = |item: &ResolvedItem, subject: &SubjectSelection| {
         let ResolvedItem::Claim(claim) = item else {
             panic!("the fixture resolves a claim")
@@ -3164,7 +3168,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
         read_premise_item(
             &claim
                 .item
-                .request_item_wire(subject, fixture.bounds(), fixture.storage())
+                .request_item_wire(subject, fixture.bounds(), &wire_storage)
                 .unwrap_or_else(|stop| panic!("bounded request item wire: {stop:?}")),
         )
             .unwrap()

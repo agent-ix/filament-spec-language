@@ -1239,8 +1239,8 @@ fn supplied(
 
 #[cfg(test)]
 mod tests {
-    use filament_contract_model::NativeJoinBudget;
     use super::super::admitted_fixture::{AdmittedCompositionFixture, CompositionCase};
+    use super::super::test_values::execution;
     use super::*;
     use fsl_package::AnalysisView;
 
@@ -1248,9 +1248,9 @@ mod tests {
     #[test]
     fn admitted_slots_match_actual_source_keys_order_assumptions_and_regions() {
         let fixture = AdmittedCompositionFixture::new(CompositionCase::Acyclic);
-        let mut budget = NativeJoinBudget::new(10_000_000, 10_000_000);
+        let budget = execution(10_000_000);
         let bare = fixture
-            .bare(&mut budget)
+            .bare(budget.bounds(), budget.storage())
             .expect("genuine supplied owner views");
         let named = bare.claim_name("Sys").expect("actual composition name");
         let view = bare
@@ -1362,8 +1362,10 @@ mod tests {
     #[test]
     fn admitted_unused_supply_keeps_source_original_declaration_bytes() {
         let fixture = AdmittedCompositionFixture::new(CompositionCase::UnusedSupply);
-        let mut budget = NativeJoinBudget::new(10_000_000, 10_000_000);
-        let bare = fixture.bare(&mut budget).expect("genuine owners");
+        let budget = execution(10_000_000);
+        let bare = fixture
+            .bare(budget.bounds(), budget.storage())
+            .expect("genuine owners");
         let named = bare.claim_name("Sys").expect("actual composition");
         let view = bare
             .composition(&named.declaration, budget.bounds(), budget.storage())
@@ -1435,8 +1437,10 @@ mod tests {
             ),
         ] {
             let fixture = AdmittedCompositionFixture::new(case);
-            let mut budget = NativeJoinBudget::new(10_000_000, 10_000_000);
-            let bare = fixture.bare(&mut budget).expect("genuine owners");
+            let budget = execution(10_000_000);
+            let bare = fixture
+                .bare(budget.bounds(), budget.storage())
+                .expect("genuine owners");
             let named = bare.claim_name("Sys").expect("actual composition");
             let view = bare
                 .composition(&named.declaration, budget.bounds(), budget.storage())
@@ -1450,7 +1454,7 @@ mod tests {
                 .iter()
                 .find(|c| c.name() == "Sys")
                 .expect("source oracle");
-            let mut measured = NativeJoinBudget::new(1_000_000, 1_000_000);
+            let measured = execution(1_000_000);
             let actual = projected
                 .interface_mismatch_bounded(measured.bounds(), measured.storage())
                 .expect("bounded authenticated mismatch");
@@ -1463,7 +1467,7 @@ mod tests {
             );
             // A storage owner with no room stops the first retained fact row
             // with the kernel storage stop at the fact-collection step.
-            let mut short = NativeJoinBudget::new(1_000_000, 0);
+            let short = execution(0);
             let error = projected
                 .interface_mismatch_bounded(short.bounds(), short.storage())
                 .expect_err("no storage for the facts");
@@ -1487,8 +1491,10 @@ mod tests {
     #[test]
     fn admitted_step_intervals_use_the_run_form_and_source_slot_keys() {
         let fixture = AdmittedCompositionFixture::new(CompositionCase::StepBounded);
-        let mut budget = NativeJoinBudget::new(10_000_000, 10_000_000);
-        let bare = fixture.bare(&mut budget).expect("genuine owners");
+        let budget = execution(10_000_000);
+        let bare = fixture
+            .bare(budget.bounds(), budget.storage())
+            .expect("genuine owners");
         let named = bare.claim_name("Sys").expect("actual composition");
         let view = bare
             .composition(&named.declaration, budget.bounds(), budget.storage())
@@ -1533,8 +1539,10 @@ mod tests {
     #[test]
     fn admitted_cycles_match_actual_source_tail_and_first_authored_edge() {
         let fixture = AdmittedCompositionFixture::new(CompositionCase::Cyclic);
-        let mut budget = NativeJoinBudget::new(10_000_000, 10_000_000);
-        let bare = fixture.bare(&mut budget).expect("genuine owner views");
+        let budget = execution(10_000_000);
+        let bare = fixture
+            .bare(budget.bounds(), budget.storage())
+            .expect("genuine owner views");
         let named = bare.claim_name("Sys").expect("actual name");
         let view = bare
             .composition(&named.declaration, budget.bounds(), budget.storage())
@@ -1594,13 +1602,15 @@ mod tests {
     #[test]
     fn admitted_slot_projection_stops_on_its_original_context() {
         let fixture = AdmittedCompositionFixture::new(CompositionCase::Acyclic);
-        let mut setup = NativeJoinBudget::new(10_000_000, 10_000_000);
-        let bare = fixture.bare(&mut setup).expect("owning views");
+        let setup = execution(10_000_000);
+        let bare = fixture
+            .bare(setup.bounds(), setup.storage())
+            .expect("owning views");
         let named = bare.claim_name("Sys").expect("name");
         let view = bare
             .composition(&named.declaration, setup.bounds(), setup.storage())
             .expect("view");
-        let mut measured = NativeJoinBudget::new(10_000_000, 10_000_000);
+        let measured = execution(10_000_000);
         let actual =
             PackageComposition::from_view(&bare, &view, measured.bounds(), measured.storage()).expect("projection");
         assert!(!actual.slots().is_empty());
@@ -1612,7 +1622,7 @@ mod tests {
         );
         // No storage room: the first retained member row stops with the
         // kernel storage stop, never a member or wire refusal.
-        let mut short = NativeJoinBudget::new(10_000_000, 0);
+        let short = execution(0);
         let error = match PackageComposition::from_view(&bare, &view, short.bounds(), short.storage()) {
             Err(error) => error,
             Ok(_) => panic!("no storage for the projection"),
@@ -1633,10 +1643,8 @@ mod tests {
             filament_exact::Bounds::new(fsl_replay_spine::route::test_limits(), cancel.clone());
         let owner =
             filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 10_000_000);
-        let mut cancelled =
-            NativeJoinBudget::new(10_000_000, 10_000_000).with_execution(&bounds, &owner);
         cancel.cancel(filament_exact::CancelCause::Deadline);
-        let error = match PackageComposition::from_view(&bare, &view, cancelled.bounds(), cancelled.storage()) {
+        let error = match PackageComposition::from_view(&bare, &view, &bounds, &owner) {
             Err(error) => error,
             Ok(_) => panic!("cancelled projection"),
         };

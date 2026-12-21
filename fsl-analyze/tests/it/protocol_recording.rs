@@ -315,7 +315,7 @@ fn incremental_workflow_selection_keeps_original_indices_and_awaits_future_obser
     use fsl_eval::simulation::model::ModelSystem;
     use fsl_eval::simulation::protocol::{ProtocolSystem, Sc, StepKind};
     use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     let package = crate::litmus::package_called(
         "analysis-unit",
@@ -344,11 +344,11 @@ fn incremental_workflow_selection_keeps_original_indices_and_awaits_future_obser
     let cancel = filament_exact::Cancel::new();
     let owner = crate::route::TestRoot::with_cancel(&cancel);
     let owner_exec = owner.exec();
-    let native_budget = fsl_package::V2ReadLimits::fixture()
-        .native_join_budget(fsl_replay_base::test_support::fixture_bounds())
-        .with_execution(owner_exec.bounds(), owner_exec.builder());
     let budget = (
-        Arc::new(Mutex::new(native_budget)),
+        Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+            owner_exec.bounds(),
+            owner_exec.builder(),
+        )),
         filament_semantic_value::identity_limits::IdentityLimits {
             input_bytes: 8_000_000,
         },
@@ -357,8 +357,10 @@ fn incremental_workflow_selection_keeps_original_indices_and_awaits_future_obser
         .model
         .simulation
         .input
-        .clone()
-        .with_reference_budget(Arc::clone(&budget.0), budget.1);
+        .with_reference_budget(
+            Arc::clone(&budget.0),
+            budget.1,
+        );
     let root = crate::route::TestRoot::with_cancel(&cancel);
     let mut exec = root.exec();
     let model = match ModelSystem::new(subject.model.simulation.clone(), &mut exec) {

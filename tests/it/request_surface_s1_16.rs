@@ -4704,8 +4704,14 @@ fn package_remainder_window_shared_atoms_match_source_and_require_caller_bytes()
                 .iter()
                 .find(|row| row.name.as_ref() == "StampedPulse")
                 .unwrap();
-            let view =
-                fsl_package::checked_views::temporal_subject(&package, &row.declaration).unwrap();
+            let fixture = fsl_replay_base::test_support::FixtureContext::new();
+            let view = fsl_package::checked_views::temporal_subject(
+                &package,
+                &row.declaration,
+                fixture.bounds(),
+                fixture.storage(),
+            )
+            .expect("the bounded temporal view does not stop");
             let atom = view
                 .formula_graph()
                 .iter()
@@ -4850,14 +4856,23 @@ fn package_window_adapter_controls(
         Arc::clone(&reference),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
-    assert!(Arc::ptr_eq(model.input().reference_budget().unwrap().0, &reference));
+    assert!(Arc::ptr_eq(
+        model.input().reference_budget().unwrap().0,
+        &reference
+    ));
     let row = package
         .temporal_clause_names()
         .unwrap()
         .iter()
         .find(|row| row.name.as_ref() == "StampedPulse")
         .unwrap();
-    let view = fsl_package::checked_views::temporal_subject(package, &row.declaration).unwrap();
+    let view = fsl_package::checked_views::temporal_subject(
+        package,
+        &row.declaration,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the bounded temporal view does not stop");
     let key = view.declaration_key().unwrap();
     let claim = OccurrenceKey::new(
         key.clone(),
@@ -5000,25 +5015,27 @@ fn package_window_adapter_controls(
     };
     let accounting = fsl_replay_base::limits::default_value_limits();
     let run = |sources: &[Source], ledger, capacity, accounting| {
-        let fixture = fsl_replay_base::test_support::FixtureContext::new()
-            .with_limits(accounting);
+        let fixture = fsl_replay_base::test_support::FixtureContext::new().with_limits(accounting);
         let mut exec = fsl_replay_spine::route::route_ctx(
             fixture.bounds(),
             filament_eval::StorageLimits::default(),
         );
-        replay::run_package_sampled(&replay::PackageSampledRequest {
-            package: &bare,
-            sources,
-            ledger,
-            progress_capacity: capacity,
-            evaluator: (&bare).into(),
-            name: "StampedPulse",
-            clause: Some((&source_clause, &key)),
-            types: model.input().types,
-            trace: &trace,
-            authenticated: Some(package),
-            native_join_budget: Some(Arc::clone(&reference)),
-        }, &mut exec)
+        replay::run_package_sampled(
+            &replay::PackageSampledRequest {
+                package: &bare,
+                sources,
+                ledger,
+                progress_capacity: capacity,
+                evaluator: (&bare).into(),
+                name: "StampedPulse",
+                clause: Some((&source_clause, &key)),
+                types: model.input().types,
+                trace: &trace,
+                authenticated: Some(package),
+                native_join_budget: Some(Arc::clone(&reference)),
+            },
+            &mut exec,
+        )
     };
     let full = run(
         &sources,
@@ -5032,8 +5049,8 @@ fn package_window_adapter_controls(
         ClauseDisposition::Temporal(TemporalVerdict::Violated { at: 0 })
     ));
     let before_legacy = fixture.storage().live();
-    let legacy_fixture = fsl_replay_base::test_support::FixtureContext::new()
-        .with_limits(accounting);
+    let legacy_fixture =
+        fsl_replay_base::test_support::FixtureContext::new().with_limits(accounting);
     let mut legacy_exec = fsl_replay_spine::route::route_ctx(
         legacy_fixture.bounds(),
         filament_eval::StorageLimits::default(),

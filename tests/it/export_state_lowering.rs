@@ -416,6 +416,7 @@ fn enum_spec_models() -> Vec<(&'static str, &'static str, Vec<u8>)> {
 }
 
 fn expected_enum_case_rows(owners: &[&str]) -> Vec<(String, String)> {
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
     let mut expected = Vec::new();
     for package in owners {
         let identity = format!("ix://{package}/Tier");
@@ -424,18 +425,23 @@ fn expected_enum_case_rows(owners: &[&str]) -> Vec<(String, String)> {
             "model",
             "variant_type",
             &identity,
-            fsl_replay_base::test_support::fixture_bounds(),
-            fsl_replay_base::test_support::fixture_storage(),
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("the enum declaration key");
         let binding = fsl_foundation::node_wire::node_key_to_text(
             &declaration,
-            fsl_replay_base::test_support::fixture_bounds(),
-            fsl_replay_base::test_support::fixture_storage(),
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("the enum declaration key has wire text");
         for case in ["Gold", "Silver"] {
-            expected.push((format!("e_{case}"), binding.as_str().to_owned()));
+            expected.push((
+                format!("e_{case}"),
+                binding
+                    .checked_copy(fixture.bounds(), fixture.storage())
+                    .expect("enum binding copies within fixture bounds"),
+            ));
         }
     }
     expected.sort();

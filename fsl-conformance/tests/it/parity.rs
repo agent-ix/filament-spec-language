@@ -219,7 +219,7 @@ impl PreparedEntries for WrongValuePrepared<'_> {
         self.0.unsupported()
     }
 
-    fn call(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
+    fn call(&self, request: PreparedCall<'_, '_>) -> Result<Evaluation, CallFailure> {
         let mut evaluation = self.0.call(request)?;
         if matches!(
             &evaluation.outcome,
@@ -300,7 +300,7 @@ impl PreparedEntries for AlternatingPrepared<'_> {
         self.inner.unsupported()
     }
 
-    fn call(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
+    fn call(&self, request: PreparedCall<'_, '_>) -> Result<Evaluation, CallFailure> {
         let mut result = self.inner.call(request)?;
         if matches!(
             &result.outcome,
@@ -462,7 +462,7 @@ impl PreparedEntries for LetUnsupportedPrepared<'_> {
         &self.unsupported
     }
 
-    fn call(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
+    fn call(&self, request: PreparedCall<'_, '_>) -> Result<Evaluation, CallFailure> {
         self.inner.call(request)
     }
 
@@ -545,7 +545,7 @@ impl PreparedEntries for MutationPrepared<'_> {
         self.inner.unsupported()
     }
 
-    fn call(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
+    fn call(&self, request: PreparedCall<'_, '_>) -> Result<Evaluation, CallFailure> {
         let PreparedCall {
             entry,
             arguments,
@@ -693,7 +693,7 @@ impl PreparedEntries for UnsupportedPrepared<'_> {
         &self.unsupported
     }
 
-    fn call(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
+    fn call(&self, request: PreparedCall<'_, '_>) -> Result<Evaluation, CallFailure> {
         self.inner.call(request)
     }
 
@@ -755,92 +755,6 @@ impl ExecutionBackend for NamingBackend {
             })
             .collect();
         Ok(UnsupportedPrepared { inner, unsupported })
-    }
-}
-
-/// The interpreter with no work bound on a call, whatever the runner supplies.
-#[derive(Clone, Copy)]
-struct UnmeteredCallBackend;
-
-struct UnmeteredCallPrepared<'p>(InterpreterPrepared<'p>);
-
-impl ExecutionBackend for UnmeteredCallBackend {
-    fn backend_kind(&self) -> filament_eval::ExecutionBackendChoice {
-        filament_eval::ExecutionBackendChoice::Jit
-    }
-
-    type Prepared<'p> = UnmeteredCallPrepared<'p>;
-
-    fn prepare<'p>(
-        &self,
-        package: &'p CheckedPackage,
-        entries: &[EntrySelection],
-        limits: &PrepareLimits,
-        cancel: &Cancel,
-    ) -> Result<Self::Prepared<'p>, PrepareFailure> {
-        Interpreter
-            .prepare(package, entries, limits, cancel)
-            .map(UnmeteredCallPrepared)
-    }
-}
-
-impl PreparedEntries for UnmeteredCallPrepared<'_> {
-    fn evaluate_expression(
-        &self,
-        _expression: &filament_checked::model::expression::ExpressionRecord,
-        _arguments: &[Value],
-        _environment: &ObjectEnvironment,
-        _limits: &fsl_eval::execution::CallLimits,
-        _ctx: &mut fsl_eval::context::EvalContext<'_>,
-        _cancel: &Cancel,
-    ) -> Result<Evaluation, CallFailure> {
-        Err(CallFailure::Unsupported(filament_eval::UnsupportedEntry {
-            backend: ExecutionBackendChoice::Jit,
-            cause: filament_eval::UnsupportedCause::Untranslatable {
-                construct: filament_eval::UntranslatableConstruct::ExpressionForm(
-                    "standalone-expression-entry".into(),
-                ),
-                location: filament_semantic_value::location::ExpressionLocation::at(
-                    filament_semantic_value::location::ExpressionOwner::Expression,
-                    &[],
-                ),
-            },
-        }))
-    }
-
-    fn unsupported(&self) -> &[(EntrySelection, filament_eval::UnsupportedEntry)] {
-        self.0.unsupported()
-    }
-
-    fn call(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
-        let PreparedCall {
-            entry,
-            arguments,
-            environment,
-            limits,
-            ctx,
-            run,
-            cancel,
-        } = request;
-        self.0.call(PreparedCall {
-            entry,
-            arguments,
-            environment,
-            limits,
-            ctx,
-            run,
-            cancel,
-        })
-    }
-
-    fn evaluate(
-        &self,
-        clause: &QualifiedName,
-        input: &AdmittedObservations,
-        ctx: &mut fsl_eval::context::EvalContext<'_>,
-        cancel: &Cancel,
-    ) -> Result<Evaluation, CallFailure> {
-        self.0.evaluate(clause, input, ctx, cancel)
     }
 }
 
@@ -1550,29 +1464,6 @@ fn reference_preparation_failures_are_findings() {
     assert_eq!(report.exit_code(), 1);
 }
 
-/// Comparing two completed values draws on no call budget, so a run with an
-/// exhausted accounting bound still reaches a verdict.
-// QSL-4939: section 7 removes the accounting call budget asserted here.
-#[ignore = "QSL-4939: section 7 removes accounting call budgets"]
-#[test]
-fn comparison_is_not_charged_to_the_call_budget() {
-    let corpus = inc_corpus();
-    let backends: [BackendEntry<'_>; 1] =
-        [(ExecutionBackendChoice::Jit, &UnmeteredCallBackend, None)];
-    let limits = ParityLimits::default();
-    let report = fsl_qualification::run_parity_with_reference(
-        &UnmeteredCallBackend,
-        &backends,
-        &corpus_only(corpus.path()),
-        &limits,
-        &Cancel::new(),
-    )
-    .expect("the comparison completes");
-    assert_eq!(report.backends[0].compared, 1);
-    assert_eq!(report.backends[0].total_findings, 0);
-    assert_eq!(report.exit_code(), 0);
-}
-
 /// A `runtime`/`run` corpus vector over `files`, given as kind and path.
 fn run_vector(id: &str, files: &[(&str, &str)]) -> serde_json::Value {
     let files = files
@@ -2138,7 +2029,7 @@ impl PreparedEntries for CompletingPrepared<'_> {
         self.0.unsupported()
     }
 
-    fn call(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
+    fn call(&self, request: PreparedCall<'_, '_>) -> Result<Evaluation, CallFailure> {
         let PreparedCall {
             entry,
             environment,

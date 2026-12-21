@@ -11,6 +11,7 @@ use fsl_replay::{
     ReplayLimits, ReplayPackage, ReplayRefusal, ReplayRequestWire, ReplayResult, ReplaySource,
     RequestTargetWire, StateEnvironment, SuppliedLibrary,
 };
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -100,8 +101,8 @@ fn request(package: &Value, program: &str) -> ReplayRequestWire {
         bytes: LIBRARY_HEAD.as_bytes().to_vec(),
     }])
     .unwrap();
-    let fixture = fsl_replay_base::test_support::FixtureContext::new();
-    let exec = fixture.exec();
+    let fixture = FixtureContext::new();
+    let exec = fsl_replay_spine::route::route_exec(fixture.bounds());
     let located = call_site(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new(AUTHORITY, PROGRAM_ID),
