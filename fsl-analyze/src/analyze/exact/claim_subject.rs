@@ -10,7 +10,20 @@ use fsl_eval::automaton::{ContextActivation, ContextBinding, ContextRoot, StateC
 use fsl_eval::simulation::model::{ModelSystem, NoClaimInstances};
 use fsl_eval::simulation::NotSimulated;
 use fsl_replay::{ClaimBinding, ExactProbabilityGraphError};
+use fsl_engine_probabilistic::exact_probabilistic::{Fail, ItemExec};
 use ix_trace_rs::implements;
+
+pub(super) enum ClaimSubjectError {
+    Graph(ExactProbabilityGraphError),
+    Stopped(Box<fsl_foundation::stop_record::StopRecord>),
+    Kernel(Box<filament_exact::Stop>),
+}
+
+impl From<ExactProbabilityGraphError> for ClaimSubjectError {
+    fn from(error: ExactProbabilityGraphError) -> Self {
+        Self::Graph(error)
+    }
+}
 
 #[cfg(test)]
 use crate::engine_kernel::claim_identity::claim_identity;
@@ -42,12 +55,13 @@ test_support_public!(pub(crate),
 fn claim_binding(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
-) -> Result<Option<ClaimBinding>, ExactProbabilityGraphError> {
-    let mut bindings = claim_bindings(system, claim)?;
+    exec: &ItemExec<'_>,
+) -> Result<Option<ClaimBinding>, ClaimSubjectError> {
+    let mut bindings = claim_bindings(system, claim, exec)?;
     match bindings.len() {
         0 => Ok(None),
         1 => Ok(bindings.pop()),
-        _ => Err(ExactProbabilityGraphError::UnsupportedBinding),
+        _ => Err(ExactProbabilityGraphError::UnsupportedBinding.into()),
     }
 }
 );
@@ -59,15 +73,16 @@ fn claim_binding(
 pub(super) fn claim_bindings(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
-) -> Result<Vec<ClaimBinding>, ExactProbabilityGraphError> {
+    exec: &ItemExec<'_>,
+) -> Result<Vec<ClaimBinding>, ClaimSubjectError> {
     let Some(over) = &claim.over() else {
         return Ok(Vec::new());
     };
     let filament_exact::ValueType::Reference(object) = over.1 else {
-        return Err(ExactProbabilityGraphError::UnsupportedBinding);
+        return Err(ExactProbabilityGraphError::UnsupportedBinding.into());
     };
     let listed = system
-        .claim_instances(over.1)
+        .claim_instances(over.1, exec.bounds(), exec.storage())
         .map_err(|refusal| match refusal {
             NoClaimInstances::NotSimulated(NotSimulated::RequiresBound(_)) => {
                 ExactProbabilityGraphError::RequiresBound
@@ -87,7 +102,15 @@ pub(super) fn claim_bindings(
         .iter()
         .map(|instance| {
             let reference = system
-                .written_reference(object.clone(), instance)
+                .written_reference(object.clone(), instance, exec.bounds(), exec.storage())
+                .map_err(|stop| match exec.fail(stop) {
+                    Fail::Stopped(record) => {
+                        ClaimSubjectError::Stopped(record)
+                    }
+                    Fail::Kernel(stop) => {
+                        ClaimSubjectError::Kernel(stop)
+                    }
+                })?
                 .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
             Ok(ClaimBinding {
                 instance: instance.clone(),

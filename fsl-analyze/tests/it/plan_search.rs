@@ -674,7 +674,7 @@ impl<'w> Counter<'w> {
 }
 
 fn integer(value: i64) -> Rational {
-    Rational::from_integer(Integer::from(value))
+    fsl_replay_base::test_support::prelude::fixture_rational(value, 1)
 }
 
 impl PlanRules for Counter<'_> {
@@ -3656,7 +3656,7 @@ fn lambda_objective_arithmetic_keeps_requested_and_deadline_cancellation() {
     assert_eq!(certificate.outcome, CertificateOutcome::Accepted);
     assert_eq!(
         result.objective,
-        Some(Rational::new(Integer::from(1_i64), Integer::from(4_i64)).expect("one quarter"))
+        Some(fsl_replay_base::test_support::prelude::fixture_rational(1, 4))
     );
     let plan = result.plan.unwrap();
     let first = PlanView {

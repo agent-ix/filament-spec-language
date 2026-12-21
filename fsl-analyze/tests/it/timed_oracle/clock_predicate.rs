@@ -16,8 +16,9 @@ use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::task::ClockOp;
 use filament_checked::model::timed::ClockId;
 use filament_exact::{
-    Cancel, Integer, NodeKey, ObjectReference, Origin, Rational, Role, ValueType,
+    Cancel, NodeKey, ObjectReference, Origin, Rational, Role, ValueType,
 };
+use fsl_replay_base::test_support::prelude::*;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{
     sample_timed_from, PlaceConstraint, PredicateReading, TimedReading, TimedSample, TimedState,
@@ -1257,7 +1258,7 @@ impl WindowStart for ClockStart<'_, '_, '_> {
 }
 
 fn ms(value: i64) -> Rational {
-    Rational::from_integer(Integer::from(value))
+    fixture_rational(value, 1)
 }
 
 /// `Wake` with a claim over the discrete `phase` only, whose `A` is the data

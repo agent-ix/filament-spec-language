@@ -402,7 +402,7 @@ fn settle_model_item_inner(
                 };
                 EngineReport::Clause(Box::new(record), over, None, output)
             }
-            Err(refusal) => EngineReport::Refused(model_refusal(refusal)),
+            Err(refusal) => EngineReport::Refused(model_refusal(refusal, &exec)),
         })
     })()?;
     Ok(report.with_accounting(accounting))
@@ -625,10 +625,10 @@ where
 /// refusal keeps the checker's typed value (FR-215-AC-6), any other refusal
 /// settles as for a model item.
 #[implements("FR-215-AC-6")]
-pub(crate) fn protocol_refusal(refusal: ModelCheckRefusal) -> Refusal {
+pub(crate) fn protocol_refusal(refusal: ModelCheckRefusal, exec: &EvalContext<'_>) -> Refusal {
     match refusal {
         ModelCheckRefusal::RequiresBound(bound) => Refusal::ProtocolRequiresBound(Box::new(bound)),
-        other => model_refusal(other),
+        other => model_refusal(other, exec),
     }
 }
 
@@ -730,7 +730,7 @@ where
                 });
                 EngineReport::Protocol(Box::new(record), subject)
             }
-            Err(refusal) => EngineReport::Refused(protocol_refusal(refusal)),
+            Err(refusal) => EngineReport::Refused(protocol_refusal(refusal, ctx)),
         })
     };
     (request, retained, finish)
@@ -1265,7 +1265,9 @@ pub fn statistical_item<'a>(
                         meter: &value_limits,
                     },
                 ),
-                Err(StatisticalOutputRefusal::Statistical(refusal)) => statistical_refusal(refusal),
+                Err(StatisticalOutputRefusal::Statistical(refusal)) => {
+                    statistical_refusal(refusal, exec.route())
+                }
                 Err(StatisticalOutputRefusal::Reference(refusal)) => {
                     EngineReport::Refused(Refusal::ReferenceOutput(Box::new(refusal)))
                 }
@@ -1360,15 +1362,15 @@ fn run_zone_item<'a>(
 /// bytes and need no source emission.
 #[implements("FR-1051-AC-4")]
 pub(super) fn zone_certificate_with_provision<'a>(
-    request: &ZoneCertificateRequest<'a>,
+    subject: &fsl_replay::CheckedSubject<'a>,
     cancel: &Cancel,
-) -> Result<Option<fsl_package::PackageProvision>, fsl_package::ImportViewRefusal> {
-    if let SubjectPackage::Source { package, .. } = request.subject.package {
+) -> Result<Option<fsl_package_base::PackageProvision>, fsl_package::ImportViewRefusal> {
+    if let SubjectPackage::Source { package, .. } = subject.package {
         return crate::provider::package_provision_for_analysis(
             package,
             &super::clause_item::model_selections(package),
             cancel,
-            request.subject.limits.emit,
+            subject.limits.emit,
         )
         .map(Some);
     }
@@ -1555,6 +1557,14 @@ pub enum DerivedItemMismatch {
         index: RequestIndex,
         /// The request item's kind.
         kind: ItemKind,
+    },
+    /// A bounded identity copy or subject reconstruction stopped.
+    #[error("request item {index:?}'s bounded subject comparison stopped: {stop:?}")]
+    Stopped {
+        /// The request item's index.
+        index: RequestIndex,
+        /// The original bounded execution stop.
+        stop: Stop,
     },
     /// The timed subject, or its certificate check, bounds the live clocks
     /// by another value than the request item's `max_clocks`: the caller's
@@ -1792,6 +1802,7 @@ pub fn derived_model_item<'a>(
     derived: &RequestItem,
     obligation: &ItemObligation<SubjectIdentity>,
     mut item: ModelItem<'a>,
+    exec: &EvalContext<'_>,
 ) -> Result<AnalyzeItem<'a>, DerivedItemMismatch> {
     let index = derived.index();
     let (Some(ItemKind::DeadlockFreedom), Some(limits)) =
@@ -1801,17 +1812,39 @@ pub fn derived_model_item<'a>(
     };
     // A subject other than the one the request was written over.
     let over = |subject: &fsl_eval::model_subject::ModelSubject<'_>| {
-        SubjectIdentity::of(subject) == obligation.subject
+        SubjectIdentity::of(subject, exec.bounds(), exec.builder())
+            .map(|identity| identity == obligation.subject)
+            .map_err(|stop| DerivedItemMismatch::Stopped { index, stop })
     };
-    let checked = crate::model_check::smt::certificate_model_subject(&item.certificate.subject);
+    let checked = match crate::model_check::smt::certificate_model_subject(
+        &item.certificate.subject,
+        exec,
+    ) {
+        Ok(checked) => checked,
+        Err(fsl_eval::automaton::PolicyStateError::Stopped(stop)) => {
+            return Err(DerivedItemMismatch::Stopped { index, stop })
+        }
+        Err(fsl_eval::automaton::PolicyStateError::Cancelled(cause)) => {
+            return Err(DerivedItemMismatch::Stopped {
+                index,
+                stop: Stop::Cancelled { cause },
+            })
+        }
+        Err(_) => {
+            return Err(DerivedItemMismatch::OtherItem {
+                index,
+                kind: ItemKind::DeadlockFreedom,
+            })
+        }
+    };
     if !matches!(item.request.item, ModelCheckItem::DeadlockFreedom)
         || !matches!(
             item.certificate.item,
             fsl_replay::CheckItem::DeadlockFreedom
         )
         || obligation.kind != ObligationKind::DeadlockFreedom
-        || !over(&item.request.subject)
-        || !over(&checked)
+        || !over(&item.request.subject)?
+        || !over(&checked)?
     {
         return Err(DerivedItemMismatch::OtherItem {
             index,
@@ -2349,8 +2382,17 @@ pub(super) fn package_parameter_type_refusal(
     package: &str,
     node: &fsl_package::CheckedNodeId,
     failure: &fsl_package::BareSelectionFailure,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Refusal {
-    package_projection_refusal(package, "parameter-type", serde_json::json!(node), failure)
+    package_projection_refusal(
+        package,
+        "parameter-type",
+        serde_json::json!(node),
+        failure,
+        bounds,
+        storage,
+    )
 }
 
 /// Preserve a selected package form's existing typed projection refusal.
@@ -2359,6 +2401,8 @@ pub(super) fn package_projection_refusal(
     fact: &str,
     node: serde_json::Value,
     failure: &fsl_package::BareSelectionFailure,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Refusal {
     let mut detail = serde_json::Map::new();
     detail.insert("fact".to_owned(), serde_json::json!(fact));
@@ -2369,9 +2413,9 @@ pub(super) fn package_projection_refusal(
             detail.insert("package".to_owned(), serde_json::json!(view.package()));
             detail.insert("reason".to_owned(), serde_json::json!(view.reason().name()));
             let locus = match view.locus().key() {
-                Some(key) => match fsl_foundation::node_wire::node_key_to_json(key) {
+                Some(key) => match fsl_foundation::node_wire::node_key_to_json(key, bounds, storage) {
                     Ok(value) => value,
-                    Err(_) => return Refusal::Failed(BROKEN),
+                    Err(stop) => return kernel_stop_refusal(stop),
                 },
                 None => serde_json::json!({"type": "package"}),
             };
@@ -2401,19 +2445,23 @@ fn symmetry() -> Refusal {
 /// `unsupported_projection`, `failed` for every other one.
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
 #[implements("FR-286-AC-43")]
-pub(crate) fn model_refusal(refusal: ModelCheckRefusal) -> Refusal {
+pub(crate) fn model_refusal(refusal: ModelCheckRefusal, exec: &EvalContext<'_>) -> Refusal {
     match refusal {
         ModelCheckRefusal::AtomRefused(outcome @ ClauseOutcome::Allocation { .. }) => {
             native_evaluation(outcome)
         }
-        original => model_refusal_borrowed(original),
+        original => model_refusal_borrowed(original, exec.bounds(), exec.builder()),
     }
 }
 
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
 #[implements("FSpec-FR-785-AC-2")]
 #[implements("FR-214-AC-6")]
-fn model_refusal_borrowed(refusal: ModelCheckRefusal) -> Refusal {
+fn model_refusal_borrowed(
+    refusal: ModelCheckRefusal,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Refusal {
     use filament_semantic_value::model_transition::TransitionCause;
     use filament_semantic_value::semantic_node::IdentityRefusal;
     use fsl_eval::simulation::model::ModelKeyError;
@@ -2643,7 +2691,7 @@ fn model_refusal_borrowed(refusal: ModelCheckRefusal) -> Refusal {
             package,
             node,
             ref failure,
-        }) => package_parameter_type_refusal(&package, &node, failure),
+        }) => package_parameter_type_refusal(&package, &node, failure, bounds, storage),
         ModelCheckRefusal::Protocol(ProtocolRefusal::PackageNodeFootprint {
             package,
             node,
@@ -2653,6 +2701,8 @@ fn model_refusal_borrowed(refusal: ModelCheckRefusal) -> Refusal {
             "protocol-node-footprint",
             serde_json::json!(node),
             failure,
+            bounds,
+            storage,
         ),
         // The clause-root read reached a caller limit (`i2.*`): the refusal
         // keeps the limit's own code and names its setting, bound and the
@@ -2829,6 +2879,7 @@ fn preparation_stop_refusal(stop: &filament_exact::Stop) -> Refusal {
 /// refusals" rows.
 pub(super) fn statistical_refusal(
     refusal: fsl_replay::statistical::StatisticalRefusal,
+    exec: &fsl_foundation::exec::Exec<'_>,
 ) -> EngineReport {
     use fsl_replay::statistical::StatisticalRefusal as R;
     EngineReport::Refused(match refusal {
@@ -2854,7 +2905,7 @@ pub(super) fn statistical_refusal(
         }
         // FR-192's map settles the rest, a refused predicate by FR-192-AC-7's
         // rows (its own code, or `incomplete`/`limit-reached`).
-        settled => match settle_statistical_refusal(settled) {
+        settled => match settle_statistical_refusal(settled, exec) {
             Ok(record) => return EngineReport::Statistical(Box::new(record), Default::default()),
             Err(original) => unsettled_statistical_refusal(original),
         },
