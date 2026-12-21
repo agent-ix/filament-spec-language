@@ -542,13 +542,13 @@ fn hp1_checker_owns_its_tuple_allowance_and_names_first_unpaid_tuple() {
         fsl_foundation::BackendId::new("en-1"),
         Box::new(record),
         root.bounds(),
-        exec.storage(),
+        exec.builder(),
     )
     .expect("terminal record");
     let wire = fsl_replay::outcome::OutcomeItem::wire_from_terminal_using(
         &terminal,
         &mut output_admission,
-        &fsl_foundation::identity_text::WireLimits::new(root.bounds(), exec.storage()),
+        &fsl_foundation::identity_text::WireLimits::new(root.bounds(), exec.builder()),
     )
     .expect("settled cause wire");
     let text = wire.to_string();
@@ -795,7 +795,7 @@ fn hp1_false_and_undefined_rejections_keep_complete_first_tuples() {
             fsl_foundation::BackendId::new("en-1"),
             Box::new(record),
             root.bounds(),
-            exec.storage(),
+            exec.builder(),
         ).expect("the checked rejection retains its original cause for the writer");
         let cause = written_cause(terminal.into_value(), &mut output_admission);
         assert_eq!(

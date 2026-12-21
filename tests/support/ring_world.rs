@@ -1100,58 +1100,83 @@ pub fn ring_state(system: &ModelSystem<'_>, head: i64, size: i64, values: [i64; 
     let ring = |field: &str| key(RING, &format!("Ring/{field}"));
     let slot = |field: &str| key(RING, &format!("Slot/{field}"));
     let reference = object_reference(system, &key(RING, "Ring"), "r");
+    let fixture = FixtureContext::new();
+    let ctx = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
     let mut ring_fields =
-        BTreeMap::from([(ring("head"), integer(head)), (ring("size"), integer(size))]);
+        BTreeMap::from([
+            (ring("head"), stored(integer(head), &ctx)),
+            (ring("size"), stored(integer(size), &ctx)),
+        ]);
     if let Some(ValueType::Composite(box_type)) = system
         .fields_of(&key(RING, "Ring"))
         .and_then(|fields| fields.iter().find(|field| field.name == "box"))
-        .map(|field| &field.value_type)
+        .map(|field| field.value_type.as_ref())
     {
         ring_fields.insert(
             ring("box"),
-            filament_exact::from_admitted_slots(
+            stored(completed(filament_exact::from_admitted_slots(
                 box_type.clone(),
                 vec![FieldValue::Present(Value::Reference(reference.clone()))].into_boxed_slice(),
-            ),
+                ctx.bounds(),
+                ctx.builder(),
+            )), &ctx),
         );
     }
     if let Some(ValueType::Composite(pair_type)) = system
         .fields_of(&key(RING, "Ring"))
         .and_then(|fields| fields.iter().find(|field| field.name == "pair"))
-        .map(|field| &field.value_type)
+        .map(|field| field.value_type.as_ref())
     {
         ring_fields.insert(
             ring("pair"),
-            filament_exact::from_admitted_slots(
+            stored(completed(filament_exact::from_admitted_slots(
                 pair_type.clone(),
                 vec![
                     FieldValue::Present(Value::Reference(reference.clone())),
                     FieldValue::Present(Value::Boolean(true)),
                 ]
                 .into_boxed_slice(),
-            ),
+                ctx.bounds(),
+                ctx.builder(),
+            )), &ctx),
         );
     }
     if let Some(ValueType::Composite(holder_type)) = system
         .fields_of(&key(RING, "Ring"))
         .and_then(|fields| fields.iter().find(|field| field.name == "holder"))
-        .map(|field| &field.value_type)
+        .map(|field| field.value_type.as_ref())
     {
-        let member = UnionMember::from_admitted(holder_type.clone(), "Has")
-            .expect("the Holder Has tag is admitted");
+        let member = UnionMember::construct(
+            holder_type.clone(),
+            "Has".to_owned(),
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .expect("the Holder Has tag is admitted");
         ring_fields.insert(
             ring("holder"),
-            UnionValue::from_admitted(member, vec![Value::Reference(reference.clone())]),
+            stored(
+                completed(UnionValue::construct_admitted(
+                    member,
+                    vec![Value::Reference(reference.clone())],
+                    ctx.bounds(),
+                    ctx.builder(),
+                )),
+                &ctx,
+            ),
         );
     }
     if let Some(ValueType::Composite(parcel_type)) = system
         .fields_of(&key(RING, "Ring"))
         .and_then(|fields| fields.iter().find(|field| field.name == "parcel"))
-        .map(|field| &field.value_type)
+        .map(|field| field.value_type.as_ref())
     {
-        let filament_semantic_value::declaration::CompositeShape::Record(fields) = system
-            .composite_shape(parcel_type)
-            .expect("the Parcel declaration is admitted")
+        let Some(filament_semantic_value::declaration::CompositeShape::Record(fields)) = system
+            .composite_shape(parcel_type, &ctx)
+            .expect("the Parcel shape lookup fits")
         else {
             panic!("Parcel is a record");
         };
@@ -1166,18 +1191,38 @@ pub fn ring_state(system: &ModelSystem<'_>, head: i64, size: i64, values: [i64; 
         let ValueType::Option(owner) = owners.element() else {
             panic!("Parcel.owners contains options");
         };
-        let some = filament_exact::OptionValue::from_admitted(
-            (**owner).clone(),
+        let some_type = owner
+            .checked_copy(ctx.bounds(), ctx.builder())
+            .expect("the fixture option type copies within bounds");
+        let none_type = owner
+            .checked_copy(ctx.bounds(), ctx.builder())
+            .expect("the fixture option type copies within bounds");
+        let some = completed(filament_exact::OptionValue::construct_admitted(
+            some_type,
             Some(Value::Reference(reference.clone())),
-        );
-        let none = filament_exact::OptionValue::from_admitted((**owner).clone(), None);
-        let values = filament_exact::from_admitted((**owners).clone(), vec![some, none]);
+            ctx.bounds(),
+            ctx.builder(),
+        ));
+        let none = completed(filament_exact::OptionValue::construct_admitted(
+            none_type,
+            None,
+            ctx.bounds(),
+            ctx.builder(),
+        ));
+        let values = completed(filament_exact::form_collection(
+            owners.as_ref(),
+            vec![some, none],
+            ctx.bounds(),
+            ctx.builder(),
+        ));
         ring_fields.insert(
             ring("parcel"),
-            filament_exact::from_admitted_slots(
+            stored(completed(filament_exact::from_admitted_slots(
                 parcel_type.clone(),
                 vec![FieldValue::Present(values)].into_boxed_slice(),
-            ),
+                ctx.bounds(),
+                ctx.builder(),
+            )), &ctx),
         );
     }
     let slots = values
@@ -1189,12 +1234,12 @@ pub fn ring_state(system: &ModelSystem<'_>, head: i64, size: i64, values: [i64; 
                 Arc::new(StateObject {
                     type_identity: key(RING, "Slot"),
                     fields: BTreeMap::from([
-                        (slot("ring"), Value::Reference(reference.clone())),
+                        (slot("ring"), stored(Value::Reference(reference.clone()), &ctx)),
                         (
                             slot("index"),
-                            integer(i64::try_from(index).expect("an index")),
+                            stored(integer(i64::try_from(index).expect("an index")), &ctx),
                         ),
-                        (slot("value"), integer(*value)),
+                        (slot("value"), stored(integer(*value), &ctx)),
                     ]),
                 }),
             )
@@ -1242,6 +1287,11 @@ pub fn custom_state(
     rings: &[RingSpec<'_>],
     slots: &[(&str, &str, i64, i64)],
 ) -> ModelState {
+    let fixture = FixtureContext::new();
+    let ctx = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
     let reference = |type_name: &str, key_text: &str| {
         Value::Reference(object_reference(system, &key(RING, type_name), key_text))
     };
@@ -1249,19 +1299,22 @@ pub fn custom_state(
         .iter()
         .map(|ring| {
             let mut fields = BTreeMap::from([
-                (key(RING, "Ring/head"), integer(ring.head)),
-                (key(RING, "Ring/size"), integer(ring.size)),
+                (key(RING, "Ring/head"), stored(integer(ring.head), &ctx)),
+                (key(RING, "Ring/size"), stored(integer(ring.size), &ctx)),
             ]);
             if let Some((target, type_name)) = ring.next {
-                fields.insert(key(RING, "Ring/next"), reference(type_name, target));
+                fields.insert(
+                    key(RING, "Ring/next"),
+                    stored(reference(type_name, target), &ctx),
+                );
             }
             let chain_key = key(RING, "Ring/chain");
             let declared = system
                 .fields_of(&key(RING, "Ring"))
                 .and_then(|declared| declared.iter().find(|field| field.key == chain_key))
-                .and_then(|field| match &field.value_type {
+                .and_then(|field| match field.value_type.as_ref() {
                     filament_exact::ValueType::Collection(collection) => {
-                        Some((**collection).clone())
+                        Some(collection.as_ref())
                     }
                     _ => None,
                 });
@@ -1271,7 +1324,18 @@ pub fn custom_state(
                     .iter()
                     .map(|(target, type_name)| reference(type_name, target))
                     .collect();
-                fields.insert(chain_key, filament_exact::from_admitted(declared, elements));
+                fields.insert(
+                    chain_key,
+                    stored(
+                        completed(filament_exact::form_collection(
+                            declared,
+                            elements,
+                            ctx.bounds(),
+                            ctx.builder(),
+                        )),
+                        &ctx,
+                    ),
+                );
             }
             (
                 Arc::<str>::from(ring.key),
@@ -1294,9 +1358,12 @@ pub fn custom_state(
                 Arc::new(StateObject {
                     type_identity: key(RING, "Slot"),
                     fields: BTreeMap::from([
-                        (key(RING, "Slot/ring"), reference(type_name, ring)),
-                        (key(RING, "Slot/index"), integer(*index)),
-                        (key(RING, "Slot/value"), integer(*value)),
+                        (
+                            key(RING, "Slot/ring"),
+                            stored(reference(type_name, ring), &ctx),
+                        ),
+                        (key(RING, "Slot/index"), stored(integer(*index), &ctx)),
+                        (key(RING, "Slot/value"), stored(integer(*value), &ctx)),
                     ]),
                 }),
             )
