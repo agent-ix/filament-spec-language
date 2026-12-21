@@ -1422,10 +1422,11 @@ mod tests {
             );
             let spent = work.spent.expect("the visit bound refused");
             assert!(matches!(
-                spent,
+                &spent,
                 ProbabilityDocumentError::Stopped(record)
                     if record.setting == Some(MAX_STATE_EDGE_VISITS)
-            ));
+                        && record.bound == Some(0)
+            ), "the zero visit bound's stop is retained: {spent:?}");
         };
         stopped(&|work| nonprogressive_end_components(&graph, &Cancel::new(), None, work).err());
         stopped(&|work| stops_for_every_scheduler(&graph, &[], &Cancel::new(), work).err());
