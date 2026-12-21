@@ -5,6 +5,7 @@ use super::bounded::{
     run,
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use filament_exact::Stop;
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -25,7 +26,7 @@ use super::bounded::replace_source;
 /// lower under the same cyclic reward objective.
 #[trace("TC-3151", "FR-1042-AC-9", "FR-1042-AC-11")]
 #[test]
-fn a_partial_cyclic_reward_lower_needs_no_ranking_or_counterpart() {
+fn a_partial_cyclic_reward_lower_needs_no_ranking_or_counterpart() -> Result<(), Stop> {
     let mut limits = ExactProbLimits::default();
     limits.model.limits.max_states = 1;
     let source = include_str!("../fixtures/partial-cyclic-reward.native");
@@ -47,10 +48,8 @@ fn a_partial_cyclic_reward_lower_needs_no_ranking_or_counterpart() {
     else {
         panic!("a certified finite lower with infinite upper: {record:?}");
     };
-    assert_eq!(
-        lower.value(),
-        &super::fixture_rational(2, 1)
-    );
+    let expected = super::fixture_rational(2, 1)?;
+    assert_eq!(lower.value(), &expected);
     let [claim] = requests.as_slice() else {
         panic!("one claim-side document without a counterpart: {requests:?}");
     };
@@ -85,6 +84,7 @@ fn a_partial_cyclic_reward_lower_needs_no_ranking_or_counterpart() {
         assert_eq!(output["rule"], "inequality-fails", "{output}");
         assert_eq!(output["at"]["product_key"], initial["state"], "{output}");
     }
+    Ok(())
 }
 #[trace("TC-1403", "FR-201-AC-35", "FR-201-AC-36", "FR-201-AC-37")]
 #[test]

@@ -1924,6 +1924,7 @@ fn materialize_recording_read_json_core(
                 original.1,
                 ordinary_item,
             )
+            .map(|(value, _storage)| value)
         }
         None => crate::reference_codec::materialize_recording_document_with_budget(
             &document,

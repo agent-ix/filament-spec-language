@@ -799,9 +799,7 @@ mod tests {
         let stats = holds.stats();
 
         let stop = ExpansionStop::allocation(64);
-        let _scripted = Scripted::install(move |_| {
-            Some(Script::Stop(ExpansionStop::allocation(64)))
-        });
+        let _scripted = Scripted::install(|_| Some(Script::Stop(ExpansionStop::allocation(64))));
         assert!(matches!(
             search(),
             Err(PendingFinishError::Expansion(found)) if found == stop

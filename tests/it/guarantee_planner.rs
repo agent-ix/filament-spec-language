@@ -106,10 +106,16 @@ fn guarantee<'p>(
         .unwrap_or_else(|| panic!("a guarantee {name}"))
 }
 
+fn copy_node(node: &filament_exact::NodeKey) -> filament_exact::NodeKey {
+    let fixture = FixtureContext::new();
+    node.checked_copy(fixture.bounds(), fixture.storage())
+        .expect("the fixture node copies within bounds")
+}
+
 /// The chain of guarantee `name` in the package compiled from `source`.
 fn chain(source: &str, name: &str) -> Chain {
     let package = checked(source);
-    let node = guarantee(&package, name).node().clone();
+    let node = copy_node(guarantee(&package, name).node());
     Chain::of(package, &node).expect("the declaration derives")
 }
 
@@ -121,7 +127,7 @@ fn record(chain: &Chain) -> impl Fn(&str) -> Value {
         .iter()
         .find_map(|member| match &member.supplies {
             fsl_replay::planner::EnvSupplies::Fairness(premise) => {
-                Some(premise.operation.context.clone())
+                Some(copy_node(&premise.operation.context))
             }
             fsl_replay::planner::EnvSupplies::Assumption(_) => None,
         })
@@ -417,7 +423,7 @@ fn an_unbound_frame_refuses_the_guarantee_item_alone() {
         .expect("the guarantee item is refused");
     assert_eq!(refusal.code(), fsl_foundation::Code::MissingDeclaration);
     assert_eq!(refusal.cause(), "missing-name");
-    let node = guarantee(&package, "G").node().clone();
+    let node = copy_node(guarantee(&package, "G").node());
     assert_eq!(
         PlannerDeclaration::from_package(&package, &node).err(),
         Some(fsl_replay::planner::DeclarationRefusal::ItemRefused {
@@ -426,7 +432,13 @@ fn an_unbound_frame_refuses_the_guarantee_item_alone() {
         })
     );
     // route writes no item for the refused guarantee.
-    let written = RequestWriter::new().declaration_items(package.checker_record());
+    let written = RequestWriter::new()
+        .declaration_items(
+            package.checker_record(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("refused guarantee declaration writing succeeds");
     assert!(written.is_empty());
     // The other items of the package are the bound unit's.
     let bound = checked(&unit(&clauses, RELATION, ""));
@@ -645,7 +657,12 @@ fn a_relation_with_no_guarantee_has_the_records_and_route_results_it_has_without
     assert_eq!(route_of(&with), route_of(&without));
     // route writes no declaration item for the relation alone.
     assert!(RequestWriter::new()
-        .declaration_items(with.checker_record())
+        .declaration_items(
+            with.checker_record(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("relation declaration writing succeeds")
         .is_empty());
 }
 
@@ -745,7 +762,7 @@ fn every_derived_item_route_writes_reads_back_with_an_equal_slot_key() {
     );
     let package = checked(&source);
     for name in ["G", "H"] {
-        let node = guarantee(&package, name).node().clone();
+        let node = copy_node(guarantee(&package, name).node());
         let chain = Chain::of(checked(&source), &node).expect("derives");
         let mut seen = 0;
         for (index, slot) in chain.declaration.slots().iter().enumerate() {
@@ -764,7 +781,13 @@ fn every_derived_item_route_writes_reads_back_with_an_equal_slot_key() {
     }
     // route wrote an item for every item-backed slot, with the FR-331
     // members the slot's role gives it.
-    let written = RequestWriter::new().declaration_items(package.checker_record());
+    let written = RequestWriter::new()
+        .declaration_items(
+            package.checker_record(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("guarantee declaration writing succeeds");
     let g = guarantee(&package, "G");
     let expected = g
         .slots(PACKAGE)

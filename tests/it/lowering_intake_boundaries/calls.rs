@@ -5,17 +5,14 @@ use filament_exact::{Cancel, Value};
 use fsl_replay::spine::{
     self, Call, CallArgument, CallOutcome, DependencyInput, RunRefusal, SpineLimits,
 };
+use fsl_replay_base::test_support::prelude::{fixture_integer_value, FixtureContext};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_replay_base::test_support::prelude::fixture_integer_value;
 use ix_trace_rs::trace;
 use serde_json::json;
 
 const PROGRAM: &str = "function difference using v(left: Int[0, 9], right: Int[0, 9]): Integer pure { left - right }\nfunction negateFlag using v(flag: Boolean): Boolean pure { not flag }";
 
-fn call(
-    function: &str,
-    arguments: Vec<CallArgument>,
-) -> Result<CallOutcome, Box<RunRefusal>> {
+fn call(function: &str, arguments: Vec<CallArgument>) -> Result<CallOutcome, Box<RunRefusal>> {
     let text = source(PROGRAM);
     spine::run(fsl_replay::RunRequest::new(
         fsl_replay::CompileUnit {
@@ -46,6 +43,13 @@ fn integer(parameter: &str, value: i64) -> CallArgument {
     }
 }
 
+fn value_form(value: fsl_replay::CallValue) -> serde_json::Value {
+    let fixture = FixtureContext::new();
+    value
+        .form(fixture.bounds(), fixture.storage())
+        .expect("the result form fits the fixture bounds")
+}
+
 #[test]
 #[trace("FR-100-AC-4", "FR-100-AC-7")]
 fn the_named_call_binds_by_parameter_identity_instead_of_request_position() {
@@ -56,7 +60,7 @@ fn the_named_call_binds_by_parameter_identity_instead_of_request_position() {
         let CallOutcome::Completed(value) = call("difference", arguments).unwrap() else {
             panic!("call must complete");
         };
-        assert_eq!(value.form(), json!({"integer":expected}));
+        assert_eq!(value_form(value), json!({"integer":expected}));
     }
 }
 
@@ -120,5 +124,5 @@ fn a_named_boolean_call_completes_under_bounded_execution() {
     let CallOutcome::Completed(value) = call("negateFlag", arguments()).unwrap() else {
         panic!("the bounded call completes");
     };
-    assert_eq!(value.form(), json!({"boolean":true}));
+    assert_eq!(value_form(value), json!({"boolean":true}));
 }

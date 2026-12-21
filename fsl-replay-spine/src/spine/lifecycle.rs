@@ -4509,10 +4509,11 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
             authoring_function_tokens(&frame.source_units, observation, Some(&graph));
         }
         let original = graph.source_use_identity();
+        let expected_owner = source_use.source_use_owner();
         charged(cancel, &mut self.work.s4, || {
             let package = source_use.link(graph, links, self.limits.package.emit())?;
             if !original.matches(package.checker_record())
-                || !retains_source_owner(&package, self.limits.package.emit(), cancel)
+                || !retains_source_owner(&package, &expected_owner)
             {
                 return Err(Box::new(pkg::LinkRefusal::SourceUseOwnerRequired));
             }
@@ -4776,24 +4777,18 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
 #[implements("FSpec-FR-322-AC-666")]
 fn retains_source_owner(
     package: &pkg::CheckedPackage,
-    limits: pkg::EmitLimits,
-    cancel: &Cancel,
+    expected: &fsl_package_base::SourceUseOwnerIdentity,
 ) -> bool {
     let Some(owner) = fsl_package_base::internal::checked_package::source_use_owner(package) else {
         return false;
     };
+    if !expected.matches(owner) {
+        return false;
+    }
     let Ok(state) = owner.lock() else {
         return false;
     };
-    let graph_limits = filament_contract_model::CheckedPackageReadLimits::bounded();
-    let graph_bytes = usize::try_from(graph_limits.bytes).unwrap_or(usize::MAX);
-    let owner_value_limits = fsl_package_base::V2ReadLimits::bounded(0)
-        .with_artifact_bytes(graph_bytes)
-        .value_limits();
-    state.bounds.cancel() == cancel
-        && state.bounds.limits() == &owner_value_limits
-        && state.storage.bound() == limits.use_location_storage
-        && state.retention_grant.is_none()
+    state.retention_grant.is_none()
         && state
             .prepared_graph
             .as_ref()

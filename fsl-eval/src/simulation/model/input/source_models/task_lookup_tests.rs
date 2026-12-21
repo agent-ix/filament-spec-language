@@ -239,10 +239,3 @@ fn task_availability_observes_the_caller_cancellation_through_the_owner() {
     });
 }
 
-/// Value limits and a builder owner no fixture reaches.
-fn kernel() -> (Bounds, StorageBudget) {
-    (
-        Bounds::new(crate::test_support::value_limits(), Cancel::new()),
-        StorageBudget::new(StorageClass::Builder, 1 << 30),
-    )
-}

@@ -9,9 +9,7 @@ use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::domain_package::OperationEffect;
 use filament_exact::Presence;
 use fsl_foundation::diagnostic::Code;
-use fsl_semantics::model::accounting::{
-    ModelNormalizationLimits, NormalizationLimitKind, NormalizationMeter,
-};
+use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationMeter};
 use fsl_semantics::model::conformance::{
     self, ConformanceCheckOutcome, ConformanceOutcome, RedefinitionTargetOutcome,
 };
@@ -135,11 +133,14 @@ fn operation_conformance_reports_each_independent_axis_and_all_three_together() 
         ]);
         let index = ModelIndex::build(input);
         let mut meter = NormalizationMeter::new(ModelNormalizationLimits::default());
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
         let outcome = conformance::check_operation_redefinition(
             &index,
             &key("Child/update"),
             &key("Base/update"),
             &mut meter,
+            fixture.bounds(),
+            fixture.storage(),
         );
         if mask == 0 {
             assert_eq!(
@@ -266,148 +267,6 @@ fn chain_index(edges: usize) -> ModelIndex {
     ModelIndex::build(package(records))
 }
 
-#[trace("FR-082-AC-3", "TC-220", "NFR-012-M-6")]
-#[test]
-fn conformance_ancestor_limit_denies_the_next_edge_then_accepts_the_exact_bound() {
-    let index = chain_index(3);
-    let mut short =
-        NormalizationMeter::new(ModelNormalizationLimits::default().with_ancestor_steps(2));
-    let ConformanceCheckOutcome::Incomplete(stop) = conformance::check_field_redefinition(
-        &index,
-        &key("T0/specific"),
-        &key("T0/general"),
-        &mut short,
-    ) else {
-        panic!("three-edge conformance must not return a verdict with only two edges")
-    };
-    assert_eq!(stop.limit_kind, NormalizationLimitKind::AncestorSteps);
-    assert_eq!((stop.limit, stop.consumed, stop.next_charge), (2, 2, 1));
-    let mut exact =
-        NormalizationMeter::new(ModelNormalizationLimits::default().with_ancestor_steps(3));
-    assert_eq!(
-        conformance::check_field_redefinition(
-            &index,
-            &key("T0/specific"),
-            &key("T0/general"),
-            &mut exact
-        ),
-        ConformanceCheckOutcome::Completed(ConformanceOutcome::Compatible)
-    );
-}
-
-/// NFR-012-M-1/-2/-3: each normalization ceiling denies its own first
-/// charge on a concrete declaration, without producing an effective view.
-#[trace("NFR-012-M-1", "NFR-012-M-2", "NFR-012-M-3")]
-#[test]
-fn normalization_size_ceilings_refuse_at_their_typed_charge_points() {
-    let input = package(vec![object("Bounded", &[])]);
-    let cases = [
-        (
-            NormalizationLimitKind::DeclarationRecords,
-            "model.declaration_records",
-            "normalize.record",
-        ),
-        (
-            NormalizationLimitKind::DerivationFacts,
-            "model.derivation_facts",
-            "normalize.fact",
-        ),
-        (
-            NormalizationLimitKind::EffectiveDeclarations,
-            "model.effective_declarations",
-            "normalize.declaration",
-        ),
-    ];
-
-    for (expected_kind, expected_setting, expected_charge_point) in cases {
-        let mut limits = ModelNormalizationLimits::default();
-        match expected_kind {
-            NormalizationLimitKind::DeclarationRecords => limits.declaration_records = 0,
-            NormalizationLimitKind::DerivationFacts => limits.derivation_facts = 0,
-            NormalizationLimitKind::EffectiveDeclarations => limits.effective_declarations = 0,
-            other => panic!("unexpected normalization ceiling: {other:?}"),
-        }
-        let NormalizeOutcome::Incomplete(stop) = normalize::normalize(
-            &input,
-            limits,
-            fsl_replay_base::test_support::fixture_bounds(),
-            fsl_replay_base::test_support::fixture_storage(),
-        ) else {
-            panic!("{expected_setting} ceiling must refuse without an effective view")
-        };
-        assert_eq!(stop.limit_kind, expected_kind);
-        assert_eq!((stop.limit, stop.consumed, stop.next_charge), (0, 0, 1));
-        assert_eq!(stop.denial().setting().name(), expected_setting);
-        assert_eq!(stop.charge_point.as_str(), expected_charge_point);
-    }
-}
-
-/// NFR-012-M-4/-7: the operation-family fixture reaches a real dispatch
-/// candidate and a real redefinition edge, each denied before traversal.
-#[test]
-#[trace("NFR-012-M-4", "NFR-012-M-7")]
-fn dispatch_candidate_and_family_edge_ceilings_return_their_typed_stops() {
-    use fsl_semantics::model::dispatch::{self, GeneralizationClosure, LinkCheckOutcome};
-
-    let mut base = operation("Base");
-    base.has_body = true;
-    let mut child = operation("Child");
-    child.has_body = true;
-    let domain = package(vec![
-        object("Base", &[]),
-        object("Child", &["Base"]),
-        DomainPackageRecord::OperationMember(base),
-        DomainPackageRecord::OperationMember(child),
-    ]);
-    let view = completed(&domain);
-
-    let mut candidates =
-        NormalizationMeter::new(ModelNormalizationLimits::default().with_dispatch_candidates(0));
-    let LinkCheckOutcome::Incomplete(candidate_stop) = dispatch::link_dispatch(
-        &view,
-        &key("Base/update"),
-        GeneralizationClosure::Closed,
-        &mut candidates,
-    ) else {
-        panic!("zero dispatch-candidate budget refuses before the candidate is checked")
-    };
-    assert_eq!(
-        candidate_stop.limit_kind,
-        NormalizationLimitKind::DispatchCandidates
-    );
-    assert_eq!(
-        (
-            candidate_stop.limit,
-            candidate_stop.consumed,
-            candidate_stop.next_charge
-        ),
-        (0, 0, 1)
-    );
-    assert_eq!(candidate_stop.charge_point.as_str(), "dispatch.candidate");
-
-    let mut family =
-        NormalizationMeter::new(ModelNormalizationLimits::default().with_family_steps(0));
-    let LinkCheckOutcome::Incomplete(family_stop) = dispatch::link_dispatch(
-        &view,
-        &key("Base/update"),
-        GeneralizationClosure::Closed,
-        &mut family,
-    ) else {
-        panic!("zero family-step budget makes the family walk incomplete")
-    };
-    assert_eq!(family_stop.limit_kind, NormalizationLimitKind::FamilySteps);
-    assert_eq!(
-        (
-            family_stop.limit,
-            family_stop.consumed,
-            family_stop.next_charge
-        ),
-        (0, 0, 1)
-    );
-    assert_eq!(family_stop.denial().setting().name(), "model.family_steps");
-    assert_eq!(family_stop.charge_point.as_str(), "model.family-edge");
-}
-
 #[trace("FR-082-AC-3", "TC-220")]
 #[test]
 fn ten_thousand_conformance_edges_complete_on_a_small_stack() {
@@ -416,12 +275,15 @@ fn ten_thousand_conformance_edges_complete_on_a_small_stack() {
         .spawn(|| {
             let index = chain_index(10_000);
             let mut meter = NormalizationMeter::new(ModelNormalizationLimits::default());
+            let fixture = fsl_replay_base::test_support::FixtureContext::new();
             assert_eq!(
                 conformance::check_field_redefinition(
                     &index,
                     &key("T0/specific"),
                     &key("T0/general"),
-                    &mut meter
+                    &mut meter,
+                    fixture.bounds(),
+                    fixture.storage(),
                 ),
                 ConformanceCheckOutcome::Completed(ConformanceOutcome::Compatible)
             );

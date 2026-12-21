@@ -168,8 +168,6 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
             &witness_storage,
         )
         .expect("strict native Bare supply");
-    let (kit_bounds, kit_storage) = fsl_package_base::V2ReadLimits::fixture()
-        .execution_resources(&filament_exact::Cancel::new());
     let bare = bare
         .with_call_model(
             &packages,

@@ -150,7 +150,8 @@ pub(crate) fn source_of(subject: &ScheduleSubject) -> String {
 pub(crate) fn checked_schedule(subject: &ScheduleSubject) -> CheckedSchedule {
     let package = package_of(&source_of(subject));
     let claim = claim_key(&package, "Claim");
-    CheckedSchedule::from_checked(&package, &claim, &crate::route::TestRoot::new().exec())
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    CheckedSchedule::from_checked(&package, &claim, &fixture.exec())
         .expect("the checked claim fits fixture bounds")
         .expect("the checker admits the claim")
 }

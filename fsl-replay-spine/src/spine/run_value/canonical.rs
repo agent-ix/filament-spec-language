@@ -1060,7 +1060,15 @@ mod tests {
                 )),
                 &path
             ),
-            Err(ReadStop::Fault("canonical-json-storage"))
+            Err(ReadStop::Refusal(refusal))
+                if matches!(
+                    refusal.as_ref(),
+                    super::super::super::call::RunRefusal::KernelStop(
+                        filament_exact::Stop::Physical(
+                            filament_exact::PhysicalStop::Allocation { requested_bytes: 1 }
+                        )
+                    )
+                )
         ));
     }
 }

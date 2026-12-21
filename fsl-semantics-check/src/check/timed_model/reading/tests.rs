@@ -19,12 +19,34 @@ fn point(at: usize) -> Span {
 
 // -- `fold` --
 
-/// A fold outcome with the width of a too-wide result, which compares.
-fn folded(result: Result<Option<Known>, Unfolded>) -> Result<Option<Known>, u64> {
+/// A fold failure preserved by the recursive and stack-safe fixture paths.
+#[derive(Debug)]
+enum FoldFailure {
+    Wide(u64),
+    Stopped(filament_exact::Stop),
+}
+
+/// A fold outcome whose width or Stop remains available to the caller.
+fn folded(result: Result<Option<Known>, Unfolded>) -> Result<Option<Known>, FoldFailure> {
     match result {
         Ok(known) => Ok(known),
-        Err(Unfolded::Wide(bits)) => Err(bits),
-        Err(Unfolded::Stopped(_)) => panic!("the fixture limits are not reached"),
+        Err(Unfolded::Wide(bits)) => Err(FoldFailure::Wide(bits)),
+        Err(Unfolded::Stopped(stop)) => Err(FoldFailure::Stopped(stop)),
+    }
+}
+
+fn bounded_fold(result: Result<Known, u64>) -> Result<Option<Known>, FoldFailure> {
+    match result {
+        Ok(known) => Ok(Some(known)),
+        Err(bits) => Err(FoldFailure::Wide(bits)),
+    }
+}
+
+fn completed<T>(result: Result<T, FoldFailure>) -> Result<T, filament_exact::Stop> {
+    match result {
+        Ok(value) => Ok(value),
+        Err(FoldFailure::Stopped(stop)) => Err(stop),
+        Err(FoldFailure::Wide(bits)) => panic!("fixture value exceeds {bits} bits"),
     }
 }
 
@@ -34,24 +56,23 @@ fn fold_recursive<'k>(
     resolve: &dyn Fn(ExprId) -> Option<&'k Known>,
     id: ExprId,
     bits: u64,
-) -> Result<Option<Known>, u64> {
+) -> Result<Option<Known>, FoldFailure> {
     let Some(node) = expression.get(id).map(|node| node.node()) else {
         return Ok(None);
     };
     let again = |id: ExprId| fold_recursive(expression, resolve, id, bits);
     match node {
-        ExprNode::Integer(value) => folded(bounded(
-            value
+        ExprNode::Integer(value) => {
+            let integer = value
                 .to_integer(bounds(), storage())
-                .expect("within the fixture limits"),
-            bits,
-        )),
+                .map_err(FoldFailure::Stopped)?;
+            bounded_fold(bounded(integer, bits))
+        }
         ExprNode::Boolean(value) => Ok(Some(Known::Boolean(*value))),
-        ExprNode::Name(name) if name.segments.len() == 1 => Ok(resolve(id).map(|known| {
-            known
-                .copy(exact())
-                .expect("within the fixture limits")
-        })),
+        ExprNode::Name(name) if name.segments.len() == 1 => resolve(id)
+            .map(|known| known.copy(exact()))
+            .transpose()
+            .map_err(FoldFailure::Stopped),
         ExprNode::Name(name) => Ok(Some(Known::Union {
             member: member_of(name),
             payload: Vec::new(),
@@ -70,10 +91,10 @@ fn fold_recursive<'k>(
             }))
         }
         ExprNode::Negate(operand) => match again(*operand)? {
-            Some(Known::Integer(ref value)) => folded(bounded(
-                exact().neg(value).expect("within the fixture limits"),
-                bits,
-            )),
+            Some(Known::Integer(ref value)) => {
+                let negated = exact().neg(value).map_err(FoldFailure::Stopped)?;
+                bounded_fold(bounded(negated, bits))
+            }
             _ => Ok(None),
         },
         ExprNode::Not(operand) => match again(*operand)? {
@@ -161,7 +182,7 @@ fn push_term(term: &Term, tree: &mut Tree) -> ExprId {
 /// expressions of up to two levels.
 #[trace("FR-356-AC-11", "TC-902")]
 #[test]
-fn stack_safe_reading_fold_matches_recursive() {
+fn stack_safe_reading_fold_matches_recursive() -> Result<(), filament_exact::Stop> {
     let leaves = vec![
         Term::Integer(5),
         Term::Integer(1 << 40),
@@ -228,13 +249,28 @@ fn stack_safe_reading_fold_matches_recursive() {
         let expression = tree.expression();
         let root = expression.root_id();
         for bits in [8, 64] {
-            let old = fold_recursive(&expression, &resolve, root, bits);
+            let old = match fold_recursive(&expression, &resolve, root, bits) {
+                Err(FoldFailure::Stopped(stop)) => return Err(stop),
+                result => result,
+            };
             let new = folded(fold(&expression, &resolve, root, bits, exact()));
-            assert_eq!(old, new);
-            match old {
-                Ok(Some(_)) => known += 1,
-                Ok(None) => unknown += 1,
-                Err(_) => wide += 1,
+            let new = match new {
+                Err(FoldFailure::Stopped(stop)) => return Err(stop),
+                result => result,
+            };
+            match (old, new) {
+                (Ok(old), Ok(new)) => {
+                    assert_eq!(old, new);
+                    match old {
+                        Some(_) => known += 1,
+                        None => unknown += 1,
+                    }
+                }
+                (Err(FoldFailure::Wide(old)), Err(FoldFailure::Wide(new))) => {
+                    assert_eq!(old, new);
+                    wide += 1;
+                }
+                (old, new) => panic!("recursive {old:?} against stack-safe {new:?}"),
             }
         }
     }
@@ -242,14 +278,15 @@ fn stack_safe_reading_fold_matches_recursive() {
         known > 1000 && unknown > 1000 && wide > 100,
         "{known} {unknown} {wide}"
     );
+    Ok(())
 }
 
 /// FR-356-AC-11: `fold` of a negation chain, a sum chain and a union
 /// value, each 100,000 levels deep, runs on a 512 KiB stack.
 #[trace("FR-356-AC-11", "TC-902")]
 #[test]
-fn stack_safe_reading_fold_deep() {
-    on_small_stack(|| {
+fn stack_safe_reading_fold_deep() -> Result<(), filament_exact::Stop> {
+    on_small_stack(|| -> Result<(), filament_exact::Stop> {
         let resolve = |_: ExprId| None;
         let mut tree = Tree::new();
         let mut at = tree.push(ExprNode::Integer(IntegerLiteral::from(1_u64)));
@@ -257,8 +294,14 @@ fn stack_safe_reading_fold_deep() {
             at = tree.push(ExprNode::Negate(at));
         }
         let expression = tree.expression();
-        let negated = folded(fold(&expression, &resolve, expression.root_id(), 64, exact()));
-        assert_eq!(negated, Ok(Some(Known::Integer(Integer::from(1_u64)))));
+        let negated = completed(folded(fold(
+            &expression,
+            &resolve,
+            expression.root_id(),
+            64,
+            exact(),
+        )))?;
+        assert_eq!(negated, Some(Known::Integer(Integer::from(1_u64))));
 
         let mut tree = Tree::new();
         let mut at = tree.push(ExprNode::Integer(IntegerLiteral::from(1_u64)));
@@ -271,11 +314,14 @@ fn stack_safe_reading_fold_deep() {
             });
         }
         let expression = tree.expression();
-        let sum = folded(fold(&expression, &resolve, expression.root_id(), 64, exact()));
-        assert_eq!(
-            sum,
-            Ok(Some(Known::Integer(Integer::from(DEEP as u64 + 1))))
-        );
+        let sum = completed(folded(fold(
+            &expression,
+            &resolve,
+            expression.root_id(),
+            64,
+            exact(),
+        )))?;
+        assert_eq!(sum, Some(Known::Integer(Integer::from(DEEP as u64 + 1))));
 
         let mut tree = Tree::new();
         let mut at = tree.push(ExprNode::Integer(IntegerLiteral::from(1_u64)));
@@ -286,9 +332,14 @@ fn stack_safe_reading_fold_deep() {
             });
         }
         let expression = tree.expression();
-        let union = folded(fold(&expression, &resolve, expression.root_id(), 64, exact()))
-            .expect("within the bits")
-            .expect("a constant");
+        let union = completed(folded(fold(
+            &expression,
+            &resolve,
+            expression.root_id(),
+            64,
+            exact(),
+        )))?
+        .expect("a constant");
         let mut levels = 0;
         let mut held = &union;
         while let Known::Union { payload, .. } = held {
@@ -297,7 +348,8 @@ fn stack_safe_reading_fold_deep() {
         }
         assert_eq!(levels, DEEP);
         assert!(matches!(held, Known::Integer(_)));
-    });
+        Ok(())
+    })
 }
 
 /// FR-356-AC-8: a union value 100,000 levels deep drops on a 512 KiB
@@ -1407,12 +1459,8 @@ mod oracle {
                         }) => {
                             let (rp, rn) = read;
                             read = match operator {
-                                BinaryOperator::And => {
-                                    (budget.product(&lp, &rp)?, joined(ln, rn))
-                                }
-                                BinaryOperator::Or => {
-                                    (joined(lp, rp), budget.product(&ln, &rn)?)
-                                }
+                                BinaryOperator::And => (budget.product(&lp, &rp)?, joined(ln, rn)),
+                                BinaryOperator::Or => (joined(lp, rp), budget.product(&ln, &rn)?),
                                 _ => (joined(ln, rp), budget.product(&lp, &rn)?),
                             };
                         }
@@ -1540,14 +1588,8 @@ mod oracle {
                     let places = self.places_old(frame, place, stack, budget)?;
                     let bound = self.bound(frame, bound)?;
                     done(
-                        constraints(
-                            places,
-                            op,
-                            &bound,
-                            self.located.span(frame.site),
-                            exact(),
-                        )
-                        .expect("within the fixture limits"),
+                        constraints(places, op, &bound, self.located.span(frame.site), exact())
+                            .expect("within the fixture limits"),
                     )
                 }
                 Some(ExprNode::Call { name, arguments })

@@ -5,6 +5,7 @@ use super::super::bounded::{
     document, key, mutate, refutation_offering, refutation_request, requests_with_mode, run,
 };
 use super::{domain, snapshot};
+use filament_exact::Stop;
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -35,9 +36,10 @@ fn no_operation_source() -> &'static str {
 /// route admission; the one-row prefix retains the unavoidable first delay.
 #[trace("TC-639", "FR-1042-AC-11")]
 #[test]
-fn a_partial_mean_time_lower_has_an_infinite_upper_without_a_counterpart() {
+fn a_partial_mean_time_lower_has_an_infinite_upper_without_a_counterpart() -> Result<(), Stop> {
     let source = no_operation_source().replace("<= 3 ms", ">= 1 ms");
-    assert_partial_mean_time_lower(&source, 1, 1);
+    assert_partial_mean_time_lower(&source, 1, 1)?;
+    Ok(())
 }
 
 /// An ordinary data target on the same no-operation model never holds, so
@@ -45,14 +47,19 @@ fn a_partial_mean_time_lower_has_an_infinite_upper_without_a_counterpart() {
 /// lower 1 without claiming a finite exact value or complete exploration.
 #[trace("TC-639", "FR-1042-AC-11")]
 #[test]
-fn an_ordinary_data_target_also_retains_its_partial_mean_time_lower() {
+fn an_ordinary_data_target_also_retains_its_partial_mean_time_lower() -> Result<(), Stop> {
     let source = no_operation_source()
         .replace("c.x >= 1 ms", "c.delivered")
         .replace("<= 3 ms", ">= 1 ms");
-    assert_partial_mean_time_lower(&source, 1, 1);
+    assert_partial_mean_time_lower(&source, 1, 1)?;
+    Ok(())
 }
 
-fn assert_partial_mean_time_lower(source: &str, expected: i64, states: usize) -> Value {
+fn assert_partial_mean_time_lower(
+    source: &str,
+    expected: i64,
+    states: usize,
+) -> Result<Value, Stop> {
     let mut limits = ExactProbLimits::default();
     limits.model.limits.max_states = states;
     let (requests, settlement) =
@@ -60,23 +67,26 @@ fn assert_partial_mean_time_lower(source: &str, expected: i64, states: usize) ->
     let fsl_analyze::analyze::AnalysisSettlement::Terminal(mut record) = settlement else {
         panic!("the MeanTime lower settles terminal: {settlement:?}");
     };
-    assert!(
-        matches!(
-            record.value(),
-            fsl_replay::TerminalValue::Proved {
-                basis: fsl_replay::ProofBasis::ValueBounds {
+    let expected = super::super::fixture_rational(expected, 1)?;
+    let comparison = match record.value() {
+        fsl_replay::TerminalValue::Proved {
+            basis:
+                fsl_replay::ProofBasis::ValueBounds {
                     lower,
                     upper: fsl_replay::ExactBound::Infinity,
                     exploration: fsl_replay::BoundsExploration::Partial,
                     ..
                 },
-                certification: fsl_replay::Certification::Certified,
-            } if match super::super::fixture_compare_rationals(lower.value(), &super::super::fixture_rational(expected, 1)) {
-                filament_exact::Outcome::Completed(order) => order.is_eq(),
-                filament_exact::Outcome::Stopped(stop) => panic!("fixture comparison stopped: {stop:?}"),
-            }
+            certification: fsl_replay::Certification::Certified,
+        } => Some(super::super::fixture_compare_rationals(lower.value(), &expected)),
+        _ => None,
+    };
+    assert!(
+        matches!(
+            &comparison,
+            Some(filament_exact::Outcome::Completed(order)) if order.is_eq()
         ),
-        "the partial minimum lower is {expected} ms: {record:?}"
+        "the partial minimum lower has expected value; comparison: {comparison:?}; record: {record:?}"
     );
     let [request] = requests.as_slice() else {
         panic!("one finite lower without a counterpart: {requests:?}");
@@ -129,16 +139,16 @@ fn assert_partial_mean_time_lower(source: &str, expected: i64, states: usize) ->
             json!({"numerator":expected.to_string(), "denominator":"1"})
         );
     }
-    request.clone()
+    Ok(request.clone())
 }
 
 #[trace("FR-1042-AC-11", "FR-201-AC-88")]
 #[test]
-fn an_initially_holding_clock_goal_has_zero_elapsed_lower() {
+fn an_initially_holding_clock_goal_has_zero_elapsed_lower() -> Result<(), Stop> {
     let source = no_operation_source()
         .replace("c.x >= 1 ms", "c.x >= 0 ms")
         .replace("<= 3 ms", ">= 0 ms");
-    let request = assert_partial_mean_time_lower(&source, 0, 1);
+    let request = assert_partial_mean_time_lower(&source, 0, 1)?;
     let inflated = mutate(&request, |doc| {
         doc["values"][0]["value"] = json!({"numerator":"1", "denominator":"1"});
     });
@@ -148,13 +158,14 @@ fn an_initially_holding_clock_goal_has_zero_elapsed_lower() {
         "a goal holding initially has elapsed zero: {output}"
     );
     assert_eq!(output["rule"], "inequality-fails");
+    Ok(())
 }
 
 #[trace("FR-201-AC-89")]
 #[test]
-fn clock_reading_exact_and_upper_documents_stay_outside_the_lower_profile() {
+fn clock_reading_exact_and_upper_documents_stay_outside_the_lower_profile() -> Result<(), Stop> {
     let source = no_operation_source().replace("<= 3 ms", ">= 1 ms");
-    let request = assert_partial_mean_time_lower(&source, 1, 1);
+    let request = assert_partial_mean_time_lower(&source, 1, 1)?;
     let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(&ExactProbLimits::default());
     let cancel = filament_exact::Cancel::new();
     let base = fsl_replay::read_value_bounds_probability_certificate(
@@ -188,6 +199,7 @@ fn clock_reading_exact_and_upper_documents_stay_outside_the_lower_profile() {
         assert_eq!(output["status"], "unsupported");
         assert!(output.get("value").is_none());
     }
+    Ok(())
 }
 
 #[trace("FR-1042-AC-11", "FR-201-AC-88")]

@@ -26,7 +26,7 @@ fn findings(files: &[(&str, &str)]) -> Vec<(String, usize)> {
 #[test]
 #[trace("TC-157", "FR-060-AC-13")]
 fn only_the_ratified_items_are_named_in_the_checker() {
-    let allowed = "use filament_contract_model::{NativeJoinBudget, NativeJoinLocus};\n\
+    let allowed = "use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};\n\
                    use filament_contract_model::CheckedUseLocationSlot as Slot;\n";
     assert_eq!(findings(&[("check/a.rs", allowed)]), []);
     assert_eq!(
@@ -38,8 +38,9 @@ fn only_the_ratified_items_are_named_in_the_checker() {
     );
     for refused in [
         "use filament_contract_model::CheckedNodeId;",
-        "use filament_contract_model::{NativeJoinBudget, CheckedNodeId};",
-        "use filament_contract_model::CheckedNodeId as NativeJoinBudget;",
+        "use filament_contract_model::{NativeJoinLocus, CheckedNodeId};",
+        "use filament_contract_model::CheckedNodeId as NativeJoinLocus;",
+        "use filament_contract_model::NativeJoinBudget;",
         "use filament_contract_model as ir;",
         "use filament_contract_model::*;",
         "#[cfg(test)] mod tests { use filament_contract_model::CheckedNodeId; }",

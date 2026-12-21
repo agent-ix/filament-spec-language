@@ -128,10 +128,12 @@ fn interval_key(text: &str, clock_unit: &str) -> TimedIntervalKey {
             fsl_semantics::check::timed_interval_key(clause, facts, operator.node)
         })
         .collect();
-    let [key] = keys.as_slice() else {
+    if keys.len() != 1 {
         panic!("one timed interval: {keys:?}");
-    };
-    key.clone()
+    }
+    keys.into_iter()
+        .next()
+        .expect("the one timed interval key is present")
 }
 
 #[test]

@@ -654,6 +654,7 @@ fn counterexample_wire(
 
 #[cfg(test)]
 mod tests {
+    use filament_exact::{StorageBudget, StorageClass};
     use fsl_replay::{ExpansionGap, TraceFault, TraceRefusal};
     use fsl_semantics::check::{CheckedFunctionRef, HybridModelIndex};
     use ix_trace_rs::trace;
@@ -669,28 +670,25 @@ mod tests {
 
     #[trace("FR-750-AC-12", "FSpec-FR-331-AC-87")]
     #[test]
-    fn output_admission_denial_retains_the_original_hybrid_rejection() {
-        use fsl_foundation::budget::{
-            OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits,
-        };
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 7,
-            output_bytes: 0,
-        });
+    fn storage_denial_retains_the_original_hybrid_rejection() {
+        let root = crate::test_context::TestRoot::new();
+        let exec = root.exec();
+        let owner = StorageBudget::new(StorageClass::Workspace, 0);
         let failure = owner
-            .admit_output_materialization(1)
-            .expect_err("the actual zero output allowance denies one initialized byte");
+            .reserve(1)
+            .expect_err("zero live storage denies a one-byte reservation");
+        let expected = failure.clone();
         let rejection = fsl_replay::HybridCertificateRejection {
             rule: fsl_replay::HybridCertificateRule::Coverage,
             at: "/certificate/steps/3".to_owned(),
         };
         let pointer = rejection.at.as_ptr();
-        let refusal = match fault_of(HybridReplayRefusal::CertificateRetention {
-            rejection,
-            failure,
-        }) {
+        let refusal = match fault_of(
+            HybridReplayRefusal::CertificateRetention { rejection, failure },
+            &exec,
+        ) {
             Err(refusal) => refusal,
-            Ok(_) => panic!("output admission cannot become an engine fault or a VM work limit"),
+            Ok(_) => panic!("storage denial must reach the request boundary"),
         };
         let super::super::AnalyzeRefusal::HybridCertificateRetention { rejection, failure } =
             &refusal
@@ -706,19 +704,12 @@ mod tests {
             pointer,
             "the original pointer storage moved without copying"
         );
-        assert!(matches!(
-            failure,
-            OutputAdmissionFailure::OutputBytes {
-                limit: 0,
-                consumed: 0,
-                requested: 1
-            }
-        ));
+        assert_eq!(failure, &expected);
         let document = refusal.document();
         let diagnostic = &document.diagnostics()[0];
-        assert_eq!(diagnostic.code(), "stage_limit_exceeded");
-        assert_eq!(diagnostic.cause(), Some("output-bytes-exceeded"));
-        assert_eq!((owner.work_units(), owner.output_bytes()), (0, 0));
+        assert_eq!(diagnostic.code(), "resource_exhausted");
+        assert_eq!(diagnostic.cause(), Some("insufficient-next-charge"));
+        assert_eq!(owner.live(), 0);
     }
 
     /// FR-750-AC-12 (analyze path): a missing claim model, an unexpandable
@@ -805,23 +796,27 @@ mod tests {
         }
     }
 
-    /// FR-146-AC-8: certificate retention admission keeps the original output limit and counters.
+    /// FR-146-AC-8: certificate retention preserves the original live storage refusal.
     #[trace("FR-146-AC-8", "FSpec-FR-331-AC-87")]
     #[test]
-    fn certificate_retention_refusal_keeps_its_output_admission_diagnostic() {
+    fn certificate_retention_refusal_keeps_its_storage_diagnostic() {
+        let root = crate::test_context::TestRoot::new();
+        let exec = root.exec();
+        let owner = StorageBudget::new(StorageClass::Workspace, 50);
+        let lease = owner.reserve(48).expect("the existing retention fits");
+        let failure = owner
+            .reserve(8)
+            .expect_err("the next reservation exceeds live storage");
+        let expected = failure.clone();
         let rejection = fsl_replay::HybridCertificateRejection {
             rule: fsl_replay::HybridCertificateRule::BoxShape,
             at: "/certificate/steps/0".to_owned(),
         };
         let original_locus = rejection.at.as_ptr();
-        let report = fault_of(HybridReplayRefusal::CertificateRetention {
-            rejection,
-            failure: fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
-                limit: 50,
-                consumed: 48,
-                requested: 8,
-            },
-        });
+        let report = fault_of(
+            HybridReplayRefusal::CertificateRetention { rejection, failure },
+            &exec,
+        );
         let error = match report {
             Err(error) => error,
             Ok(_) => panic!("configured retention denial keeps its original typed source"),
@@ -834,14 +829,7 @@ mod tests {
         assert_eq!(rejection.rule, fsl_replay::HybridCertificateRule::BoxShape);
         assert_eq!(rejection.at, "/certificate/steps/0");
         assert_eq!(rejection.at.as_ptr(), original_locus);
-        assert!(matches!(
-            failure,
-            fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
-                limit: 50,
-                consumed: 48,
-                requested: 8
-            }
-        ));
+        assert_eq!(failure, &expected);
         let original_failure = std::ptr::from_ref(failure);
         let document: serde_json::Value = serde_json::from_slice(
             &fsl_command::outcome_format::outcome_document_bytes(
@@ -851,16 +839,10 @@ mod tests {
         )
         .expect("the original refusal document is JSON");
         assert_eq!(document["last_stage"], "S6c");
-        assert_eq!(document["diagnostics"][0]["code"], "stage_limit_exceeded");
-        assert_eq!(document["diagnostics"][0]["cause"], "output-bytes-exceeded");
+        assert_eq!(document["diagnostics"][0]["code"], "resource_exhausted");
         assert_eq!(
-            document["diagnostics"][0]["details"],
-            serde_json::json!({
-                "setting": "emit.output_bytes",
-                "kind": "output-bytes-exceeded",
-                "bound": "50",
-                "actual": "56",
-            })
+            document["diagnostics"][0]["cause"],
+            "insufficient-next-charge"
         );
         let super::super::AnalyzeRefusal::HybridCertificateRetention { rejection, failure } =
             &error
@@ -871,13 +853,9 @@ mod tests {
         assert_eq!(rejection.at, "/certificate/steps/0");
         assert_eq!(rejection.at.as_ptr(), original_locus);
         assert_eq!(std::ptr::from_ref(failure), original_failure);
-        assert!(matches!(
-            failure,
-            fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
-                limit: 50,
-                consumed: 48,
-                requested: 8,
-            }
-        ));
+        assert_eq!(failure, &expected);
+        assert_eq!(owner.live(), 48);
+        drop(lease);
+        assert_eq!(owner.live(), 0);
     }
 }

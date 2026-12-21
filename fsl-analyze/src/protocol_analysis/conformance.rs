@@ -4242,15 +4242,19 @@ mod tests {
     #[trace("FR-990-AC-1", "FR-990-AC-15")]
     #[test]
     fn recording_assessment_maps_to_the_shared_conformance_output() {
+        let root = crate::test_context::TestRoot::new();
+        let context = root.exec();
         let output: ProtocolConformanceOutput = project_recording_output(
             &[super::super::recording::RecordingObligation {
                 publication_key: super::super::obligation_order::PublicationKey::new(
                     super::super::obligation_order::Subject::Enabledness(
                         super::super::obligation_order::NodeSubject {
-                            anchor: filament_exact::NodeKey::new(
-                                "fixture",
+                            anchor: filament_exact::NodeKey::construct(
+                                "fixture".to_owned(),
                                 vec![filament_exact::PathSegment::Text("Ship".to_owned())],
                                 0,
+                                context.bounds(),
+                                context.builder(),
                             )
                             .expect("fixture identity"),
                             member: None,
@@ -4290,7 +4294,7 @@ mod tests {
             recording_output_plain,
             recording_output_plain,
             recording_output_plain,
-            &mut |_, _| Ok(()),
+            &mut super::Unfunded,
         )
         .expect("the original plain recording projection serializes")
         .into_ordinary();

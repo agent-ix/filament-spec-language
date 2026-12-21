@@ -99,7 +99,7 @@ fn general_source_lock_cover_mask_keeps_exact_prefix_and_document_first_stops() 
         let mut exec = root.exec();
         let system = base.probability_worker(&mut exec).unwrap();
         let timed = TimedSystem::for_subject(&system, &claim.subject(), &exec).unwrap();
-        let item = crate::exact_probabilistic::ItemExec::new(root.exec(), u64::MAX);
+        let item = ItemExec::new(exec, u64::MAX);
         let limits = ExactProbLimits::default();
         let document_limits = ProbabilityDocumentLimits::for_exact(&limits);
         let mut candidate = CandidateBudget::new(document_limits, &item);
@@ -123,22 +123,18 @@ fn general_source_lock_cover_mask_keeps_exact_prefix_and_document_first_stops() 
             },
             document_limits,
             &cancel,
-            candidate.admission(),
+            candidate::NativeProbabilityAdmission::new(&item),
         )
         .unwrap();
         let count = source.product.states.len();
         assert!(count > 0);
-        let available = u64::try_from(count).unwrap() - u64::from(case == 0);
-        let fill = document_limits
-            .storage_bytes
-            .checked_sub(candidate.retained)
-            .unwrap()
-            .checked_sub(available)
+        let mask_bytes = u64::try_from(count).unwrap();
+        let available = mask_bytes - u64::from(case == 0);
+        let storage = item.storage();
+        let _fill = storage
+            .reserve(storage.bound() - storage.live() - available)
             .unwrap();
-        candidate
-            .reserve(usize::try_from(fill).unwrap())
-            .unwrap();
-        let paid = candidate.retained;
+        let before = storage.live();
         if case == 2 {
             cancel.cancel(CancelCause::Deadline);
         }
@@ -155,33 +151,22 @@ fn general_source_lock_cover_mask_keeps_exact_prefix_and_document_first_stops() 
             &item,
         );
         match (case, result) {
-            (
-                0,
-                Err(Failure::Document(ProbabilityDocumentError::Limit {
-                    limit: fsl_replay::ProbabilityDocumentLimit::StorageBytes,
-                    bound,
-                    actual,
-                })),
-            ) => {
-                assert_eq!(bound, document_limits.storage_bytes);
-                assert_eq!(actual, paid + u64::try_from(count).unwrap());
+            (0, Err(Failure::Document(ProbabilityDocumentError::Stopped(record)))) => {
+                let stopped = storage.reserve(mask_bytes).unwrap_err();
+                assert_eq!(record, item.stop_record(stopped).unwrap());
             }
-            (1, Err(Failure::Document(ProbabilityDocumentError::Malformed))) => (),
-            (
-                2,
-                Err(Failure::Document(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))),
-            ) => (),
+            (1, Err(Failure::Document(ProbabilityDocumentError::Malformed))) => {}
+            (2, Err(Failure::Document(ProbabilityDocumentError::Stopped(record)))) => {
+                assert_eq!(record.cause, fsl_foundation::stop_record::StopCause::Deadline);
+                assert_eq!(record, item.poll().unwrap_err());
+            }
             (_, result) => {
                 panic!("the cover mask preserves its original document cause: {result:?}")
             }
         }
         assert_eq!(
-            candidate.retained,
-            if case == 1 {
-                document_limits.storage_bytes
-            } else {
-                paid
-            }
+            storage.live(),
+            if case == 1 { storage.bound() } else { before }
         );
         assert_eq!(source.product.edges.len(), edges);
         assert_eq!(source.product.decided.len(), decisions);
