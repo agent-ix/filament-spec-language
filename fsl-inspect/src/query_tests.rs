@@ -3,12 +3,13 @@
 
 use core::num::NonZeroU64;
 
-use filament_exact::{Origin, PathSegment};
+use filament_exact::{NodeKey, Origin, PathSegment};
 use filament_semantic_value::catalog::CatalogCoded;
 use fsl_foundation::{
     diagnostic::StageFailure,
     source::provenance::{RawSourceRef, SourceRegion},
 };
+use fsl_engine_kernel::model_check::graph::ReconstructionError;
 use fsl_replay::test_support::{fixture_identifier, fixture_key, fixture_origin, FixtureContext};
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
@@ -722,7 +723,7 @@ impl fsl_analyze::model_check::RetainedTransitionSystem for Chain {
         &self,
         state: &usize,
         _ctx: &fsl_eval::context::EvalContext<'_>,
-    ) -> Result<usize, fsl_analyze::model_check::ReconstructionError> {
+    ) -> Result<usize, ReconstructionError> {
         Ok(*state)
     }
 

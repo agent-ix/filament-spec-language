@@ -4,7 +4,6 @@
 use filament_contract_model as ir;
 use filament_semantic_value::checking::CheckMode;
 use fsl_foundation::serde_object::{deserialize_objects, from_object};
-use fsl_foundation::Setting;
 use ix_trace_rs::implements;
 use serde::Deserialize;
 use serde_json::value::RawValue;
@@ -459,27 +458,19 @@ pub(super) struct ClauseRun {
     pub selection: fsl_replay_spine::spine::ClauseRunSelectionWire,
     #[serde(deserialize_with = "from_object")]
     pub observations: std::collections::BTreeMap<String, String>,
-    /// FR-312: optional clause-run accounting limits, using FR-100's closed
-    /// counter object and defaults.
-    #[serde(default, deserialize_with = "from_object")]
-    pub accounting: Accounting,
     #[serde(default, deserialize_with = "from_object_opt")]
     pub observation_limits: Option<fsl_replay::spine::ObservationLimitsWire>,
 }
 
 /// The `call` member of a `1-draft` native-run/1 request (FR-100): which
-/// function to call, its arguments, and an optional closed `accounting`
-/// object. A top-level `work_units` is no member: `deny_unknown_fields`
-/// refuses it.
+/// function to call, its arguments and evaluation settings. A top-level
+/// `work_units` is no member: `deny_unknown_fields` refuses it.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Call {
     pub function: String,
     #[serde(deserialize_with = "deserialize_objects")]
     pub arguments: Vec<Argument>,
-    /// FR-100: the call's accounting limits by counter name; absent is `{}`.
-    #[serde(default, deserialize_with = "from_object")]
-    pub accounting: Accounting,
     /// NFR-130, FR-100: the call's evaluation limits; absent is `{}`.
     #[serde(default, deserialize_with = "from_object")]
     pub evaluation: Evaluation,
@@ -494,68 +485,6 @@ pub(super) struct Call {
     /// items, read by `requirements::read`; absent settles no item.
     #[serde(default, deserialize_with = "present_json_value")]
     pub requirements: Option<serde_json::Value>,
-}
-
-/// The `accounting` member of a [`Call`] (FR-100): any subset of the eight
-/// value limits, each a JSON integer from 0 to `u64::MAX`. A member that
-/// names no value limit (`work_units`, `result_units` and `projection_bytes`
-/// bound no value), or is named twice, refuses at decode (serde's derive
-/// rejects both).
-#[derive(Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Accounting {
-    #[serde(default, deserialize_with = "counter")]
-    integer_bits: Option<u64>,
-    #[serde(default, deserialize_with = "counter")]
-    decimal_digits: Option<u64>,
-    #[serde(default, deserialize_with = "counter")]
-    scale_expansion: Option<u64>,
-    #[serde(default, deserialize_with = "counter")]
-    text_input_bytes: Option<u64>,
-    #[serde(default, deserialize_with = "counter")]
-    text_scalars: Option<u64>,
-    #[serde(default, deserialize_with = "counter")]
-    normalized_scalars: Option<u64>,
-    #[serde(default, deserialize_with = "counter")]
-    unit_edges: Option<u64>,
-    #[serde(default, deserialize_with = "counter")]
-    value_occurrences: Option<u64>,
-}
-
-impl Accounting {
-    /// Preserve the caller's complete effective value limits without
-    /// re-defaulting any of them while preparing a request selection.
-    pub(super) fn from_limits(limits: filament_exact::ValueLimits) -> Self {
-        Self {
-            integer_bits: Some(limits.integer_bits),
-            decimal_digits: Some(limits.decimal_digits),
-            scale_expansion: Some(limits.scale_expansion),
-            text_input_bytes: Some(limits.text_input_bytes),
-            text_scalars: Some(limits.text_scalars),
-            normalized_scalars: Some(limits.normalized_scalars),
-            unit_edges: Some(limits.unit_edges),
-            value_occurrences: Some(limits.value_occurrences),
-        }
-    }
-
-    /// The counters the object names, as their settings with their bounds.
-    pub(super) fn entries(&self) -> impl Iterator<Item = (Setting, u64)> {
-        [
-            (Setting::ValueIntegerBits, self.integer_bits),
-            (Setting::ValueDecimalDigits, self.decimal_digits),
-            (Setting::ValueScaleExpansion, self.scale_expansion),
-            (Setting::ValueTextInputBytes, self.text_input_bytes),
-            (Setting::ValueTextScalars, self.text_scalars),
-            (
-                Setting::ValueNormalizedScalars,
-                self.normalized_scalars,
-            ),
-            (Setting::ValueUnitEdges, self.unit_edges),
-            (Setting::ValueValueOccurrences, self.value_occurrences),
-        ]
-        .into_iter()
-        .filter_map(|(setting, bound)| bound.map(|bound| (setting, bound)))
-    }
 }
 
 /// The `evaluation` member of a [`Call`] (FR-100, NFR-130): a closed object
@@ -1611,8 +1540,6 @@ pub(super) struct DocumentFileSelection {
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct AnalyzeRequestLimitOverrides {
-    #[serde(default, deserialize_with = "from_object")]
-    pub accounting: Accounting,
     #[serde(default, deserialize_with = "from_object")]
     pub observation: ObservationLimitOverrides,
     #[serde(default, deserialize_with = "from_object")]

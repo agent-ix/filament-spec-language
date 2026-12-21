@@ -237,7 +237,7 @@ impl Transfer<'_> {
                                     message: format!("{}: {}", fault.stage(), fault.invariant()), details: Map::new(),
                                 },
                                 fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
-                                    super::ctx_stop(self.ctx, stop)
+                                    RunCause::NativeStop(stop)
                                 }
                             },
                             fsl_replay::planner::TransferSettlementRefusal::SelectedUniverse { side, source } => RunCause::TransferSelection {
@@ -254,6 +254,9 @@ impl Transfer<'_> {
                                 cause: "established-invariant-broken", code: Code::RuntimeInvariant,
                                 message: format!("checked transfer binding refused {reason}"), details: Map::new(),
                             },
+                            fsl_replay::planner::TransferSettlementRefusal::Stopped(stop) => {
+                                RunCause::NativeStop(stop)
+                            }
                             fsl_replay::planner::TransferSettlementRefusal::Key(_) => RunCause::AnalyzeFault,
                             fsl_replay::planner::TransferSettlementRefusal::Subject(source) => RunCause::Output(source),
                             fsl_replay::planner::TransferSettlementRefusal::Universe(source) => {
@@ -283,7 +286,7 @@ impl Transfer<'_> {
                         RunCause::AnalyzeFault
                     }
                     fsl_analyze::transfer_adapter::TransferExecutionFailure::Stopped(stop) => {
-                        super::ctx_stop(self.ctx, stop)
+                        RunCause::NativeStop(stop)
                     }
                     fsl_analyze::transfer_adapter::TransferExecutionFailure::InvalidSelection(
                         reason,

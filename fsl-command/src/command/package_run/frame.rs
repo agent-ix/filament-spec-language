@@ -15,6 +15,7 @@ pub(super) fn execute(
     bare: &BarePackage<'_>,
     inputs: ClauseInputs<'_, '_>,
     budget: &mut NativeJoinBudget,
+    value_limits: filament_exact::ValueLimits,
     work: &StateWork,
     cancel: &Cancel,
 ) -> Result<ClauseRunReport> {
@@ -40,7 +41,7 @@ pub(super) fn execute(
                 invocations: &work.invocations,
             },
             observation_limits: work.observation_limits,
-            accounting: work.accounting,
+            accounting: value_limits,
             sources: inputs.sources,
             cancel,
         },
