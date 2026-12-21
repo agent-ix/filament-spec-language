@@ -1481,9 +1481,49 @@ mod simulation {
         let abstract_system = world.abstract_system(&mut ctx);
         let selected = select_contract(world.package(), &claim, ctx.bounds(), ctx.builder())
             .unwrap().expect("the simulation rule selects");
-        let target = ContractTarget::new(selected, world.package(), &concrete, Some(&abstract_system), &ctx)
-            .unwrap().expect("the simulation target admits");
-        let document = target.document(refuted(&record), &ctx).expect("the violation is spelled");
+        let refinement = world.refinement();
+        let operations = (0..refinement.refinement().steps().len())
+            .map(|index| {
+                let Some((declaring, name)) = refinement
+                    .facts()
+                    .step(index)
+                    .and_then(|step| step.concrete_operation())
+                else {
+                    return None;
+                };
+                let anchor = world
+                    .package()
+                    .checker_record()
+                    .operation_anchor_of(declaring.clone(), name)
+                    .expect("the checked refinement operation has its anchor");
+                Some(fsl_replay::contract_check::ContractOperationIdentity {
+                    declaring,
+                    name: name.to_owned(),
+                    anchor,
+                })
+            })
+            .collect::<Vec<_>>();
+        let abstract_initial = vec![world.abstract_initial()];
+        let simulation = fsl_replay::contract_check::ContractSimulationData {
+            refinement: &refinement,
+            proof_eligible: refinement.facts().proof_eligible(),
+            world: world.package(),
+            operations: &operations,
+            abstract_initial: &abstract_initial,
+        };
+        let target = fsl_replay::contract_check::ContractTargetData {
+            claim: selected,
+            package: Some(world.package()),
+            simulation: Some(&simulation),
+            concrete: &concrete,
+            abstract_system: Some(&abstract_system),
+        };
+        let document = fsl_replay::contract_check::contract_target_document(
+            &target,
+            refuted(&record),
+            &ctx,
+        )
+        .expect("the violation is spelled");
         let replay = fsl_replay::contract_check::ContractReplayRequest {
             subject: fsl_replay::checked_subject(&world.concrete_request(), Vec::new())
                 .expect("checked owner"),
@@ -1578,7 +1618,7 @@ mod simulation {
 /// `attemptUpdate`; with `typed`, also `ConfigVersion` and its field.
 fn relation(typed: bool) -> String {
     let typed = if typed {
-        "type Config::ConfigVersion to \"store::Version\" { versionNumber to \"number\"; };\n"
+        "type Config::ConfigVersion to \"store::Version\" { versionNumber to \"number\" means Int[0, 3]; };\n"
     } else {
         ""
     };
