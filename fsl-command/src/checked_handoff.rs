@@ -52,6 +52,7 @@ use filament_contract_model::{
     CheckedPackageDispatchResult, CheckedPackageEvidence, CheckedPackageReadLimits,
     CheckedPackageRefusal, CheckedPackageV2,
 };
+use fsl_semantics::library::bundle::DefinitionCatalog;
 use ix_trace_rs::implements;
 
 use crate::package_inputs::{self, EmittedPackageInputs};
@@ -409,14 +410,10 @@ impl Environment for RealEnvironment {
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<CheckedPackageDispatchResult, filament_exact::Stop> {
-        fsl_package::read_checked_package_with_extensions_bounded(
-            bytes,
-            evidence,
-            &fsl_semantics::library::bundle::DefinitionCatalog::default(),
-            limits,
-            bounds,
-            storage,
-        )
+        CommandEnvironment {
+            catalog: &DefinitionCatalog::default(),
+        }
+        .read(bytes, limits, evidence, bounds, storage)
     }
 
     fn check(
@@ -450,6 +447,54 @@ impl Environment for RealEnvironment {
     }
 }
 
+/// Read with the command's definition selections and the emission's evidence.
+struct CommandEnvironment<'a> {
+    catalog: &'a DefinitionCatalog,
+}
+
+impl Environment for CommandEnvironment<'_> {
+    #[implements("FR-660-AC-9")]
+    fn read(
+        &self,
+        bytes: &[u8],
+        limits: fsl_package_base::V2ReadLimits,
+        evidence: &CheckedPackageEvidence,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<CheckedPackageDispatchResult, filament_exact::Stop> {
+        fsl_package::read_checked_package_with_extensions_bounded(
+            bytes,
+            evidence,
+            self.catalog,
+            limits,
+            bounds,
+            storage,
+        )
+    }
+
+    fn check(
+        &self,
+        selection: &CheckedHandoffSelection,
+        package: &CheckedPackageV2,
+    ) -> Result<(), SelectionRefusal> {
+        RealEnvironment.check(selection, package)
+    }
+
+    fn write_file(&self, index: usize, path: &Path, contents: &[u8]) -> std::io::Result<()> {
+        RealEnvironment.write_file(index, path, contents)
+    }
+
+    fn write_file_with_cancel(
+        &self,
+        index: usize,
+        path: &Path,
+        contents: &[u8],
+        cancel: &filament_exact::Cancel,
+    ) -> std::io::Result<()> {
+        RealEnvironment.write_file_with_cancel(index, path, contents, cancel)
+    }
+}
+
 /// The read limits the writer uses for every read it makes.
 pub const READ_LIMITS: CheckedPackageReadLimits = CheckedPackageReadLimits::bounded();
 
@@ -477,7 +522,7 @@ pub fn write_with(
     }
     let exec = request.execution();
     let compiled = package_inputs::compile(parser, &request.emit, &exec)?;
-    stage_compiled(request, directory, environment, compiled, None, None, &exec)?.publish(directory)
+    stage_compiled(request, directory, environment, compiled, None, &exec)?.publish(directory)
 }
 
 impl From<package_inputs::Error> for Error {
@@ -506,7 +551,7 @@ pub(crate) fn stage_compiled_from_command(
     compiled: EmittedPackageInputs,
     expected_package: &[u8],
     source_file: &str,
-    definition_catalog: Option<&fsl_semantics::library::bundle::DefinitionCatalog>,
+    definition_catalog: Option<&DefinitionCatalog>,
 ) -> Result<StagedTree, Error> {
     let exec = request.execution();
     poll_cancel(exec.bounds().cancel())?;
@@ -521,13 +566,16 @@ pub(crate) fn stage_compiled_from_command(
             detail: "the command package differs from the retained checked package".to_owned(),
         });
     }
+    let default_catalog = DefinitionCatalog::default();
+    let environment = CommandEnvironment {
+        catalog: definition_catalog.unwrap_or(&default_catalog),
+    };
     stage_compiled(
         request,
         directory,
-        &RealEnvironment,
+        &environment,
         compiled,
         Some(source_file),
-        definition_catalog,
         &exec,
     )
 }
@@ -539,16 +587,12 @@ fn stage_compiled(
     environment: &dyn Environment,
     compiled: EmittedPackageInputs,
     command_source_file: Option<&str>,
-    definition_catalog: Option<&fsl_semantics::library::bundle::DefinitionCatalog>,
     exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<StagedTree, Error> {
     let cancel = exec.bounds().cancel();
     poll_cancel(cancel)?;
     let bytes = compiled.emitted.package().bytes();
-    let (mut evidence, dependencies) = acquire_evidence(&compiled, exec)?;
-    if let Some(catalog) = definition_catalog {
-        supply_extension_definitions(&mut evidence, catalog)?;
-    }
+    let (evidence, dependencies) = acquire_evidence(&compiled, exec)?;
     poll_cancel(cancel)?;
     let limits = fsl_package_base::V2ReadLimits::bounded(1 << 24)
         .with_artifact_bytes(usize::try_from(READ_LIMITS.bytes).unwrap_or(usize::MAX));
@@ -661,38 +705,6 @@ fn stage_compiled(
     }
     poll_cancel(cancel)?;
     tree::stage(directory, &files, environment, cancel)
-}
-
-#[implements("FR-660-AC-9")]
-fn supply_extension_definitions(
-    evidence: &mut CheckedPackageEvidence,
-    catalog: &fsl_semantics::library::bundle::DefinitionCatalog,
-) -> Result<(), Error> {
-    let core = fsl_replay::spine::core_vocabulary();
-    for definition in catalog
-        .iter()
-        .filter(|definition| definition.is_extension())
-    {
-        let selection = definition.exact().clone();
-        let Ok(held) = catalog.hold_extensions(std::slice::from_ref(&selection), &core) else {
-            continue;
-        };
-        let Some(held) = held.get(&selection) else {
-            continue;
-        };
-        evidence
-            .insert_extension_definition(
-                filament_contract_model::CheckedArtifactRef {
-                    authority: selection.authority().into(),
-                    identity: selection.identity().into(),
-                },
-                held.checked_definition().clone(),
-            )
-            .map_err(|error| Error::ReadBackDiffers {
-                detail: format!("the extension definition could not be supplied: {error:?}"),
-            })?;
-    }
-    Ok(())
 }
 
 /// The admitted package of a read, or the reader's refusal.
