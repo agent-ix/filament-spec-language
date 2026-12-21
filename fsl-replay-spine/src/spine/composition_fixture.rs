@@ -6,7 +6,6 @@ use fsl_replay_spine::spine::{
     AdmittedModels, CheckedUnit, CompileRefusal, DependencyInput, EmittedUnit, ParseRequest,
     SpineLimits, UnitCheckOptions,
 };
-use filament_exact::Cancel;
 use filament_semantic_value::checking::CheckMode;
 use fsl_foundation::{source::Source, SourceIdentity};
 use fsl_package_base as pkg;
@@ -92,8 +91,8 @@ pub fn compose_in_mode(
         check_mode,
         function_modes,
     } = modes;
-    let cancel = Cancel::new();
     let bounds = fsl_replay_spine::route::test_bounds();
+    let cancel = bounds.cancel();
     let storage = filament_exact::StorageBudget::new(
         filament_exact::StorageClass::Builder,
         fsl_replay_spine::route::DEFAULT_BUILDER_BYTES,
@@ -109,7 +108,7 @@ pub fn compose_in_mode(
             bytes,
         },
         limits.source,
-        &cancel,
+        cancel,
     )
     .map_err(refusal)?
     .into_value();
@@ -166,7 +165,7 @@ pub fn compose_in_mode(
         .map_err(refusal)?
         .into_value()
     };
-    let emitted = package::<fsl_package::UseEmissionBudget>(&checked, limits.package, &cancel)
+    let emitted = package::<fsl_package::UseEmissionBudget>(&checked, limits.package, cancel)
         .map_err(refusal)?
         .into_value();
     record_declarations(checked.package());

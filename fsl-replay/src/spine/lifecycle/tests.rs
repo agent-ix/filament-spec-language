@@ -2560,7 +2560,7 @@ fn aggregate_package_accepts_temporal_selection_from_later_source() {
         &checked[0],
         &[first_selection, selection],
         PackageEmissionLimits::default(),
-        &Cancel::new(),
+        open_bounds().cancel(),
     )
     .expect("a selection for a later root source is not surplus")
     .into_value();
@@ -2581,7 +2581,7 @@ fn aggregate_package_accepts_temporal_selection_from_later_source() {
         &checked[0],
         &[uncompiled],
         PackageEmissionLimits::default(),
-        &Cancel::new(),
+        open_bounds().cancel(),
     )
     .expect_err("a selection for a source outside the checked package is refused");
     let refusal = refusal_or_fault(refusal).expect("the surplus selection is a refusal");
@@ -3014,6 +3014,7 @@ fn geometry() -> SuppliedLibrary {
 
 /// Every operation's output over one source, from a live handle.
 struct Chain {
+    cancel: Cancel,
     parsed: ParsedUnitSource,
     models: AdmittedModels,
     checked: CheckedUnit,
@@ -3044,6 +3045,7 @@ fn chain_of(
     .into_value();
     let emitted = package(&checked, limits.package, &cancel)?.into_value();
     Ok(Chain {
+        cancel,
         parsed,
         models,
         checked,
@@ -4349,7 +4351,7 @@ fn the_emit_output_ceiling_is_raised_by_the_settings_operation_and_by_a_request(
             .spine;
             let limits = [by_operand, by_request][entry];
             assert_eq!(limits.package.output_bytes, value);
-            package(&chain.checked, limits.package, &Cancel::new())
+            package(&chain.checked, limits.package, &chain.cancel)
         };
         let counter = assert_field(
             Setting::EmitOutputBytes,
