@@ -576,8 +576,8 @@ pub(crate) type Failure = StageFailure<MonitorRefusal>;
 /// [`StageFailure::Refused`] for a trace document defect, a position whose
 /// admission fails, a clause refused at stage `admit`, an unknown clause or
 /// a source the request does not supply; [`StageFailure::Cancelled`] when
-/// `cancel` is cancelled; [`StageFailure::Fault`] when admission or the
-/// evaluator faults.
+/// `cancel` is cancelled; [`StageFailure::Stopped`] for a raw kernel stop;
+/// [`StageFailure::Fault`] when admission or the evaluator faults.
 #[implements("FR-194-AC-3")]
 pub fn monitor(
     package: &CheckedPackage,
@@ -966,6 +966,7 @@ pub(crate) fn record_of(
 
 /// The atom a record names, by the source text of its condition, read
 /// from `sources` (FR-283 Behavior).
+#[implements("FR-277-AC-4")]
 fn named_atom(
     package: &CheckedPackage,
     sources: &[Source],
@@ -1007,6 +1008,7 @@ fn named_atom(
         } => match fsl_replay::spine::render_clause_atom(package, sources, clause, *atom) {
             Ok(rendered) => Ok(Some((rendered.name, Some(rendered.region)))),
             Err(refusal) => Err(match *refusal {
+                RunRefusal::KernelStop(stop) => StageFailure::Stopped(stop),
                 RunRefusal::SourceNotSupplied { reference, .. } => {
                     StageFailure::Refused(MonitorRefusal::SourceNotSupplied {
                         clause: clause.to_owned(),
@@ -1025,7 +1027,8 @@ fn named_atom(
 }
 
 /// The whole-request failure `disposition` stands for, when it stands for
-/// one.
+/// one. Raw kernel Stops remain `StageFailure::Stopped`.
+#[implements("FR-277-AC-4")]
 pub(crate) fn request_failure(clause: &str, disposition: &ClauseDisposition) -> Option<Failure> {
     use ClauseDisposition as D;
     Some(match disposition {
@@ -1038,9 +1041,7 @@ pub(crate) fn request_failure(clause: &str, disposition: &ClauseDisposition) -> 
             failure: Box::new(failure.clone()),
         }),
         D::ArgumentRefusal(refusal) => match refusal.as_ref() {
-            RunRefusal::KernelStop(stop) => StageFailure::Refused(MonitorRefusal::NativeConstruction(
-                fsl_replay::spine::NativeConstructionFailure::KernelStop(stop.clone()),
-            )),
+            RunRefusal::KernelStop(stop) => StageFailure::Stopped(stop.clone()),
             RunRefusal::SourceNotSupplied { reference, .. } => {
                 StageFailure::Refused(MonitorRefusal::SourceNotSupplied {
                     clause: clause.to_owned(),
@@ -1049,6 +1050,9 @@ pub(crate) fn request_failure(clause: &str, disposition: &ClauseDisposition) -> 
             }
             _ => return None,
         },
+        D::TemporalRefusal(TemporalTraceRefusal::NativeConstruction(
+            fsl_replay::spine::NativeConstructionFailure::KernelStop(stop),
+        )) => StageFailure::Stopped(stop.clone()),
         D::TemporalRefusal(TemporalTraceRefusal::NativeConstruction(outcome)) => {
             StageFailure::Refused(MonitorRefusal::NativeConstruction(outcome.clone()))
         }
