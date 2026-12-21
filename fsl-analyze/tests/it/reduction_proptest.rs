@@ -484,9 +484,18 @@ mod generated {
                                         .expect("the temporal witness fits fixture limits"),
                                 )
                             }
-                            _ => None,
+                            Ok(
+                                ModelCheckOutcome::Holds { .. }
+                                | ModelCheckOutcome::HoldsReduced { .. },
+                            ) => None,
+                            other => {
+                                return Err(format!(
+                                    "{label} did not settle a holds/refuted result: {other:?}\n{}",
+                                    subject.describe(skew)
+                                ));
+                            }
                         };
-                        (label, candidate)
+                        Ok((label, candidate))
                     })
                 })
                 .collect::<Vec<_>>()
@@ -494,6 +503,7 @@ mod generated {
                 .map(|handle| handle.join().expect("a reduction search does not panic"))
                 .collect::<Vec<_>>()
         });
+        let candidates: Vec<_> = candidates.into_iter().collect::<Result<_, _>>()?;
         let candidates: Vec<_> = candidates
             .into_iter()
             .filter_map(|(label, candidate)| candidate.map(|witness| (label, witness)))
