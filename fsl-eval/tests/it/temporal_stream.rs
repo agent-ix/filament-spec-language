@@ -29,7 +29,7 @@ fn assert_stream_matches_batch(
             Ok(TemporalOutcome::FamilyIncomplete(expected)),
         ) => {
             let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-                projected_nodes: 1_000_000,
+                projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
             });
             assert!(semantic_incomplete_equal(
                 &actual,
@@ -372,7 +372,7 @@ fn a_stream_restored_from_its_state_form_reads_on_as_the_original() {
                     Ok(TemporalOutcomeView::FamilyIncomplete(whole)),
                 ) => {
                     let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-                        projected_nodes: 1_000_000,
+                        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
                     });
                     assert!(semantic_incomplete_equal(
                         &resumed,

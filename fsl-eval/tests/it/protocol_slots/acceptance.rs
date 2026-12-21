@@ -2247,7 +2247,7 @@ fn reader_backed_protocol_slot_uses_retained_view_and_preserves_refusal_evidence
     )
     .expect("strict contract-reader admission succeeds for checked fixture E");
     let reader_view = read
-        .evaluation_view()
+        .evaluation_view(&route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("the admitted graph is bound to its emitting checked package");
     assert!(reader_view.is_reader_backed());
     let second_read = fsl_package::read_evaluation_package(
@@ -2259,7 +2259,7 @@ fn reader_backed_protocol_slot_uses_retained_view_and_preserves_refusal_evidence
     )
     .expect("a second strict reader independently admits the same source package");
     let second_reader_view = second_read
-        .evaluation_view()
+        .evaluation_view(&route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("the second admitted graph is bound to the same source package");
     let (observation, reference) =
         observation_through_view(&package, &reader_view, &model_view, &["n5"], true);
@@ -2753,7 +2753,9 @@ fn assert_location_parity(
 fn reader_backed_tc1070_slots_match_the_checked_view_for_supported_roots() {
     let (package, model_view) = fixture_with_view();
     let read = read_checked_package(&package);
-    let reader_view = read.evaluation_view().expect("the read retains its view");
+    let reader_view = read
+        .evaluation_view(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .expect("the read retains its view");
     assert!(reader_view.is_reader_backed());
     let (checked_observation, checked_reference) = observation(&package, &model_view);
     let (reader_observation, reader_reference) =
@@ -2937,7 +2939,9 @@ fn assert_selection_refusals_match_across_the_checked_and_reader_views() {
     ))
     .0;
     let read = read_checked_package(&package);
-    let reader_view = read.evaluation_view().expect("the read retains its view");
+    let reader_view = read
+        .evaluation_view(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .expect("the read retains its view");
     let empty = supply(&package, "Refunds", vec![], None);
     let mut cases = vec![
         slot(&package, "Refunds", "Refunds", "retry.relation", None),
@@ -3026,7 +3030,9 @@ fn assert_selection_refusals_match_across_the_checked_and_reader_views() {
 fn reader_parity_matches_every_tc1070_slot_result_and_stop() {
     let (package, model_view) = fixture_with_view();
     let read = read_checked_package(&package);
-    let reader_view = read.evaluation_view().expect("the read retains its view");
+    let reader_view = read
+        .evaluation_view(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .expect("the read retains its view");
     // AC-15 includes refusal parity and unchanged meters for absent and
     // malformed selected descriptors. The same assertion also has a focused
     // AC-4 test, while this full matrix remains gated on QSL-1625.
@@ -3357,7 +3363,9 @@ fn bare_and_explicit_dereference_reads_complete_through_the_reader() {
         let (package, model_view) =
             fixture_from_source(&SOURCE.replace("= view.total;", replacement));
         let read = read_checked_package(&package);
-        let reader_view = read.evaluation_view().expect("the read retains its view");
+        let reader_view = read
+            .evaluation_view(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+            .expect("the read retains its view");
         let (checked_observation, reference) = observation(&package, &model_view);
         let (reader_observation, _) =
             observation_through_view(&package, &reader_view, &model_view, &["n5"], true);
@@ -3403,7 +3411,9 @@ fn reader_backed_projection_preserves_nested_option_and_collection_value_types()
     let model_bytes = serde_json::to_vec(&document_ep()).unwrap();
     let (package, model_view) = fixture_from_document(&source, &model_bytes);
     let read = read_checked_package_with_model_document(&package, &model_bytes);
-    let reader_view = read.evaluation_view().expect("the read retains its view");
+    let reader_view = read
+        .evaluation_view(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .expect("the read retains its view");
     let peer = other_reference(&model_view, "ghost");
     let nested = other_reference(&model_view, "nested-1");
     let optional = other_reference(&model_view, "option-1");
@@ -3532,7 +3542,9 @@ fn reader_backed_projection_native_equality_preserves_scalar_identity_and_charge
         );
     let (package, model_view) = fixture_from_source(&source);
     let read = read_checked_package(&package);
-    let reader_view = read.evaluation_view().expect("the read retains its view");
+    let reader_view = read
+        .evaluation_view(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .expect("the read retains its view");
     let (observation, _) = observation(&package, &model_view);
     let (reader_observation, _) =
         observation_through_view(&package, &reader_view, &model_view, &["n5"], true);
@@ -3579,7 +3591,9 @@ fn reader_backed_projection_preserves_declared_and_compound_quantity_units() {
         );
     let (package, model_view) = fixture_from_source(&source);
     let read = read_checked_package(&package);
-    let reader_view = read.evaluation_view().expect("the read retains its view");
+    let reader_view = read
+        .evaluation_view(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .expect("the read retains its view");
     let (observation, _) = observation(&package, &model_view);
     let (reader_observation, _) =
         observation_through_view(&package, &reader_view, &model_view, &["n5"], true);
@@ -3677,7 +3691,9 @@ fn reader_backed_projection_preserves_compound_quantity_identity() {
     assert_value_eq!(completed(checked), Value::Boolean(true));
 
     let read = read_checked_package(&package);
-    let reader_view = read.evaluation_view().expect("the read retains its view");
+    let reader_view = read
+        .evaluation_view(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .expect("the read retains its view");
     let (reader_observation, _) =
         observation_through_view(&package, &reader_view, &model_view, &["n5"], true);
     let reader = reader_view
@@ -3756,7 +3772,9 @@ fn reader_backed_projection_preserves_alias_target_behavior() {
         );
     let (package, model_view) = fixture_from_source(&source);
     let read = read_checked_package(&package);
-    let reader_view = read.evaluation_view().expect("the read retains its view");
+    let reader_view = read
+        .evaluation_view(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .expect("the read retains its view");
     let (observation, _) = observation(&package, &model_view);
     let (reader_observation, _) =
         observation_through_view(&package, &reader_view, &model_view, &["n5"], true);
@@ -3806,7 +3824,9 @@ fn reader_backed_projection_preserves_union_identity_and_case_payload_order() {
         );
     let (package, model_view) = fixture_from_source(&source);
     let read = read_checked_package(&package);
-    let reader_view = read.evaluation_view().expect("the read retains its view");
+    let reader_view = read
+        .evaluation_view(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .expect("the read retains its view");
     let (observation, _) = observation(&package, &model_view);
     let (reader_observation, _) =
         observation_through_view(&package, &reader_view, &model_view, &["n5"], true);
@@ -3840,7 +3860,9 @@ fn reader_backed_projection_preserves_union_identity_and_case_payload_order() {
 fn reader_backed_shared_context_runs_in_both_orders() {
     let (package, model_view) = fixture_with_view();
     let read = read_checked_package(&package);
-    let reader_view = read.evaluation_view().expect("the read retains its view");
+    let reader_view = read
+        .evaluation_view(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .expect("the read retains its view");
     let (checked_observation, reference) = observation(&package, &model_view);
     let (reader_observation, _) =
         observation_through_view(&package, &reader_view, &model_view, &["n5"], true);
@@ -5224,7 +5246,10 @@ fn assert_guard_true_on_both_routes(source: &str, expected: &str) {
     );
 
     let read = read_checked_package(&package);
-    let reader_view = match read.evaluation_view() {
+    let reader_view = match read.evaluation_view(
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    ) {
         Ok(view) => view,
         Err(refusal) => panic!(
             "package view not constructed for {expected}; source: {checked_text}; refusal: {refusal:?}"

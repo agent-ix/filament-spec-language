@@ -955,6 +955,52 @@ pub fn emit(request: &Request) -> Result<Vec<u8>, Error> {
         .to_vec())
 }
 
+#[cfg(test)]
+mod refusal_tests {
+    use super::{refusal, Error, ReplayRefusal};
+    use fsl_foundation::diagnostic::StageFailure;
+    use fsl_replay::spine::FrontEndFailure;
+    use filament_exact::{CancelCause, PhysicalStop, Stop};
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-276-AC-5", "FR-277-AC-4")]
+    fn refusal_preserves_front_end_cancel_kernel_stop_and_fault() {
+        let cancelled: FrontEndFailure = StageFailure::Cancelled(CancelCause::Deadline);
+        assert!(matches!(
+            refusal(cancelled),
+            Error::Stopped(Stop::Cancelled {
+                cause: CancelCause::Deadline
+            })
+        ));
+
+        let kernel_stop = Stop::Physical(PhysicalStop::Allocation {
+            requested_bytes: 23,
+        });
+        let stopped: FrontEndFailure = StageFailure::Stopped(kernel_stop.clone());
+        assert!(matches!(
+            refusal(stopped),
+            Error::Stopped(actual) if actual == kernel_stop
+        ));
+
+        let failed: FrontEndFailure = StageFailure::Fault(
+            filament_semantic_value::catalog::InternalFault::new(
+                "package-inputs-test",
+                "front-end-fault",
+            ),
+        );
+        let Error::Producer(refusal) = refusal(failed) else {
+            panic!("a front-end fault remains a typed producer refusal");
+        };
+        assert!(matches!(
+            *refusal,
+            ReplayRefusal::Fault(fault)
+                if fault.stage() == "package-inputs-test"
+                    && fault.invariant() == "front-end-fault"
+        ));
+    }
+}
+
 #[cfg(feature = "test-support")]
 /// Parse `arguments`, emit, and write the bytes to `--out` or `stdout`.
 pub fn run(arguments: &[OsString], stdout: &mut impl std::io::Write) -> Result<(), Error> {

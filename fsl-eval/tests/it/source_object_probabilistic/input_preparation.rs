@@ -3,7 +3,7 @@
 //! original native context and observes that context's cancellation.
 
 use super::*;
-use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
+use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
 use filament_exact::{Bounds, Cancel, CancelCause, Stop, StorageBudget, StorageClass};
 use fsl_package_base::wire_id::NativeWireGraphError;
 use fsl_package_read::input_preparation::{InputPreparationFailure, InputPreparationStop};
@@ -25,18 +25,8 @@ fn large_unit() -> CheckedPackage {
     checked(&body)
 }
 
-/// The fixture's native context over the caller's `bounds` and a live owner
-/// of `bytes`.
-fn native_context(bounds: &Bounds, owner: &StorageBudget) -> NativeJoinBudget {
-    let limits = V2ReadLimits::fixture();
-    NativeJoinBudget::new(limits.work, owner.bound()).with_execution(bounds, owner)
-}
-
 fn fixture_bounds() -> Bounds {
-    V2ReadLimits::fixture()
-        .native_join_budget(fsl_replay_base::test_support::fixture_bounds())
-        .bounds()
-        .clone()
+    fsl_replay_base::test_support::fixture_bounds()
 }
 
 fn workspace(bytes: u64) -> StorageBudget {
@@ -84,12 +74,11 @@ fn original_stop(error: SourceModelInputReadError) -> InputPreparationStop {
 /// whether it completed; the owner holds no bytes once everything is dropped.
 fn constructs_within(bare: &BarePackage<'_>, bytes: u64) -> Result<(), Stop> {
     let owner = workspace(bytes);
-    let mut original = native_context(&fixture_bounds(), &owner);
+    let bounds = fixture_bounds();
     let result = bare
-        .source_model_inputs_with_native_budget(&mut original, None)
+        .source_model_inputs_prepared(&bounds, &owner, None)
         .map(|model| assert_constructed(&model))
         .map_err(original_stop);
-    drop(original);
     assert_eq!(owner.live(), 0, "every byte returns to the caller's owner");
     result
 }
@@ -103,10 +92,11 @@ fn successful_large_source_unit_holds_its_bytes_on_the_callers_owner() {
         &package,
         |bare: &BarePackage<'_>| {
             let owner = workspace(route::STORAGE_BYTES);
-            let mut retained = native_context(&fixture_bounds(), &owner);
+            let bounds = fixture_bounds();
             let keys = {
-                let mut preparation = fsl_package::input_preparation::InputPreparation::of(
-                    &retained,
+                let mut preparation = fsl_package::input_preparation::InputPreparation::new(
+                    &bounds,
+                    &owner,
                     NativeJoinLocus {
                         source: NativeJoinLocusSource::Package,
                         form: "source-model-input",
@@ -121,7 +111,7 @@ fn successful_large_source_unit_holds_its_bytes_on_the_callers_owner() {
                 .expect("the original caller holds its retained canonical graph")
             };
             let model = bare
-                .source_model_inputs_with_native_budget(&mut retained, Some(&keys))
+                .source_model_inputs_prepared(&bounds, &owner, Some(&keys))
                 .expect("source construction borrows the retained graph");
             assert_constructed(&model);
 
@@ -162,15 +152,14 @@ fn successful_large_source_unit_observes_the_callers_cancellation() {
             let cancel = Cancel::new();
             let bounds = Bounds::new(*fixture_bounds().limits(), cancel.clone());
             let owner = workspace(route::STORAGE_BYTES);
-            let mut original = native_context(&bounds, &owner);
             let model = bare
-                .source_model_inputs_with_native_budget(&mut original, None)
+                .source_model_inputs_prepared(&bounds, &owner, None)
                 .expect("the live handle lets the construction complete");
             assert_constructed(&model);
             drop(model);
             cancel.cancel(CancelCause::Deadline);
             let stop = original_stop(
-                bare.source_model_inputs_with_native_budget(&mut original, None)
+                bare.source_model_inputs_prepared(&bounds, &owner, None)
                     .expect_err("the cancelled caller stops construction"),
             );
             assert_eq!(

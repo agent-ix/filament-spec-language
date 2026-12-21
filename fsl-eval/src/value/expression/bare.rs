@@ -4232,7 +4232,7 @@ mod tests {
         .expect("source package emits and is admitted");
         let mut wire = fsl_package_base::wire_id::resolved_package_value(
             original.emission().package().bytes(),
-            &limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
+            &filament_contract_model::NativeJoinBudget::new(limits.work, limits.storage),
             filament_semantic_value::identity_limits::IdentityLimits::default(),
             &filament_exact::Cancel::new(),
         )
