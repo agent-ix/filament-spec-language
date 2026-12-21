@@ -927,7 +927,7 @@ fn check_system<S: ClauseConstraints>(
     let first_initial = match system
         .initial_iter()
         .next_with(exec)
-        .map_err(Into::into)
+        .map(|initial| initial.map_err(Into::<ProtocolRefusal>::into))
         .transpose()
     {
         Ok(initial) => initial,

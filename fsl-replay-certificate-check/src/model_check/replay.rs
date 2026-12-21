@@ -1494,7 +1494,7 @@ pub fn replay_checked_source_model_trace<P: FamilyPayload + Borrow<TemporalCount
         )
         .map_err(ReplayRefusal::Admission)?
         .with_proof_bounds(&subject.proof_bounds, ctx.bounds(), ctx.builder())
-        .map_err(native_construction)?
+        .map_err(|stop| stop_refusal(ctx, stop))?
         .with_identity_limits(identity);
         poll_cancel(ctx)?;
         let letters = own_clause_letters(&system, clause, envelope.occurrence_key(), ctx)?;
