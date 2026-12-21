@@ -231,7 +231,7 @@ pub(crate) type World = crate::shared_world::World<GraphExtra>;
 /// The original replay limits and output owner for one evidence read.
 pub(crate) struct GraphReplayControls<'owner> {
     pub(crate) limits: ReplayLimits,
-    pub(crate) output_owner: &'owner mut fsl_foundation::budget::OutputAdmission,
+    pub(crate) output_owner: &'owner fsl_eval::context::EvalContext<'owner>,
 }
 
 impl World {
@@ -451,7 +451,7 @@ impl World {
         path: ModelPath,
         source: WitnessSource,
         keys: &[&str],
-        output_owner: &mut fsl_foundation::budget::OutputAdmission,
+        output_owner: &fsl_eval::context::EvalContext<'_>,
     ) -> GraphReplayResult {
         self.replay_evidence(
             claim,
@@ -474,7 +474,7 @@ impl World {
         evidence: GraphEvidence,
         keys: &[&str],
         limits: ReplayLimits,
-        output_owner: &mut fsl_foundation::budget::OutputAdmission,
+        output_owner: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<GraphReplayResult, ReplayRefusal> {
         let document = crate::fixture_ids::evidence_document(
             &self.package,
@@ -492,7 +492,7 @@ impl World {
         evidence: &GraphEvidence,
         keys: &[&str],
         limits: ReplayLimits,
-        owner: &mut fsl_foundation::budget::OutputAdmission,
+        owner: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<fsl_replay::GraphReplayData<'static>, ReplayRefusal> {
         self.replay_data_for_subject(claim, evidence, &self.subject(keys), limits, owner)
     }
@@ -503,7 +503,7 @@ impl World {
         evidence: &GraphEvidence,
         subject: &ModelSubject<'_>,
         limits: ReplayLimits,
-        owner: &mut fsl_foundation::budget::OutputAdmission,
+        owner: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<fsl_replay::GraphReplayData<'static>, ReplayRefusal> {
         let occurrence = claim.occurrence().expect("the original checked claim");
         let document = crate::fixture_ids::evidence_document(
@@ -513,7 +513,7 @@ impl World {
             evidence,
         );
         let source = self.package.checker_record().source();
-        let mut original_bytes = fsl_analyze::analyze::copy_replay_documents(
+        let (mut original_bytes, _storage) = fsl_analyze::analyze::copy_replay_documents(
             std::iter::once(self.extra.source.as_slice()),
             owner,
         )?;
@@ -608,7 +608,7 @@ impl World {
         };
         let root = crate::route::TestRoot::with_cancel(cancel);
         let mut exec = root.exec();
-        let run = fsl_analyze::model_check::check_state_graph(request, owner, &mut exec)?;
+        let run = fsl_analyze::model_check::check_state_graph(request, &mut exec)?;
         method.seed = run.seed;
         let mut replay = Vec::new();
         for (claim, instances) in claims.iter().zip(&run.items) {
@@ -699,7 +699,7 @@ impl World {
                                 .collect(),
                         },
                         ReplayLimits::default(),
-                        owner,
+                        &exec,
                     ),
                     None => Err(ReplayRefusal::Fault(
                         filament_semantic_value::catalog::InternalFault::new(
@@ -734,7 +734,7 @@ impl World {
         document: Vec<u8>,
         keys: &[&str],
         limits: ReplayLimits,
-        output_owner: &mut fsl_foundation::budget::OutputAdmission,
+        output_owner: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<GraphReplayResult, ReplayRefusal> {
         let occurrence = claim
             .occurrence()
@@ -795,11 +795,12 @@ impl World {
             output_owner,
         } = controls;
         let original_source = self.package.checker_record().source();
-        let source_bytes = fsl_analyze::analyze::copy_replay_documents(
+        let (mut source_documents, _source_storage) = fsl_analyze::analyze::copy_replay_documents(
             std::iter::once(self.extra.source.as_slice()),
             output_owner,
-        )?
-        .into_iter()
+        )?;
+        let source_bytes = source_documents
+            .drain(..)
         .next()
         .expect("one original source document");
         let byte_provision = vec![(
@@ -807,7 +808,7 @@ impl World {
             original_source.identity().to_owned(),
             source_bytes,
         )];
-        let documents = fsl_analyze::analyze::copy_replay_documents(
+        let (documents, _document_storage) = fsl_analyze::analyze::copy_replay_documents(
             std::iter::once(self.documents.document.as_slice())
                 .chain(self.documents.snapshots.values().map(Vec::as_slice)),
             output_owner,

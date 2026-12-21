@@ -46,16 +46,20 @@ fn replay(
     .expect("the replay fixture's model documents admit");
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-            output_bytes: u64::MAX,
+            projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         },
+    );
+    let mut ctx = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
     );
     fsl_replay::replay(fsl_replay::ReplayJob::new(
         fsl_replay::decode_replay_request(wire, limits),
         &packages,
         limits,
-        fixture.bounds().cancel(),
+        &mut ctx,
         &mut output_owner,
+        fixture.storage(),
     ))
 }
 
@@ -1852,12 +1856,11 @@ fn hybrid_native_issuance_preserves_registered_party_and_evidence() {
 }
 
 /// Native hybrid context keeps the actual checked occurrence and the same
-/// invocation owner, including a pre-existing native stop and first denial.
+/// invocation context, including a pre-existing native stop.
 #[test]
 #[trace("FR-289-AC-3", "FR-1051-AC-43")]
-fn hybrid_native_issuance_retains_original_claim_and_first_output_denial() {
+fn hybrid_native_issuance_retains_original_claim_and_native_stop() {
     use filament_semantic_value::provenance::OccurrenceKey;
-    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
     use fsl_replay::settle::hybrid::{settle_hybrid_answer, HybridTerminalRefusal};
     use fsl_replay::{HybridBounds, HybridCheckBounds, HybridCheckLimits};
     use fsl_replay_base::proof_result::transfer_context::TransferOwner;
@@ -1903,13 +1906,10 @@ fn hybrid_native_issuance_retains_original_claim_and_first_output_denial() {
         replay: &replay,
         check: &check,
     };
-    let mut output = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 64,
-        output_bytes: 1_000_000,
-    });
-    output
-        .admit_output_bytes(7)
-        .expect("earlier original output bytes");
+    let ctx = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
     let (terminal, counterexample, certificate) = settle_hybrid_answer(
         index,
         backend.clone(),
@@ -1919,7 +1919,7 @@ fn hybrid_native_issuance_retains_original_claim_and_first_output_denial() {
         None,
         fsl_route::ProviderParty::FirstParty,
         bounds,
-        &mut output,
+        &ctx,
     )
     .expect("funded native provider holding");
     assert_eq!(
@@ -1934,53 +1934,8 @@ fn hybrid_native_issuance_retains_original_claim_and_first_output_denial() {
     assert!(
         matches!(context.owner(), TransferOwner::Source(original) if Arc::ptr_eq(original, &package.shared_graph()))
     );
-    assert!(output.output_bytes() > 7);
 
-    // This separate invocation keeps its original output owner through the
-    // same native settlement and the newly retained context.
-    let mut denied = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 64,
-        output_bytes: 8,
-    });
-    denied
-        .admit_output_bytes(8)
-        .expect("original invocation already retained its output bytes");
-    let refusal = settle_hybrid_answer(
-        index,
-        backend.clone(),
-        fsl_replay::settle::hybrid::HybridTerminalSubject::Source(&package),
-        &selected,
-        proof(),
-        None,
-        fsl_route::ProviderParty::FirstParty,
-        bounds,
-        &mut denied,
-    )
-    .expect_err("first refused original context bytes");
-    let HybridTerminalRefusal::Retention(original, failure) = refusal else {
-        panic!("typed original context denial")
-    };
-    assert!(matches!(
-        failure,
-        OutputAdmissionFailure::OutputBytes {
-            limit: 8,
-            consumed: 8,
-            requested: 1..
-        }
-    ));
-    assert_eq!(
-        original.value().certification(),
-        Some(fsl_replay::Certification::Uncertified)
-    );
-    assert!(original.counterexample().is_none() && original.certificate().is_none());
-    assert_eq!(denied.output_bytes(), 8);
-
-    // An earlier real native stop remains the result, before any new context
-    // funding. No reset or replacement owner makes that stop decisive.
-    let mut stopped_output = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 0,
-        output_bytes: 0,
-    });
+    // An earlier real native stop remains the result.
     let stopped_replay = HybridReplayBounds::new(0, fixture.bounds().cancel().clone());
     let stopped_bounds = HybridBounds {
         replay: &stopped_replay,
@@ -1995,7 +1950,7 @@ fn hybrid_native_issuance_retains_original_claim_and_first_output_denial() {
         None,
         fsl_route::ProviderParty::FirstParty,
         stopped_bounds,
-        &mut stopped_output,
+        &ctx,
     )
     .expect("original native visit stop remains nondecisive");
     assert!(matches!(
@@ -2004,7 +1959,6 @@ fn hybrid_native_issuance_retains_original_claim_and_first_output_denial() {
             if stop.setting == Some("hybrid.max_replay_steps") && stop.bound == Some(0)
     ));
     assert!(counterexample.is_none() && stopped.transfer_context().is_none());
-    assert_eq!(stopped_output.output_bytes(), 0);
 
     let foreign = crate::counter::package_from_text(
         &crate::counter::document(false),
@@ -2012,10 +1966,6 @@ fn hybrid_native_issuance_retains_original_claim_and_first_output_denial() {
     );
     let site = &foreign.checker_record().hybrid_claim_sites()[0];
     let foreign_occurrence = OccurrenceKey::new(site.identity.clone(), site.claim.clone());
-    let mut foreign_output = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 0,
-        output_bytes: 0,
-    });
     assert!(matches!(
         settle_hybrid_answer(
             index,
@@ -2026,11 +1976,10 @@ fn hybrid_native_issuance_retains_original_claim_and_first_output_denial() {
             None,
             fsl_route::ProviderParty::FirstParty,
             stopped_bounds,
-            &mut foreign_output
+            &ctx
         ),
         Err(HybridTerminalRefusal::ForeignClaim(_))
     ));
-    assert_eq!(foreign_output.output_bytes(), 0);
 }
 
 /// FR-750-AC-6: an item's `options` reach the provider as the strings the

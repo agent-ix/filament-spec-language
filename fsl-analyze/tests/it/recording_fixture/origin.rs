@@ -330,16 +330,19 @@ pub(crate) fn with_fixture_routes_and_unbound_subject_for(
     )
     .expect("actual checked source emission");
     let (package_budget, package_cancel) = original_controls();
+    let package_context = FixtureContext::new();
     let identities = fsl_package::identity_rows(
         &emission,
         compiled.admitted(),
-        &mut package_budget.0.lock().expect("original package owner"),
+        package_context.bounds(),
+        package_context.storage(),
     )
     .expect("owner-produced identity rows");
     let equality = fsl_package::equality_witness(
         &emission,
         compiled.admitted(),
-        &mut package_budget.0.lock().expect("original package owner"),
+        package_context.bounds(),
+        package_context.storage(),
     )
     .expect("owner-produced equality witness");
     let bare = BarePackage::new(compiled.admitted())
@@ -351,11 +354,12 @@ pub(crate) fn with_fixture_routes_and_unbound_subject_for(
             &mut package_budget.0.lock().expect("original package owner"),
         )
         .expect("admitted original package supply");
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         documents.packages(),
         source.model.simulation.limits.normalization,
-        &mut package_budget.0.lock().expect("original package owner"),
+        package_context.bounds(),
+        package_context.storage(),
     )
     .expect("package model input");
     let mut package = documents.subject(compiled.checked(), protocol);
