@@ -833,6 +833,12 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             }
             _ => (types::Stage::Request, types::Details::Empty {}),
         },
+        RunCause::PackageReadStopped {
+            record, pointer, ..
+        } => (
+            types::Stage::PackageRead,
+            types::Details::Object(super::package_read_stop_details(record, pointer.as_deref())),
+        ),
         RunCause::PackageReadLimit { limit, pointer, .. } => (
             types::Stage::PackageRead,
             types::Details::Object(super::package_read_limit_details(limit, pointer.as_deref())),
@@ -869,7 +875,13 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 observation: refusal.observation.as_deref(),
             },
         ),
-        RunCause::SpineRun(refusal) => compile::run_failure_details(refusal),
+        RunCause::SpineRun(refusal) => match super::cause::i2_read_stop_details(refusal) {
+            Some(details) => (
+                types::Stage::PackageRead,
+                types::Details::Object(details),
+            ),
+            None => compile::run_failure_details(refusal),
+        },
         RunCause::CancelledCallRequirements(retained) => {
             compile::run_failure_details(&retained.refusal)
         }
@@ -918,6 +930,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 }
                 _ => None,
             },
+            RunCause::PackageReadStopped { record, .. } => Some(record.cause.as_str()),
             RunCause::PackageReadLimit { limit, .. } => Some(limit.kind().catalog_cause()),
             RunCause::AnalyzeEmission(cause) => cause.cause(),
             RunCause::Spine(failure) | RunCause::SpineInputLocus { failure, .. } => {
@@ -932,6 +945,11 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             }
             RunCause::SpineRun(refusal) if refusal.cancel_cause().is_some() => {
                 refusal.execution_cause()
+            }
+            RunCause::SpineRun(refusal)
+                if super::cause::i2_read_stop_record(refusal).is_some() =>
+            {
+                Some("input-bytes-exceeded")
             }
             RunCause::CancelledCallRequirements(retained) => retained.refusal.execution_cause(),
             RunCause::SpineRun(refusal) => match refusal.as_ref() {

@@ -1115,6 +1115,16 @@ pub enum RunCause {
     /// The kernel stopped a bounded command operation; retain the original stop.
     #[error("bounded command operation stopped: {0:?}")]
     NativeStop(filament_exact::Stop),
+    /// The independent strict package-read storage owner stopped admission.
+    #[error("the strict package read reached its storage bound: {stop:?}")]
+    PackageReadStopped {
+        /// The original bounded reader stop.
+        stop: filament_exact::Stop,
+        /// The common stop record produced by the reader's owner.
+        record: Box<fsl_foundation::stop_record::StopRecord>,
+        /// The package pointer, if the reader supplied one.
+        pointer: Option<String>,
+    },
     /// A typed model-based plan failure, retaining its nested stop or refusal.
     #[error("model-based plan failed: {0:?}")]
     ModelBasedPlan(Box<fsl_eval::simulation::model::ModelBasedTestError>),
@@ -1724,6 +1734,80 @@ pub(super) fn package_read_limit_details(
         );
     }
     details
+}
+
+/// The strict reader owns its byte ceiling independently of the route's
+/// builder and native join owners.
+#[implements("FR-255-AC-51")]
+fn package_read_exec(
+    bounds: &filament_exact::Bounds,
+    limits: fsl_package_base::V2ReadLimits,
+) -> fsl_foundation::exec::Exec<'_> {
+    fsl_foundation::exec::Exec::route_root(
+        bounds,
+        fsl_foundation::exec::StorageOwner::new(
+            filament_exact::StorageBudget::new(
+                filament_exact::StorageClass::Workspace,
+                limits.read_storage_bytes,
+            ),
+            fsl_foundation::Setting::I2ReadStorageBytes.name(),
+        ),
+    )
+}
+
+/// Preserve the original reader denial and project it using the actual
+/// read owner's setting, including its exact or lower-bound needed amount.
+#[implements("FR-255-AC-51", "FR-286-AC-42")]
+fn package_read_stopped(
+    refusal: &fsl_package::PackageAdmissionRefusal,
+    exec: &fsl_foundation::exec::Exec<'_>,
+) -> Option<RunCause> {
+    use filament_exact::{PhysicalStop, Stop};
+    let fsl_package::PackageAdmissionReaderFailure::Stopped(
+        stop @ Stop::Physical(PhysicalStop::WorkspaceLimit { .. }),
+    ) = refusal.reader_failure.as_deref()?
+    else {
+        return None;
+    };
+    Some(match exec.stop_record(stop.clone()) {
+        Ok(record) => RunCause::PackageReadStopped {
+            stop: stop.clone(),
+            record,
+            pointer: refusal.pointer.clone(),
+        },
+        Err(fsl_foundation::stop_record::NotAStop(stop)) => RunCause::NativeStop(stop),
+    })
+}
+
+/// FR-286's common record for a strict package-read storage stop, shared
+/// between the command error and its outcome diagnostic.
+#[implements("FR-286-AC-42")]
+fn package_read_stop_details(
+    record: &fsl_foundation::stop_record::StopRecord,
+    pointer: Option<&str>,
+) -> serde_json::Map<String, serde_json::Value> {
+    use filament_exact::Needed;
+    use serde_json::json;
+    let needed = record.needed.map(|needed| {
+        let (kind, amount) = match needed.amount {
+            Needed::Exact(amount) => ("exact", Some(amount.to_string())),
+            Needed::AtLeast(amount) => ("at-least", Some(amount.to_string())),
+            Needed::Unrepresentable => ("unrepresentable", None),
+        };
+        json!({"kind": kind, "amount": amount, "unit": needed.unit.as_str()})
+    });
+    serde_json::Map::from_iter([(
+        "stop".to_owned(),
+        json!({
+            "cause": record.cause.as_str(),
+            "setting": record.setting,
+            "bound": record.bound.map(|bound| bound.to_string()),
+            "needed": needed,
+            "location": pointer,
+            "call_stack": null,
+            "position": null,
+        }),
+    )])
 }
 
 #[cfg(feature = "filament-extraction")]
@@ -2377,7 +2461,19 @@ impl RunError {
                 self.category(),
             )
             .with_diagnostics(vec![OutcomeDiagnostic::from_call_site_refusal(refusal)]),
-            RunCause::SpineRun(refusal) => OutcomeDocument::from_run_refusal(operation, refusal),
+            RunCause::SpineRun(refusal) => match cause::i2_read_stop_details(refusal) {
+                Some(details) => OutcomeDocument::new(operation, None, self.category())
+                    .with_diagnostics(vec![
+                        OutcomeDiagnostic::new(
+                            Some("input-bytes-exceeded"),
+                            Code::StageLimitExceeded.as_str(),
+                            None,
+                            self.to_string(),
+                        )
+                        .with_details(Some(details)),
+                    ]),
+                None => OutcomeDocument::from_run_refusal(operation, refusal),
+            },
             RunCause::CancelledCallRequirements(retained) => {
                 OutcomeDocument::from_run_refusal(operation, &retained.refusal)
                     .with_requirement_items(
@@ -2476,6 +2572,17 @@ impl RunError {
                     serde_json::Value::String(refusal.identity.clone()),
                 ),
             ])))]),
+            RunCause::PackageReadStopped {
+                record, pointer, ..
+            } => OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
+                OutcomeDiagnostic::new(
+                    Some(record.cause.as_str()),
+                    Code::StageLimitExceeded.as_str(),
+                    None,
+                    self.outcome_message(),
+                )
+                .with_details(Some(package_read_stop_details(record, pointer.as_deref()))),
+            ]),
             RunCause::PackageReadLimit { limit, pointer, .. } => {
                 OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
                     OutcomeDiagnostic::new(
@@ -2991,6 +3098,20 @@ fn outcome_locus(locus: &fsl_foundation::diagnostic::Locus) -> Result<fsl_replay
 /// The run's stop for the portable `record` a lower layer already built.
 pub(super) fn stopped(record: Box<fsl_foundation::stop_record::StopRecord>) -> RunCause {
     RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Stopped(record)))
+}
+
+/// Preserve a strict package reader's native stop as the portable record for
+/// the caller-owned I2 read-storage bound.
+pub(super) fn package_read_stop_cause(
+    stop: filament_exact::Stop,
+    bounds: &filament_exact::Bounds,
+    storage: filament_exact::StorageBudget,
+) -> RunCause {
+    let exec = fsl_foundation::exec::Exec::route_root(
+        bounds,
+        fsl_foundation::exec::StorageOwner::new(storage, "i2.read_storage_bytes"),
+    );
+    stop_cause(stop, |stop| exec.stop_record(stop))
 }
 
 /// [`stop_cause`] with the portable record of `ctx`, the route's evaluator

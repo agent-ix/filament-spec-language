@@ -97,7 +97,7 @@ fn acyclic_model_graph_with_identity(
             scalar(&edge.probability, limits.max_rational_bits)?;
         }
     }
-    match model_graph::topological_order(&graph, cancel) {
+    match model_graph::topological_order(&graph, exec) {
         Ok(_) => Ok(true),
         Err(ProbabilityDocumentError::Unsupported) => Ok(false),
         Err(error) => Err(error),
