@@ -141,7 +141,9 @@ fn refute_symbolic(
             state: key,
             value: match super::arithmetic::owned_copy(exec, &solution.values[*state]) {
                 Ok(value) => value,
-                Err(error) => return document_failure(arithmetic_error(error), request.subject, exec),
+                Err(error) => {
+                    return document_failure(arithmetic_error(error), request.subject, exec)
+                }
             },
         });
     }
@@ -335,7 +337,9 @@ pub(super) fn run<'i>(
     };
     let checker = match checker {
         Some(Ok(checker)) => checker,
-        Some(Err(failure)) => return build_refusal(ProductRefusal::Admission(failure), subject, exec),
+        Some(Err(failure)) => {
+            return build_refusal(ProductRefusal::Admission(failure), subject, exec)
+        }
         None => return broken(),
     };
     let timed = match fsl_eval::simulation::model::TimedSystem::for_subject(
@@ -443,7 +447,9 @@ pub(super) fn run<'i>(
     if !activated {
         let identity = match crate::engine_kernel::claim_identity::claim_identity(claim) {
             Ok(identity) => identity,
-            Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim), exec),
+            Err(error) => {
+                return graph_failure_at_claim(error, &limits, subject, Some(claim), exec)
+            }
         };
         let binding = match claim_binding(&system, claim, exec) {
             Ok(binding) => binding,
@@ -502,6 +508,7 @@ pub(super) fn run<'i>(
             subject,
             &system,
             cancel,
+            exec,
         );
     }
     if let Some(super::timed_route::TimedRoute::RegionNotBuilt(cause)) = route {
@@ -669,7 +676,11 @@ pub(super) fn run<'i>(
     let binding = match claim_binding(&system, claim, exec) {
         Ok(binding) => binding,
         Err(error) => {
-            return document_failure(super::reward_admission::claim_subject_error(error), subject, exec)
+            return document_failure(
+                super::reward_admission::claim_subject_error(error),
+                subject,
+                exec,
+            )
         }
     };
     let mut certificate = match certificate_of(
@@ -764,6 +775,7 @@ pub(super) fn run<'i>(
         subject,
         &system,
         cancel,
+        exec,
     )
 }
 
@@ -794,7 +806,11 @@ fn route_configuration(
             ));
         }
         Some(super::timed_route::TimedRoute::Stopped(ProductStop::Cancelled(cause))) => {
-            return Err(settled(ExactProbBuildIssue::Cancelled(cause), subject, exec));
+            return Err(settled(
+                ExactProbBuildIssue::Cancelled(cause),
+                subject,
+                exec,
+            ));
         }
         _ => {}
     }

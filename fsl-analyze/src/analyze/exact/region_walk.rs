@@ -451,10 +451,13 @@ impl Walk {
             };
             caps.push(*cap);
         }
-        let enabled = system
+        let enabled = match system
             .actions(source, &mut exec.ctx_mut())
             .map_err(WalkFailure::Expansion)?
-            .map_err(WalkFailure::Expansion)?;
+        {
+            Ok(enabled) => enabled,
+            Err(_) => return Ok(None),
+        };
         let mut max_draw = 0;
         for action in enabled {
             let distribution = system.input().probabilistic.delays().iter().find(|delay| {
