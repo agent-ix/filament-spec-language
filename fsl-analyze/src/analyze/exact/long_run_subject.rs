@@ -11,7 +11,6 @@ use filament_checked::model::task::Workload;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::Cancel;
 use fsl_eval::simulation::model::ModelSystem;
-use fsl_eval::context::EvalContext;
 use fsl_replay::{
     ClaimBinding, ProbabilityDocumentError, ProbabilityDocumentLimits, ProbabilityRewardObjective,
 };
@@ -51,8 +50,7 @@ fn long_run_subject<'a>(
     claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &mut EvalContext<'_>,
-    storage: &mut u64,
+    exec: &ItemExec<'_>,
 ) -> Result<LongRunSubject<'a>, ProbabilityDocumentError> {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
     let ProbForm::LongRunFraction { weight, .. } = &claim.form() else {
@@ -62,7 +60,7 @@ fn long_run_subject<'a>(
         fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity()),
         Some(TemporalProfile::InfiniteTrace | TemporalProfile::EventPositionFalseExtension)
     ) || !matches!(
-        TimedSystem::for_subject(system, claim.subject(), exec),
+        TimedSystem::for_subject(system, claim.subject(), &exec.ctx()),
         Err(TimedSubjectRefusal::NoTimedModel { .. })
     ) {
         return Err(ProbabilityDocumentError::Unsupported);
@@ -77,7 +75,7 @@ fn long_run_subject<'a>(
     let fairness = if claim.fairness().is_empty() {
         Vec::new()
     } else {
-        super::fairness_records::fair_records(system, claim, limits, cancel, exec, storage)?
+        super::fairness_records::fair_records(system, claim, limits, cancel, exec)?
     };
     let weight = match weight {
         // Delay weighting reads a timed subject, which the guard above refused.

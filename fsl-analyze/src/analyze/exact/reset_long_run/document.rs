@@ -69,12 +69,10 @@ pub(super) fn document(
                 })
                 .collect::<Result<Vec<_>, ProbabilityDocumentError>>()?;
             sort(&mut bias, |row| &row.state, candidate.cancel)?;
-            let first = bias
-                .first()
-                .ok_or(ProbabilityDocumentError::Malformed)?;
+            let first = bias.first().ok_or(ProbabilityDocumentError::Malformed)?;
             let first_state = first.state.clone();
-            let first_value = super::arithmetic::owned_copy(exec, &first.value)
-                .map_err(arithmetic_error)?;
+            let first_value =
+                super::arithmetic::owned_copy(exec, &first.value).map_err(arithmetic_error)?;
             for row in &mut bias {
                 let difference = super::arithmetic::sub(exec, &row.value, &first_value)
                     .map_err(arithmetic_error)?;
