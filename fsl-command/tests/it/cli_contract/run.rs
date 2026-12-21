@@ -168,28 +168,6 @@ fn canonical_run_values_refuse_legacy_and_malformed_inputs() {
     assert_eq!(plain(&path).exit, 20);
 }
 
-/// A value-only call has no model work to charge, even when its result is
-/// emitted through the borrowed canonical writer.
-#[test]
-#[trace("FR-650-AC-23")]
-fn canonical_run_without_models_preserves_zero_model_work_limit() {
-    let (_case, path) = remaining();
-    let limits = std::collections::BTreeMap::from([(fsl_foundation::Setting::ModelWorkUnits, 0)]);
-    let outcome = run(
-        &path,
-        RunLimits::default(),
-        &RequestOverrides {
-            limits: Some(&limits),
-            ..RequestOverrides::default()
-        },
-    );
-    let document = outcome.expect("execute", "success", 0);
-    assert_eq!(
-        document["result"]["value"],
-        json!({"type":"integer","value":"12"})
-    );
-}
-
 /// Native selections retain their index and order through the owned runner.
 #[test]
 #[trace("FSpec-FR-550-AC-3", "FR-651-AC-1")]
@@ -487,7 +465,7 @@ fn canonical_run_package_reference_roundtrip_uses_retained_snapshot_owners() {
     compile.as_object_mut().unwrap().remove("call");
     compile["output"] = json!({"package":"package.json"});
     compile["handoff"] = json!({"directory":"handoff","package_name":"canonical-world",
-        "native_join":{"work_units":1_000_000,"storage":16_777_216}});
+        "native_join":{"storage":16_777_216}});
     fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&case.json(
         "compile.json",
         &json!({

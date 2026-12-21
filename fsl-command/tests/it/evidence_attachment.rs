@@ -193,14 +193,13 @@ fn check(
     bytes: &[u8],
     originals: &[RecordingAttachment<'_>],
 ) -> Result<EvidenceAttachmentResult, EvidenceAttachmentError> {
-    check_with(bytes, originals, 1 << 24, 1 << 24, 1 << 24, &Cancel::new())
+    check_with(bytes, originals, 1 << 24, 1 << 24, &Cancel::new())
 }
 
 fn check_with(
     bytes: &[u8],
     originals: &[RecordingAttachment<'_>],
     graph_storage: u64,
-    output_work: u64,
     output_bytes: u64,
     cancel: &Cancel,
 ) -> Result<EvidenceAttachmentResult, EvidenceAttachmentError> {
@@ -214,7 +213,6 @@ fn check_with(
             bounds: &bounds,
             storage: &storage,
             output: &mut OutputAdmission::new(OutputAdmissionLimits {
-                work_units: output_work,
                 output_bytes,
             }),
             max_input_bytes: 1 << 20,
@@ -493,7 +491,6 @@ fn graph_denial_moves_caller_sized_document_identity() {
             storage: &storage,
             max_input_bytes: 1024,
             output: &mut OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 0,
                 output_bytes: 0,
             }),
         },
@@ -533,7 +530,6 @@ fn graph_funds_dynamic_refusal_pointer_before_materialization() {
                 storage: &storage,
                 max_input_bytes: 1 << 16,
                 output: &mut OutputAdmission::new(OutputAdmissionLimits {
-                    work_units: 1 << 20,
                     output_bytes: 1 << 20,
                 }),
             },
@@ -632,7 +628,6 @@ fn strict_document_admission_and_effective_graph_budgets() {
             if fail == "graph" { 0 } else { 1 << 20 },
         );
         let mut output = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 1 << 20,
             output_bytes: if fail == "output" { 0 } else { 1 << 20 },
         });
         let result = attach_evidence(
