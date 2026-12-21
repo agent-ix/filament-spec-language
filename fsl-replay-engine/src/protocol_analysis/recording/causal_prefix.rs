@@ -876,11 +876,6 @@ mod funded_causal_prefix_tests {
         assert_eq!(order, vec![2, 3, 0, 1, 4, 5]);
     }
 
-    #[test]
-    #[trace("FR-895-AC-57", "FR-895-AC-58")]
-    #[ignore = "QSL-4939: section 7 removes native join work-charge denial state"]
-    fn original_first_denial_stops_causal_scratch_before_reserve_even_after_cancel() {
-    }
 }
 
 #[cfg(test)]

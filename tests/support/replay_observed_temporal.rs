@@ -14,7 +14,6 @@ use fsl_replay_certificate_check::execute::recompile::{
 };
 use fsl_replay_certificate_check::execute::refusal::ReplayRefusal;
 use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
-use fsl_replay_engine::execute::{replay, ReplayJob, ReplayRoute};
 use fsl_semantics::model::observation::DocumentRef;
 use std::collections::BTreeMap;
 const OPERATIONS: &[&str] = &["noop"];
@@ -52,26 +51,11 @@ pub(crate) fn replay_observed(
         wire,
         temporal_selections,
     } = input;
-    let packages = crate::replay_packages::package_input_for_wire(&wire);
-    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-            output_bytes: u64::MAX,
-        },
-    );
-    let cancel = filament_exact::Cancel::new();
-    replay(ReplayJob {
-        route: ReplayRoute::Source {
-            temporal_selections: &temporal_selections,
-        },
-        ..ReplayJob::new(
-            fsl_replay_certificate_check::request::decoder::decode(wire, replay_limits),
-            &packages,
-            replay_limits,
-            &cancel,
-            &mut output_owner,
-        )
-    })
+    crate::replay_packages::replay_with_temporal_selections(
+        wire,
+        replay_limits,
+        &temporal_selections,
+    )
 }
 pub(crate) fn observed_replay_request(
     name: &str,

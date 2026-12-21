@@ -8504,8 +8504,7 @@ mod tests {
         };
         let mut owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: 256,
-                output_bytes: 32_768,
+                projected_nodes: 256,
             },
         );
         let bounds = fsl_replay_spine::route::test_bounds();
@@ -8524,9 +8523,12 @@ mod tests {
             value_path: None,
             source: Some(Box::new(cause)),
         };
-        let document =
-            OutcomeDocument::from_call(&mut CallOutcome::FamilyIncomplete(cause), Some(&mut owner))
-                .expect("the semantic incomplete cause serializes");
+        let limits = WireLimits::new(&bounds, &storage);
+        let document = OutcomeDocument::from_call(
+            &mut CallOutcome::FamilyIncomplete(cause),
+            Some((&mut owner, &limits)),
+        )
+        .expect("the semantic incomplete cause serializes");
         let wire = result_value_of(&document);
 
         assert_eq!(wire["kind"], "incomplete");
@@ -8566,41 +8568,43 @@ mod tests {
     #[trace("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
     #[test]
     fn funded_terminal_projection_preserves_shared_wire_and_refusal_boundary() {
-        use std::sync::Arc;
+        use filament_exact::{PhysicalStop, StorageBudget, StorageClass};
+        use fsl_replay_base::proof_result::RetainedOutput;
+        use fsl_replay_base::test_support::fixture_bounds;
 
         let make = || IncompleteCause::TimedOut;
+        let storage = StorageBudget::new(StorageClass::Retained, 4096);
+        let limits = WireLimits::new(fixture_bounds(), &storage);
         let owned =
             fsl_replay_base::proof_result::TerminalRecord::from_value(RequestIndex::new(0), TerminalValue::Incomplete(make()));
         let shared = fsl_replay_base::proof_result::TerminalRecord::from_value(
             RequestIndex::new(0),
-            TerminalValue::IncompleteShared(Arc::new(make())),
+            TerminalValue::IncompleteShared(
+                RetainedOutput::admit(make(), limits.bounds, limits.storage).unwrap(),
+            ),
         );
         let mut owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: 16,
-                output_bytes: 4096,
+                projected_nodes: 16,
             },
         );
-        let owned_wire = OutcomeItem::wire_from_terminal_using(&owned, &mut owner)
+        let retained = storage.live();
+        let owned_wire = OutcomeItem::wire_from_terminal_using(&owned, &mut owner, &limits)
             .expect("funded owned terminal projection");
-        let shared_wire = OutcomeItem::wire_from_terminal_using(&shared, &mut owner)
+        let shared_wire = OutcomeItem::wire_from_terminal_using(&shared, &mut owner, &limits)
             .expect("funded shared terminal projection");
         assert_eq!(owned_wire, shared_wire);
-        assert!(owner.output_bytes() > 0);
+        assert_eq!(storage.live(), retained);
 
-        let mut refusing = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: 16,
-                output_bytes: 0,
-            },
-        );
+        let refusing = StorageBudget::new(StorageClass::Retained, 0);
+        let refusing_limits = WireLimits::new(fixture_bounds(), &refusing);
         assert!(matches!(
-            OutcomeItem::wire_from_terminal_using(&owned, &mut refusing),
-            Err(fsl_replay_base::result::CauseCodecError::OutputAdmission(
-                fsl_foundation::budget::OutputAdmissionFailure::OutputBytes { consumed: 0, .. }
-            ))
+            OutcomeItem::wire_from_terminal_using(&owned, &mut owner, &refusing_limits),
+            Err(CauseCodecError::Stopped(Stop::Physical(
+                PhysicalStop::WorkspaceLimit { bound: 0, .. }
+            )))
         ));
-        assert_eq!(refusing.output_bytes(), 0);
+        assert_eq!(refusing.live(), 0);
     }
 
     #[trace("TC-770", "FR-286-AC-5", "FR-100-AC-10")]
@@ -9084,12 +9088,14 @@ mod tests {
         };
         let mut owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: 256,
-                output_bytes: 4096,
+                projected_nodes: 256,
             },
         );
         assert!(matches!(
-            OutcomeDocument::from_call(&mut CallOutcome::FamilyIncomplete(cause), Some(&mut owner)),
+            OutcomeDocument::from_call(
+                &mut CallOutcome::FamilyIncomplete(cause),
+                Some((&mut owner, &writer_wire_limits())),
+            ),
             Err(
                 fsl_replay_base::result::CauseCodecError::IncompleteProjection(
                     IncompleteProjectionState::Unavailable
@@ -9180,17 +9186,12 @@ mod tests {
     fn retained_locus(
         at: CertificateLocus,
     ) -> fsl_replay_base::proof_result::SharedCertificateLocus {
-        let mut owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: 1,
-                output_bytes: u64::try_from(
-                    fsl_replay_base::proof_result::SharedCertificateLocus::fixture_retained_bytes(),
-                )
-                .expect("one retained point fits the fixture budget"),
-            },
-        );
-        fsl_replay_base::proof_result::SharedCertificateLocus::try_new(at, &mut owner)
-            .expect("the fixture funds its original locus")
+        fsl_replay_base::proof_result::SharedCertificateLocus::try_new(
+            at,
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("the fixture funds its original locus")
     }
 
     /// FR-628-AC-4: a claim-level state-graph record preserves its selected
@@ -10198,12 +10199,6 @@ mod tests {
             .value_parity
             .expect("an integer value claim")
             .obligation_identity;
-        let mut output = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: u64::MAX,
-                output_bytes: u64::MAX,
-            },
-        );
         let report = fsl_replay_engine::execute::replay_value_parity(
             wire,
             compiled.models.packages(),
@@ -10214,7 +10209,6 @@ mod tests {
             },
             ReplayLimits::default(),
             &Cancel::new(),
-            &mut output,
         );
         assert!(
             matches!(
@@ -10891,23 +10885,23 @@ mod tests {
         use fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure;
         for (failure, setting, kind, actual) in [
             (
-                OutputAdmissionFailure::Work {
+                OutputAdmissionFailure::ProjectedNodes {
                     limit: 13,
                     consumed: 11,
                     requested: 3,
                 },
-                "accounting.work_units",
-                "work-budget-exceeded",
+                "output.projected_nodes",
+                "node-count-exceeded",
                 "14",
             ),
             (
-                OutputAdmissionFailure::OutputBytes {
+                OutputAdmissionFailure::ProjectedNodes {
                     limit: u64::MAX,
                     consumed: u64::MAX - 1,
                     requested: 2,
                 },
-                "emit.output_bytes",
-                "output-bytes-exceeded",
+                "output.projected_nodes",
+                "node-count-exceeded",
                 "18446744073709551616",
             ),
         ] {
@@ -10923,12 +10917,7 @@ mod tests {
                 let original = refusal.output_admission_failure().expect("original denial");
                 let original_pointer = std::ptr::from_ref(original);
                 let (limit, consumed, requested) = match original {
-                    OutputAdmissionFailure::Work {
-                        limit,
-                        consumed,
-                        requested,
-                    }
-                    | OutputAdmissionFailure::OutputBytes {
+                    OutputAdmissionFailure::ProjectedNodes {
                         limit,
                         consumed,
                         requested,
@@ -10974,8 +10963,7 @@ mod tests {
                 assert_eq!(std::ptr::from_ref(after), original_pointer);
                 assert_eq!(after, &failure);
                 assert!(matches!(after,
-                    OutputAdmissionFailure::Work { requested: actual, .. }
-                    | OutputAdmissionFailure::OutputBytes { requested: actual, .. }
+                    OutputAdmissionFailure::ProjectedNodes { requested: actual, .. }
                     if *actual == requested
                 ));
             }

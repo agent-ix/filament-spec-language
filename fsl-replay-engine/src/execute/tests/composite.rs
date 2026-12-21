@@ -272,23 +272,6 @@ fn tc_906_the_occurrence_limit_stops_the_replay_before_the_call() {
     assert_eq!(raised.category(), Category::Success);
 }
 
-/// FR-098-AC-9 (TC-906): a request whose `work_units` is below the
-/// argument's node count settles the same way, naming `work_units`.
-#[trace("TC-906", "FR-098-AC-9")]
-#[test]
-#[ignore = "QSL-4939: section 7 removes work-unit charge accounting and its pre-call denial record"]
-fn tc_906_the_node_limit_stops_the_replay_before_the_call() {
-}
-
-/// QSL-4939 section 7 removes the `accounting.work_units` override this test
-/// asserted; discrete I2 visit limits are covered by the neighboring test.
-#[trace("TC-921", "FR-255-AC-10")]
-#[test]
-#[ignore = "QSL-4939: section 7 removes evaluator work accounting overrides"]
-fn tc_921_a_stage_limits_counter_entry_sets_the_budget() {
-}
-
-
 const LEAVES: &str = "enum Color { BLUE, GREEN, RED }\n\
      enum Shade { DARK, LIGHT }\n\
      function ec using v(c: Color): Boolean pure { false }\n\
@@ -1023,6 +1006,28 @@ fn tc_1028_another_kind_at_a_native_parameter_is_wrong_value_kind() {
     }
 }
 
+fn compile_admitted_fixture(
+    source: &str,
+) -> fsl_replay_spine::spine::EmittedUnit<fsl_replay_spine::admitted::AdmittedContext> {
+    let exec = fsl_replay_spine::route::route_exec(fsl_replay_base::test_support::fixture_bounds());
+    crate::compile_entry::compile_admitted(
+        fsl_replay_spine::spine::compile::CompileRequest::new(
+            fsl_replay_spine::spine::compile::CompileUnit {
+                source: SourceIdentity::new(AUTHORITY, IDENTITY),
+                package_name: "fixture".to_owned(),
+                path: IDENTITY,
+                bytes: source.as_bytes(),
+            },
+            &Default::default(),
+            &fsl_replay_spine::spine::DependencyInput::default(),
+            fsl_replay_base::limits::spine_limits::StageLimits::default(),
+            ReplayLimits::default(),
+        ),
+        &exec,
+    )
+    .expect("the unit compiles")
+}
+
 /// FR-396-AC-5 (TC-1090): the record and tuple keys `compile_admitted`
 /// returns are the declarations replay converts a witness against. A witness
 /// built from them replays on both arms.
@@ -1034,19 +1039,7 @@ fn admitted_composite_keys_are_the_keys_replay_converts_against() {
          record Holder { flag: Boolean; pair: Pair; }\n\
          function p using v(x: Holder): Boolean pure { x.flag }\n",
     );
-    let admitted = crate::compile_entry::compile_admitted(fsl_replay_spine::spine::compile::CompileRequest::new(
-        fsl_replay_spine::spine::compile::CompileUnit {
-            source: SourceIdentity::new(AUTHORITY, IDENTITY),
-            package_name: "fixture".to_owned(),
-            path: IDENTITY,
-            bytes: fixture.source.as_bytes(),
-        },
-        &Default::default(),
-        &fsl_replay_spine::spine::DependencyInput::default(),
-        fsl_replay_base::limits::spine_limits::StageLimits::default(),
-        ReplayLimits::default(),
-    ), &filament_contract_model::NativeJoinBudget::new(1 << 28, 1 << 28))
-    .expect("the unit compiles");
+    let admitted = compile_admitted_fixture(&fixture.source);
     let find = |name: &str| {
         admitted
             .context()
@@ -1087,19 +1080,7 @@ fn admitted_union_node_is_what_replay_converts_a_union_witness_against() {
          function p using v(x: Shape): Boolean pure \
          { case x { Empty: false; Circle(r): r > 3; } }\n",
     );
-    let admitted = crate::compile_entry::compile_admitted(fsl_replay_spine::spine::compile::CompileRequest::new(
-        fsl_replay_spine::spine::compile::CompileUnit {
-            source: SourceIdentity::new(AUTHORITY, IDENTITY),
-            package_name: "fixture".to_owned(),
-            path: IDENTITY,
-            bytes: fixture.source.as_bytes(),
-        },
-        &Default::default(),
-        &fsl_replay_spine::spine::DependencyInput::default(),
-        fsl_replay_base::limits::spine_limits::StageLimits::default(),
-        ReplayLimits::default(),
-    ), &filament_contract_model::NativeJoinBudget::new(1 << 28, 1 << 28))
-    .expect("the unit compiles");
+    let admitted = compile_admitted_fixture(&fixture.source);
     let shape = admitted
         .context()
         .composites()
@@ -1132,19 +1113,7 @@ fn admitted_unit_ids_are_the_units_replay_converts_against() {
          unit km : Length = rational(1000, 1) * m;\n\
          function p using v(x: Quantity<m>): Boolean pure { false }\n",
     );
-    let admitted = crate::compile_entry::compile_admitted(fsl_replay_spine::spine::compile::CompileRequest::new(
-        fsl_replay_spine::spine::compile::CompileUnit {
-            source: SourceIdentity::new(AUTHORITY, IDENTITY),
-            package_name: "fixture".to_owned(),
-            path: IDENTITY,
-            bytes: fixture.source.as_bytes(),
-        },
-        &Default::default(),
-        &fsl_replay_spine::spine::DependencyInput::default(),
-        fsl_replay_base::limits::spine_limits::StageLimits::default(),
-        ReplayLimits::default(),
-    ), &filament_contract_model::NativeJoinBudget::new(1 << 28, 1 << 28))
-    .expect("the unit compiles");
+    let admitted = compile_admitted_fixture(&fixture.source);
     let unit_id = |name: &str| {
         filament_exact::UnitId::Declared(
             admitted

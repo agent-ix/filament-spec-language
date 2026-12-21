@@ -8246,24 +8246,6 @@ mod tests {
     use super::*;
 
     #[test]
-    #[trace("FR-531-AC-30")]
-    #[ignore = "QSL-4939: section 7 removes native join work-charge accounting"]
-    fn recording_native_work_denial_keeps_original_first_charge_and_locus() {
-    }
-
-    #[test]
-    #[trace("FR-531-AC-30")]
-    #[ignore = "QSL-4939: section 7 removes native join storage-charge diagnostics"]
-    fn recording_native_storage_denial_keeps_original_first_charge_and_locus() {
-    }
-
-    #[test]
-    #[trace("FR-991-AC-4", "FR-531-AC-30")]
-    #[ignore = "QSL-4939: section 7 removes native join charge counters and first-denial records"]
-    fn recording_raw_charge_preserves_large_attempt_and_first_denial() {
-    }
-
-    #[test]
     #[trace("FSpec-FR-520-AC-22", "FSpec-FR-287-AC-1", "FSpec-FR-287-AC-6")]
     fn workflow_key_members_are_closed_nonnull_and_duplicate_rejecting() {
         let key = serde_json::json!({
@@ -9477,13 +9459,73 @@ fn recording_clock_within(
 }
 
 #[cfg(test)]
-mod exact_clock_funding_tests {
+mod exact_clock_stop_tests {
+    use super::*;
+    use filament_exact::{Cancel, CancelCause, LimitKind, PhysicalStop, Stop, StorageClass};
     use ix_trace_rs::trace;
+    use std::error::Error;
 
     #[test]
     #[trace("FR-895-AC-52", "FR-895-AC-58")]
-    #[ignore = "QSL-4939: section 7 removes native join work and storage charge accounting"]
-    fn exact_clock_read_keeps_original_first_work_and_inline_storage_denials() {
+    fn exact_clock_read_preserves_value_storage_and_cancel_stops() {
+        let cancel = Cancel::new();
+        let limits = fsl_replay_spine::route::test_limits();
+        let small_bounds = fsl_replay_spine::route::route_bounds(
+            filament_exact::ValueLimits {
+                integer_bits: 1,
+                ..limits
+            },
+            &cancel,
+        );
+        let small_ctx = fsl_replay_spine::route::route_ctx(&small_bounds, Default::default());
+        let bounds = fsl_replay_spine::route::route_bounds(limits, &cancel);
+        let short_ctx = fsl_replay_spine::route::route_ctx(
+            &bounds,
+            filament_eval::StorageLimits {
+                builder_bytes: 0,
+                ..Default::default()
+            },
+        );
+        let reading = serde_json::json!("1/2");
+        let large_reading = serde_json::json!("100000000000000000000000000000000000000000000001/2");
+        let read = |value, funds: &mut RouteFunds<'_>| {
+            recording_clock_within(
+                Some(value),
+                filament_checked::construct::checked_deadline(0, 1),
+                funds,
+            )
+            .expect_err("a stopped clock read must carry its refusal")
+        };
+        let value_stop = read(&reading, &mut RouteFunds::new(&small_ctx));
+        assert!(matches!(
+            value_stop.native_prefix(),
+            Some(NativeProtocolPrefixRefusal::Stopped {
+                stop: Stop::ValueLimit { limit: LimitKind::IntegerBits, bound: 1, .. },
+                ..
+            })
+        ));
+        let mut short_funds = RouteFunds::new(&short_ctx);
+        let storage_stop = read(&large_reading, &mut short_funds);
+        assert!(matches!(
+            storage_stop.source().and_then(|error| error.downcast_ref::<NativeProtocolPrefixRefusal>()),
+            Some(NativeProtocolPrefixRefusal::Stopped {
+                stop: Stop::Physical(PhysicalStop::WorkspaceLimit {
+                    class: StorageClass::Builder,
+                    bound: 0,
+                    ..
+                }),
+                ..
+            })
+        ));
+        cancel.cancel(CancelCause::Requested);
+        let cancelled = read(&large_reading, &mut short_funds);
+        assert!(matches!(
+            cancelled.native_prefix(),
+            Some(NativeProtocolPrefixRefusal::Stopped {
+                stop: Stop::Cancelled { cause: CancelCause::Requested },
+                ..
+            })
+        ));
     }
 }
 
