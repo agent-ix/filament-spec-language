@@ -116,12 +116,15 @@ pub(super) fn deadlock_item<'a>(
     claim: &OccurrenceKey,
     index: RequestIndex,
     form: &TemporalItem,
-) -> Option<AnalyzeItem<'a>> {
+    exec: &EvalContext<'_>,
+) -> Result<Option<AnalyzeItem<'a>>, Stop> {
     let package = analysis.package;
-    let mut item = deadlock_model_item(analysis, binding, limits, provision, claim, form)?;
+    let Some(mut item) = deadlock_model_item(analysis, binding, limits, provision, claim, form, exec)? else {
+        return Ok(None);
+    };
     item.replay = joined_replay(item.replay, package.checked().terminal_keys());
     let family = claim_family(package, ItemKind::DeadlockFreedom, claim);
-    Some(run_model_item(index, family, item).claimed(claim.clone()))
+    Ok(Some(run_model_item(index, family, item).claimed(claim.clone())))
 }
 
 /// The source route's EN-1 run of the derived deadlock-freedom item anchored
@@ -139,7 +142,8 @@ pub fn deadlock_model_item<'a>(
     provision: &'a SourceProvision,
     claim: &OccurrenceKey,
     form: &TemporalItem,
-) -> Option<ModelItem<'a>> {
+    exec: &EvalContext<'_>,
+) -> Result<Option<ModelItem<'a>>, Stop> {
     let (package, input) = (analysis.package, &analysis.model);
     let input = input.clone();
     let simulation = move |binding: &SubjectBinding<'a>| ModelSimulationRequest {
@@ -178,7 +182,10 @@ pub fn deadlock_model_item<'a>(
     };
     let certificate = CertificateRequest {
         temporal_clock_selections: &[],
-        subject: super::checked_model_subject(&subject(&binding))?,
+        subject: match super::checked_model_subject(&subject(&binding), exec)? {
+            Some(subject) => subject,
+            None => return Ok(None),
+        },
         package_provision: Ok(None),
         item: fsl_replay::CheckItem::DeadlockFreedom,
         smt_encoding: form.smt_encoding.unwrap_or_default(),
@@ -204,7 +211,7 @@ pub fn deadlock_model_item<'a>(
         None,
         None,
     );
-    Some(ModelItem {
+    Ok(Some(ModelItem {
         clocks: fsl_replay::SettlementClockSelection::RetainedNative,
         request,
         stutter_closure: false,
@@ -212,7 +219,7 @@ pub fn deadlock_model_item<'a>(
         engines: limits.engines,
         value: limits.value,
         replay,
-    })
+    }))
 }
 
 /// FR-850, FR-940: the derived deadlock-freedom item anchored at a model

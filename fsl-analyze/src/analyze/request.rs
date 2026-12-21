@@ -1704,7 +1704,7 @@ fn work<'a>(
                 )
                 .unwrap_or_else(absent)
             } else if form.item_kind == ItemKind::DeadlockFreedom {
-                super::derived_item::deadlock_item(
+                match super::derived_item::deadlock_item(
                     analysis,
                     binding,
                     *limits,
@@ -1712,8 +1712,12 @@ fn work<'a>(
                     &item.claim,
                     item.request_index,
                     form,
-                )
-                .unwrap_or_else(absent)
+                    &exec,
+                ) {
+                    Ok(Some(item)) => item,
+                    Ok(None) => absent(),
+                    Err(stop) => stopped(stop, crate::model_check::manifest::BACKEND_ID),
+                }
             } else {
                 absent()
             }
