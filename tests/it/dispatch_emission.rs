@@ -489,18 +489,19 @@ fn producer_dispatch_table_reads_with_ordered_candidate_witnesses() {
         package.resolved_graph().nodes.len(),
         "graph node identities remain unique"
     );
-    let mut without_carrier = wire.clone();
-    without_carrier
+    let mut without_use_locations = wire.clone();
+    without_use_locations["checked_term_data"]
         .as_object_mut()
-        .unwrap()
-        .remove("checked_term_data");
-    let without_carrier_bytes = serde_json::to_vec(&without_carrier).unwrap();
+        .expect("checked-term carrier")
+        .remove("use_locations")
+        .expect("emitted authored-use rows");
+    let without_use_locations_bytes = serde_json::to_vec(&without_use_locations).unwrap();
     // The authored rootCall precondition requires state_condition use rows,
     // independently of the callee functions' body_locations.
     let refusal = match CheckedPackageV2::read(
-        &without_carrier_bytes,
+        &without_use_locations_bytes,
         CheckedPackageReadLimits::bounded(),
-        &evidence(&without_carrier),
+        &evidence(&without_use_locations),
     ) {
         CheckedPackageV2ReadResult::Refused(refusal) => refusal,
         other => panic!("missing authored consuming-use coverage must refuse: {other:?}"),
