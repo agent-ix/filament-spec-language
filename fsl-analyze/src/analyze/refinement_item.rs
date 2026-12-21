@@ -70,7 +70,7 @@ pub(super) fn refinement_item<'a>(
     limits: AnalyzeLimits,
     claim: &OccurrenceKey,
     index: RequestIndex,
-    form: &TemporalItem,
+    form: &'a TemporalItem,
 ) -> Option<AnalyzeItem<'a>> {
     let (package, input) = (analysis.package, &analysis.model);
     let refinement = refinement_at(package, claim)?;
@@ -190,6 +190,17 @@ fn run(
         Ok(())
     });
     let report = (|| {
+        let proof_bounds = form
+            .proof_bounds
+            .iter()
+            .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
+            .collect::<Result<Vec<_>, _>>();
+        let proof_bounds = match proof_bounds {
+            Ok(bounds) => bounds,
+            Err(stop) => {
+                return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop)))
+            }
+        };
         let concrete_protocol_binding = if let Some(selected) = &form.protocol {
             let (Some(definition), Some(over)) = (
                 concrete.input.protocol_definition(&selected.protocol),
@@ -217,6 +228,15 @@ fn run(
         } else {
             None
         };
+        let proof_bounds = form
+            .proof_bounds
+            .iter()
+            .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
+            .collect::<Result<Vec<_>, _>>();
+        let proof_bounds = match proof_bounds {
+            Ok(proof_bounds) => proof_bounds,
+            Err(stop) => return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop))),
+        };
         let checked = check_refinement_with_accounting(
             RefinementCheckRequest {
                 fingerprint: search.fingerprint,
@@ -224,7 +244,7 @@ fn run(
                 refinement,
                 concrete: ModelSubject {
                     simulation: concrete.clone(),
-                    proof_bounds: form.proof_bounds.clone(),
+                    proof_bounds,
                 },
                 abstract_package: package,
                 abstract_initial: abstract_initial.clone(),
@@ -234,9 +254,8 @@ fn run(
                 limits: form.limits,
                 retained: Some(&retained),
             },
-            cancel,
-            &mut exec,
             &mut accounting,
+            &mut exec,
         );
         let outcome = match checked {
             Ok(outcome) => outcome,
@@ -250,7 +269,18 @@ fn run(
             Err(refusal) => return Ok(EngineReport::Refused(model_refusal(refusal))),
         };
         // The checker reads the concrete subject's model input from its package.
-        let Some(mut checked) = super::checked_subject(concrete, form.proof_bounds.clone()) else {
+        let proof_bounds = form
+            .proof_bounds
+            .iter()
+            .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
+            .collect::<Result<Vec<_>, _>>();
+        let proof_bounds = match proof_bounds {
+            Ok(bounds) => bounds,
+            Err(stop) => {
+                return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop)))
+            }
+        };
+        let Some(mut checked) = super::checked_subject(concrete, proof_bounds) else {
             return Ok(EngineReport::Refused(super::Refusal::Failed(
                 super::items::BROKEN,
             )));
@@ -274,7 +304,7 @@ fn run(
         // the abstract image of each of its positions.
         let mut steps = None;
         let mut output = Ok(None);
-        let settled = match settle_refinement(outcome, &replay_request, output_owner) {
+        let settled = match settle_refinement(outcome, &replay_request, output_owner, &mut exec) {
             Ok(settled) => settled,
             Err(stop) => return Ok(EngineReport::Refused(model_settlement_refusal(stop)?)),
         };
@@ -285,14 +315,16 @@ fn run(
             if let RefinementTraceSettlement::Reproduced { mapped, .. } =
                 replayed.borrowed_settlement()
             {
-                let visit = |systems: RefinementSystems<'_>| {
-                    steps = Some(counterexample_steps(refinement, &systems, mapped, &exec)?);
+                let visit =
+                    |systems: RefinementSystems<'_>,
+                     exec: &mut fsl_eval::context::EvalContext<'_>| {
+                    steps = Some(counterexample_steps(refinement, &systems, mapped, exec)?);
                     output = super::reference_output::refinement(
                         &systems,
                         payload,
                         steps.as_ref(),
                         claim,
-                        &exec,
+                        exec,
                     );
                     Ok::<_, fsl_replay::ReplayRefusal>(())
                 };
@@ -307,6 +339,7 @@ fn run(
                             replay_request.subject.abstract_protocol_binding.as_ref(),
                         ),
                         (form.limits.limits.max_states, None),
+                        &mut exec,
                         visit,
                     )
                     .map_err(|error| {
@@ -445,6 +478,8 @@ impl<'a> PackageRefinementSubject<'a> {
     pub(super) fn bind_abstract_protocol(
         &self,
         form: &mut TemporalItem,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<(), AbstractMember> {
         use fsl_package::protocol_view::ProtocolRoleModel;
         use fsl_replay::RefinementRead;
@@ -493,9 +528,11 @@ impl<'a> PackageRefinementSubject<'a> {
                                 selected.selection != identity
                             }
                             ProtocolRoleModel::Type(model) => {
-                                owner.protocol_role_model(model).map_or(true, |identity| {
+                                owner
+                                    .protocol_role_model(model, bounds, storage)
+                                    .map_or(true, |identity| {
                                     identity.original().package() != selected.selection
-                                })
+                                    })
                             }
                         }
                 })
@@ -543,6 +580,8 @@ impl<'a> PackageRefinementSubject<'a> {
         binding: SubjectBinding<'a>,
         limits: AnalyzeLimits,
         claim: OccurrenceKey,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Self, fsl_replay::PackageRefinementRefusal> {
         use fsl_package::AnalysisView;
         let view = input
@@ -554,6 +593,8 @@ impl<'a> PackageRefinementSubject<'a> {
             input.package(),
             input,
             fsl_replay::OpenArgumentRows::Refuse,
+            bounds,
+            storage,
         )?;
         Ok(Self {
             input,

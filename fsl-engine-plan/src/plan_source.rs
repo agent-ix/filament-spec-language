@@ -185,8 +185,9 @@ pub trait PlanOperations<R> {
     fn timed_region_stop(
         &self,
         original: PlanRegionFailure,
+        ctx: &EvalContext<'_>,
     ) -> PlanStopCause<Self::Stop, Self::Retained> {
-        self.stop_cause(self.timed_read_stop(original))
+        self.stop_cause(self.timed_read_stop(original), ctx)
     }
     /// Move the original native region stop into this owner's evaluator stop.
     fn timed_read_stop(&self, original: PlanRegionFailure) -> Self::Stop;
@@ -335,8 +336,12 @@ pub trait PlanOperations<R> {
         ctx: &mut EvalContext<'_>,
         prefix: PlanPrefix<'_, Self::Step>,
     ) -> Result<ObjectiveEvaluation, Self::Stop>;
-    /// Wrap an ordinary native invocation.
-    fn wrap_transition(&self, invocation: ModelTransition) -> Self::Step;
+    /// Wrap an ordinary native invocation under the route's live context.
+    fn wrap_transition(
+        &self,
+        invocation: ModelTransition,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Self::Step, Self::Stop>;
     /// Retain a completed invocation on the original session.
     fn retain_native_step(
         &self,
@@ -368,7 +373,7 @@ pub trait PlanOperations<R> {
     /// Move an original step into neutral certificate data.
     fn certificate_step(&self, step: Self::Step) -> CertificateStep;
     /// Construct the original named accounting stop.
-    fn accounting_stop(&self, counter: &'static str, value: u64) -> Self::Stop;
+    fn accounting_stop(&self, record: fsl_foundation::stop_record::StopRecord) -> Self::Stop;
     /// Construct the original retained rule stop.
     fn retained_rule_stop(&self, source: Self::Retained) -> Self::Stop;
     /// Validate the original semantic variant, returning others intact.
@@ -377,5 +382,9 @@ pub trait PlanOperations<R> {
         source: SharedClauseOutcome,
     ) -> Result<Self::Retained, SharedClauseOutcome>;
     /// Translate the original rule stop into a producer outcome.
-    fn stop_cause(&self, stop: Self::Stop) -> PlanStopCause<Self::Stop, Self::Retained>;
+    fn stop_cause(
+        &self,
+        stop: Self::Stop,
+        ctx: &EvalContext<'_>,
+    ) -> PlanStopCause<Self::Stop, Self::Retained>;
 }

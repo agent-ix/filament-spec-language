@@ -7,7 +7,7 @@ use super::*;
 use filament_eval::{
     ExecutionBackendChoice, UnsupportedCause, UnsupportedEntry, UntranslatableConstruct,
 };
-use filament_exact::{Cancel, CancelCause, Meter, ScalarLimits};
+use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
 use fsl_eval::execution::{
     execute, CallLimits, EntrySelection, ExecuteLimits, ExecuteRequest, ExecuteSelection,
@@ -17,10 +17,12 @@ use fsl_eval::execution::{
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_semantics::model::observation::{AdmittedObservations, ObservationLimits, Provisions};
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 fn name(clause: &str) -> QualifiedName {
-    QualifiedName::unqualified(clause).expect("an identifier")
+    let fixture = FixtureContext::new();
+    QualifiedName::unqualified(clause, fixture.bounds(), fixture.storage()).expect("an identifier")
 }
 
 /// The observations FR-106 admits for `clause` from a current snapshot with
@@ -40,6 +42,8 @@ fn admitted(
             .expect("a document names itself"),
         bytes,
     );
+    let fixture = FixtureContext::new();
+    let context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
     let graph = compiled.package.checker_record();
     admit_clause_observations(
         graph,
@@ -47,14 +51,14 @@ fn admitted(
             .checked()
             .state_clause(clause)
             .expect("the clause is declared"),
-        &packages,
-        SpineLimits::default().model,
-        &Provisions {
-            snapshots: &snapshots,
-            invocations: &snapshots,
+        fsl_replay_clause::spine::clause::ObservationSources {
+            packages: &packages,
+            model_limits: SpineLimits::default().model,
+            provisions: &Provisions { snapshots: &snapshots, invocations: &snapshots },
+            observation_limits: ObservationLimits::default(),
         },
         &config_version_current_selection(clause, label, "child"),
-        ObservationLimits::default(),
+        &context,
     )
     .expect("FR-106 admits the snapshot")
 }
@@ -70,10 +74,6 @@ fn compiled() -> ComposedUnit {
         SpineLimits::default(),
     )
     .expect("the ConfigVersion unit compiles")
-}
-
-fn accounting() -> ScalarLimits {
-    default_accounting(1_000_000)
 }
 
 fn limits() -> ExecuteLimits {
@@ -100,10 +100,11 @@ fn reference(
     clause: &str,
     input: &AdmittedObservations,
 ) -> Result<filament_eval::Evaluation, CallFailure> {
-    let mut meter = Meter::new(accounting());
+    let fixture = FixtureContext::new();
+    let mut context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
     compiled
         .package
-        .evaluate_clause(&name(clause), input, &mut meter)
+        .evaluate_clause(&name(clause), input, &mut context)
         .map(|clause| clause.evaluation)
 }
 
@@ -120,18 +121,20 @@ fn execute_a_clause_returns_what_evaluate_clause_returns() {
     let compiled = compiled();
     for (root, healthy) in [(1, true), (3, false)] {
         let input = admitted(&compiled, "ParentOrder", root, 2);
+        let expected = reference(&compiled, "ParentOrder", &input);
+        let fixture = FixtureContext::new();
+        let mut context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
         let through = execute(
             &compiled.package,
-            &clause_request("ParentOrder", input.clone()),
+            &clause_request("ParentOrder", input),
             &SuppliedBackends::default(),
             &limits(),
-            &mut filament_exact::Meter::new(accounting()),
+            &mut context,
             &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
                 .expect("existing supplied limits initialize"),
             &cancel,
         )
         .map(|executed| executed.evaluation);
-        let expected = reference(&compiled, "ParentOrder", &input);
         assert_eq!(format!("{through:?}"), format!("{expected:?}"), "{root}");
         let value = boolean_outcome(through.expect("the clause evaluates"));
         assert_eq!(value, healthy);
@@ -164,15 +167,18 @@ fn the_interpreter_evaluates_a_prepared_clause() {
     assert!(prepared.unsupported().is_empty());
     for root in [1, 3] {
         let input = admitted(&compiled, "ParentOrder", root, 2);
-        let mut meter = Meter::new(accounting());
-        let evaluated = prepared.evaluate(&name("ParentOrder"), &input, &mut meter, &Cancel::new());
+        let fixture = FixtureContext::new();
+        let mut context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
+        let evaluated = prepared.evaluate(&name("ParentOrder"), &input, &mut context, &Cancel::new());
         let expected = reference(&compiled, "ParentOrder", &input);
         assert_eq!(format!("{evaluated:?}"), format!("{expected:?}"));
     }
     let other = admitted(&compiled, "NoCycle", 1, 2);
-    let mut meter = Meter::new(accounting());
+    let expected = reference(&compiled, "ParentOrder", &other);
+    let fixture = FixtureContext::new();
+    let mut context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
     let mismatch = prepared
-        .evaluate(&name("ParentOrder"), &other, &mut meter, &Cancel::new())
+        .evaluate(&name("ParentOrder"), &other, &mut context, &Cancel::new())
         .expect_err("observations admitted for another clause");
     assert!(
         matches!(
@@ -185,7 +191,7 @@ fn the_interpreter_evaluates_a_prepared_clause() {
         format!("{mismatch:?}"),
         format!(
             "{:?}",
-            reference(&compiled, "ParentOrder", &other).unwrap_err()
+            expected.unwrap_err()
         )
     );
 }
@@ -208,10 +214,11 @@ fn a_cancelled_handle_stops_evaluate() {
         .expect("prepares");
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
-    let mut meter = Meter::new(accounting());
+    let fixture = FixtureContext::new();
+    let mut context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
     assert_eq!(
         prepared
-            .evaluate(&name("ParentOrder"), &input, &mut meter, &cancel)
+            .evaluate(&name("ParentOrder"), &input, &mut context, &cancel)
             .expect_err("cancelled"),
         CallFailure::Cancelled(CancelCause::Requested)
     );
@@ -233,6 +240,27 @@ fn a_cancelled_handle_stops_evaluate() {
 struct Refuses;
 
 struct RefusesPrepared(Vec<(EntrySelection, UnsupportedEntry)>);
+
+fn copy_unsupported(entry: &UnsupportedEntry) -> UnsupportedEntry {
+    UnsupportedEntry {
+        backend: entry.backend,
+        cause: match &entry.cause {
+            UnsupportedCause::NotSupplied => UnsupportedCause::NotSupplied,
+            UnsupportedCause::EnvironmentRefused(refusal) => UnsupportedCause::EnvironmentRefused(*refusal),
+            UnsupportedCause::Untranslatable { construct, location } => UnsupportedCause::Untranslatable {
+                construct: match construct {
+                    UntranslatableConstruct::ExpressionForm(name) => UntranslatableConstruct::ExpressionForm(name.clone()),
+                    UntranslatableConstruct::Operation(operation) => UntranslatableConstruct::Operation(operation.clone()),
+                    UntranslatableConstruct::ValueType(value_type) => {
+                        let fixture = FixtureContext::new();
+                        UntranslatableConstruct::ValueType(Box::new(value_type.checked_copy(fixture.bounds(), fixture.storage()).expect("fixture value type copy")))
+                    },
+                },
+                location: location.clone(),
+            },
+        },
+    }
+}
 
 impl ExecutionBackend for Refuses {
     fn backend_kind(&self) -> filament_eval::ExecutionBackendChoice {
@@ -277,7 +305,7 @@ impl PreparedEntries for RefusesPrepared {
         &self.0
     }
 
-    fn call(&self, _request: PreparedCall<'_>) -> Result<filament_eval::Evaluation, CallFailure> {
+    fn call(&self, _request: PreparedCall<'_, '_>) -> Result<filament_eval::Evaluation, CallFailure> {
         unreachable!("only clauses are selected")
     }
 
@@ -285,7 +313,7 @@ impl PreparedEntries for RefusesPrepared {
         &self,
         clause: &QualifiedName,
         _input: &AdmittedObservations,
-        _meter: &mut Meter,
+        _context: &mut fsl_eval::context::EvalContext<'_>,
         _cancel: &Cancel,
     ) -> Result<filament_eval::Evaluation, CallFailure> {
         let entry = self
@@ -293,7 +321,7 @@ impl PreparedEntries for RefusesPrepared {
             .iter()
             .find(|(listed, _)| listed.name() == Some(clause))
             .expect("the clause was selected");
-        Err(CallFailure::Unsupported(entry.1.clone()))
+        Err(CallFailure::Unsupported(copy_unsupported(&entry.1)))
     }
 
     fn evaluate_expression(
@@ -302,7 +330,7 @@ impl PreparedEntries for RefusesPrepared {
         _arguments: &[Value],
         _environment: &ObjectEnvironment,
         _limits: &CallLimits,
-        _meter: &mut Meter,
+        _context: &mut fsl_eval::context::EvalContext<'_>,
         _cancel: &Cancel,
     ) -> Result<filament_eval::Evaluation, CallFailure> {
         unreachable!("only clauses are selected")
@@ -320,6 +348,8 @@ fn a_clause_the_backend_lists_unsupported_is_returned() {
     let jit = Refuses;
     let mut request = clause_request("ParentOrder", input);
     request.backend = ExecutionBackendChoice::Jit;
+    let fixture = FixtureContext::new();
+    let mut context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
     let failure = execute(
         &compiled.package,
         &request,
@@ -328,7 +358,7 @@ fn a_clause_the_backend_lists_unsupported_is_returned() {
             jit: Some(&jit),
         },
         &limits(),
-        &mut filament_exact::Meter::new(accounting()),
+        &mut context,
         &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
             .expect("existing supplied limits initialize"),
         &cancel,

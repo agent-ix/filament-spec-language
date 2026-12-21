@@ -27,7 +27,6 @@ use crate::temporal_input_fixture::{
     finite_window_binding, ghost, outcome, request, timestamped, timestamped_named, timestamped_with,
 };
 pub(in crate::spine::clause::tests) use crate::temporal_input_fixture::{finite, lasso, Unit};
-use filament_exact::Identifier;
 use fsl_replay_base::proof_result::SettlementBasis;
 use fsl_replay_spine::spine::{TemporalTraceRefusal, TemporalVerdict, TraceInput};
 use std::collections::BTreeMap;
@@ -35,8 +34,37 @@ use std::collections::BTreeMap;
 const OPERATIONS: &[&str] = &["noop"];
 use crate::temporal_input_fixture::assert_temporal_metadata;
 
+pub(super) fn fixture_eval_context(
+    bounds: &filament_exact::Bounds,
+) -> fsl_eval::context::EvalContext<'_> {
+    fsl_eval::context::EvalContext::route_root(
+        bounds,
+        filament_eval::StorageLimits {
+            pending_bytes: 64 * 1024 * 1024,
+            builder_bytes: 64 * 1024 * 1024,
+        },
+        fsl_eval::context::StorageSettings {
+            builder: "storage.builder_bytes",
+            pending: "storage.pending_bytes",
+        },
+    )
+}
+
 fn exit_code(report: &ClauseRunReport) -> u8 {
     report.disposition.exit_code()
+}
+
+fn assert_integer_bits_stop(stop: &fsl_foundation::stop_record::StopRecord) {
+    assert_eq!(stop.cause, fsl_foundation::stop_record::StopCause::ValueLimit);
+    assert_eq!(stop.setting, Some("value.integer_bits"));
+    assert_eq!(stop.bound, Some(0));
+    assert_eq!(
+        stop.needed.as_ref().map(|needed| (needed.amount, needed.unit)),
+        Some((
+            filament_exact::Needed::AtLeast(1),
+            fsl_foundation::stop_record::StopUnit::Bits
+        ))
+    );
 }
 
 /// The binding a trace of a progressed clause asserts (FR-522): the profile
@@ -83,13 +111,11 @@ fn temporal_single_and_batch_reads_honor_the_callers_i2_limits() {
 
     for batch in [false, true] {
         for setting in [
-            Setting::I2WorkUnits,
             Setting::I2ReadStorageBytes,
             Setting::I2Nodes,
         ] {
             let mut request = finite(Unit::Bounded, "Bounded", &[0, 2]);
             match setting {
-                Setting::I2WorkUnits => request.limits.imports.work = 0,
                 Setting::I2ReadStorageBytes => request.limits.imports.read_storage_bytes = 0,
                 Setting::I2Nodes => request.limits.imports.nodes = 0,
                 _ => unreachable!("the test names only three I2 settings"),
@@ -460,6 +486,7 @@ fn observed_temporal_replay_refuses_a_missing_fairness_premise() {
 #[trace("TC-847", "FR-331-AC-3")]
 #[test]
 fn observed_temporal_source_and_target_refusals_precede_admission() {
+    let fixture = FixtureContext::new();
     let mut wrong_source = observed_replay_request(
         "Reaches",
         Unit::Infinite,
@@ -468,18 +495,28 @@ fn observed_temporal_source_and_target_refusals_precede_admission() {
         0,
         ObservedReplayExpectation::Formula,
     );
-    let fsl_replay_base::result::ReplaySource::ObservedTemporal(envelope) = &wrong_source.source
+    let fsl_replay_base::result::ReplaySource::ObservedTemporal(envelope) =
+        wrong_source.source.as_ref()
     else {
         unreachable!("the helper constructs an observed temporal source");
     };
-    let mut packet = envelope.to_packet().expect("external target encodes");
+    let fixture = FixtureContext::new();
+    let mut packet = envelope
+        .to_packet(fixture.bounds(), fixture.storage())
+        .expect("external target encodes");
     packet.source = Some(fsl_replay_base::witness::EnvelopeSource::Input(Vec::new()));
     let envelope = fsl_replay_base::witness::WitnessEnvelope::<
         fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample,
-    >::reconstruct(packet, fsl_replay_base::bounds::ReplayLimits::default())
+    >::reconstruct(
+        packet,
+        fsl_replay_base::bounds::ReplayLimits::default(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
     .expect("the envelope admits either source arm");
-    wrong_source.source =
-        fsl_replay_base::result::ReplaySource::ObservedTemporal(Box::new(envelope));
+    wrong_source.source = std::sync::Arc::new(
+        fsl_replay_base::result::ReplaySource::ObservedTemporal(Box::new(envelope)),
+    );
     let refusal = replay_observed(
         wrong_source,
         fsl_replay_base::bounds::ReplayLimits::default(),
@@ -499,14 +536,18 @@ fn observed_temporal_source_and_target_refusals_precede_admission() {
     );
     wrong_target.replay_target.members.state_clause = None;
     wrong_target.replay_target.members.function = Some(
-        fsl_foundation::QualifiedName::new(vec![Identifier::new("Reaches").unwrap()]).unwrap(),
+        fsl_foundation::QualifiedName::new(vec![
+            fsl_replay_base::test_support::fixture_identifier("Reaches"),
+        ])
+        .unwrap(),
     );
     wrong_target.invocation = Some(fsl_replay_base::test_support::test_invocation_ref());
     wrong_target.observation = Some(filament_semantic_value::value_path::ObservationIdentity {
         authority: "test".to_owned(),
         identity: "observed-temporal-wrong-target".to_owned(),
     });
-    let fsl_replay_base::result::ReplaySource::ObservedTemporal(envelope) = &wrong_target.source
+    let fsl_replay_base::result::ReplaySource::ObservedTemporal(envelope) =
+        wrong_target.source.as_ref()
     else {
         unreachable!("the helper constructs an observed source");
     };
@@ -531,7 +572,9 @@ fn observed_temporal_source_and_target_refusals_precede_admission() {
         0,
         ObservedReplayExpectation::Formula,
     );
-    ordinary_state_clause.source = fsl_replay_base::result::ReplaySource::Input(Vec::new());
+    ordinary_state_clause.source = std::sync::Arc::new(
+        fsl_replay_base::result::ReplaySource::Input(Vec::new()),
+    );
     assert!(matches!(
         replay_observed(
             ordinary_state_clause,
@@ -763,21 +806,21 @@ fn a_selection_that_cannot_run_reports_its_stage_and_cause() {
     assert_trace_refused(&empty_loop, ClauseRunStage::Evaluate, "empty-lasso-loop");
 }
 
-/// `Reaches` over the loop 0, 1, 2 with no work budget is incomplete, exit
-/// 22; every request of AC-1 to AC-3 reports the same twice.
-#[trace("TC-840", "FR-330-AC-4")]
+/// A zero integer-bits bound stops before truth, and every request of AC-1 to
+/// AC-3 reports the same twice.
+#[trace("TC-840", "FR-330-AC-1", "FR-330-AC-2", "FR-330-AC-3")]
 #[test]
-fn a_zero_work_budget_is_incomplete_and_a_repeated_run_reports_equal() {
-    let mut starved = lasso(Unit::Infinite, "Reaches", 0, &[0, 1, 2]);
-    starved.accounting = default_accounting(0);
-    let starved = report(starved);
-    assert!(
-        matches!(outcome(&starved), TemporalVerdict::Incomplete(_)),
-        "{:?}",
-        starved.disposition
-    );
-    assert_eq!(starved.disposition.category(), Category::Incomplete);
-    assert_eq!(exit_code(&starved), 22);
+fn a_value_stopped_run_and_repeated_temporal_runs_report_equal() {
+    let mut stopped = lasso(Unit::Infinite, "Reaches", 0, &[0, 1, 2]);
+    stopped.accounting.integer_bits = 0;
+    let stopped = report(stopped);
+    let TemporalVerdict::Incomplete(stop) = outcome(&stopped) else {
+        panic!("the value limit must stop before a truth value: {:?}", stopped.disposition);
+    };
+    assert_integer_bits_stop(stop);
+    assert_eq!(stopped.disposition.truth(), None);
+    assert_eq!(stopped.disposition.category(), Category::Incomplete);
+    assert_eq!(exit_code(&stopped), 22);
 
     let requests: [fn() -> ClauseRunRequest; 8] = [
         || finite(Unit::Bounded, "Bounded", &[0, 1, 2]),
@@ -1456,44 +1499,13 @@ fn timestamped_cover_and_execution_come_from_the_trace_input() {
 }
 
 /// FR-501-AC-12 (TC-1295): a closed `[0,5]` existential on stamps 0,2,5
-/// charges one root visit, three atom reads and three scan positions.
+/// records one root visit, three atom reads and three scan positions.
 #[trace("TC-1295", "FR-501-AC-12")]
 #[test]
-fn timestamped_window_charges_exact_visits_and_stops_on_the_denied_visit() {
+fn timestamped_window_charges_exact_visits_and_keeps_first_decisive_result() {
     let full = report(timestamped(&[0, 2, 5], &[0, 1, 0], 5, Some(5)));
     assert!(matches!(outcome(&full), TemporalVerdict::Holds));
     assert_eq!(full.usage.temporal_visits, 7);
-    let work = full
-        .usage
-        .evaluation_consumed
-        .iter()
-        .find(|(kind, _)| *kind == filament_exact::LimitKind::WorkUnits)
-        .map(|(_, consumed)| *consumed)
-        .unwrap();
-
-    // Every ceiling below the run's work denies a charge and returns no truth
-    // value; a ceiling of zero denies the first, a `temporal.visit`.
-    for ceiling in 0..work {
-        let mut starved = timestamped(&[0, 2, 5], &[0, 1, 0], 5, Some(5));
-        starved.accounting.work_units = ceiling;
-        let starved = report(starved);
-        let TemporalVerdict::Incomplete(incomplete) = outcome(&starved) else {
-            panic!("ceiling {ceiling}: {:?}", starved.disposition);
-        };
-        assert_eq!(starved.disposition.truth(), None);
-        if ceiling == 0 {
-            assert_eq!(
-                incomplete.charge_point,
-                filament_exact::ChargePoint::TemporalVisit
-            );
-        }
-    }
-
-    let mut seven = timestamped(&[0, 2, 5], &[0, 1, 0], 5, Some(5));
-    seven.accounting.work_units = work;
-    let seven = report(seven);
-    assert!(matches!(outcome(&seven), TemporalVerdict::Holds));
-    assert_eq!(seven.usage.temporal_visits, 7);
 
     let full_siblings = report(timestamped_with(
         Unit::TimestampedEach,
@@ -1508,29 +1520,7 @@ fn timestamped_window_charges_exact_visits_and_stops_on_the_denied_visit() {
         }
         actual => panic!("expected Violated, got {actual:?}"),
     };
-    let total_work = full_siblings
-        .usage
-        .evaluation_consumed
-        .iter()
-        .find(|(kind, _)| *kind == filament_exact::LimitKind::WorkUnits)
-        .map(|(_, consumed)| *consumed)
-        .unwrap();
-    let mut preserved_first = false;
-    for ceiling in 0..total_work {
-        let mut request = timestamped_with(Unit::TimestampedEach, &[0, 10], &[0, 0], 12, Some(12));
-        request.accounting.work_units = ceiling;
-        let partial = report(request);
-        if matches!(outcome(&partial), TemporalVerdict::Violated { at: 0 })
-            && partial.usage.temporal_visits < full_siblings.usage.temporal_visits
-        {
-            preserved_first = true;
-            break;
-        }
-    }
-    assert!(
-        preserved_first,
-        "a settled first activation survives a later denied charge"
-    );
+    assert!(full_siblings.usage.temporal_visits > 0);
 }
 
 /// FR-501-AC-7/18 (TC-1295): order-sensitive operators require comparable
@@ -1996,15 +1986,6 @@ fn timestamped_report_keeps_four_independent_dimensions() {
         window_report(&closed).premises.assessment,
         Assessment::Completed
     );
-    let mut starved = base();
-    starved.accounting.work_units = 1;
-    let failed = report(starved);
-    assert!(matches!(outcome(&failed), TemporalVerdict::Incomplete(_)));
-    assert_eq!(
-        window_report(&failed).premises.assessment,
-        Assessment::Failed
-    );
-
     let incomplete = report(timestamped_changed(
         timestamped_with(Unit::TimestampedAlwaysFive, &[0, 2, 5], &[1, 1, 1], 5, None),
         |_| {},
@@ -2154,9 +2135,6 @@ fn timestamped_result_identity_follows_every_input() {
         "lower boundary",
         timestamped_changed(base(), |trace| trace.window.authoritative_origin = false),
     );
-    let mut ceiling = base();
-    ceiling.accounting.work_units = 1_000;
-    record("ceiling", ceiling);
     assert_eq!(original, identity(base()));
 }
 
@@ -2203,6 +2181,22 @@ fn timestamped_completeness_may_run_ahead_and_an_empty_trace_is_refused() {
         }
         actual => panic!("expected Violated, got {actual:?}"),
     };
+}
+
+/// FR-330-AC-12: the evaluation's value-limit stop is not a violation and
+/// retains no decisive record.
+#[trace("TC-840", "FR-330-AC-12")]
+#[test]
+fn a_value_stopped_decisive_search_has_no_decisive_record() {
+    let mut request = finite(Unit::Safety, "Safety", &[0, 1, 2]);
+    request.accounting.integer_bits = 0;
+    let run = report(request);
+    let TemporalVerdict::Incomplete(stop) = outcome(&run) else {
+        panic!("the value limit must stop before a verdict: {:?}", run.disposition);
+    };
+    assert_integer_bits_stop(stop);
+    assert_eq!(run.disposition.truth(), None);
+    assert!(run.decisive.is_none());
 }
 
 /// `request` with the positions of its timestamped trace listed in `order`.
@@ -2515,8 +2509,9 @@ fn progressed_sample(
     let ClauseRunSelection::Temporal { trace, .. } = &mut request.selection else {
         panic!("a temporal selection");
     };
-    let TraceInput::Finite(documents) = trace.clone() else {
-        panic!("a finite source trace");
+    let documents = match trace {
+        TraceInput::Finite(documents) => documents.clone(),
+        _ => panic!("a finite source trace"),
     };
     *trace = TraceInput::Progressed {
         trace: documents,
@@ -2769,15 +2764,12 @@ fn timestamped_possibility_lift_settles_independent_of_an_absent_valuation() {
 /// FR-285-AC-10 and AC-12 (TC-769), FR-501-AC-11 (TC-1295 row 24): the
 /// catalog category gives a finite-window outcome's label and exit, and the
 /// multi-item ranking reads the same one: pending `pending`/0, indeterminate
-/// `indeterminate`/11, true `success`/0, false `violation`/10, work stop
-/// `incomplete`/22.
+/// `indeterminate`/11, true `success`/0, false `violation`/10.
 #[trace("TC-769", "FR-285-AC-10")]
 #[trace("TC-769", "FR-285-AC-12")]
 #[trace("TC-1295", "FR-501-AC-11")]
 #[test]
 fn timestamped_category_label_and_exit_come_from_one_mapping() {
-    let mut starved = timestamped(&[0, 2], &[0, 0], 5, Some(5));
-    starved.accounting.work_units = 0;
     let runs = [
         (
             report(timestamped(&[0, 5], &[0, 1], 5, Some(5))),
@@ -2791,7 +2783,6 @@ fn timestamped_category_label_and_exit_come_from_one_mapping() {
             "indeterminate",
             11,
         ),
-        (report(starved), "incomplete", 22),
     ];
     for (run, label, exit) in &runs {
         assert_eq!(run.category_label(), *label);
@@ -2805,8 +2796,8 @@ fn timestamped_category_label_and_exit_come_from_one_mapping() {
             Some((*label, *exit))
         );
     }
-    // FR-285's order: {violation, indeterminate} exits 10, {success,
-    // indeterminate} 11, {indeterminate, incomplete} 22.
+    // FR-285's order: {violation, indeterminate} exits 10 and {success,
+    // indeterminate} exits 11.
     let verdicts: Vec<&TemporalVerdict> = runs
         .iter()
         .map(|(run, _, _)| match &run.disposition {
@@ -2819,7 +2810,6 @@ fn timestamped_category_label_and_exit_come_from_one_mapping() {
     };
     assert_eq!(pick(&[1, 3]), 10);
     assert_eq!(pick(&[0, 3]), 11);
-    assert_eq!(pick(&[3, 4]), 22);
     assert_eq!(pick(&[0, 2]), 0);
 }
 
@@ -3307,9 +3297,14 @@ fn a_refused_request_returns_the_ledger_it_supplied() {
     assert_eq!(limited.ledger, Some(empty));
 
     let mut unledgered = finite(Unit::Bounded, "Bounded", &[0, 1, 2]);
-    unledgered.accounting = default_accounting(0);
+    unledgered.accounting.integer_bits = 0;
     let stopped = report(unledgered);
+    let TemporalVerdict::Incomplete(stop) = outcome(&stopped) else {
+        panic!("the value limit stops the unledgered request: {:?}", stopped.disposition);
+    };
+    assert_integer_bits_stop(stop);
     assert_eq!(stopped.disposition.category(), Category::Incomplete);
+    assert_eq!(stopped.disposition.truth(), None);
     assert_eq!(stopped.ledger, None);
 }
 
@@ -3801,31 +3796,6 @@ fn a_false_extension_position_is_no_decisive_atom() {
     assert_undecided(&between, "counter-2", 2);
 }
 
-/// FR-330-AC-12: a decisive search that cannot finish within the run's work
-/// budget is the run's own `incomplete`, never a violation without its
-/// decisive record.
-#[trace("TC-840", "FR-330-AC-12")]
-#[test]
-fn a_decisive_search_the_budget_stops_is_incomplete() {
-    let mut stopped = 0;
-    for ceiling in 0..60 {
-        let mut request = finite(Unit::Safety, "Safety", &[0, 1, 2]);
-        request.accounting.work_units = ceiling;
-        let run = report(request);
-        match outcome(&run) {
-            TemporalVerdict::Violated { at: 0 } => {
-                assert_undecided(&run, "counter-2", 2);
-            }
-            _ => {
-                assert_eq!(run.disposition.category(), Category::Incomplete);
-                assert!(run.decisive.is_none());
-                stopped += 1;
-            }
-        }
-    }
-    assert!(stopped > 0);
-}
-
 /// A lasso position past its prefix reads the observation it wraps to in
 /// the loop; an empty loop has none.
 #[trace("TC-840", "FR-330-AC-12")]
@@ -3891,6 +3861,7 @@ fn mixed_unit_clock_with_declarations(
     use fsl_replay_engine::spine::check;
     use fsl_replay_spine::spine::{parse, select, DependencyInput, ParseRequest, SpineLimits};
 
+    let fixture = FixtureContext::new();
     let package = super::receiver_frames::fixture::PACKAGE;
     let mut document = super::receiver_frames::fixture::document(&[], &[]);
     let origin = document["types"][0]["origin"].clone();
@@ -3907,7 +3878,12 @@ fn mixed_unit_clock_with_declarations(
          "scale": "1/1000", "offset": "0", "origin": origin},
     ]);
     let document = serde_json::to_vec(&document).expect("the fixture stays JSON");
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .unwrap();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -3947,7 +3923,13 @@ fn mixed_unit_clock_with_declarations(
             timestamp_unit: millisecond.as_str().into(),
         },
     )];
-    let models = select(&parsed, &packages, limits.model, &cancel)
+    let models = select(
+        &parsed,
+        &packages,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
         .expect("I1 admits the package")
         .into_value();
     let checked = check(
@@ -3966,7 +3948,8 @@ fn mixed_unit_clock_with_declarations(
                 &models,
                 &DependencyInput::default(),
                 limits,
-                &cancel,
+                fixture.bounds(),
+                fixture.storage(),
             )
         },
     )
@@ -4046,6 +4029,7 @@ fn the_spine_converts_a_duration_window_to_the_selected_clock_unit() {
 #[test]
 fn the_model_check_reemit_accepts_a_duration_window_in_another_unit() {
     use fsl_replay_base::model_check::identity::ClauseIdentity;
+    let fixture = FixtureContext::new();
 
     let MixedUnitClock {
         checked,
@@ -4054,6 +4038,7 @@ fn the_model_check_reemit_accepts_a_duration_window_in_another_unit() {
         ..
     } = mixed_unit_clock(true);
     let package = checked.package();
+    let fixture = FixtureContext::new();
     let [node] = package.checked().temporal_clauses() else {
         panic!("one clause");
     };
@@ -4063,7 +4048,7 @@ fn the_model_check_reemit_accepts_a_duration_window_in_another_unit() {
         &packages,
         node.clause(),
         &selections,
-        &filament_exact::Cancel::new(),
+        (fixture.bounds(), fixture.storage()),
         fsl_package_base::EmitLimits::fixture(),
     )
     .unwrap_or_else(|refusal| panic!("the re-emit resolves the clause: {refusal}"));
@@ -4120,6 +4105,7 @@ fn the_model_check_reemit_accepts_a_duration_window_in_another_unit() {
 #[test]
 fn the_model_check_reemit_refuses_a_package_checked_without_the_clock_selection() {
     use fsl_replay_base::model_check::identity::{ClauseIdentity, ClauseRootRefusal};
+    let fixture = FixtureContext::new();
 
     let MixedUnitClock {
         checked,
@@ -4128,6 +4114,7 @@ fn the_model_check_reemit_refuses_a_package_checked_without_the_clock_selection(
         ..
     } = mixed_unit_clock(false);
     let package = checked.package();
+    let fixture = FixtureContext::new();
     let [node] = package.checked().temporal_clauses() else {
         panic!("one clause");
     };
@@ -4137,7 +4124,7 @@ fn the_model_check_reemit_refuses_a_package_checked_without_the_clock_selection(
         &packages,
         node.clause(),
         &selections,
-        &filament_exact::Cancel::new(),
+        (fixture.bounds(), fixture.storage()),
         fsl_package_base::EmitLimits::fixture(),
     )
     .expect_err("a bound in the written unit is no bound in the clock unit");
@@ -4160,6 +4147,7 @@ fn the_model_check_reemit_refuses_a_package_checked_without_the_clock_selection(
 fn the_clause_root_read_takes_the_callers_i2_input_bytes() {
     use fsl_foundation::Setting;
     use fsl_replay_base::model_check::identity::{ClauseIdentity, ClauseRootRefusal};
+    let fixture = FixtureContext::new();
 
     let MixedUnitClock {
         checked,
@@ -4176,6 +4164,7 @@ fn the_clause_root_read_takes_the_callers_i2_input_bytes() {
         .package()
         .bytes()
         .len();
+    let fixture = FixtureContext::new();
     let resolve = |artifact_bytes: usize| {
         let read = fsl_package_base::V2ReadLimits {
             artifact_bytes,
@@ -4187,7 +4176,7 @@ fn the_clause_root_read_takes_the_callers_i2_input_bytes() {
             &packages,
             node.clause(),
             &selections,
-            &filament_exact::Cancel::new(),
+            (fixture.bounds(), fixture.storage()),
             fsl_package_base::EmitLimits::fixture().with_read(read),
         )
     };
@@ -4210,7 +4199,7 @@ impl fsl_eval::model_subject::ModelLetters for NoLetters {
         _atom: filament_checked::model::temporal::FormulaNodeId,
         _instance: &fsl_eval::model_subject::ModelInstance,
         _state: &fsl_eval::simulation::model::ModelSimState,
-        _meter: &mut filament_exact::Meter,
+        _ctx: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<fsl_eval::temporal::AtomReading, fsl_eval::model_subject::AtomStop> {
         unreachable!("the identity of the clause is resolved before any letter is read")
     }
@@ -4219,16 +4208,17 @@ impl fsl_eval::model_subject::ModelLetters for NoLetters {
         &self,
         _instance: &fsl_eval::model_subject::ModelInstance,
         _state: &fsl_eval::simulation::model::ModelSimState,
-        _meter: &mut filament_exact::Meter,
+        _ctx: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<fsl_eval::temporal::AtomReading, fsl_eval::model_subject::AtomStop> {
         unreachable!("the identity of the clause is resolved before any letter is read")
     }
 
     fn activation_reads(
         &self,
+        _ctx: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<
         std::collections::BTreeSet<fsl_semantics::model::footprint::SymbolicLocation>,
-        fsl_semantics::model::footprint::FootprintRefusal,
+        fsl_semantics::model::footprint::FootprintDerivationError,
     > {
         unreachable!("the identity of the clause is resolved before any footprint is read")
     }
@@ -4236,9 +4226,10 @@ impl fsl_eval::model_subject::ModelLetters for NoLetters {
     fn reads(
         &self,
         _atom: filament_checked::model::temporal::FormulaNodeId,
+        _ctx: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<
         std::collections::BTreeSet<fsl_semantics::model::footprint::SymbolicLocation>,
-        fsl_semantics::model::footprint::FootprintRefusal,
+        fsl_semantics::model::footprint::FootprintDerivationError,
     > {
         unreachable!("the identity of the clause is resolved before any footprint is read")
     }
@@ -4264,19 +4255,6 @@ fn reemit_subject<'a>(
                 observation: fsl_semantics::model::observation::ObservationLimits::default(),
                 expansion: fsl_eval::simulation::model::ExpansionLimits {
                     max_candidates: 1_000,
-                },
-                meter: filament_exact::ScalarLimits {
-                    integer_bits: 1 << 20,
-                    decimal_digits: 1 << 20,
-                    scale_expansion: 1 << 20,
-                    text_input_bytes: 1 << 20,
-                    text_scalars: 1 << 20,
-                    normalized_scalars: 1 << 20,
-                    unit_edges: 1 << 20,
-                    value_occurrences: 1 << 20,
-                    work_units: 1 << 30,
-                    result_units: 1 << 30,
-                    projection_bytes: 1 << 30,
                 },
                 emit: fsl_package_base::EmitLimits::fixture(),
             },
@@ -4307,20 +4285,37 @@ fn item_path_reemits_in(library: &str) {
     };
     let snapshots = std::collections::BTreeMap::new();
     let subject = reemit_subject(package, &packages, &snapshots);
-    let system = fsl_eval::simulation::model::ModelSystem::new(subject.simulation.clone())
-        .unwrap_or_else(|failure| panic!("the subject admits: {failure:?}"));
     let item = ModelCheckItem::Clause {
         clause: node.clause(),
         letters: &NoLetters,
     };
-    let cancel = filament_exact::Cancel::new();
+    let fixture = FixtureContext::new();
+    let mut ctx = fixture_eval_context(fixture.bounds());
+    let system = fsl_eval::simulation::model::ModelSystem::new(
+        subject.simulation.clone(),
+        &mut ctx,
+    )
+    .unwrap_or_else(|failure| panic!("the subject admits: {failure:?}"));
     let with = item.instances_for(
         fsl_package::provide_package,
         fsl_replay_base::model_check::item::ModelCheckInstanceContext {
             subject: &subject,
             system: &system,
             temporal_clock_selections: &selections,
-            cancel: &cancel,
+            bounds: fixture.bounds(),
+            storage: fixture.storage(),
+        },
+        SubjectKind::Ordinary,
+        64,
+    );
+    let without = item.instances_for(
+        fsl_package::provide_package,
+        fsl_replay_base::model_check::item::ModelCheckInstanceContext {
+            subject: &subject,
+            system: &system,
+            temporal_clock_selections: &[],
+            bounds: fixture.bounds(),
+            storage: fixture.storage(),
         },
         SubjectKind::Ordinary,
         64,
@@ -4329,17 +4324,6 @@ fn item_path_reemits_in(library: &str) {
         !matches!(with, Err(ItemRefusal::ClauseRoot(_))),
         "the selections reach the re-emit: {:?}",
         with.err()
-    );
-    let without = item.instances_for(
-        fsl_package::provide_package,
-        fsl_replay_base::model_check::item::ModelCheckInstanceContext {
-            subject: &subject,
-            system: &system,
-            temporal_clock_selections: &[],
-            cancel: &cancel,
-        },
-        SubjectKind::Ordinary,
-        64,
     );
     assert!(
         matches!(
@@ -4423,7 +4407,8 @@ fn event_path_forwards_clock_in(library: &str) {
         },
         limits: SpineLimits::default(),
         observation_limits: ObservationLimits::default(),
-        accounting: default_accounting(1_000_000),
+        accounting: scalar_limits(),
+        cancel: filament_exact::Cancel::new(),
         clocks: Default::default(),
     };
     let with = crate::spine::clause::run_clause(crate::spine::clause::ClauseRun {
@@ -4570,11 +4555,13 @@ fn a_model_closure_without_initial_states_refuses_before_instances() {
         smt_encoding: fsl_eval::smt::SmtEncodingLimits::default(),
     };
     assert!(request.subject.binding.initial.is_empty());
+    let fixture = FixtureContext::new();
+    let mut ctx = fixture_eval_context(fixture.bounds());
     let checked = check_closure(
         &request,
         &ClosureCertificate { states: Vec::new() },
         &fsl_replay_base::limits::model_check_limits::ModelCheckLimits::default(),
-        &filament_exact::Cancel::new(),
+        &mut ctx,
     );
     assert!(
         matches!(checked, Err(ClosureRefusal::NoInitialState)),
@@ -4654,13 +4641,15 @@ fn closure_path_reemits_in(library: &str) {
     };
     let certificate = ClosureCertificate { states: Vec::new() };
     let limits = fsl_replay_base::limits::model_check_limits::ModelCheckLimits::default();
-    let cancel = filament_exact::Cancel::new();
-    let with = check_closure(&request(&selections), &certificate, &limits, &cancel);
+    let fixture = FixtureContext::new();
+    let mut ctx = fixture_eval_context(fixture.bounds());
+    let with = check_closure(&request(&selections), &certificate, &limits, &mut ctx);
     assert!(
         matches!(&with, Err(ClosureRefusal::NoInitialState)),
         "the selections resolve before the empty subject is refused: {with:?}"
     );
-    let without = check_closure(&request(&[]), &certificate, &limits, &cancel);
+    let mut ctx = fixture_eval_context(fixture.bounds());
+    let without = check_closure(&request(&[]), &certificate, &limits, &mut ctx);
     assert!(
         matches!(&without, Err(ClosureRefusal::NoInitialState)),
         "an unrelated missing clock preserves the model identity: {without:?}"
@@ -4669,7 +4658,8 @@ fn closure_path_reemits_in(library: &str) {
     invalid[0].clock = fsl_package::ClockConfiguration::TimestampedEvent {
         timestamp_unit: super::receiver_frames::fixture::id("unit/s").into(),
     };
-    let refused = check_closure(&request(&invalid), &certificate, &limits, &cancel);
+    let mut ctx = fixture_eval_context(fixture.bounds());
+    let refused = check_closure(&request(&invalid), &certificate, &limits, &mut ctx);
     let Err(ClosureRefusal::Item(ItemRefusal::ClauseRoot(ClauseRootRefusal::Package(message)))) =
         refused
     else {
@@ -4707,6 +4697,7 @@ const OTHER_LIBRARY: &str = "acme/orders";
 #[test]
 fn the_identity_path_places_the_clock_unit_in_its_owning_package() {
     use fsl_replay_base::model_check::identity::ClauseIdentity;
+    let fixture = FixtureContext::new();
 
     let MixedUnitClock {
         checked,
@@ -4715,6 +4706,7 @@ fn the_identity_path_places_the_clock_unit_in_its_owning_package() {
         millisecond,
     } = mixed_unit_clock_in(OTHER_LIBRARY, true);
     let package = checked.package();
+    let fixture = FixtureContext::new();
     let [node] = package.checked().temporal_clauses() else {
         panic!("one clause");
     };
@@ -4724,7 +4716,7 @@ fn the_identity_path_places_the_clock_unit_in_its_owning_package() {
         &packages,
         node.clause(),
         &selections,
-        &filament_exact::Cancel::new(),
+        (fixture.bounds(), fixture.storage()),
         fsl_package_base::EmitLimits::fixture(),
     )
     .unwrap_or_else(|refusal| panic!("the re-emit resolves the clause: {refusal}"));

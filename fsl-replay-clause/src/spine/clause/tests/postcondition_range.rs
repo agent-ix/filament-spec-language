@@ -14,7 +14,7 @@ use super::*;
 use filament_exact::{Integer, ValueType};
 use fsl_foundation::QualifiedName;
 use fsl_replay_engine::spine::call_site;
-use fsl_replay_spine::spine::call_site::{CallSite, CallSiteRefusal, OperationSite};
+use fsl_replay_spine::spine::call_site::{CallSite, CallSiteInputs, CallSiteRefusal, OperationSite};
 use fsl_replay_spine::spine::{CallOutcome, CallRefusal, OperationName};
 
 const BANK: &str = "test/bank";
@@ -292,6 +292,12 @@ fn withdraw() -> OperationName {
 
 /// `call_site` over the bank unit with `Bank::Account::withdraw`.
 fn bank_site(bank: Bank, unit: &str) -> Result<CallSite<OperationSite>, Box<CallSiteRefusal>> {
+    let packages = fsl_model_intake::package_input([bank.document().as_slice()])
+        .expect("fixture model packages admit");
+    let dependencies = DependencyInput::default();
+    let clocks = fsl_replay_base::shared_wire::request_clocks::RequestClocks::default();
+    let fixture = FixtureContext::new();
+    let exec = fixture.exec();
     call_site(
         &fsl_cst::ParserContext::new(),
         source(),
@@ -300,11 +306,13 @@ fn bank_site(bank: Bank, unit: &str) -> Result<CallSite<OperationSite>, Box<Call
             "bank.native",
             unit.as_bytes(),
         ),
-        &fsl_model_intake::package_input([bank.document().as_slice()])
-            .expect("fixture model packages admit"),
-        &DependencyInput::default(),
-        &fsl_replay_base::shared_wire::request_clocks::RequestClocks::default(),
+        CallSiteInputs {
+            packages: &packages,
+            dependencies: &dependencies,
+            clocks: &clocks,
+        },
         &withdraw(),
+        &exec,
     )
 }
 
@@ -474,6 +482,11 @@ fn function_site(
     unit: &str,
     name: &str,
 ) -> Result<CallSite<fsl_replay_spine::spine::call_site::FunctionSite>, Box<CallSiteRefusal>> {
+    let packages = fsl_semantics::model::intake::ModelPackageInput::new();
+    let dependencies = DependencyInput::default();
+    let clocks = fsl_replay_base::shared_wire::request_clocks::RequestClocks::default();
+    let fixture = FixtureContext::new();
+    let exec = fixture.exec();
     call_site(
         &fsl_cst::ParserContext::new(),
         source(),
@@ -482,10 +495,13 @@ fn function_site(
             "function.native",
             unit.as_bytes(),
         ),
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &DependencyInput::default(),
-        &fsl_replay_base::shared_wire::request_clocks::RequestClocks::default(),
+        CallSiteInputs {
+            packages: &packages,
+            dependencies: &dependencies,
+            clocks: &clocks,
+        },
         &QualifiedName::new(vec![identifier(name)]).expect("one segment"),
+        &exec,
     )
 }
 
@@ -1082,19 +1098,6 @@ fn an_attempt_outside_the_precondition_records_one_finding_per_candidate_post_st
             observation: fsl_semantics::model::observation::ObservationLimits::default(),
             expansion: ExpansionLimits {
                 max_candidates: 1_000_000,
-            },
-            meter: filament_exact::ScalarLimits {
-                integer_bits: 1 << 20,
-                decimal_digits: 1 << 20,
-                scale_expansion: 1 << 20,
-                text_input_bytes: 1 << 20,
-                text_scalars: 1 << 20,
-                normalized_scalars: 1 << 20,
-                unit_edges: 1 << 20,
-                value_occurrences: 1 << 20,
-                work_units: 1 << 30,
-                result_units: 1 << 30,
-                projection_bytes: 1 << 30,
             },
             emit: fsl_package_base::EmitLimits::fixture(),
         },
