@@ -150,16 +150,15 @@ mod tests {
             form: Some(request::ItemForm::Temporal(temporal)),
         };
 
-        assert!(matches!(
-            protocol_item::model_subject_replay_route(
+        let replay_route = protocol_item::model_subject_replay_route(
                 &model,
                 &binding,
                 fsl_route::request::ItemKind::RaceFreedom,
                 Some(&protocol),
                 &exec,
-            ),
-            Ok(Some(None))
-        ));
+            )
+            .unwrap_or_else(std::panic::panic_any);
+        assert_eq!(replay_route, Some(None));
         assert!(!claim_requires_function_invocation(
             &model,
             &binding,
@@ -210,7 +209,7 @@ mod tests {
             },
         );
         let (copied, lease) = copy_replay_documents(documents[..2].iter().copied(), &exec)
-            .expect("exact bounded storage admits both document copies");
+            .unwrap_or_else(std::panic::panic_any);
         assert_eq!(copied.len(), 2);
         for (actual, original) in copied.iter().zip(&documents[..2]) {
             assert_eq!(actual.as_slice(), *original);
