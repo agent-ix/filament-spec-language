@@ -10,6 +10,7 @@
 //! `P` an expression that is cheap, undefined, or, for `H`, out of its
 //! declared type.
 
+use crate::route::TestRoot;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{operation_identity_text, ModelSimState};
 use fsl_replay::refinement::{check_step, initial_history, open_systems};
@@ -53,10 +54,12 @@ fn step_between(
     post: &ModelState,
 ) -> (ModelTransition, ModelSimState) {
     let text = operation_identity_text(&key(RING, "Slot/put")).expect("a text");
-    let wanted = systems.concrete.state_key_of(post).expect("a key").0;
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let wanted = systems.concrete.state_key_of(post, &ctx).expect("a key").0;
     systems
         .concrete
-        .expand_state(pre)
+        .expand_state(pre, &mut ctx)
         .expect("the state expands")
         .successors
         .into_iter()
@@ -64,7 +67,7 @@ fn step_between(
             transition.operation() == text
                 && systems
                     .concrete
-                    .state_key_of(reached.state())
+                    .state_key_of(reached.state(), &ctx)
                     .expect("a key")
                     .0
                     == wanted
@@ -79,22 +82,26 @@ fn verdict(
     post: impl Fn(&fsl_eval::simulation::model::ModelSystem<'_>) -> ModelState,
     swap: bool,
 ) -> StepVerdict {
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
     let systems = open_systems(
         &world.refinement(),
         &world.concrete_request(),
         world.package(),
         vec![world.abstract_initial()],
+        &mut ctx,
     )
     .expect("the subjects open");
     let (pre, post) = (pre(&systems.concrete), post(&systems.concrete));
     let (transition, reached) = step_between(&systems, &pre, &post);
     let position = RefinementPosition {
         concrete_protocol: None,
-        history: initial_history(&world.refinement(), &systems.concrete, &pre),
+        history: initial_history(&world.refinement(), &systems.concrete, &pre, &ctx)
+            .expect("fixture history fits"),
         concrete: pre,
         abstract_states: vec![systems
             .abstract_system
-            .initial_states()
+            .initial_states(&ctx)
             .expect("the fixture native initial domain constructs")[0]
             .state()
             .clone()],
@@ -116,6 +123,7 @@ fn verdict(
             transition: Some(&fsl_replay::ConcreteTransition::Model(transition.clone())),
             post: &reached,
         },
+        &mut ctx,
     )
     .verdict
 }

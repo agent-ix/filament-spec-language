@@ -677,7 +677,7 @@ fn cause_member(
             family_incomplete_member(&cause, output_owner.as_deref_mut(), ctx)?
         }
         PlanStopCause::RetainedFamilySemanticIncomplete(cause) => {
-            family_incomplete_member(cause.cause(), output_owner)?
+            family_incomplete_member(cause.cause(), output_owner, ctx)?
         }
         PlanStopCause::Inconclusive(cause) => json!({"type": cause.as_str()}),
     })

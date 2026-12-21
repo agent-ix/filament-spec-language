@@ -2951,6 +2951,18 @@ pub(super) fn ctx_stop(
     stop_cause(stop, |stop| ctx.portable_stop(stop, None))
 }
 
+/// Record a stop produced by a reader whose API does not carry its route
+/// context alongside the refusal. The read has already stopped, so this
+/// creates a bounded route root solely to preserve the portable stop shape.
+pub(super) fn bare_stop(stop: filament_exact::Stop) -> RunCause {
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        &filament_exact::Cancel::new(),
+    );
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    stop_cause(stop, |stop| exec.stop_record(stop))
+}
+
 fn poll_cancel(cancel: &filament_exact::Cancel) -> Result<()> {
     if let Some(cause) = cancel.cause() {
         return Err(RunCause::SpineRun(Box::new(

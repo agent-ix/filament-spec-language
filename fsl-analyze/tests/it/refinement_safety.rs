@@ -2,9 +2,9 @@
 //! FR-142 (TC-547): the safety half of a refinement on the explicit-state
 //! product, over ADR-020 §8's `CasRefinesCounter` and its lost-update model.
 
+use crate::route::TestRoot;
 use filament_exact::{Cancel, CancelCause};
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
-use crate::route::TestRoot;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::operation_identity_text;
 use fsl_eval::simulation::ExplorationLimits;
@@ -13,6 +13,7 @@ use fsl_replay::{
     ModelCheckLimits, ObjectKey, ReachedLimit, RefinementFailure, RefinementOutcome, SafetyOutcome,
     StepRejection, TemporalCounterexample, UndefinedLocus,
 };
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use ix_trace_rs::trace;
 
 use crate::refinement_fixture::{
@@ -26,6 +27,7 @@ fn run_with(
     max_depth: Option<usize>,
     cancel: &Cancel,
 ) -> SafetyOutcome {
+    let root = TestRoot::with_cancel(cancel);
     let RefinementOutcome { safety, .. } = check_refinement(
         RefinementCheckRequest {
             concrete_protocol_binding: None,
@@ -43,7 +45,7 @@ fn run_with(
             limits,
             retained: None,
         },
-        cancel,
+        &mut root.exec(),
     )
     .expect("the refinement is checked");
     safety
@@ -209,9 +211,13 @@ fn a_limit_a_horizon_and_a_cancellation_end_the_run() {
 
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
-    let SafetyOutcome::Stopped { cause, limit, .. } =
-        run_with(&world, ModelCheckLimits::default(), None, &cancel)
-    else {
+    let fixture = FixtureContext::new().with_cancel(cancel);
+    let SafetyOutcome::Stopped { cause, limit, .. } = run_with(
+        &world,
+        ModelCheckLimits::default(),
+        None,
+        fixture.bounds().cancel(),
+    ) else {
         panic!("the run is cancelled");
     };
     assert!(matches!(
@@ -267,7 +273,7 @@ fn run_ring(world: &RingWorld) -> SafetyOutcome {
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the refinement is checked");
     safety

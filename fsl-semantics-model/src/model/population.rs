@@ -779,6 +779,63 @@ pub enum AdmissionOutcome {
     Stopped(Stop),
 }
 
+/// Semantic population-admission result for the bounded API. Kernel Stops
+/// are returned by the API as `Err(Stop)` and therefore do not appear here.
+#[derive(Debug, Eq, PartialEq)]
+pub enum BoundedAdmissionOutcome {
+    /// Every member was admitted.
+    Admitted(PopulationBinding),
+    /// A model defect refused admission.
+    Refused(ModelRefusal),
+    /// Object or subtype closure is unknown.
+    UnknownClosure(ModelRefusal),
+    /// A discrete population admission limit was exhausted.
+    Incomplete(AdmissionIncomplete),
+    /// An admitted value comparison could not establish its invariant.
+    Fault(InternalFault),
+}
+
+fn without_stop(outcome: AdmissionOutcome) -> Result<BoundedAdmissionOutcome, Stop> {
+    match outcome {
+        AdmissionOutcome::Admitted(value) => Ok(BoundedAdmissionOutcome::Admitted(value)),
+        AdmissionOutcome::Refused(value) => Ok(BoundedAdmissionOutcome::Refused(value)),
+        AdmissionOutcome::UnknownClosure(value) => Ok(BoundedAdmissionOutcome::UnknownClosure(value)),
+        AdmissionOutcome::Incomplete(value) => Ok(BoundedAdmissionOutcome::Incomplete(value)),
+        AdmissionOutcome::Fault(value) => Ok(BoundedAdmissionOutcome::Fault(value)),
+        AdmissionOutcome::Stopped(stop) => Err(stop),
+    }
+}
+
+fn bounded_binding_lease(
+    document: &PopulationDocument,
+    storage: &StorageBudget,
+) -> Result<filament_exact::StorageLease, Stop> {
+    let per_member = std::mem::size_of::<ReferenceKey>()
+        .checked_add(std::mem::size_of::<DeclarationKey>())
+        .and_then(|bytes| bytes.checked_add(std::mem::size_of::<String>() * 2))
+        .ok_or(Stop::Physical(filament_exact::PhysicalStop::Capacity {
+            requested: Needed::Unrepresentable,
+        }))?;
+    let member_bytes = document.members.len().checked_mul(per_member).ok_or(
+        Stop::Physical(filament_exact::PhysicalStop::Capacity {
+            requested: Needed::Unrepresentable,
+        }),
+    )?;
+    let text_bytes = document.members.iter().try_fold(0usize, |total, member| {
+        total
+            .checked_add(member.object.len())
+            .and_then(|bytes| bytes.checked_add(member.type_identity.node.len()))
+    }).ok_or(Stop::Physical(filament_exact::PhysicalStop::Capacity {
+        requested: Needed::Unrepresentable,
+    }))?;
+    let bytes = member_bytes.checked_add(text_bytes).ok_or(
+        Stop::Physical(filament_exact::PhysicalStop::Capacity {
+            requested: Needed::Unrepresentable,
+        }),
+    )?;
+    storage.reserve(length_amount(bytes))
+}
+
 /// Admits `document` against `view`/`population_key` into a
 /// [`PopulationBinding`], per FR-153's "Environment key and closure". Decides,
 /// without a charge and in order, the `modelIdentity` check,
@@ -809,6 +866,7 @@ pub enum AdmissionOutcome {
 /// there carries that key, so a caller cannot claim an extent, or select some
 /// other package's population declaration, that the package did not itself
 /// declare.
+#[implements("FR-106-AC-91", "FR-106-AC-93")]
 pub fn admit_binding(
     view: &EffectiveView,
     document: &PopulationDocument,
@@ -819,6 +877,7 @@ pub fn admit_binding(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> AdmissionOutcome {
+    let limits = *meter.limits();
     admit_binding_as(
         InvocationContext {
             view,
@@ -827,10 +886,38 @@ pub fn admit_binding(
             declared_maximum,
         },
         document,
-        meter,
+        Some(meter),
+        &limits,
         bounds,
         storage,
     )
+}
+
+/// Bounded sibling of [`admit_binding`]. It retains the discrete member and
+/// ancestor limits but has no work meter. A semantic admission verdict is
+/// returned as [`BoundedAdmissionOutcome`]; every kernel Stop is returned as
+/// the outer `Err(Stop)` value.
+#[implements("FR-106-AC-91", "FR-106-AC-93")]
+pub fn admit_binding_bounded(
+    view: &EffectiveView,
+    document: &PopulationDocument,
+    population_key: &DeclarationKey,
+    subtype_closure: GeneralizationClosure,
+    declared_maximum: Option<u64>,
+    limits: &PopulationAdmissionLimits,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<BoundedAdmissionOutcome, Stop> {
+    bounds.poll()?;
+    let _lease = bounded_binding_lease(document, storage)?;
+    without_stop(admit_binding_as(
+        InvocationContext { view, population: population_key, subtype_closure, declared_maximum },
+        document,
+        None,
+        limits,
+        bounds,
+        storage,
+    ))
 }
 
 /// [`admit_binding`]'s own admission logic, which [`admit_invocation`] calls
@@ -843,7 +930,8 @@ pub fn admit_binding(
 fn admit_binding_as(
     context: InvocationContext<'_>,
     document: &PopulationDocument,
-    meter: &mut AdmissionMeter,
+    mut meter: Option<&mut AdmissionMeter>,
+    limits: &PopulationAdmissionLimits,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> AdmissionOutcome {
@@ -854,7 +942,7 @@ fn admit_binding_as(
         declared_maximum,
     } = context;
     let domain_package = view.domain_package();
-    let ancestor_steps = meter.limits().ancestor_steps;
+    let ancestor_steps = limits.ancestor_steps;
     if document.model_identity != domain_package.model_selection.identity {
         return AdmissionOutcome::Refused(ModelRefusal {
             code: Code::ForeignReference,
@@ -945,11 +1033,24 @@ fn admit_binding_as(
     let mut admitted: BTreeMap<ReferenceKey, DeclarationKey> = BTreeMap::new();
     let mut by_object: BTreeMap<String, ReferenceKey> = BTreeMap::new();
     for (position, member) in document.members.iter().enumerate() {
+        if meter.is_none() {
+            if let Err(stop) = bounds.poll() {
+                return AdmissionOutcome::Stopped(stop);
+            }
+        }
         let k = length_amount(position + 1);
-        if let Err(incomplete) =
-            meter.charge(AdmissionCharge::new(AdmissionChargePoint::BindingMember).size(k))
-        {
-            return AdmissionOutcome::Incomplete(incomplete);
+        if let Some(meter) = meter.as_deref_mut() {
+            if let Err(incomplete) = meter.charge(AdmissionCharge::new(AdmissionChargePoint::BindingMember).size(k)) {
+                return AdmissionOutcome::Incomplete(incomplete);
+            }
+        } else if k > limits.population_members {
+            return AdmissionOutcome::Incomplete(AdmissionIncomplete {
+                limit_kind: AdmissionLimitKind::PopulationMembers,
+                limit: limits.population_members,
+                consumed: k - 1,
+                next_charge: 1,
+                charge_point: AdmissionChargePoint::BindingMember,
+            });
         }
 
         let Some(effective_type) = type_lookup.get(&member.type_identity) else {
@@ -1066,11 +1167,13 @@ fn admit_binding_as(
             .keys()
             .filter_map(|key| member_by_object.get(key.object.as_str()).copied())
             .collect();
-        match check_subsetting(
+        match check_subsetting_inner(
             domain_package,
             index,
             &ordered,
             meter,
+            limits,
+            Some(bounds),
             values_of,
             |left, right| {
                 super::observation::population_document::elements_equal(
@@ -1131,10 +1234,25 @@ pub(crate) fn check_subsetting<'v, E: 'v, Failure>(
     members: &[&'v PopulationMember],
     meter: &mut AdmissionMeter,
     values: impl Fn(&'v PopulationMember, &DeclarationKey) -> &'v [E],
+    same: impl FnMut(&E, &E) -> Result<bool, Failure>,
+    show: impl Fn(&E) -> Result<String, Failure>,
+) -> Result<Option<AdmissionOutcome>, Failure> {
+    let limits = *meter.limits();
+    check_subsetting_inner(domain_package, index, members, Some(meter), &limits, None, values, same, show)
+}
+
+fn check_subsetting_inner<'v, E: 'v, Failure>(
+    domain_package: &crate::model::domain_package::DomainPackage,
+    index: &ModelIndex,
+    members: &[&'v PopulationMember],
+    mut meter: Option<&mut AdmissionMeter>,
+    limits: &PopulationAdmissionLimits,
+    bounds: Option<&Bounds>,
+    values: impl Fn(&'v PopulationMember, &DeclarationKey) -> &'v [E],
     mut same: impl FnMut(&E, &E) -> Result<bool, Failure>,
     show: impl Fn(&E) -> Result<String, Failure>,
 ) -> Result<Option<AdmissionOutcome>, Failure> {
-    let ancestor_steps = meter.limits().ancestor_steps;
+    let ancestor_steps = limits.ancestor_steps;
     /// The first field named by more than one of `member`'s own
     /// `field_values` entries, or `None` when every named field is unique.
     /// [`values_of`]'s `find` keeps only the first matching entry, so an
@@ -1178,6 +1296,11 @@ pub(crate) fn check_subsetting<'v, E: 'v, Failure>(
         return Ok(None);
     }
     for &member in members {
+        if let Some(bounds) = bounds {
+            if let Err(stop) = bounds.poll() {
+                return Ok(Some(AdmissionOutcome::Stopped(stop)));
+            }
+        }
         let original_type = &member.type_identity;
         if let Some(field) = duplicate_field(member) {
             return Ok(Some(AdmissionOutcome::Refused(ModelRefusal {
@@ -1214,19 +1337,29 @@ pub(crate) fn check_subsetting<'v, E: 'v, Failure>(
             let subsetting_values = values(member, edge.subsetting);
             let subsetted_values = values(member, edge.subsetted);
             for value in subsetting_values {
+                if let Some(bounds) = bounds {
+                    if let Err(stop) = bounds.poll() {
+                        return Ok(Some(AdmissionOutcome::Stopped(stop)));
+                    }
+                }
                 // One visit for the value and one for each value it is compared
                 // with: a hit stops the scan, so the count is the visits made.
-                if let Err(incomplete) = meter
-                    .charge(AdmissionCharge::new(AdmissionChargePoint::BindingSubsetValue).work(1))
-                {
-                    return Ok(Some(AdmissionOutcome::Incomplete(incomplete)));
+                if let Some(meter) = meter.as_deref_mut() {
+                    if let Err(incomplete) = meter.charge(AdmissionCharge::new(AdmissionChargePoint::BindingSubsetValue).work(1)) {
+                        return Ok(Some(AdmissionOutcome::Incomplete(incomplete)));
+                    }
                 }
                 let mut present = false;
                 for other in subsetted_values {
-                    if let Err(incomplete) = meter.charge(
-                        AdmissionCharge::new(AdmissionChargePoint::BindingSubsetValue).work(1),
-                    ) {
-                        return Ok(Some(AdmissionOutcome::Incomplete(incomplete)));
+                    if let Some(bounds) = bounds {
+                        if let Err(stop) = bounds.poll() {
+                            return Ok(Some(AdmissionOutcome::Stopped(stop)));
+                        }
+                    }
+                    if let Some(meter) = meter.as_deref_mut() {
+                        if let Err(incomplete) = meter.charge(AdmissionCharge::new(AdmissionChargePoint::BindingSubsetValue).work(1)) {
+                            return Ok(Some(AdmissionOutcome::Incomplete(incomplete)));
+                        }
                     }
                     if same(value, other)? {
                         present = true;
@@ -1364,6 +1497,7 @@ pub struct InvocationDelta<'a> {
 /// (declared-identity duplicate, declared-set intersection, computed-vs-
 /// declared mismatch; created/deleted-identity and field-write frame
 /// coverage) rather than a differently shaped one.
+#[implements("FSpec-FR-046-AC-3", "FR-106-AC-91", "FR-106-AC-93")]
 pub fn admit_invocation(
     context: InvocationContext<'_>,
     pre_document: &PopulationDocument,
@@ -1413,6 +1547,7 @@ pub struct InvocationBinding<'a> {
 /// `frame.redefines-link` charges are counted on their own and never against
 /// the members the two admissions charged. A denied charge ends the check
 /// with [`AdmissionOutcome::Incomplete`] and no frame verdict.
+#[implements("FSpec-FR-046-AC-3", "FR-106-AC-91", "FR-106-AC-93")]
 #[allow(clippy::too_many_arguments)]
 pub fn admit_invocation_bound(
     context: InvocationContext<'_>,
@@ -1426,11 +1561,13 @@ pub fn admit_invocation_bound(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> AdmissionOutcome {
-    let pre = match admit_binding_as(context, pre_document, pre_meter, bounds, storage) {
+    let pre_limits = *pre_meter.limits();
+    let post_limits = *post_meter.limits();
+    let pre = match admit_binding_as(context, pre_document, Some(pre_meter), &pre_limits, bounds, storage) {
         AdmissionOutcome::Admitted(binding) => binding,
         other => return other,
     };
-    let post = match admit_binding_as(context, post_document, post_meter, bounds, storage) {
+    let post = match admit_binding_as(context, post_document, Some(post_meter), &post_limits, bounds, storage) {
         AdmissionOutcome::Admitted(binding) => binding,
         other => return other,
     };
@@ -1440,7 +1577,7 @@ pub fn admit_invocation_bound(
         post_document,
         declared,
         binding,
-        frame_meter,
+        Some(frame_meter),
         bounds,
         storage,
     ) {
@@ -1450,6 +1587,47 @@ pub fn admit_invocation_bound(
             AdmissionOutcome::Incomplete(incomplete)
         }
         Err(FrameStop::Denied(BindingFrameFailure::Stopped(stop))) => AdmissionOutcome::Stopped(stop),
+    }
+}
+
+/// Bounded invocation admission with no generic work meter. Both population
+/// bindings retain their discrete member and ancestor limits, while frame
+/// and subsetting semantics remain the same as the legacy API. A semantic
+/// verdict is returned as [`BoundedAdmissionOutcome`]; kernel Stops are
+/// returned distinctly as `Err(Stop)`.
+#[implements("FSpec-FR-046-AC-3", "FR-106-AC-91", "FR-106-AC-93")]
+pub fn admit_invocation_bounded(
+    context: InvocationContext<'_>,
+    pre_document: &PopulationDocument,
+    post_document: &PopulationDocument,
+    declared: &InvocationDelta<'_>,
+    binding: &InvocationBinding<'_>,
+    limits: &PopulationAdmissionLimits,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<BoundedAdmissionOutcome, Stop> {
+    bounds.poll()?;
+    let _pre_lease = bounded_binding_lease(pre_document, storage)?;
+    let _post_lease = bounded_binding_lease(post_document, storage)?;
+    let pre = match without_stop(admit_binding_as(
+        context, pre_document, None, limits, bounds, storage,
+    ))? {
+        BoundedAdmissionOutcome::Admitted(value) => value,
+        other => return Ok(other),
+    };
+    let post = match without_stop(admit_binding_as(
+        context, post_document, None, limits, bounds, storage,
+    ))? {
+        BoundedAdmissionOutcome::Admitted(value) => value,
+        other => return Ok(other),
+    };
+    match enforce_frame(&pre, pre_document, post_document, declared, binding, None, bounds, storage) {
+        Ok(()) => Ok(BoundedAdmissionOutcome::Admitted(post.with_pre_anchor(pre))),
+        Err(FrameStop::Refused(refusal)) => Ok(BoundedAdmissionOutcome::Refused(refusal)),
+        Err(FrameStop::Denied(BindingFrameFailure::Incomplete(incomplete))) => {
+            Ok(BoundedAdmissionOutcome::Incomplete(incomplete))
+        }
+        Err(FrameStop::Denied(BindingFrameFailure::Stopped(stop))) => Err(stop),
     }
 }
 
@@ -1830,7 +2008,7 @@ fn enforce_frame(
     post_document: &PopulationDocument,
     declared: &InvocationDelta<'_>,
     binding: &InvocationBinding<'_>,
-    meter: &mut AdmissionMeter,
+    mut meter: Option<&mut AdmissionMeter>,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<(), FrameStop<BindingFrameFailure>> {
@@ -1860,6 +2038,8 @@ fn enforce_frame(
             .map_err(BindingFrameFailure::Stopped)
         },
         &mut |charge| {
+            bounds.poll().map_err(BindingFrameFailure::Stopped)?;
+            let Some(meter) = meter.as_deref_mut() else { return Ok(()); };
             let point = match charge {
                 FrameCharge::Write => AdmissionChargePoint::FrameWrite,
                 FrameCharge::RedefinesLink => AdmissionChargePoint::FrameRedefinesLink,

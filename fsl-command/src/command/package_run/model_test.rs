@@ -303,7 +303,12 @@ pub(super) fn execute(
         &mut ctx,
     )
     .map_err(super::super::model_based_test::model_input_error)?;
-    let result = super::super::model_based_test::result_record(&record, bare.package().name())?;
+    let result = super::super::model_based_test::result_record(
+        &record,
+        bare.package().name(),
+        ctx.bounds(),
+        ctx.builder(),
+    )?;
     Ok(RunResult {
         exit_code: record.exit_code(),
         value: super::super::NativeResult::model_based_test_document(

@@ -96,7 +96,10 @@ fn ue6_state_graph_undefined_guard_refutes() {
     };
     assert_eq!(stem.steps.len(), 2);
     assert!(undefined.locus.is_some());
-    assert_eq!(undefined.transition.as_ref(), Some(&stem.steps[1].transition));
+    assert_eq!(
+        undefined.transition.as_ref(),
+        Some(&stem.steps[1].transition)
+    );
     assert_eq!(undefined.cause, DIVISION_BY_ZERO);
 }
 
@@ -195,7 +198,7 @@ fn safety_with(contract: &str) -> (World, ModelCheckOutcome) {
         &[("c", json!({"value": {"integer": "0"}}))],
     );
     let atoms: Vec<Atom> = vec![Box::new(|_, _| Some(true))];
-    let letters = Letters::new(&world.extra.clauses[0], atoms);
+    let letters = Letters::new(world.clause(0), atoms);
     let selections = crate::fill::tcb_01_event_position_selection(&world.package);
     let root = crate::route::TestRoot::new();
     let outcome = check_model(
@@ -206,7 +209,7 @@ fn safety_with(contract: &str) -> (World, ModelCheckOutcome) {
             temporal_clock_selections: &selections,
             subject: world.subject(&["c"]),
             item: ModelCheckItem::Clause {
-                clause: &world.extra.clauses[0],
+                clause: world.clause(0),
                 letters: &letters,
             },
             max_depth: None,
@@ -429,7 +432,8 @@ fn undecided_at_two(contract: &str) -> fsl_eval::simulation::model::UndecidedSuc
         .probabilistic
         .workload("Steady")
         .expect("declared");
-    let Ok(Err(Unsteppable::UndecidedSuccessor(by_steps))) = system.weighted_steps(state, workload, &mut crate::route::TestRoot::new().exec())
+    let Ok(Err(Unsteppable::UndecidedSuccessor(by_steps))) =
+        system.weighted_steps(state, workload, &mut crate::route::TestRoot::new().exec())
     else {
         panic!("weighted_steps gives an UndecidedSuccessor");
     };

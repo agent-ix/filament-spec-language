@@ -4,6 +4,7 @@
 
 use super::tlc;
 use super::Assembled;
+use filament_exact::{Identifier, SemanticStop, Stop};
 use filament_exact::{IeeeWidth, ValueType};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::context::EvalContext;
@@ -156,56 +157,27 @@ pub(crate) fn reproduces(
     }
 
     let mut initial_index = None;
-    let mut current = None;
     let mut initials = system.initial_iter();
     let mut index = 0_usize;
     while let Some(candidate) = initials.next_with(&mut ctx) {
         let candidate = candidate?;
         if state_key(&system, &candidate, &ctx)?.as_ref() == keys.first() {
             initial_index = Some(index);
-            current = Some(candidate);
             break;
         }
         index += 1;
     }
-    let (Some(initial_state), Some(mut current)) = (initial_index, current) else {
+    let Some(initial_state) = initial_index else {
         return Ok(Err(ReplayMismatch::InitialStateMismatch));
     };
-    let mut steps = Vec::with_capacity(keys.len().saturating_sub(1));
-    for expected in keys.iter().skip(1) {
-        let expansion = TransitionSystem::successors(&system, &current, &mut ctx)?;
-        let next = expansion
-            .successors
-            .into_iter()
-            .find_map(|(transition, post)| match state_key(&system, &post, &ctx) {
-                Ok(Some(key)) if &key == expected => Some(Ok((transition, post))),
-                Ok(_) => None,
-                Err(stop) => Some(Err(stop)),
-            })
-            .transpose()?;
-        let Some((transition, post_state)) = next else {
-            return Ok(Err(ReplayMismatch::NotATransition));
-        };
-        let Some((_, post_key)) = state_key_pair(&system, &post_state, &ctx)? else {
-            return Ok(Err(ReplayMismatch::NoSuccessorKey));
-        };
-        steps.push(ModelStep {
-            transition,
-            post_state: post_key,
-            delay: None,
-        });
-        current = post_state;
-    }
-
-    let lasso = keys
+    let path = replay_path(&system, initial_state, &keys, &mut ctx)?;
+    let Some((steps, current)) = path else {
+        return Ok(Err(ReplayMismatch::NotATransition));
+    };
+    let lasso_entry = keys
         .last()
         .and_then(|last| keys.iter().position(|candidate| candidate == last))
-        .filter(|entry| *entry + 1 < keys.len())
-        .map(|entry| Lasso {
-            entry,
-            terminal_stutter: false,
-            terminal_stutter_delay: None,
-        });
+        .filter(|entry| *entry + 1 < keys.len());
     let Some(subject) = assembled.replay.checked_subject() else {
         return Ok(Err(ReplayMismatch::NoReplaySubject));
     };
@@ -250,17 +222,14 @@ pub(crate) fn reproduces(
     else {
         return Ok(Err(ReplayMismatch::NoObligationIdentity));
     };
-    let identifier = match fsl_replay::Identifier::construct(
-        node.clause().name().to_owned(),
-        ctx.bounds(),
-        ctx.builder(),
-    ) {
-        Ok(identifier) => identifier,
-        Err(filament_exact::Stop::Semantic(filament_exact::SemanticStop::InvalidIdentifier)) => {
-            return Ok(Err(ReplayMismatch::NotAnIdentifier))
-        }
-        Err(stop) => return Err(stop.into()),
-    };
+    let identifier =
+        match Identifier::construct(node.clause().name().to_owned(), ctx.bounds(), ctx.builder()) {
+            Ok(identifier) => identifier,
+            Err(filament_exact::Stop::Semantic(
+                filament_exact::SemanticStop::InvalidIdentifier,
+            )) => return Ok(Err(ReplayMismatch::NotAnIdentifier)),
+            Err(stop) => return Err(stop.into()),
+        };
     let Ok(name) = fsl_replay::QualifiedName::new(vec![identifier]) else {
         return Ok(Err(ReplayMismatch::InvalidQualifiedName));
     };
@@ -276,7 +245,11 @@ pub(crate) fn reproduces(
         over_binding: None,
         fairness: node.clause().fairness().to_vec(),
         kind: CounterexampleKind::Formula,
-        lasso,
+        lasso: lasso_entry.map(|entry| Lasso {
+            entry,
+            terminal_stutter: false,
+            terminal_stutter_delay: None,
+        }),
         blocked: Vec::new(),
         refinement: None,
         final_delay: None,
@@ -358,6 +331,57 @@ fn state_key_pair(
     }
 }
 
+/// Rebuild the native witness path from its admitted state keys. Model steps
+/// are intentionally not cloneable, so each candidate binding receives a
+/// freshly replayed sequence of transitions.
+fn replay_path(
+    system: &ModelSystem<'_>,
+    initial_index: usize,
+    keys: &[fsl_eval::simulation::StateKey],
+    ctx: &mut EvalContext<'_>,
+) -> Result<Option<(Vec<ModelStep>, ModelSimState)>, ExpansionStop> {
+    let mut initials = system.initial_iter();
+    let mut current = None;
+    let mut index = 0_usize;
+    while let Some(candidate) = initials.next_with(ctx) {
+        let candidate = candidate?;
+        if index == initial_index {
+            current = Some(candidate);
+            break;
+        }
+        index += 1;
+    }
+    let Some(mut current) = current else {
+        return Ok(None);
+    };
+    let mut steps = Vec::with_capacity(keys.len().saturating_sub(1));
+    for expected in keys.iter().skip(1) {
+        let expansion = TransitionSystem::successors(system, &current, ctx)?;
+        let next = expansion
+            .successors
+            .into_iter()
+            .find_map(|(transition, post)| match state_key(system, &post, ctx) {
+                Ok(Some(key)) if &key == expected => Some(Ok((transition, post))),
+                Ok(_) => None,
+                Err(stop) => Some(Err(stop)),
+            })
+            .transpose()?;
+        let Some((transition, post_state)) = next else {
+            return Ok(None);
+        };
+        let Some((_, post_key)) = state_key_pair(system, &post_state, ctx)? else {
+            return Ok(None);
+        };
+        steps.push(ModelStep {
+            transition,
+            post_state: post_key,
+            delay: None,
+        });
+        current = post_state;
+    }
+    Ok(Some((steps, current)))
+}
+
 /// `None` when the decoded state has no native snapshot; a stop of the route
 /// is carried as the stop it is.
 fn trace_snapshot(
@@ -381,19 +405,22 @@ fn trace_snapshot(
     for population in system.populations() {
         let mut objects = Vec::new();
         for type_key in &population.member_types {
-            let type_node = some!(fsl_semantics::model::key::declaring_node_key(
+            let type_node = match fsl_semantics::model::key::declaring_node_key(
                 type_key,
                 &replay.package_identity,
                 ctx.bounds(),
                 ctx.builder(),
-            )
-            .map_err(ExpansionStop::from)?);
+            ) {
+                Ok(Some(key)) => key,
+                Ok(None) => return Ok(None),
+                Err(stop) => return Err(stop.into()),
+            };
             let type_node = match fsl_foundation::node_wire::node_key_to_text(
                 &type_node,
                 ctx.bounds(),
                 ctx.builder(),
             ) {
-                Ok(type_node) => type_node,
+                Ok(text) => text,
                 Err(stop) => return Err(stop.into()),
             };
             let variable = some!(name_map.iter().find_map(|entry| {
@@ -427,7 +454,7 @@ fn trace_snapshot(
                         field.optional,
                         system,
                         name_map,
-                        ctx,
+                        ctx
                     )?);
                     snapshot_fields.insert(field.name.clone(), value);
                 }

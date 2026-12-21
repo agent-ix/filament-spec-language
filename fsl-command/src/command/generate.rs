@@ -103,15 +103,6 @@ pub enum GenerateAdmittedInputs {
 }
 
 impl GenerateAdmittedInputs {
-    /// Borrow the admitted checked-package inputs mutably so the driver can
-    /// continue consuming the original native-join ledger during prepare.
-    pub fn package_mut(&mut self) -> Option<&mut GeneratePackageInputs> {
-        match self {
-            Self::Package(inputs) => Some(inputs),
-            Self::Source(_) => None,
-        }
-    }
-
     fn bounds(&self) -> &filament_exact::Bounds {
         match self {
             Self::Source(inputs) => &inputs.bounds,
@@ -123,6 +114,17 @@ impl GenerateAdmittedInputs {
         match self {
             Self::Source(inputs) => &inputs.storage,
             Self::Package(inputs) => &inputs.storage,
+        }
+    }
+}
+
+impl GenerateAdmittedInputs {
+    /// Borrow the admitted checked-package inputs mutably so the driver can
+    /// continue consuming the original native-join ledger during prepare.
+    pub fn package_mut(&mut self) -> Option<&mut GeneratePackageInputs> {
+        match self {
+            Self::Package(inputs) => Some(inputs),
+            Self::Source(_) => None,
         }
     }
 }
@@ -387,13 +389,17 @@ impl GeneratePackageInputs {
     /// and request indices. This view keeps value-validity records that are
     /// not selected by the current generate request, so the driver can retain
     /// package-wide FR-020 inputs without reparsing the package bytes.
-    pub fn requirement_rows(&self) -> GeneratePackageRequirementRows<'_> {
+    pub fn requirement_rows<'a>(
+        &'a self,
+        bounds: &'a filament_exact::Bounds,
+        storage: &'a filament_exact::StorageBudget,
+    ) -> GeneratePackageRequirementRows<'a> {
         GeneratePackageRequirementRows::with_supply(
             &self.package,
             &self.identity_rows,
             self.equality_rows.as_ref(),
-            &self.bounds,
-            &self.storage,
+            bounds,
+            storage,
         )
     }
     /// Derive a single owned candidate context and route item from the
@@ -406,6 +412,8 @@ impl GeneratePackageInputs {
         request_index: usize,
         subject: &fsl_analyze::analyze::document::SubjectSelection,
         hybrid_work_limit: u64,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<
         (
             fsl_semantics::family::Requirements,
@@ -414,22 +422,23 @@ impl GeneratePackageInputs {
         ),
         GeneratePackageItemError,
     > {
-        let needs_hybrid_read = self.requirement_rows().requires_hybrid_read(row_index)?;
+        let needs_hybrid_read = self
+            .requirement_rows(bounds, storage)
+            .requires_hybrid_read(row_index)?;
         if needs_hybrid_read && self.hybrid_read.is_none() {
-            self.hybrid_read = Some(match fsl_package::read_hybrids(
-                &self.package,
-                hybrid_work_limit,
-                &self.bounds,
-                &self.storage,
-            ) {
-                Ok(read) => read,
-                Err(fsl_package::HybridReadError::Stopped(stop)) => {
-                    return Err(GeneratePackageItemError::Stopped(stop));
-                }
-                Err(error) => return Err(GeneratePackageItemError::HybridRead(error)),
-            });
+            self.hybrid_read = Some(
+                fsl_package::read_hybrids(&self.package, hybrid_work_limit, bounds, storage)
+                    .map_err(|error| match error {
+                        fsl_package::HybridReadError::Stopped(stop) => {
+                            GeneratePackageItemError::Stopped(stop)
+                        }
+                        other => GeneratePackageItemError::HybridRead(other),
+                    })?,
+            );
         }
-        let needs_model_input = self.requirement_rows().requires_model_input(row_index)?;
+        let needs_model_input = self
+            .requirement_rows(bounds, storage)
+            .requires_model_input(row_index)?;
         let bare = fsl_package::BarePackage::new(&self.package);
         let model_input = if needs_model_input {
             Some(
@@ -437,10 +446,14 @@ impl GeneratePackageInputs {
                     &bare,
                     &self.package_input,
                     self.limits.subject.normalization,
+                    &mut self.native_join_budget,
                 )
-                .map_err(|error| GeneratePackageItemError::ModelInputRefused {
-                    row_index,
-                    reason: error.to_string(),
+                .map_err(|error| match package_model_input_stop(&error) {
+                    Some(stop) => GeneratePackageItemError::Stopped(stop),
+                    None => GeneratePackageItemError::ModelInputRefused {
+                        row_index,
+                        reason: error.to_string(),
+                    },
                 })?,
             )
         } else {
@@ -450,8 +463,8 @@ impl GeneratePackageInputs {
             &self.package,
             &self.identity_rows,
             self.equality_rows.as_ref(),
-            &self.bounds,
-            &self.storage,
+            bounds,
+            storage,
         );
         rows.route_context(
             row_index,
@@ -462,6 +475,8 @@ impl GeneratePackageInputs {
                 hybrid_read: self.hybrid_read.as_ref(),
                 native_join_budget: &mut self.native_join_budget,
                 hybrid_work_limit,
+                bounds,
+                storage,
             },
         )
     }
@@ -478,6 +493,8 @@ impl GeneratePackageInputs {
         request_index: usize,
         subject: &fsl_analyze::analyze::document::SubjectSelection,
         hybrid_work_limit: u64,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<
         (
             fsl_semantics::family::Requirements,
@@ -487,15 +504,20 @@ impl GeneratePackageInputs {
         GeneratePackageItemError,
     > {
         match route {
-            ClaimRoute::Row(row_index) => {
-                self.route_context(*row_index, request_index, subject, hybrid_work_limit)
-            }
+            ClaimRoute::Row(row_index) => self.route_context(
+                *row_index,
+                request_index,
+                subject,
+                hybrid_work_limit,
+                bounds,
+                storage,
+            ),
             ClaimRoute::FunctionClause(claim) => GeneratePackageRequirementRows::with_supply(
                 &self.package,
                 &self.identity_rows,
                 self.equality_rows.as_ref(),
-                &self.bounds,
-                &self.storage,
+                bounds,
+                storage,
             )
             .function_clause_context(
                 claim,
@@ -508,8 +530,14 @@ impl GeneratePackageInputs {
     /// Whether the selected strict package row needs model admission for its
     /// canonical route context. Other rows can be projected without creating
     /// a model reader that might refuse an unrelated package form.
-    pub fn requires_model_input(&self, row_index: usize) -> Result<bool, GeneratePackageItemError> {
-        self.requirement_rows().requires_model_input(row_index)
+    pub fn requires_model_input(
+        &self,
+        row_index: usize,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<bool, GeneratePackageItemError> {
+        self.requirement_rows(bounds, storage)
+            .requires_model_input(row_index)
     }
     /// The shared path-condition frames referenced by typed requirement rows.
     pub fn path_condition_frames(&self) -> &[filament_contract_model::PathConditionFrame] {
@@ -609,6 +637,39 @@ impl GeneratePackageInputs {
     }
 }
 
+fn package_model_input_stop(
+    error: &fsl_eval::simulation::model::PendingPackageForm,
+) -> Option<filament_exact::Stop> {
+    use fsl_eval::simulation::model::PendingPackageForm;
+    match error {
+        PendingPackageForm::Preparation(failure) => failure.stop().cloned(),
+        PendingPackageForm::PlanProjection(fsl_package::PlanSynthesisReadFailure::Input(
+            failure,
+        )) => failure.stop().cloned(),
+        PendingPackageForm::World(failure) | PendingPackageForm::Reward(failure) => {
+            failure.stop().cloned()
+        }
+        PendingPackageForm::Task(failure) => match failure.as_ref() {
+            fsl_package::TaskInputRefusal::Native(failure) => failure.stop().cloned(),
+            fsl_package::TaskInputRefusal::Cancelled(cause) => {
+                Some(filament_exact::Stop::Cancelled { cause: *cause })
+            }
+            fsl_package::TaskInputRefusal::Preparation(stop)
+            | fsl_package::TaskInputRefusal::Graph(
+                fsl_package_base::wire_id::NativeWireGraphError::Funding(stop),
+            ) => Some(stop.clone()),
+            fsl_package::TaskInputRefusal::Codec(
+                fsl_package_base::wire_id::WireGraphPreparationError::Stopped(stop),
+            ) => Some(stop.clone()),
+            _ => None,
+        },
+        PendingPackageForm::ProbabilisticNodes(fsl_package::ProbabilisticReadFault::Stopped(
+            stop,
+        )) => Some(stop.clone()),
+        _ => None,
+    }
+}
+
 /// The checked package row could not be represented by the supplied route
 /// item parts, or the strict package did not contain a referenced node.
 #[derive(Debug, thiserror::Error)]
@@ -636,15 +697,15 @@ pub enum GeneratePackageItemError {
     /// A typed row member names no node in the strict admitted package.
     #[error("a requirement row identity is absent from the strict package")]
     NodeNotInPackage,
-    /// A bounded structural identity operation stopped in the owning route.
-    #[error("a bounded package identity operation stopped: {0:?}")]
-    Stopped(filament_exact::Stop),
     /// The package name could not form the structural built-in Boolean key.
     #[error("the package's built-in Boolean key is invalid: {0}")]
     BooleanNodeKey(filament_exact::InvalidNodeKey),
     /// The strict package's hybrid projection did not agree with its admitted shape.
     #[error("the admitted package hybrid view could not be read: {0:?}")]
     HybridRead(fsl_package::HybridReadError),
+    /// A bounded exact operation stopped and the stop must reach the route root.
+    #[error("bounded package identity operation stopped: {0:?}")]
+    Stopped(filament_exact::Stop),
     /// The strict package's schedulability projection did not agree with its admitted shape.
     #[error("the admitted package schedulability view could not be read: {0:?}")]
     SchedulabilityRead(filament_semantic_value::catalog::InternalFault),
@@ -717,17 +778,7 @@ pub enum GeneratePackageItemError {
     },
 }
 
-impl From<filament_exact::Stop> for GeneratePackageItemError {
-    fn from(stop: filament_exact::Stop) -> Self {
-        Self::Stopped(stop)
-    }
-}
-
 impl GeneratePackageItemError {
-    fn from_stop(stop: filament_exact::Stop) -> Self {
-        Self::Stopped(stop)
-    }
-
     #[implements("FR-255-AC-19")]
     fn native_join(
         row_index: usize,
@@ -786,47 +837,37 @@ impl GeneratePackageItemError {
     #[implements("FR-255-AC-19")]
     #[implements("FR-287-AC-15")]
     pub fn settlement_for_item(
+        self,
+        request_index: usize,
+        item: &GenerateRequestItem,
+        claim: Option<&GenerateClaimContext>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<GenerateSettlement, GeneratePackageItemError> {
+        let stopped = match &self {
+            Self::Stopped(_) => true,
+            Self::NativeJoin { failure, .. } => failure.stop().is_some(),
+            Self::FunctionClauseUnread {
+                native_join: Some(failure),
+                ..
+            } => failure.stop().is_some(),
+            _ => false,
+        };
+        if stopped {
+            return Err(self);
+        }
+        self.settlement_for_item_inner(request_index, item, claim, bounds, storage)
+    }
+
+    fn settlement_for_item_inner(
         &self,
         request_index: usize,
         item: &GenerateRequestItem,
         claim: Option<&GenerateClaimContext>,
-    ) -> GenerateSettlement {
-        if let Self::Stopped(stop) = self {
-            let (terminal, cause, code, message) = match stop {
-                filament_exact::Stop::Cancelled { cause } => (
-                    GenerateTerminal::Incomplete,
-                    Some(match cause {
-                        filament_exact::CancelCause::Requested => "requested",
-                        filament_exact::CancelCause::Deadline => "deadline",
-                    }),
-                    fsl_foundation::Code::Cancelled.as_str(),
-                    self.to_string(),
-                ),
-                filament_exact::Stop::ValueLimit { .. } => (
-                    GenerateTerminal::Incomplete,
-                    None,
-                    fsl_foundation::Code::StageLimitExceeded.as_str(),
-                    self.to_string(),
-                ),
-                filament_exact::Stop::Physical(_) => (
-                    GenerateTerminal::Incomplete,
-                    None,
-                    fsl_foundation::Code::ResourceExhausted.as_str(),
-                    self.to_string(),
-                ),
-                filament_exact::Stop::Semantic(_) => (
-                    GenerateTerminal::Refusal,
-                    Some("established-invariant-broken"),
-                    fsl_foundation::Code::RuntimeInvariant.as_str(),
-                    self.to_string(),
-                ),
-            };
-            return GenerateSettlement::from_diagnostic(
-                terminal,
-                fsl_replay::outcome::OutcomeDiagnostic::new(cause, code, None, message),
-            );
-        }
-        let native_join = match self {
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<GenerateSettlement, GeneratePackageItemError> {
+        let native_join = match &self {
             Self::NativeJoin { failure, .. }
             | Self::FunctionClauseUnread {
                 native_join: Some(failure),
@@ -834,7 +875,7 @@ impl GeneratePackageItemError {
             } => Some(failure.as_ref()),
             _ => None,
         };
-        let limit = match self {
+        let limit = match &self {
             Self::HybridRead(error) => error.limit_exceeded(),
             _ => native_join.and_then(|failure| failure.limit()).cloned(),
         };
@@ -850,71 +891,20 @@ impl GeneratePackageItemError {
                 crate::Sources::default(),
             )
             .outcome_document();
-            return match GenerateSettlement::from_diagnostics(
-                GenerateTerminal::Incomplete,
-                original.diagnostics().to_vec(),
-            ) {
-                Ok(settlement) => settlement,
-                Err(_) => {
-                    internal_invariant_settlement("the native limit owner returned no diagnostic")
-                }
-            };
-        }
-        // A stop of the route reaches the item as the stop it is: the
-        // caller's cancellation with its cause, or a value bound reached.
-        match native_join.and_then(fsl_package_base::NativeJoinFailure::stop) {
-            Some(filament_exact::Stop::Cancelled { cause }) => {
-                let cause = match cause {
-                    filament_exact::CancelCause::Requested => "requested",
-                    filament_exact::CancelCause::Deadline => "deadline",
-                };
-                return GenerateSettlement::from_diagnostic(
+            return Ok(
+                match GenerateSettlement::from_diagnostics(
                     GenerateTerminal::Incomplete,
-                    fsl_replay::outcome::OutcomeDiagnostic::new(
-                        Some(cause),
-                        fsl_foundation::Code::Cancelled.as_str(),
-                        None,
-                        self.to_string(),
+                    original.diagnostics().to_vec(),
+                ) {
+                    Ok(settlement) => settlement,
+                    Err(_) => internal_invariant_settlement(
+                        "the native limit owner returned no diagnostic",
                     ),
-                );
-            }
-            Some(filament_exact::Stop::ValueLimit { .. }) => {
-                return GenerateSettlement::from_diagnostic(
-                    GenerateTerminal::Incomplete,
-                    fsl_replay::outcome::OutcomeDiagnostic::new(
-                        None,
-                        fsl_foundation::Code::StageLimitExceeded.as_str(),
-                        None,
-                        self.to_string(),
-                    ),
-                );
-            }
-            Some(filament_exact::Stop::Physical(_)) => {
-                return GenerateSettlement::from_diagnostic(
-                    GenerateTerminal::Incomplete,
-                    fsl_replay::outcome::OutcomeDiagnostic::new(
-                        None,
-                        fsl_foundation::Code::ResourceExhausted.as_str(),
-                        None,
-                        self.to_string(),
-                    ),
-                );
-            }
-            Some(filament_exact::Stop::Semantic(_)) => {
-                return GenerateSettlement::from_diagnostic(
-                    GenerateTerminal::Refusal,
-                    fsl_replay::outcome::OutcomeDiagnostic::new(
-                        Some("established-invariant-broken"),
-                        fsl_foundation::Code::RuntimeInvariant.as_str(),
-                        None,
-                        self.to_string(),
-                    ),
-                );
-            }
-            _ => {}
+                },
+            );
         }
         let allocation = matches!(
-            self,
+            &self,
             Self::CompositionAllocation(_) | Self::FairnessAllocation(_)
         ) || matches!(
             native_join.map(fsl_package_base::NativeJoinFailure::native),
@@ -926,7 +916,7 @@ impl GeneratePackageItemError {
             // These existing owners retain no requested-byte amount. Keep
             // their typed refusal and resource class without inventing the
             // native-allocation payload's requested field or cause.
-            return GenerateSettlement::from_diagnostic(
+            return Ok(GenerateSettlement::from_diagnostic(
                 GenerateTerminal::Incomplete,
                 fsl_replay::outcome::OutcomeDiagnostic::new(
                     None,
@@ -934,9 +924,9 @@ impl GeneratePackageItemError {
                     None,
                     self.to_string(),
                 ),
-            );
+            ));
         }
-        let (code, cause, message, mut detail) = match self {
+        let (code, cause, message, mut detail) = match &self {
             Self::ClaimNameUnresolved { claim } | Self::ClaimKindUnresolved { claim, .. } => (
                 "invalid-request",
                 "invalid-request",
@@ -1001,32 +991,38 @@ impl GeneratePackageItemError {
             detail.insert(
                 "claim_occurrence".to_owned(),
                 json!({
-                    "node": claim.node_text,
+                    "node": claim.occurrence().node().to_identity_text(bounds, storage)?.as_str(),
                     "role": claim.occurrence().origin().role().as_str(),
                     "ordinal": claim.occurrence().origin().ordinal(),
                 }),
             );
         }
-        if let Self::ClaimKindUnresolved { kind, .. } = self {
+        if let Self::ClaimKindUnresolved { kind, .. } = &self {
             detail.insert("admitted_kind".to_owned(), json!(kind));
         }
         let terminal = if matches!(
-            self,
+            &self,
             Self::ClaimNameUnresolved { .. } | Self::ClaimKindUnresolved { .. }
         ) {
             GenerateTerminal::InvalidRequest
-        } else if matches!(self, Self::FunctionNotAForm { .. }) {
+        } else if matches!(&self, Self::FunctionNotAForm { .. }) {
             GenerateTerminal::Unsupported
         } else {
             GenerateTerminal::Refusal
         };
-        GenerateSettlement::from_disposition_diagnostic(
+        Ok(GenerateSettlement::from_disposition_diagnostic(
             terminal,
             GenerateDispositionDiagnostic::new(
                 fsl_replay::outcome::OutcomeDiagnostic::new(Some(cause), code, None, message)
                     .with_details(Some(detail)),
             ),
-        )
+        ))
+    }
+}
+
+impl From<filament_exact::Stop> for GeneratePackageItemError {
+    fn from(stop: filament_exact::Stop) -> Self {
+        Self::Stopped(stop)
     }
 }
 
@@ -1101,7 +1097,6 @@ struct UnsupportedClaim {
     reason: UnsupportedClaimReason,
     function: String,
     declaration: semantic_value::provenance::OccurrenceKey,
-    declaration_node: String,
 }
 
 impl UnsupportedClaim {
@@ -1112,7 +1107,9 @@ impl UnsupportedClaim {
         request_index: usize,
         item: &GenerateRequestItem,
         backend: &str,
-    ) -> GenerateSettlement {
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<GenerateSettlement, filament_exact::Stop> {
         let message = match self.reason {
             UnsupportedClaimReason::NotAForm => {
                 "the requested function is not a Boolean-result form, so no generator emits for it"
@@ -1135,13 +1132,13 @@ impl UnsupportedClaim {
             (
                 "claim_occurrence".to_owned(),
                 json!({
-                    "node": self.declaration_node,
+                    "node": self.declaration.node().to_identity_text(bounds, storage)?.as_str(),
                     "role": self.declaration.origin().role().as_str(),
                     "ordinal": self.declaration.origin().ordinal(),
                 }),
             ),
         ]);
-        GenerateSettlement::from_diagnostic(
+        Ok(GenerateSettlement::from_diagnostic(
             GenerateTerminal::Unsupported,
             fsl_replay::outcome::OutcomeDiagnostic::new(
                 Some("unsupported-requested-capability"),
@@ -1150,7 +1147,7 @@ impl UnsupportedClaim {
                 message,
             )
             .with_details(Some(detail)),
-        )
+        ))
     }
 }
 
@@ -1178,9 +1175,90 @@ pub struct GenerateRouteInputs<'a, 'model> {
     pub native_join_budget: &'a mut filament_contract_model::NativeJoinBudget,
     /// The caller's hybrid preparation work bound.
     pub hybrid_work_limit: u64,
+    /// Caller-owned bounded execution limits for structural identities.
+    pub bounds: &'a filament_exact::Bounds,
+    /// Caller-owned storage budget for structural identities.
+    pub storage: &'a filament_exact::StorageBudget,
 }
 
 impl<'a> GeneratePackageRequirementRows<'a> {
+    fn native_join_error(
+        row_index: usize,
+        field: &'static str,
+        failure: fsl_package_base::NativeJoinFailure,
+        budget: &filament_contract_model::NativeJoinBudget,
+    ) -> GeneratePackageItemError {
+        let failure = failure.with_budget(budget);
+        if let Some(stop) = failure.stop().cloned() {
+            return GeneratePackageItemError::Stopped(stop);
+        }
+        GeneratePackageItemError::NativeJoin {
+            row_index,
+            field,
+            failure: Box::new(failure),
+        }
+    }
+
+    fn composition_error(
+        row_index: usize,
+        field: &'static str,
+        failure: fsl_package::CompositionViewRefusal,
+        budget: &filament_contract_model::NativeJoinBudget,
+    ) -> GeneratePackageItemError {
+        match failure {
+            fsl_package::CompositionViewRefusal::Native(native) => {
+                Self::native_join_error(row_index, field, native.into(), budget)
+            }
+            fsl_package::CompositionViewRefusal::Source(
+                fsl_package::occurrence_source::OccurrenceSourceRefusal::Stopped(stop),
+            )
+            | fsl_package::CompositionViewRefusal::StructuralKey(
+                fsl_package::wire_id::WireIdError::Stopped(stop),
+            ) => GeneratePackageItemError::Stopped(stop),
+            other => GeneratePackageItemError::composition(row_index, field, other, budget),
+        }
+    }
+
+    fn fairness_error(
+        row_index: usize,
+        field: &'static str,
+        failure: fsl_package::BareFairnessRefusal,
+        budget: &filament_contract_model::NativeJoinBudget,
+    ) -> GeneratePackageItemError {
+        match failure {
+            fsl_package::BareFairnessRefusal::Native(native) => {
+                Self::native_join_error(row_index, field, native.into(), budget)
+            }
+            fsl_package::BareFairnessRefusal::Clause(fsl_package::BareClauseRefusal::Stopped(
+                stop,
+            ))
+            | fsl_package::BareFairnessRefusal::Structural(
+                fsl_package::wire_id::WireIdError::Stopped(stop),
+            ) => GeneratePackageItemError::Stopped(stop),
+            other => GeneratePackageItemError::fairness(row_index, field, other, budget),
+        }
+    }
+
+    fn required_node_key(
+        &self,
+        node: &filament_contract_model::CheckedNodeId,
+    ) -> Result<filament_exact::NodeKey, GeneratePackageItemError> {
+        fsl_package::BarePackage::new(self.package)
+            .node_key(node, self.bounds, self.storage)?
+            .ok_or(GeneratePackageItemError::NodeNotInPackage)
+    }
+
+    fn occurrence(
+        &self,
+        node: filament_exact::NodeKey,
+        role: &str,
+        ordinal: u64,
+    ) -> Result<semantic_value::provenance::OccurrenceKey, GeneratePackageItemError> {
+        let role = filament_exact::Role::construct(role.to_owned(), self.bounds, self.storage)?;
+        let origin = filament_exact::Origin::construct(role, ordinal, self.bounds, self.storage)?;
+        Ok(semantic_value::provenance::OccurrenceKey::new(node, origin))
+    }
+
     /// Build the same typed row view over any checked package returned by
     /// FSL's strict V2 reader, including a source route's own strict read.
     pub fn new(
@@ -1215,26 +1293,6 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             bounds,
             storage,
         }
-    }
-
-    fn node_key(
-        &self,
-        node: &filament_contract_model::CheckedNodeId,
-    ) -> Result<filament_exact::NodeKey, GeneratePackageItemError> {
-        fsl_package::BarePackage::new(self.package)
-            .node_key(node, self.bounds, self.storage)?
-            .ok_or(GeneratePackageItemError::NodeNotInPackage)
-    }
-
-    fn occurrence(
-        &self,
-        node: filament_exact::NodeKey,
-        role: &str,
-        ordinal: u64,
-    ) -> Result<semantic_value::provenance::OccurrenceKey, GeneratePackageItemError> {
-        let role = filament_exact::Role::construct(role.to_owned(), self.bounds, self.storage)?;
-        let origin = filament_exact::Origin::construct(role, ordinal, self.bounds, self.storage)?;
-        Ok(semantic_value::provenance::OccurrenceKey::new(node, origin))
     }
 
     /// Whether the selected strict package row needs model admission for its
@@ -1300,12 +1358,14 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         &self,
         claim: &fsl_package::ClaimOccurrence,
     ) -> Result<GenerateClaimContext, GeneratePackageItemError> {
-        let node = self.node_key(&claim.declaration)?;
-        Ok(GenerateClaimContext::from_occurrence(
-            self.occurrence(node, claim.occurrence.role.as_wire(), claim.occurrence.ordinal)?,
-            self.bounds,
-            self.storage,
-        )?)
+        let node = fsl_package::BarePackage::new(self.package)
+            .node_key(&claim.declaration, self.bounds, self.storage)?
+            .ok_or(GeneratePackageItemError::NodeNotInPackage)?;
+        Ok(GenerateClaimContext::from_occurrence(self.occurrence(
+            node,
+            claim.occurrence.role.as_wire(),
+            claim.occurrence.ordinal,
+        )?))
     }
 
     /// All rows in the admitted package's original order, paired with their
@@ -1333,14 +1393,15 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             return Ok(Some(Resolved::Tables(claim)));
         }
         if kind == Some(filament_checked::model::capability::Capability::ValueValidity) {
-            return Ok(fsl_analyze::analyze::document::package_value_claim(
+            return fsl_analyze::analyze::document::package_value_claim(
                 &view,
                 name,
                 None,
                 self.bounds,
                 self.storage,
-            )?
-            .map(Resolved::Function));
+            )
+            .map(|claim| claim.map(Resolved::Function))
+            .map_err(Into::into);
         }
         Ok(None)
     }
@@ -1391,7 +1452,10 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         let unresolved = || GeneratePackageItemError::ClaimNameUnresolved {
             claim: name.to_owned(),
         };
-        match self.resolve_claim(name, Some(kind))?.ok_or_else(unresolved)? {
+        match self
+            .resolve_claim(name, Some(kind))?
+            .ok_or_else(unresolved)?
+        {
             Resolved::Function(claim) => Ok(ClaimRoute::FunctionClause(claim)),
             Resolved::Tables(claim) => {
                 let mut found = self.rows.iter().enumerate().filter_map(|(index, row)| {
@@ -1433,11 +1497,6 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                             reason: UnsupportedClaimReason::NotAForm,
                             function: function.name.clone(),
                             declaration: occurrence.clone(),
-                            declaration_node: occurrence
-                                .node()
-                                .to_identity_text(self.bounds, self.storage)?
-                                .as_str()
-                                .to_owned(),
                         })
                     }
                     fsl_analyze::analyze::document::ValueClaim::Pending { function } => {
@@ -1445,16 +1504,11 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                             reason: UnsupportedClaimReason::NoClauseOccurrence,
                             function: function.name.clone(),
                             declaration: occurrence.clone(),
-                            declaration_node: occurrence
-                                .node()
-                                .to_identity_text(self.bounds, self.storage)?
-                                .as_str()
-                                .to_owned(),
                         })
                     }
                 };
                 Ok((
-                    GenerateClaimContext::from_occurrence(occurrence, self.bounds, self.storage)?,
+                    GenerateClaimContext::from_occurrence(occurrence),
                     unsupported,
                 ))
             }
@@ -1473,7 +1527,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                 Ok(claim.clone())
             }
             ValueClaim::Pending { function } => {
-                let node = self.node_key(&function.node)?;
+                let node = self.required_node_key(&function.node)?;
                 self.occurrence(node, "declaration", function.declaration.ordinal)
             }
         }
@@ -1520,10 +1574,15 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                 },
                 native_join_budget,
             )
-            .map_err(|failure| GeneratePackageItemError::FunctionClauseUnread {
-                function: function.name.clone(),
-                reason: failure.to_string(),
-                native_join: Some(Box::new(failure)),
+            .map_err(|failure| {
+                if let Some(stop) = failure.stop().cloned() {
+                    return GeneratePackageItemError::Stopped(stop);
+                }
+                GeneratePackageItemError::FunctionClauseUnread {
+                    function: function.name.clone(),
+                    reason: failure.to_string(),
+                    native_join: Some(Box::new(failure)),
+                }
             })?;
         match fsl_analyze::analyze::document::clause_target(
             &bare,
@@ -1541,7 +1600,12 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                     function: function.name.clone(),
                 })
             }
-            fsl_analyze::analyze::document::ClauseTarget::Unread(_refusal) => Err(unread(
+            fsl_analyze::analyze::document::ClauseTarget::Unread(
+                fsl_replay::value_check::PackageSelection::Selection(
+                    fsl_replay::value_check::ValueCheckSelection::Stopped(stop),
+                ),
+            ) => Err(stop.into()),
+            fsl_analyze::analyze::document::ClauseTarget::Unread(_) => Err(unread(
                 "the selected function claim is not a package form yet".to_owned(),
             )),
         }
@@ -1638,12 +1702,14 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             hybrid_read,
             native_join_budget,
             hybrid_work_limit,
+            bounds: _,
+            storage: _,
         } = inputs;
         let row = self
             .rows
             .get(row_index)
             .ok_or(GeneratePackageItemError::MissingRow { row_index })?;
-        let claim = self.node_key(&row.claim)?;
+        let claim = self.required_node_key(&row.claim)?;
         let occurrence = self.occurrence(
             claim.clone(),
             row.occurrence.role.as_wire(),
@@ -1671,7 +1737,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                         let domain = match domain {
                             filament_contract_model::DomainKey::Node { node, path } => {
                                 semantic_value::bound::DomainKey::Node {
-                                    node: self.node_key(node)?,
+                                    node: self.required_node_key(node)?,
                                     path: path.clone(),
                                 }
                             }
@@ -1679,7 +1745,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                                 member_type,
                                 ordinal,
                             } => semantic_value::bound::DomainKey::Population {
-                                member_type: self.node_key(member_type)?,
+                                member_type: self.required_node_key(member_type)?,
                                 ordinal: *ordinal,
                             },
                         };
@@ -1697,12 +1763,12 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         };
         let (result_bound, conversion_context, path_condition) = match &row.record {
             Some(filament_contract_model::RequirementRecord::ValueValidity(record)) => {
-                let result_bound = self.node_key(&record.result_bound)?;
+                let result_bound = self.required_node_key(&record.result_bound)?;
                 let conversion_context = record
                     .conversion
                     .as_ref()
                     .map(|(node, ordinal)| {
-                        let key = self.node_key(node)?;
+                        let key = self.required_node_key(node)?;
                         self.occurrence(key, "expression", *ordinal)
                     })
                     .transpose()?;
@@ -1711,7 +1777,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                     .path_condition(record)
                     .iter()
                     .map(|guard| {
-                        let key = self.node_key(guard.guard)?;
+                        let key = self.required_node_key(guard.guard)?;
                         Ok(fsl_semantics::check::PathGuard::new(
                             self.occurrence(key, "expression", guard.occurrence)?,
                             guard.holds,
@@ -1721,7 +1787,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                 (result_bound, conversion_context, path_condition)
             }
             Some(filament_contract_model::RequirementRecord::OperationContract(record)) => {
-                let result_bound = self.node_key(&record.result_bound)?;
+                let result_bound = self.required_node_key(&record.result_bound)?;
                 (result_bound, None, Vec::new())
             }
             None if kind == filament_checked::model::capability::Capability::Composition => {
@@ -1798,12 +1864,8 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             });
         }
         if kind == filament_checked::model::capability::Capability::Schedulability {
-            let roots = fsl_package::schedulability_roots(
-                self.package,
-                self.bounds,
-                self.storage,
-            )?
-            .map_err(GeneratePackageItemError::SchedulabilityRead)?;
+            let roots = fsl_package::schedulability_roots(self.package, self.bounds, self.storage)?
+                .map_err(GeneratePackageItemError::SchedulabilityRead)?;
             let occurrence = self.claim_context_for_row(row_index)?;
             let root = roots
                 .into_iter()
@@ -1885,7 +1947,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                         native_join_budget,
                     )
                     .map_err(|failure| {
-                        GeneratePackageItemError::native_join(
+                        Self::native_join_error(
                             row_index,
                             "hyper claim identity supply",
                             failure,
@@ -1894,10 +1956,15 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                     })?;
                 let claim = self.claim_context_for_row(row_index)?;
                 let reason = bare
-                    .hyper_clause_hp4_reason(claim.occurrence())
-                    .map_err(|_| GeneratePackageItemError::RouteContextRefused {
-                        row_index,
-                        field: "hyper claim form",
+                    .hyper_clause_hp4_reason(claim.occurrence(), self.bounds, self.storage)
+                    .map_err(|failure| match failure {
+                        fsl_package::BareClauseRefusal::Stopped(stop) => {
+                            GeneratePackageItemError::Stopped(stop)
+                        }
+                        _ => GeneratePackageItemError::RouteContextRefused {
+                            row_index,
+                            field: "hyper claim form",
+                        },
                     })?;
                 if let Some(reason) = reason {
                     requirements = fsl_semantics::family::Requirements::hyper_form(
@@ -1959,7 +2026,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                         let domain = match domain {
                             filament_contract_model::DomainKey::Node { node, path } => {
                                 semantic_value::bound::DomainKey::Node {
-                                    node: self.node_key(node)?,
+                                    node: self.required_node_key(node)?,
                                     path: path.clone(),
                                 }
                             }
@@ -1967,7 +2034,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                                 member_type,
                                 ordinal,
                             } => semantic_value::bound::DomainKey::Population {
-                                member_type: self.node_key(member_type)?,
+                                member_type: self.required_node_key(member_type)?,
                                 ordinal: *ordinal,
                             },
                         };
@@ -2016,7 +2083,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                 let composition = package
                     .composition_with_budget(&row.claim, budget)
                     .map_err(|failure| {
-                        GeneratePackageItemError::composition(
+                        Self::composition_error(
                             row_index,
                             "composition declaration",
                             failure,
@@ -2029,7 +2096,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                 let failure = members.find_map(Result::err);
                 drop(members);
                 if let Some(failure) = failure {
-                    return Err(GeneratePackageItemError::composition(
+                    return Err(Self::composition_error(
                         row_index,
                         "composition member context",
                         failure,
@@ -2063,7 +2130,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                         budget,
                     )
                     .map_err(|failure| {
-                        GeneratePackageItemError::native_join(
+                        Self::native_join_error(
                             row_index,
                             "refinement identity supply",
                             failure,
@@ -2096,10 +2163,23 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                     &package,
                     input,
                     fsl_replay::OpenArgumentRows::Refuse,
+                    self.bounds,
+                    self.storage,
                 )
-                .map_err(|_| GeneratePackageItemError::RouteContextRefused {
-                    row_index,
-                    field: "refinement model mapping",
+                .map_err(|failure| match failure {
+                    fsl_replay::PackageRefinementRefusal::Preparation(preparation) => {
+                        match preparation.stop() {
+                            Some(stop) => GeneratePackageItemError::Stopped(stop.clone()),
+                            None => GeneratePackageItemError::RouteContextRefused {
+                                row_index,
+                                field: "refinement model mapping",
+                            },
+                        }
+                    }
+                    _ => GeneratePackageItemError::RouteContextRefused {
+                        row_index,
+                        field: "refinement model mapping",
+                    },
                 })?;
                 *requirements =
                     fsl_semantics::family::Requirements::new(kind, self.claim_extent(row_index)?)
@@ -2154,12 +2234,12 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             .rows
             .get(row_index)
             .ok_or(GeneratePackageItemError::MissingRow { row_index })?;
-        let node = self.node_key(&row.claim)?;
-        Ok(GenerateClaimContext::from_occurrence(
-            self.occurrence(node, row.occurrence.role.as_wire(), row.occurrence.ordinal)?,
-            self.bounds,
-            self.storage,
-        )?)
+        let node = self.required_node_key(&row.claim)?;
+        Ok(GenerateClaimContext::from_occurrence(self.occurrence(
+            node,
+            row.occurrence.role.as_wire(),
+            row.occurrence.ordinal,
+        )?))
     }
 
     #[implements("FR-280-AC-12")]
@@ -2195,7 +2275,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                 budget,
             )
             .map_err(|failure| {
-                GeneratePackageItemError::native_join(
+                Self::native_join_error(
                     row_index,
                     "temporal fairness identity supply",
                     failure,
@@ -2207,14 +2287,11 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             &row.claim,
             self.bounds,
             self.storage,
-        )
-        .map_err(GeneratePackageItemError::Stopped)?
-        .map_err(|_| {
-                GeneratePackageItemError::RouteContextUnavailable {
-                    row_index,
-                    field: "temporal subject profile",
-                }
-            })?;
+        )?
+        .map_err(|_| GeneratePackageItemError::RouteContextUnavailable {
+            row_index,
+            field: "temporal subject profile",
+        })?;
         let profile = &subject.profile().definition.identity;
         let profile = fsl_semantics::check::temporal_profile_from_identity(profile).ok_or(
             GeneratePackageItemError::RouteContextUnavailable {
@@ -2226,7 +2303,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         let fairness = view
             .temporal_clause_fairness_with_budget(&row.claim, budget)
             .map_err(|failure| {
-                GeneratePackageItemError::fairness(
+                Self::fairness_error(
                     row_index,
                     "temporal fairness clause projection",
                     failure,
@@ -2277,7 +2354,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         &self,
         node: &filament_contract_model::CheckedNodeId,
     ) -> Result<Option<filament_exact::NodeKey>, filament_exact::Stop> {
-        fsl_package::BarePackage::new(self.package).node_key(node, &self.bounds, &self.storage)
+        fsl_package::BarePackage::new(self.package).node_key(node, self.bounds, self.storage)
     }
 
     /// The shared path-condition frames referenced by rows in this view.
@@ -2352,21 +2429,35 @@ impl<'a> GenerateValueValidityRecord<'a> {
             self.bounds,
             self.storage,
         )?;
-        Ok(Some(semantic_value::provenance::OccurrenceKey::new(node, origin)))
+        Ok(Some(semantic_value::provenance::OccurrenceKey::new(
+            node, origin,
+        )))
     }
     /// The record's application node, resolved in the same checked graph.
     pub fn application_key(&self) -> Result<Option<filament_exact::NodeKey>, filament_exact::Stop> {
-        fsl_package::BarePackage::new(self.package)
-            .node_key(&self.record.application, self.bounds, self.storage)
+        fsl_package::BarePackage::new(self.package).node_key(
+            &self.record.application,
+            self.bounds,
+            self.storage,
+        )
     }
     /// The result-bound type node, resolved in the same checked graph.
-    pub fn result_bound_key(&self) -> Result<Option<filament_exact::NodeKey>, filament_exact::Stop> {
-        fsl_package::BarePackage::new(self.package)
-            .node_key(&self.record.result_bound, self.bounds, self.storage)
+    pub fn result_bound_key(
+        &self,
+    ) -> Result<Option<filament_exact::NodeKey>, filament_exact::Stop> {
+        fsl_package::BarePackage::new(self.package).node_key(
+            &self.record.result_bound,
+            self.bounds,
+            self.storage,
+        )
     }
     /// The function owner node, resolved in the same checked graph.
     pub fn owner_key(&self) -> Result<Option<filament_exact::NodeKey>, filament_exact::Stop> {
-        fsl_package::BarePackage::new(self.package).node_key(&self.record.owner, self.bounds, self.storage)
+        fsl_package::BarePackage::new(self.package).node_key(
+            &self.record.owner,
+            self.bounds,
+            self.storage,
+        )
     }
     /// The wrapping conversion node and occurrence, if the record has one.
     pub fn conversion_key(
@@ -2386,28 +2477,33 @@ impl<'a> GenerateValueValidityRecord<'a> {
     /// node identity and expression role.
     pub fn conversion_occurrence(
         &self,
-    ) -> Result<Option<Option<semantic_value::provenance::OccurrenceKey>>, filament_exact::Stop> {
+    ) -> Result<Option<Option<semantic_value::provenance::OccurrenceKey>>, filament_exact::Stop>
+    {
         self.record
             .conversion
             .as_ref()
             .map(|(node, ordinal)| {
                 fsl_package::BarePackage::new(self.package)
-                    .node_key(node, self.bounds, self.storage)?
-                    .map(|key| {
-                        let role = filament_exact::Role::construct(
-                            "expression".to_owned(),
-                            self.bounds,
-                            self.storage,
-                        )?;
-                        let origin = filament_exact::Origin::construct(
-                            role,
-                            *ordinal,
-                            self.bounds,
-                            self.storage,
-                        )?;
-                        Ok(semantic_value::provenance::OccurrenceKey::new(key, origin))
+                    .node_key(node, self.bounds, self.storage)
+                    .and_then(|key| match key {
+                        Some(key) => {
+                            let role = filament_exact::Role::construct(
+                                "expression".to_owned(),
+                                self.bounds,
+                                self.storage,
+                            )?;
+                            let origin = filament_exact::Origin::construct(
+                                role,
+                                *ordinal,
+                                self.bounds,
+                                self.storage,
+                            )?;
+                            Ok(Some(semantic_value::provenance::OccurrenceKey::new(
+                                key, origin,
+                            )))
+                        }
+                        None => Ok(None),
                     })
-                    .transpose()
             })
             .transpose()
     }
@@ -2806,8 +2902,6 @@ pub enum GenerateSelection {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GenerateClaimContext {
     occurrence: semantic_value::provenance::OccurrenceKey,
-    node_text: String,
-    occurrence_text: String,
 }
 
 impl GenerateClaimContext {
@@ -2816,22 +2910,8 @@ impl GenerateClaimContext {
         &self.occurrence
     }
 
-    fn from_occurrence(
-        occurrence: semantic_value::provenance::OccurrenceKey,
-        bounds: &filament_exact::Bounds,
-        storage: &filament_exact::StorageBudget,
-    ) -> Result<Self, filament_exact::Stop> {
-        let node_text = occurrence
-            .node()
-            .to_identity_text(bounds, storage)?
-            .as_str()
-            .to_owned();
-        let occurrence_text = occurrence.render(bounds, storage)?;
-        Ok(Self {
-            occurrence,
-            node_text,
-            occurrence_text,
-        })
+    fn from_occurrence(occurrence: semantic_value::provenance::OccurrenceKey) -> Self {
+        Self { occurrence }
     }
 }
 
@@ -3276,6 +3356,12 @@ pub enum GenerateRunFailure {
     /// The executor returned a malformed selection plan.
     #[error("the driver returned an invalid FR-290 selection plan")]
     SelectionPlan,
+    /// The caller's bounded execution stopped; preserve the original stop.
+    #[error("native-generate bounded execution stopped: {0:?}")]
+    Stopped(filament_exact::Stop),
+    /// A typed package-row failure could not be converted into a per-item outcome.
+    #[error(transparent)]
+    PackageItem(#[from] GeneratePackageItemError),
     /// The strict outcome reader refused the generated document.
     #[error("the generated outcome failed strict readback: {0}")]
     Outcome(#[from] fsl_replay::OutcomeReadError),
@@ -3291,6 +3377,12 @@ pub enum GenerateRunFailure {
         /// The path whose existing entry was preserved.
         path: PathBuf,
     },
+}
+
+impl From<filament_exact::Stop> for GenerateRunFailure {
+    fn from(stop: filament_exact::Stop) -> Self {
+        Self::Stopped(stop)
+    }
 }
 
 /// Run the ordered FSL lifecycle over an already-read native-generate
@@ -3311,7 +3403,19 @@ pub fn generate<E: GenerateExecutor>(
         |deadline| {
             let request = GenerateRequest::admit(document)?;
             deadline.shorten(request.deadline_ms);
-            generate_admitted(request, inputs, executor, limits, output, cancel, deadline)
+            let bounds = inputs.bounds().clone();
+            let storage = inputs.storage().clone();
+            generate_admitted(
+                request,
+                inputs,
+                executor,
+                limits,
+                output,
+                cancel,
+                deadline,
+                &bounds,
+                &storage,
+            )
         },
     )
 }
@@ -3332,10 +3436,10 @@ fn generate_admitted<E: GenerateExecutor>(
     output: Option<&Path>,
     cancel: &Cancel,
     deadline: &super::analyze::deadline::RouteDeadline<'_>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<GenerateResult, GenerateRunFailure> {
-    if cancel.poll() {
-        return cancelled_before_generation(&request, cancel);
-    }
+    bounds.poll()?;
     if let Some(path) = output {
         match fs::symlink_metadata(path) {
             Ok(_) => {
@@ -3349,27 +3453,24 @@ fn generate_admitted<E: GenerateExecutor>(
             }
         }
     }
-    let (mut prepared, mut selections, registry) =
-        match executor.prepare(&mut inputs, &request.items, cancel) {
-            Ok(prepared) => prepared,
-            Err(settlement) => {
-                let items = request
-                    .items
-                    .iter()
-                    .enumerate()
-                    .map(|(index, item)| outcome_item(index, item, &settlement, &[]))
-                    .collect::<Vec<_>>();
-                return strict_result_at(items, Vec::new(), Vec::new(), settlement.last_stage);
-            }
-        };
+    let preparation = executor.prepare(&mut inputs, &request.items, cancel);
+    bounds.poll()?;
+    let (mut prepared, mut selections, registry) = match preparation {
+        Ok(prepared) => prepared,
+        Err(settlement) => {
+            let items = request
+                .items
+                .iter()
+                .enumerate()
+                .map(|(index, item)| outcome_item(index, item, &settlement, &[]))
+                .collect::<Vec<_>>();
+            return strict_result_at(items, Vec::new(), Vec::new(), settlement.last_stage);
+        }
+    };
     if selections.len() != request.items.len() {
         return Err(GenerateRunFailure::SelectionPlan);
     }
-    let rows = GeneratePackageRequirementRows::new(
-        prepared.checked_package(),
-        inputs.bounds(),
-        inputs.storage(),
-    );
+    let rows = GeneratePackageRequirementRows::new(prepared.checked_package(), bounds, storage);
     let mut claim_contexts = Vec::with_capacity(request.items.len());
     let mut unsupported_claims: Vec<Option<UnsupportedClaim>> =
         Vec::with_capacity(request.items.len());
@@ -3383,8 +3484,9 @@ fn generate_admitted<E: GenerateExecutor>(
                 unsupported_claims.push(unsupported);
             }
             Err(error) => {
-                selections[index] =
-                    GenerateSelection::Settled(error.settlement_for_item(index, item, None));
+                selections[index] = GenerateSelection::Settled(
+                    error.settlement_for_item(index, item, None, bounds, storage)?,
+                );
                 claim_contexts.push(None);
                 unsupported_claims.push(None);
             }
@@ -3397,13 +3499,7 @@ fn generate_admitted<E: GenerateExecutor>(
     let mut stopped: Option<GenerateSettlement> = None;
     let mut incomplete_item = false;
     'items: for (index, (item, selection)) in request.items.iter().zip(selections).enumerate() {
-        if stopped.is_none() && cancel.poll() {
-            stopped = Some(stopped_settlement(
-                "incomplete",
-                "incomplete",
-                cancel.cause(),
-            ));
-        }
+        bounds.poll()?;
         if let Some(settlement) = &stopped {
             items.push(outcome_item(index, item, settlement, &[]));
             continue;
@@ -3418,17 +3514,12 @@ fn generate_admitted<E: GenerateExecutor>(
                     items.push(outcome_item(
                         index,
                         item,
-                        &unsupported.settlement(index, item, &backend),
+                        &unsupported.settlement(index, item, &backend, bounds, storage)?,
                         &[],
                     ));
                     continue 'items;
                 }
-                if cancel.poll() {
-                    let settlement = stopped_settlement("incomplete", "incomplete", cancel.cause());
-                    stopped = Some(settlement.clone());
-                    items.push(outcome_item(index, item, &settlement, &[]));
-                    continue 'items;
-                }
+                bounds.poll()?;
                 let Some(next_work) = used_work.checked_add(1) else {
                     let settlement =
                         limit_settlement("generate.work_units", limits.work_units, u64::MAX);
@@ -3444,22 +3535,17 @@ fn generate_admitted<E: GenerateExecutor>(
                     continue 'items;
                 }
                 used_work = next_work;
-                if cancel.poll() {
-                    let settlement = stopped_settlement("incomplete", "incomplete", cancel.cause());
-                    stopped = Some(settlement.clone());
-                    items.push(outcome_item(index, item, &settlement, &[]));
-                    continue 'items;
-                }
+                bounds.poll()?;
                 let claim = claim_contexts[index]
                     .as_ref()
                     .ok_or(GenerateRunFailure::SelectionPlan)?;
+                let source_node = claim
+                    .occurrence()
+                    .node()
+                    .to_identity_text(bounds, storage)?;
+                let source_occurrence = claim.occurrence().render(bounds, storage)?;
                 let execution = executor.generate_item(&mut prepared, index, item, &backend, claim);
-                if cancel.poll() {
-                    let settlement = stopped_settlement("incomplete", "incomplete", cancel.cause());
-                    stopped = Some(settlement.clone());
-                    items.push(outcome_item(index, item, &settlement, &[]));
-                    continue 'items;
-                }
+                bounds.poll()?;
                 incomplete_item |= execution.settlement.result() == GenerateItemResult::Incomplete;
                 let successful = execution.settlement.result() == GenerateItemResult::Generated;
                 if successful != !execution.artifacts.is_empty() {
@@ -3472,8 +3558,8 @@ fn generate_admitted<E: GenerateExecutor>(
                 if execution.artifacts.iter().any(|artifact| {
                     artifact.source_map.is_empty()
                         || artifact.source_map.iter().any(|entry| {
-                            entry.node != claim.node_text
-                                || entry.occurrence != claim.occurrence_text
+                            entry.node != source_node.as_str()
+                                || entry.occurrence != source_occurrence
                                 || entry.start > entry.end
                                 || entry.end
                                     > u64::try_from(artifact.bytes.len()).unwrap_or(u64::MAX)
@@ -3485,12 +3571,7 @@ fn generate_admitted<E: GenerateExecutor>(
                     items.push(outcome_item(index, item, &settlement, &[]));
                     continue 'items;
                 }
-                if cancel.poll() {
-                    let settlement = stopped_settlement("incomplete", "incomplete", cancel.cause());
-                    stopped = Some(settlement.clone());
-                    items.push(outcome_item(index, item, &settlement, &[]));
-                    continue 'items;
-                }
+                bounds.poll()?;
                 let item_bytes = execution.artifacts.iter().try_fold(0_u64, |sum, artifact| {
                     let bytes = u64::try_from(artifact.bytes.len()).ok()?;
                     sum.checked_add(bytes)
@@ -3526,14 +3607,10 @@ fn generate_admitted<E: GenerateExecutor>(
         items.push(settlement);
     }
     deadline.poll();
-    if cancel.poll() {
-        return cancelled_result(&request, items, registry, cancel);
-    }
+    bounds.poll()?;
     let result = strict_result(items.clone(), registry.clone(), Vec::new())?;
     deadline.poll();
-    if cancel.poll() {
-        return cancelled_result(&request, items, registry, cancel);
-    }
+    bounds.poll()?;
     if let Some(path) = output {
         if stopped.is_none()
             && !incomplete_item
@@ -3542,34 +3619,24 @@ fn generate_admitted<E: GenerateExecutor>(
                 "incomplete" | "refusal" | "internal-failure"
             )
         {
-            if let Err(source) = publish_artifacts(path, &output_files, cancel, deadline) {
-                if cancel.poll() {
-                    return cancelled_result(&request, items, registry, cancel);
+            if let Err(failure) = publish_artifacts(path, &output_files, bounds, deadline) {
+                match failure {
+                    PublishFailure::Stopped(stop) => return Err(stop.into()),
+                    PublishFailure::Io(source)
+                        if source.kind() == std::io::ErrorKind::AlreadyExists =>
+                    {
+                        return Err(GenerateRunFailure::OutputExists {
+                            path: path.to_path_buf(),
+                        });
+                    }
+                    PublishFailure::Io(source) => {
+                        return output_failure_result(request, registry, path, source)
+                    }
                 }
-                if source.kind() == std::io::ErrorKind::AlreadyExists {
-                    return Err(GenerateRunFailure::OutputExists {
-                        path: path.to_path_buf(),
-                    });
-                }
-                return output_failure_result(request, registry, path, source);
             }
         }
     }
     Ok(result)
-}
-
-#[implements("FR-280-AC-12", "FSpec-FR-834-AC-13")]
-fn cancelled_result(
-    request: &GenerateRequest,
-    mut items: Vec<fsl_replay::outcome::GenerateOutcomeItem>,
-    registry: Vec<GenerateRegistryEntry>,
-    cancel: &Cancel,
-) -> Result<GenerateResult, GenerateRunFailure> {
-    let settlement = stopped_settlement("incomplete", "incomplete", cancel.cause());
-    if let Some(index) = items.len().checked_sub(1) {
-        items[index] = outcome_item(index, &request.items[index], &settlement, &[]);
-    }
-    strict_result_with(items, registry, Vec::new())
 }
 
 /// Read, admit and settle a native-generate/1 request document.
@@ -3621,16 +3688,14 @@ fn generate_bytes_under_deadline<E: GenerateExecutor>(
     let request = GenerateRequest::read(bytes)?;
     deadline.shorten(request.deadline_ms);
     let limits = request.effective_limits(caller_limits)?;
-    if cancel.poll() {
-        return cancelled_before_generation(&request, cancel);
-    }
-    let inputs = match super::analyze::admit_generate_inputs(
+    let admitted_inputs = super::analyze::admit_generate_inputs(
         directory,
         &request.admission_document(),
         read_limits,
         caller_limits,
         cancel,
-    ) {
+    );
+    let inputs = match admitted_inputs {
         Ok(inputs) => inputs,
         Err(cause) => {
             let original = super::RunError::new(
@@ -3663,6 +3728,9 @@ fn generate_bytes_under_deadline<E: GenerateExecutor>(
             directory.join(path)
         }
     });
+    let bounds = inputs.bounds().clone();
+    let storage = inputs.storage().clone();
+    bounds.poll()?;
     generate_admitted(
         request,
         inputs,
@@ -3671,6 +3739,8 @@ fn generate_bytes_under_deadline<E: GenerateExecutor>(
         resolved_output.as_deref(),
         cancel,
         deadline,
+        &bounds,
+        &storage,
     )
 }
 
@@ -3708,44 +3778,33 @@ pub fn generate_from_path<E: GenerateExecutor>(
     )
 }
 
-fn cancelled_before_generation(
-    request: &GenerateRequest,
-    cancel: &Cancel,
-) -> Result<GenerateResult, GenerateRunFailure> {
-    let settlement = stopped_settlement("incomplete", "incomplete", cancel.cause());
-    let items = request
-        .items
-        .iter()
-        .enumerate()
-        .map(|(index, item)| outcome_item(index, item, &settlement, &[]))
-        .collect();
-    strict_result_at(items, Vec::new(), Vec::new(), settlement.last_stage)
+enum PublishFailure {
+    Stopped(filament_exact::Stop),
+    Io(std::io::Error),
 }
 
 #[implements("FR-280-AC-12")]
 fn publish_artifacts(
     path: &Path,
     files: &[(usize, usize, Vec<u8>)],
-    cancel: &Cancel,
+    bounds: &filament_exact::Bounds,
     deadline: &super::analyze::deadline::RouteDeadline<'_>,
-) -> std::io::Result<()> {
+) -> Result<(), PublishFailure> {
     let poll = || {
         deadline.poll();
-        if cancel.poll() {
-            Err(std::io::Error::from(std::io::ErrorKind::Interrupted))
-        } else {
-            Ok(())
-        }
+        bounds.poll().map_err(PublishFailure::Stopped)
     };
     poll()?;
     if fs::symlink_metadata(path).is_ok() {
-        return Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists));
+        return Err(PublishFailure::Io(std::io::Error::from(
+            std::io::ErrorKind::AlreadyExists,
+        )));
     }
     let name = path.file_name().ok_or_else(|| {
-        std::io::Error::new(
+        PublishFailure::Io(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             "output path has no directory name",
-        )
+        ))
     })?;
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     let mut stage = PathBuf::new();
@@ -3766,32 +3825,37 @@ fn publish_artifacts(
                 break;
             }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(error),
+            Err(error) => return Err(PublishFailure::Io(error)),
         }
     }
     if !directory {
-        return Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists));
+        return Err(PublishFailure::Io(std::io::Error::from(
+            std::io::ErrorKind::AlreadyExists,
+        )));
     }
     let built = (|| {
         for (item, artifact, bytes) in files {
             poll()?;
             let parent = stage.join(format!("item-{item:06}"));
-            fs::create_dir_all(&parent)?;
+            fs::create_dir_all(&parent).map_err(PublishFailure::Io)?;
             let target = parent.join(format!("artifact-{artifact:06}"));
             let mut file = OpenOptions::new()
                 .write(true)
                 .create_new(true)
-                .open(target)?;
-            file.write_all(bytes)?;
+                .open(target)
+                .map_err(PublishFailure::Io)?;
+            file.write_all(bytes).map_err(PublishFailure::Io)?;
             poll()?;
-            file.sync_all()?;
+            file.sync_all().map_err(PublishFailure::Io)?;
             poll()?;
         }
         if fs::symlink_metadata(path).is_ok() {
-            return Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists));
+            return Err(PublishFailure::Io(std::io::Error::from(
+                std::io::ErrorKind::AlreadyExists,
+            )));
         }
         poll()?;
-        super::output_file::rename_noreplace(&stage, path)
+        super::output_file::rename_noreplace(&stage, path).map_err(PublishFailure::Io)
     })();
     if built.is_err() {
         let _ = fs::remove_dir_all(&stage);
@@ -3971,34 +4035,6 @@ fn limit_settlement(setting: &str, limit: u64, value: u64) -> GenerateSettlement
     .with_details(Some(details));
     GenerateSettlement {
         result: GenerateItemResult::Incomplete,
-        record: GenerateRecord::RouteDisposition {
-            diagnostic: Box::new(diagnostic.clone()),
-        },
-        diagnostics: vec![diagnostic],
-        last_stage: None,
-    }
-}
-
-#[implements("FR-280-AC-12")]
-fn stopped_settlement(
-    result: &str,
-    category: &str,
-    cause: Option<CancelCause>,
-) -> GenerateSettlement {
-    let typed_result = match (result, category) {
-        ("internal-failure", _) => GenerateItemResult::InternalFailure,
-        ("refusal", _) => GenerateItemResult::Refusal,
-        ("unsupported", _) => GenerateItemResult::Unsupported,
-        _ => GenerateItemResult::Incomplete,
-    };
-    let diagnostic = fsl_replay::outcome::OutcomeDiagnostic::new(
-        cause.map(super::cancel_cause_name),
-        "cancelled",
-        None,
-        "generation was cancelled",
-    );
-    GenerateSettlement {
-        result: typed_result,
         record: GenerateRecord::RouteDisposition {
             diagnostic: Box::new(diagnostic.clone()),
         },
@@ -4187,21 +4223,11 @@ mod tests {
                 fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
             )
             .unwrap();
-            let exact = fsl_replay_base::test_support::FixtureContext::new();
-            let rows = GeneratePackageRequirementRows::with_supply(
-                admitted,
-                &identities,
-                Some(&equality),
-                exact.bounds(),
-                exact.storage(),
-            );
+            let rows =
+                GeneratePackageRequirementRows::with_supply(admitted, &identities, Some(&equality));
             let row_index = rows.row_index_for_claim("CasRefinesCounter", kind).unwrap();
             let subject = fsl_analyze::analyze::document::SubjectSelection::default();
-            let unsupplied = GeneratePackageRequirementRows::new(
-                admitted,
-                exact.bounds(),
-                exact.storage(),
-            );
+            let unsupplied = GeneratePackageRequirementRows::new(admitted);
             assert!(
                 matches!(unsupplied.candidate_context(row_index, &subject, Some(&input), None, &mut budget, 1_048_576),
                 Err(GeneratePackageItemError::RouteContextUnavailable { row_index: at,
@@ -5284,14 +5310,24 @@ mod tests {
             };
             let kind = filament_checked::model::capability::Capability::TemporalSatisfaction;
             let row = package
-                .requirement_rows()
+                .requirement_rows(&package.bounds, &package.storage)
                 .row_index_for_claim("Unused", kind)
                 .unwrap();
-            let original = package.requirement_rows().claim_context("Unused").unwrap();
+            let original = package
+                .requirement_rows(&package.bounds, &package.storage)
+                .claim_context("Unused")
+                .unwrap();
             let subject = package.subject().clone();
             for index in [7, 3] {
                 let (requirements, evidence, parts) = package
-                    .route_context(row, index, &subject, 1048576)
+                    .route_context(
+                        row,
+                        index,
+                        &subject,
+                        1048576,
+                        &package.bounds,
+                        &package.storage,
+                    )
                     .unwrap();
                 assert_eq!(requirements.kind(), kind);
                 assert_eq!(evidence, None);
@@ -5905,18 +5941,21 @@ mod tests {
             self.storage = package.native_join_budget().consumed().storage;
             if self.project {
                 let row = package
-                    .requirement_rows()
+                    .requirement_rows(&package.bounds, &package.storage)
                     .row_index_for_claim(
                         "Unused",
                         filament_checked::model::capability::Capability::TemporalSatisfaction,
                     )
                     .unwrap();
-                let claim = package.requirement_rows().claim_context("Unused").unwrap();
+                let claim = package
+                    .requirement_rows(&package.bounds, &package.storage)
+                    .claim_context("Unused")
+                    .unwrap();
                 let subject = package.subject().clone();
                 if self.hybrid_limit.is_some() {
                     assert!(
                         package
-                            .requirement_rows()
+                            .requirement_rows(&package.bounds, &package.storage)
                             .requires_hybrid_read(row)
                             .unwrap(),
                         "the hybrid control must reach the actual hybrid owner"
@@ -5927,6 +5966,8 @@ mod tests {
                     0,
                     &subject,
                     self.hybrid_limit.unwrap_or(package.limits().read.work),
+                    &package.bounds,
+                    &package.storage,
                 ) else {
                     panic!("the real retained allowance must stop projection");
                 };

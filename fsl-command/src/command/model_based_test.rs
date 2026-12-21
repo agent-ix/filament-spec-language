@@ -92,11 +92,16 @@ pub(super) fn decode(value: &Value) -> Result<Request> {
         .ok_or_else(|| refuse("clause", "missing-member"))?;
     let clause = match clause_value {
         Value::String(name) if !name.is_empty() => ClauseSelector::Name(name.clone()),
-        Value::Object(_) => serde_json::from_value::<wire::model_based_test_result::WireNodeId>(
-            clause_value.clone(),
-        )
-        .map(|node| ClauseSelector::Identity(node.0))
-        .map_err(|_| refuse("clause", "invalid-value"))?,
+        Value::Object(_) => {
+            let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+            let node = fsl_foundation::node_wire::node_key_from_json(
+                clause_value,
+                bounds,
+                storage,
+            )
+            .map_err(super::bare_stop)?;
+            ClauseSelector::Identity(node)
+        }
         _ => return Err(refuse("clause", "invalid-value")),
     };
     let seed = scalar(members, "seed", Value::as_u64)?;
@@ -329,7 +334,7 @@ pub(super) fn model_input_error(
                 )
             }
             PendingClauseForm::Read(fsl_package::BareClauseRefusal::Stopped(stop)) => {
-                super::bare_stop(stop)
+                RunCause::AnalyzeOutcomeRead(super::analyze::AnalyzeReadError::Stopped(stop))
             }
             PendingClauseForm::Read(fsl_package::BareClauseRefusal::Pending {
                 fact,
@@ -534,8 +539,8 @@ fn counterexample_record(
                 .iter()
                 .map(|step| {
                     Ok(fsl_replay::ModelStep {
-                        transition: copy_node_key(&step.transition, bounds, storage)?,
-                        post_state: copy_node_key(&step.key, bounds, storage)?,
+                        transition: step.transition.clone(),
+                        post_state: step.key.clone(),
                         delay: None,
                     })
                 })
@@ -545,14 +550,13 @@ fn counterexample_record(
                 .steps
                 .last()
                 .map_or(&trace.trace.initial, |step| &step.key);
-            let last = copy_node_key(last, bounds, storage)?;
             Counterexample::Trace(TraceCounterexample(
                 fsl_replay::test_trace_wire(
                     evidence.initial_state,
                     steps,
                     evidence.over.as_ref(),
                     evidence.terminal_stutter,
-                    &last,
+                    last,
                 )
                 .map_err(|error| invalid("model_based_test", error.to_string()))?,
             ))
@@ -602,13 +606,15 @@ fn retained_record(
 /// The `undefined-evaluation` cause of a value clause's retained case.
 fn undefined_cause_record(
     undefined: &fsl_eval::simulation::model::ModelBasedUndefined,
-) -> wire::model_based_test_result::Cause {
-    wire::model_based_test_result::Cause::UndefinedEvaluation {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<wire::model_based_test_result::Cause> {
+    Ok(wire::model_based_test_result::Cause::UndefinedEvaluation {
         at: wire::model_based_test_result::UndefinedWhere {
-            locus: document_locus(undefined.locus.node(), undefined.locus.origin()),
+            locus: document_locus(undefined.locus.node(), undefined.locus.origin(), bounds, storage)?,
         },
         cause: fsl_replay::undefined_reason(&undefined.cause).to_owned(),
-    }
+    })
 }
 
 /// The FR-331 cause of a record, `None` for a cause FR-190 states as a
@@ -706,7 +712,8 @@ pub(super) fn result_record(
         cause: result
             .undefined
             .as_ref()
-            .map(undefined_cause_record)
+            .map(|undefined| undefined_cause_record(undefined, bounds, storage))
+            .transpose()?
             .or_else(|| result.cause.as_ref().and_then(cause_record)),
         diagnostic,
         counterexample: counterexample_record(result, bounds, storage)?,
@@ -1432,10 +1439,21 @@ mod tests {
     fn a_division_by_zero_is_written_as_the_undefined_evaluation_cause() {
         let node =
             NodeKey::new("test", vec![PathSegment::Text("Recip".to_owned())], 0).expect("a node");
-        let written = serde_json::to_value(undefined_cause_record(&ModelBasedUndefined {
-            locus: OccurrenceKey::new(node.clone(), Origin::new(Role::new("expression"), 2)),
-            cause: UndefinedCause::Kernel(Undefined::DivisionByZero),
-        }))
+        let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+        let written = serde_json::to_value(
+            undefined_cause_record(
+                &ModelBasedUndefined {
+                    locus: OccurrenceKey::new(
+                        node.clone(),
+                        Origin::new(Role::new("expression"), 2),
+                    ),
+                    cause: UndefinedCause::Kernel(Undefined::DivisionByZero),
+                },
+                bounds,
+                storage,
+            )
+            .expect("a bounded cause is written"),
+        )
         .expect("a cause is JSON");
         let node =
             serde_json::to_value(fsl_foundation::node_wire::WireNodeId(node)).expect("a NodeId");

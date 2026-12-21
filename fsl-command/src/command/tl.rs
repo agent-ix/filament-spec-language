@@ -288,11 +288,21 @@ pub(super) fn lower(
     _source: &str,
     lowering: &TlLowering,
 ) -> Result<TlRecord> {
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        &filament_exact::Cancel::new(),
+    );
+    let ctx = fsl_replay_spine::route::route_ctx(
+        &bounds,
+        filament_eval::StorageLimits::default(),
+    );
     fsl_analyze::tl_adapter::lower_valuation(
         valuation,
         lowering.correspondence,
         &AtomMapping::default(),
         trace_form(lowering),
+        ctx.bounds(),
+        ctx.builder(),
     )
     .map_err(tl_cause)
 }
@@ -315,7 +325,7 @@ pub(super) fn lower_over_package(
         &bounds,
         filament_eval::StorageLimits::default(),
     );
-    let storage = ctx.storage().budget();
+    let storage = ctx.builder();
     // The snapshot is read and its universes checked before the clause is
     // resolved, as the source route's request preparation orders them.
     let initial = package_observed::initial(lowering, run)?;

@@ -659,6 +659,8 @@ fn run_package_with<R>(
     let options = &effective_options;
     let engines = engines_with(providers, options)?;
     let PackageSelection {
+        bounds: _,
+        storage: _,
         engine_set: _,
         admitted,
         members,
@@ -795,7 +797,9 @@ fn package_clause_refusal(
     use fsl_semantics::source::PackageClauseRefusal;
     let message = format!("the selected package clause at {node:?} could not rebuild: {refusal:?}");
     let (code, cause) = match refusal {
-        PackageClauseRefusal::Stopped(stop) => return super::bare_stop(stop),
+        PackageClauseRefusal::Stopped(stop) => {
+            return RunCause::AnalyzeOutcomeRead(analyze::AnalyzeReadError::Stopped(stop));
+        }
         PackageClauseRefusal::Profile(_) => {
             return RunCause::AnalyzeNotYetImplemented {
                 member: "package",
@@ -2207,6 +2211,8 @@ fn run_input_with<R>(
         request,
     } = input;
     let routed = RoutedItems {
+        bounds: intake.bounds().clone(),
+        storage: intake.storage().clone(),
         request,
         documents,
         population_paths,
@@ -2267,6 +2273,10 @@ fn run_input_with<R>(
 /// program: an analyze request's, or a monitor request's provider-routed
 /// `items` (FR-644).
 pub(super) struct RoutedItems {
+    /// The request's value bounds shared by all package projections.
+    pub bounds: filament_exact::Bounds,
+    /// The request's storage owner shared by all package projections.
+    pub storage: filament_exact::StorageBudget,
     /// The supplied documents, each under its own identity.
     pub documents: DocumentProvision,
     /// Original file spellings for finite population admission diagnostics.
@@ -2787,7 +2797,19 @@ pub(super) fn over_admitted_package<R>(
     let Some(read) = read else {
         return AdmittedAttempt::Fallback(std::collections::BTreeMap::new());
     };
-    let protocol_ordinals = source_protocol_control_ordinals(package, &read);
+    let protocol_ordinals = match source_protocol_control_ordinals(
+        package,
+        &read,
+        &routed.bounds,
+        &routed.storage,
+    ) {
+        Ok(ordinals) => ordinals,
+        Err(stop) => {
+            return AdmittedAttempt::Settled(Err(RunCause::AnalyzeOutcomeRead(
+                analyze::AnalyzeReadError::Stopped(stop),
+            )))
+        }
+    };
     let mut budget = routed.limits.read.native_join_budget();
     let supply = match fsl_package::source_supply(&read, &mut budget) {
         Ok(supply) => supply,
@@ -2803,7 +2825,12 @@ pub(super) fn over_admitted_package<R>(
     };
     // The package program refuses a loop proof it cannot project as a finished
     // item, where the source settlement runs it: that request keeps the source.
-    match package_loop_proofs_unreadable(&bare, routed.items.as_deref()) {
+    match package_loop_proofs_unreadable(
+        &bare,
+        routed.items.as_deref(),
+        &routed.bounds,
+        &routed.storage,
+    ) {
         Ok(true) => return AdmittedAttempt::Fallback(protocol_ordinals),
         Ok(false) => {}
         Err(cause) => return AdmittedAttempt::Settled(Err(cause)),
@@ -2844,7 +2871,12 @@ pub(super) fn over_admitted_package<R>(
 fn source_protocol_control_ordinals(
     package: &fsl_package::CheckedPackage,
     read: &fsl_package::AdmittedPackageRead<'_>,
-) -> std::collections::BTreeMap<filament_exact::NodeKey, Option<u64>> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> std::result::Result<
+    std::collections::BTreeMap<filament_exact::NodeKey, Option<u64>>,
+    filament_exact::Stop,
+> {
     use fsl_package::AnalysisView;
 
     let view = fsl_package::BarePackage::new(read.admitted());
@@ -2860,7 +2892,7 @@ fn source_protocol_control_ordinals(
             continue;
         };
         for control in execution.controls {
-            let admitted_key = view.node_key(&control.node.node_id);
+            let admitted_key = view.node_key(&control.node.node_id, bounds, storage)?;
             let source_control = admitted_key
                 .as_ref()
                 .and_then(|admitted_key| {
@@ -2923,7 +2955,7 @@ fn source_protocol_control_ordinals(
             ordinals.insert(key.clone(), Some(ordinal));
         }
     }
-    ordinals
+    Ok(ordinals)
 }
 
 #[implements("FR-620-AC-18")]
@@ -2981,7 +3013,15 @@ fn with_settled_items<'u, R>(
             routed.limits,
             settle.cancel,
         ) {
-            protocol_ordinals = source_protocol_control_ordinals(package, &read);
+            protocol_ordinals = source_protocol_control_ordinals(
+                package,
+                &read,
+                &routed.bounds,
+                &routed.storage,
+            )
+            .map_err(|stop| {
+                RunCause::AnalyzeOutcomeRead(analyze::AnalyzeReadError::Stopped(stop))
+            })?;
         }
     }
     let visit = visit.expect("the visitor is unspent until a settlement takes it");
@@ -4074,6 +4114,8 @@ pub(super) fn native_construction_cause(
 fn package_loop_proofs_unreadable(
     bare: &fsl_package::BarePackage<'_>,
     items: Option<&[ItemSelection]>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> std::result::Result<bool, RunCause> {
     use fsl_analyze::analyze::document::ItemKindSelection;
     use fsl_package::protocol_view::ControlOperation;
@@ -4135,7 +4177,12 @@ fn package_loop_proofs_unreadable(
             if members.is_empty() {
                 continue;
             }
-            let Some(key) = bare.node_key(&control.node.node_id) else {
+            let Some(key) = bare
+                .node_key(&control.node.node_id, bounds, storage)
+                .map_err(|stop| {
+                    RunCause::AnalyzeOutcomeRead(analyze::AnalyzeReadError::Stopped(stop))
+                })?
+            else {
                 return Err(RunCause::AnalyzePackage {
                     code: fsl_foundation::Code::InvalidPackage,
                     cause: Some("established-invariant-broken".to_owned()),

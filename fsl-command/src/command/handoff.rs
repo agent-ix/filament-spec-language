@@ -479,7 +479,7 @@ pub(super) fn admit(
     }
     let mut budget = limits
         .native_join_limits()
-        .budget()
+        .budget();
     while !pending.is_empty() {
         let Some(identity) = ready.pop_first() else {
             return Err(refusal(

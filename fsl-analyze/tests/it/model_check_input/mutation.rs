@@ -18,8 +18,13 @@ use serde_json::Value;
 #[test]
 fn counterexample_replay_from_package_bytes_rejects_single_mutations() {
     let world = counter_with(CONTRACT);
-    let written =
-        crate::derived_request_support::written(&world.subject(&["c"]), &DerivedLimits::default());
+    let subject = world.subject(&["c"]);
+    let subject_context = crate::derived_request_support::subject_context(&subject);
+    let written = crate::derived_request_support::written(
+        &subject,
+        &subject_context,
+        &DerivedLimits::default(),
+    );
     let item = &written.items()[1];
     assert_eq!(item.item_kind(), Some(ItemKind::DeadlockFreedom));
     let occurrence = item.occurrence();

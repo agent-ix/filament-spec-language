@@ -706,6 +706,8 @@ fn read_routed(
     let certification =
         super::analyze::read_certification_override(request.require_certified.take())?;
     Ok(Some(super::analyze::RoutedItems {
+        bounds: intake.bounds().clone(),
+        storage: intake.storage().clone(),
         certification,
         documents,
         population_paths,

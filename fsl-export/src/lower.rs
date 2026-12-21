@@ -38,12 +38,20 @@ pub(super) struct Refusal {
     pub(super) node: Option<usize>,
     /// The obligation whose clause failed, when one did.
     pub(super) obligation: Option<String>,
+    /// The execution stop, when projection reached the caller's bounds.
+    pub(super) stop: Option<filament_exact::Stop>,
 }
 
-/// A lowering refusal or a bounded package read that stopped.
+type Lower<T> = std::result::Result<T, Refusal>;
+
+pub(super) enum LowerFailure {
+    Stop(filament_exact::Stop),
+    Refusal(Refusal),
+}
+
 pub(super) enum LowerError {
-    Refused(Refusal),
     Stopped(filament_exact::Stop),
+    Refused(Refusal),
 }
 
 impl From<Refusal> for LowerError {
@@ -58,7 +66,19 @@ impl From<filament_exact::Stop> for LowerError {
     }
 }
 
-fn timed_model_error(failure: fsl_package::TimedModelReadFailure) -> LowerError {
+impl From<filament_exact::Stop> for LowerFailure {
+    fn from(stop: filament_exact::Stop) -> Self {
+        Self::Stop(stop)
+    }
+}
+
+impl From<Refusal> for LowerFailure {
+    fn from(refusal: Refusal) -> Self {
+        Self::Refusal(refusal)
+    }
+}
+
+fn timed_model_failure(failure: fsl_package::TimedModelReadFailure) -> LowerFailure {
     use fsl_package::input_preparation::InputPreparationFailure;
     use fsl_package::wire_id::{NativeWireGraphError, WireGraphPreparationError, WireIdError};
     use fsl_package::TimedModelReadFailure;
@@ -77,15 +97,10 @@ fn timed_model_error(failure: fsl_package::TimedModelReadFailure) -> LowerError 
         ))
         | TimedModelReadFailure::Preparation(InputPreparationFailure::Codec(
             WireGraphPreparationError::Stopped(stop),
-        )) => LowerError::Stopped(stop),
-        failure => {
-            let detail = failure.to_string();
-            LowerError::Refused(refusal("checked package", &detail))
-        }
+        )) => LowerFailure::Stop(stop),
+        failure => LowerFailure::Refusal(refusal("checked package", &failure.to_string())),
     }
 }
-
-type Lower<T> = std::result::Result<T, Refusal>;
 
 fn refuse<T>(construct: &str, detail: impl Into<String>) -> Lower<T> {
     Err(Refusal {
@@ -93,6 +108,7 @@ fn refuse<T>(construct: &str, detail: impl Into<String>) -> Lower<T> {
         detail: detail.into(),
         node: None,
         obligation: None,
+        stop: None,
     })
 }
 
@@ -229,9 +245,8 @@ struct EnumDecl {
 #[implements("FSpec-FR-814")]
 fn enum_declarations(
     graph: &Graph<'_>,
-    bounds: &filament_exact::Bounds,
-    storage: &filament_exact::StorageBudget,
-) -> std::result::Result<BTreeMap<String, EnumDecl>, LowerError> {
+    exec: &fsl_eval::context::EvalContext<'_>,
+) -> std::result::Result<BTreeMap<String, EnumDecl>, filament_exact::Stop> {
     let nodes = &graph.package.resolved_graph().nodes;
     let mut declarations = BTreeMap::new();
     let mut by_node = BTreeMap::new();
@@ -266,7 +281,7 @@ fn enum_declarations(
         let Some(identity) = by_node.get(&declaration_position) else {
             continue;
         };
-        let Some(read) = node.body.literal_read(bounds, storage)? else {
+        let Some(read) = node.body.literal_read(exec.bounds(), exec.builder())? else {
             continue;
         };
         let (LiteralKind::Enum, CheckedLiteralValue::Enum(case)) = (read.kind, read.value) else {
@@ -557,6 +572,7 @@ fn defer_at<T>(node: usize, construct: &str, detail: impl Into<String>) -> Lower
         detail: detail.into(),
         node: Some(node),
         obligation: None,
+        stop: None,
     })
 }
 
@@ -566,6 +582,7 @@ fn refusal(construct: &str, detail: &str) -> Refusal {
         detail: detail.to_owned(),
         node: None,
         obligation: None,
+        stop: None,
     }
 }
 
@@ -1620,22 +1637,27 @@ fn tla_domain(kind: &Kind) -> String {
 #[implements("FSpec-FR-814")]
 pub(super) fn lower(
     graph: &Graph<'_>,
-    bounds: &filament_exact::Bounds,
-    storage: &filament_exact::StorageBudget,
+    exec: &fsl_eval::context::EvalContext<'_>,
     models: &[Vec<u8>],
     snapshot: Option<&Value>,
     target: Target,
     module: &str,
     wanted: &[(String, usize)],
     population_bounds: &[PopulationBound],
-) -> std::result::Result<Lowered, LowerError> {
+) -> std::result::Result<Lowered, LowerFailure> {
     let clauses = state_clauses(graph)?;
-    let enums = enum_declarations(graph, bounds, storage)?;
+    let enums = enum_declarations(graph, exec)?;
     let mut raw = read_models(models)?;
     let mut contexts: BTreeMap<String, (usize, String)> = BTreeMap::new();
     let mut reads: Vec<ClauseRead> = Vec::new();
-    let timed_models = fsl_package::TimedModelNodes::from_admitted(graph.package, bounds, storage)
-        .map_err(timed_model_error)?;
+    let timed_models = match fsl_package::TimedModelNodes::from_admitted(
+        graph.package,
+        exec.bounds(),
+        exec.builder(),
+    ) {
+        Ok(models) => models,
+        Err(failure) => return Err(timed_model_failure(failure)),
+    };
     for (name, position) in wanted {
         if filament_contract_model::CheckedNodeTag::from_wire(&graph.node(*position).node_tag)
             == Some(filament_contract_model::CheckedNodeTag::Temporal)
@@ -1646,16 +1668,16 @@ pub(super) fn lower(
                 *position,
                 &timed_models,
                 target,
-                bounds,
-                storage,
+                exec.bounds(),
+                exec.builder(),
             )
             .map_err(|error| match error {
-                LowerError::Refused(mut refusal) => {
+                super::LowerError::Stopped(stop) => LowerFailure::Stop(stop),
+                super::LowerError::Refused(mut refusal) => {
                     refusal.obligation = Some(name.clone());
                     refusal.node.get_or_insert(*position);
-                    LowerError::Refused(refusal)
+                    LowerFailure::Refusal(refusal)
                 }
-                LowerError::Stopped(stop) => LowerError::Stopped(stop),
             })?;
             contexts
                 .entry(read.context.clone())
@@ -1851,13 +1873,12 @@ pub(super) fn lower(
             let (fair_object, operation) = match found {
                 Some((index, operation)) if index == object => (index, operation),
                 _ => {
-                    return defer_at(
-                        fair.node,
+                    let mut refusal = attribute(refusal(
                         "temporal/fairness-target",
                         "a fairness over an operation of another object type than the clause's subject",
-                    )
-                    .map_err(attribute)
-                    .map_err(Into::into);
+                    ));
+                    refusal.node = Some(fair.node);
+                    return Err(LowerFailure::Refusal(refusal));
                 }
             };
             fairness.push(FairLow {
@@ -1916,7 +1937,7 @@ pub(super) fn lower(
             extra
         }
     };
-    assemble(
+    Ok(assemble(
         graph,
         target,
         module,
@@ -1925,8 +1946,7 @@ pub(super) fn lower(
         &enums,
         &selected_enums,
         definitions,
-    )
-    .map_err(Into::into)
+    )?)
 }
 
 #[implements("FSpec-FR-813-AC-24")]

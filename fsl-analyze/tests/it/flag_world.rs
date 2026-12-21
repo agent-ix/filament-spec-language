@@ -298,7 +298,6 @@ impl Subject {
 /// What this file holds next to the shared world.
 pub(crate) struct FlagExtra {
     subject: Subject,
-    clauses: Vec<CheckedTemporalClause>,
     text: String,
 }
 
@@ -322,7 +321,7 @@ impl World {
             "M",
             &format!("{}{}", subject.contracts(), clause(over, fairness, formula)),
         );
-        let (package, clauses) = checked(&domain, &text);
+        let package = checked(&domain, &text);
         let packages = fsl_model_intake::package_input(
             [domain.document.as_slice()],
             fsl_replay_base::test_support::fixture_bounds(),
@@ -360,11 +359,7 @@ impl World {
             package,
             documents,
             initial,
-            extra: FlagExtra {
-                subject,
-                clauses,
-                text,
-            },
+            extra: FlagExtra { subject, text },
         }
     }
 
@@ -405,7 +400,10 @@ impl World {
     /// The clause's letters: its one atom is true where every object's goal
     /// flag is.
     fn letters(&self) -> AllTrue {
-        AllTrue::new(self.extra.subject, &self.extra.clauses[0])
+        AllTrue::new(
+            self.extra.subject,
+            self.package.checked().temporal_clauses()[0].clause(),
+        )
     }
 
     /// The run of the clause under `reductions`.
@@ -432,7 +430,7 @@ impl World {
                 temporal_clock_selections: &[],
                 subject,
                 item: ModelCheckItem::Clause {
-                    clause: &self.extra.clauses[0],
+                    clause: self.package.checked().temporal_clauses()[0].clause(),
                     letters: &letters,
                 },
                 max_depth: None,
@@ -441,7 +439,7 @@ impl World {
                 smt_run: Default::default(),
                 reductions,
             },
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
     }
 

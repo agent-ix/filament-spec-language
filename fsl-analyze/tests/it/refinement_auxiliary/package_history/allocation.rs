@@ -18,7 +18,7 @@ use serde_json::json;
 
 use super::{certified, run, run_package, with_package_history};
 use crate::analyze_cli_support::{analyze, request_members, HANDOFF};
-use crate::refinement_aux::{register_history, Shape, Unit, World, LAST, UNLIMITED};
+use crate::refinement_aux::{register_history, Shape, Unit, World, LAST};
 use crate::refinement_auxiliary::{history_row, register_key};
 
 #[global_allocator]
@@ -142,7 +142,7 @@ fn assert_delivered_analysis(unit: &Unit, world: &World<'_>, body: &str, denied:
     let (abstract_model, concrete_model) = unit.model_documents();
     write("spec.json", abstract_model);
     write("model.json", concrete_model);
-    let simulation = world.concrete_request(UNLIMITED);
+    let simulation = world.concrete_request();
     let concrete_start = &simulation.initial[0];
     let abstract_start = world.abstract_initial();
     write("start.json", &simulation.snapshots[concrete_start]);
@@ -250,7 +250,7 @@ fn register_history_preserves_the_native_allocation_refusal_on_both_routes() {
     let (location, source_denied, source_diagnostic) = assert_route(
         &unit,
         &world,
-        &world.concrete_request(UNLIMITED),
+        &world.concrete_request(),
         &certificate,
         &expected.origin,
         || run(&world),
@@ -267,7 +267,7 @@ fn register_history_preserves_the_native_allocation_refusal_on_both_routes() {
     with_package_history(&world, |input, refinement| {
         let simulation = ModelSimulationRequest {
             input: input.input(),
-            ..world.concrete_request(UNLIMITED)
+            ..world.concrete_request()
         };
         let (location, denied, diagnostic) =
             assert_route(&unit, &world, &simulation, &certificate, &owner, || {

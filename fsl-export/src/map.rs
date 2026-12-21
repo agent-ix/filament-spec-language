@@ -15,36 +15,11 @@ use filament_contract_model::{
     CheckedPackageV2, CheckedTerm, LiteralKind,
 };
 use filament_exact::NodeKey;
+use fsl_eval::context::EvalContext;
 use fsl_package::wire_id::WireGraph;
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
-
-/// A mapping refusal or the stop of the route that owns its bounded reads.
-#[derive(Debug, thiserror::Error)]
-pub enum MapFailure {
-    /// A mapping or request refusal.
-    #[error(transparent)]
-    Export(#[from] ExportError),
-    /// The route's bound, storage, or cancellation stopped a checked read.
-    #[error("the bounded export mapping stopped: {0:?}")]
-    Stopped(filament_exact::Stop),
-}
-
-impl From<filament_exact::Stop> for MapFailure {
-    fn from(stop: filament_exact::Stop) -> Self {
-        Self::Stopped(stop)
-    }
-}
-
-pub type MapResult<T> = std::result::Result<T, MapFailure>;
-
-fn wire_failure(error: fsl_package::wire_id::WireIdError, reason: &str) -> MapFailure {
-    match error {
-        fsl_package::wire_id::WireIdError::Stopped(stop) => MapFailure::Stopped(stop),
-        _ => MapFailure::Export(internal(reason)),
-    }
-}
 
 mod hybrid;
 
@@ -131,12 +106,15 @@ impl PopulationBound {
 #[implements("FSpec-FR-121-AC-1")]
 pub fn package_clauses(
     package: &CheckedPackageV2,
-    bounds: &filament_exact::Bounds,
-    storage: &filament_exact::StorageBudget,
-) -> MapResult<Vec<ClauseFact>> {
+    exec: &EvalContext<'_>,
+) -> Result<Vec<ClauseFact>> {
     let nodes = &package.resolved_graph().nodes;
-    let wire = WireGraph::new(nodes.iter().map(|node| &node.node_id), bounds, storage)
-        .map_err(|error| wire_failure(error, "the package's node identities do not rebuild"))?;
+    let wire = WireGraph::new(
+        nodes.iter().map(|node| &node.node_id),
+        exec.bounds(),
+        exec.builder(),
+    )
+    .map_err(|error| wire_error(error, "the package's node identities do not rebuild"))?;
     let mut clauses = Vec::new();
     // `None` means the admitted optional carrier was absent. Strict V2
     // admission rejects a claim-bearing node whose required name row is
@@ -147,8 +125,8 @@ pub fn package_clauses(
             .find(|node| node.node_id == row.declaration)
             .ok_or_else(|| internal("a claim name has no package node"))?;
         let key = wire
-            .key(&row.declaration, bounds, storage)
-            .map_err(|error| wire_failure(error, "a claim name has no structural key"))?
+            .key(&row.declaration, exec.bounds(), exec.builder())
+            .map_err(|error| wire_error(error, "a claim name has no structural key"))?
             .clone();
         let kind = package.node_kind(&row.declaration);
         let (obligation, construct) = match kind {
@@ -178,8 +156,8 @@ pub fn package_clauses(
     }
     for row in package.temporal_clause_names().unwrap_or_default() {
         let key = wire
-            .key(&row.declaration, bounds, storage)
-            .map_err(|error| wire_failure(error, "a temporal claim name has no structural key"))?
+            .key(&row.declaration, exec.bounds(), exec.builder())
+            .map_err(|error| wire_error(error, "a temporal claim name has no structural key"))?
             .clone();
         clauses.push(ClauseFact {
             name: row.name.to_string(),
@@ -196,6 +174,13 @@ fn internal(reason: &str) -> ExportError {
     ExportError::Mapper {
         construct: "checked package".to_owned(),
         reason: reason.to_owned(),
+    }
+}
+
+fn wire_error(error: fsl_package::wire_id::WireIdError, reason: &str) -> ExportError {
+    match error {
+        fsl_package::wire_id::WireIdError::Stopped(stop) => ExportError::Stopped(stop),
+        _ => internal(reason),
     }
 }
 
@@ -305,7 +290,7 @@ fn role_model_binding(
     node: &filament_contract_model::CheckedSemanticNodeV2,
 ) -> Result<RoleModelBinding> {
     let CheckedTerm::Application { arguments, .. } = &node.body else {
-        return Err(internal("a protocol role has no model binding").into());
+        return Err(internal("a protocol role has no model binding"));
     };
     let value = arguments
         .iter()
@@ -359,7 +344,7 @@ fn validate_capacity_bindings(
     let mut declared = BTreeSet::new();
     for queue_id in view.queues() {
         let Some(position) = graph.position(queue_id) else {
-            return Err(internal("a protocol queue names no package node").into());
+            return Err(internal("a protocol queue names no package node"));
         };
         match fsl_package::protocol_view::queue_capacity(graph.node(position))
             .map_err(|_| internal("a protocol queue has no readable capacity"))?
@@ -380,14 +365,14 @@ fn validate_capacity_bindings(
                 path,
                 cause: "unknown-member",
                 reason: format!("capacity `{name}` is not declared by the protocol"),
-            }.into());
+            });
         }
         if let Err(error) = fsl_eval::simulation::protocol::capacity_value(name, value) {
             return Err(ExportError::Request {
                 path,
                 cause: error.cause(),
                 reason: error.to_string(),
-            }.into());
+            });
         }
     }
     Ok(())
@@ -418,20 +403,20 @@ pub(super) struct Graph<'a> {
 }
 
 impl<'a> Graph<'a> {
-    pub(super) fn new(
-        package: &'a CheckedPackageV2,
-        bounds: &filament_exact::Bounds,
-        storage: &filament_exact::StorageBudget,
-    ) -> MapResult<Self> {
+    pub(super) fn new(package: &'a CheckedPackageV2, exec: &EvalContext<'_>) -> Result<Self> {
         let nodes = &package.resolved_graph().nodes;
-        let wire = WireGraph::new(nodes.iter().map(|node| &node.node_id), bounds, storage)
-            .map_err(|error| wire_failure(error, "the package's node identities do not rebuild"))?;
+        let wire = WireGraph::new(
+            nodes.iter().map(|node| &node.node_id),
+            exec.bounds(),
+            exec.builder(),
+        )
+        .map_err(|error| wire_error(error, "the package's node identities do not rebuild"))?;
         let mut by_key = BTreeMap::new();
         let mut by_id = BTreeMap::new();
         for (position, node) in nodes.iter().enumerate() {
             let key = wire
-                .key(&node.node_id, bounds, storage)
-                .map_err(|error| wire_failure(error, "a package node has no structural key"))?;
+                .key(&node.node_id, exec.bounds(), exec.builder())
+                .map_err(|error| wire_error(error, "a package node has no structural key"))?;
             by_key.insert(key, position);
             let id = serde_json::to_value(&node.node_id)
                 .and_then(|id| serde_json::to_string(&id))
@@ -589,17 +574,16 @@ impl<'a> Graph<'a> {
 #[implements("FSpec-FR-813-AC-24")]
 pub fn map_package(
     package: &CheckedPackageV2,
+    exec: &EvalContext<'_>,
     identity: &str,
     clauses: &[ClauseFact],
     models: &[Vec<u8>],
     initial: Option<&Value>,
     selection: &MapSelection<'_>,
     effective: &EffectiveLimits,
-    bounds: &filament_exact::Bounds,
-    storage: &filament_exact::StorageBudget,
-) -> MapResult<Mapped> {
-    let graph = Graph::new(package, bounds, storage)?;
-    validate_protocol_bindings(&graph, clauses, initial, selection, bounds, storage)?;
+) -> Result<Mapped> {
+    let graph = Graph::new(package, exec)?;
+    validate_protocol_bindings(&graph, exec, clauses, initial, selection)?;
     let mut progress = ProjectionProgress {
         limits: effective,
         nodes: 0,
@@ -710,8 +694,7 @@ pub fn map_package(
             .collect::<Vec<_>>();
         match lower::lower(
             &graph,
-            bounds,
-            storage,
+            exec,
             models,
             initial,
             selection.target,
@@ -739,8 +722,8 @@ pub fn map_package(
                 }
                 lowered = Some(done);
             }
-            Err(lower::LowerError::Stopped(stop)) => return Err(MapFailure::Stopped(stop)),
-            Err(lower::LowerError::Refused(refusal)) => {
+            Err(lower::LowerFailure::Stop(stop)) => return Err(ExportError::Stopped(stop)),
+            Err(lower::LowerFailure::Refusal(refusal)) => {
                 let obligation = match refusal.obligation {
                     Some(obligation) => obligation,
                     None => lowerable
@@ -836,7 +819,7 @@ pub fn map_package(
                 .iter()
                 .any(|record| record.disposition != Disposition::Refused)
             {
-                return Err(internal("an obligation the export states has no output").into());
+                return Err(internal("an obligation the export states has no output"));
             }
             // FSpec FR-811: a module with no definitions only when no
             // requested name resolves to an obligation.
@@ -943,12 +926,11 @@ fn hybrid_mode_skeleton(
 #[ix_trace_rs::string_edge]
 fn validate_protocol_bindings(
     graph: &Graph<'_>,
+    exec: &EvalContext<'_>,
     clauses: &[ClauseFact],
     initial: Option<&Value>,
     selection: &MapSelection<'_>,
-    bounds: &filament_exact::Bounds,
-    storage: &filament_exact::StorageBudget,
-) -> MapResult<()> {
+) -> Result<()> {
     let selected: BTreeSet<_> = selection.obligations.iter().map(String::as_str).collect();
     if selection.has_universes {
         return Err(ExportError::Request {
@@ -956,7 +938,7 @@ fn validate_protocol_bindings(
             cause: "unsupported-selection",
             reason: "explicit universes are outside the lowered temporal protocol subset"
                 .to_owned(),
-        }.into());
+        });
     }
     let mut required_protocols = BTreeSet::new();
     for clause in clauses
@@ -977,41 +959,41 @@ fn validate_protocol_bindings(
         // exposes requirements. The admitted activation relation carries the
         // requirement edges independently, so preflight can still validate
         // supplied bindings without replacing the lowerer's typed refusal.
-        let protocols: Vec<CheckedNodeId> =
-            match fsl_package::checked_views::temporal_subject(
-                graph.package,
-                &node.node_id,
-                bounds,
-                storage,
-            )? {
-                Ok(subject) => subject
-                    .requirements()
-                    .iter()
-                    .map(|id| (*id).clone())
-                    .collect(),
-                Err(_) => graph
-                    .package
-                    .protocol_activation_relation()
-                    .into_iter()
-                    .filter(|row| row.required_temporal == node.node_id)
-                    .map(|row| row.clause)
-                    .collect(),
-            };
+        let protocols: Vec<CheckedNodeId> = match fsl_package::checked_views::temporal_subject(
+            graph.package,
+            &node.node_id,
+            exec.bounds(),
+            exec.builder(),
+        ) {
+            Err(stop) => return Err(ExportError::Stopped(stop)),
+            Ok(Ok(subject)) => subject
+                .requirements()
+                .iter()
+                .map(|id| (*id).clone())
+                .collect(),
+            Ok(Err(_)) => graph
+                .package
+                .protocol_activation_relation()
+                .into_iter()
+                .filter(|row| row.required_temporal == node.node_id)
+                .map(|row| row.clause)
+                .collect(),
+        };
         for protocol_id in &protocols {
             let Some(protocol_position) = graph.position(protocol_id) else {
-                return Err(internal("a temporal requirement names no package protocol").into());
+                return Err(internal("a temporal requirement names no package protocol"));
             };
             let protocol_node = graph.node(protocol_position);
             let Ok((_, protocol_name)) = fsl_package::protocol_view::declaration(protocol_node)
             else {
                 return Err(internal(
                     "a temporal requirement has no protocol declaration",
-                ).into());
+                ));
             };
             if protocol_name.is_empty() {
                 return Err(internal(
                     "a temporal requirement has an empty protocol name",
-                ).into());
+                ));
             }
             let protocol_name = protocol_name
                 .iter()
@@ -1029,14 +1011,14 @@ fn validate_protocol_bindings(
                     path: "/request/export/protocols".to_owned(),
                     cause: "wrong-role-mapping",
                     reason: format!("the required protocol `{protocol_name}` has no binding"),
-                }.into());
+                });
             };
             if binding.over.is_none() {
                 return Err(ExportError::Request {
                     path: format!("/request/export/protocols/{binding_index}/over"),
                     cause: "wrong-role-mapping",
                     reason: "the required protocol binding has no `over` selection".to_owned(),
-                }.into());
+                });
             }
             let selected_models: Vec<_> = graph.package.selected_model_packages().collect();
             let selected_model = initial
@@ -1048,12 +1030,12 @@ fn validate_protocol_bindings(
                     cause: "wrong-role-mapping",
                     reason: "the initial snapshot does not belong to a selected model package"
                         .to_owned(),
-                }.into());
+                });
             }
             let Some(over) = binding.over.as_ref() else {
                 return Err(internal(
                     "the protocol over selection disappeared after validation",
-                ).into());
+                ));
             };
             if let Some(initial) = initial {
                 let population = initial
@@ -1071,7 +1053,7 @@ fn validate_protocol_bindings(
                         cause: "wrong-role-mapping",
                         reason: "the selected `over` population must be complete in the initial snapshot"
                             .to_owned(),
-                    }.into());
+                    });
                 }
                 let selected_object = population
                     .and_then(|row| row.get("objects"))
@@ -1091,7 +1073,7 @@ fn validate_protocol_bindings(
                         reason:
                             "the protocol `over` parameter has no selected object type identity"
                                 .to_owned(),
-                    }.into());
+                    });
                 };
                 if selected_model.is_some_and(|model| model != owner_model)
                     || selected_object.is_none_or(|object| {
@@ -1104,7 +1086,7 @@ fn validate_protocol_bindings(
                         cause: "wrong-role-mapping",
                         reason: "the selected `over` population, key, and protocol input type must identify one object in the initial snapshot"
                             .to_owned(),
-                    }.into());
+                    });
                 }
             }
             let view =
@@ -1114,14 +1096,14 @@ fn validate_protocol_bindings(
             let mut required_roles = BTreeSet::new();
             for role_id in view.roles() {
                 let Some(role_position) = graph.position(role_id) else {
-                    return Err(internal("a protocol role names no package node").into());
+                    return Err(internal("a protocol role names no package node"));
                 };
                 let role_node = graph.node(role_position);
                 let Ok((_, role_name)) = fsl_package::protocol_view::declaration(role_node) else {
-                    return Err(internal("a protocol role has no declaration").into());
+                    return Err(internal("a protocol role has no declaration"));
                 };
                 let Some(role_name) = role_name.last() else {
-                    return Err(internal("a protocol role has an empty declaration name").into());
+                    return Err(internal("a protocol role has an empty declaration name"));
                 };
                 let role_name = role_name.as_ref();
                 let role_path = pointer_token(role_name);
@@ -1135,7 +1117,7 @@ fn validate_protocol_bindings(
                         cause: "unsupported-selection",
                         reason: "replicated protocol roles are outside the lowered subset"
                             .to_owned(),
-                    }.into());
+                    });
                 }
                 let role_model = match role_model_binding(graph, role_node)? {
                     RoleModelBinding::Type(Some(model)) => Some(model),
@@ -1148,7 +1130,7 @@ fn validate_protocol_bindings(
                             reason: format!(
                                 "the static role `{role_name}` is not declared on a selected model type"
                             ),
-                        }.into());
+                        });
                     }
                     RoleModelBinding::WholeModel(selection) => {
                         if !selected_models.contains(&selection.as_str()) {
@@ -1160,7 +1142,7 @@ fn validate_protocol_bindings(
                                 reason: format!(
                                     "the whole-model role is auto-bound to a selected model and cannot select `{selection}`"
                                 ),
-                            }.into());
+                            });
                         }
                         None
                     }
@@ -1177,7 +1159,7 @@ fn validate_protocol_bindings(
                             reason: format!(
                                 "the static role `{role_name}` is declared on unselected model `{role_model}`"
                             ),
-                        }.into());
+                        });
                     }
                 }
                 let role_binding_is_valid = if let Some(role_model) = role_model {
@@ -1200,7 +1182,7 @@ fn validate_protocol_bindings(
                                 "the whole-model role `{role_name}` is auto-bound and must not have a request binding"
                             )
                         },
-                    }.into());
+                    });
                 }
             }
             if binding
@@ -1214,7 +1196,7 @@ fn validate_protocol_bindings(
                     reason:
                         "the protocol binding names a role that is not declared by the protocol"
                             .to_owned(),
-                }.into());
+                });
             }
         }
     }
@@ -1229,7 +1211,7 @@ fn validate_protocol_bindings(
             reason:
                 "the request binds a protocol that is not required by a selected temporal clause"
                     .to_owned(),
-        }.into());
+        });
     }
     Ok(())
 }

@@ -155,6 +155,8 @@ fn settle_generated_claim(
         original.identity().clone(),
     );
     let routed = super::analyze::RoutedItems {
+        bounds: ctx.bounds().clone(),
+        storage: ctx.builder().clone(),
         population_paths: Default::default(),
         documents: DocumentProvision::default(),
         subject: SubjectSelection::default(),

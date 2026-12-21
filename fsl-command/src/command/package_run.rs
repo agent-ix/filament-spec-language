@@ -1787,9 +1787,11 @@ fn execute_inner(
         models,
         sources,
     } = prepared;
-    let route_bounds = route_bounds(*budget.bounds().limits(), execution_cancel);
-    let route =
-        fsl_replay_spine::route::route_ctx(&route_bounds, filament_eval::StorageLimits::default());
+    let execution_bounds = route_bounds(*budget.bounds().limits(), execution_cancel);
+    let route = fsl_replay_spine::route::route_ctx(
+        &execution_bounds,
+        filament_eval::StorageLimits::default(),
+    );
     let identities = selected_identities(
         &package,
         &packages,

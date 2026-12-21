@@ -214,7 +214,7 @@ pub(crate) fn world(populations: &[(&str, &[&str])], held: &[Held<'_>]) -> World
     let mut documents = ModelDocuments::new(document);
     let initial = vec![documents.write("s0", PACKAGE, populations)];
     World {
-        package,
+        package: std::sync::Arc::new(package),
         documents,
         initial,
         extra: InstanceExtra,
