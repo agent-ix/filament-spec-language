@@ -3,11 +3,14 @@
 
 use super::*;
 use crate::exact_probabilistic::{action_steps, policy_action, ProbStateId};
+use filament_canonical::{Error as CanonicalError, Sink, Writer};
+use filament_exact::{Integer, Stop};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::TransitionCause;
 use filament_semantic_value::semantic_node::IdentityRefusal;
 use fsl_engine_probabilistic::exact_probabilistic::route::FundingDenied;
 use fsl_eval::context::EvalContext;
+use fsl_eval::probabilistic::ProbabilisticKeyBudget;
 use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
 use fsl_foundation::diagnostic::{EncodingRefusal, LimitExceeded};
 use fsl_replay::{NativeGeneralLongRunControl, NativeRegionKey};
@@ -33,10 +36,13 @@ mod private_probability_scenarios;
 pub(super) struct NativeProbabilityOperations;
 
 impl crate::exact_probabilistic::route::ProbabilityOperations for NativeProbabilityOperations {
-    type Admission<'a> = NativeProbabilityAdmission<'a, 'a>;
+    type Admission<'borrow, 'ctx> = NativeProbabilityAdmission<'borrow, 'ctx>;
 
     #[implements("FR-204-AC-45")]
-    fn admission<'a>(&self, item: &'a ItemExec<'a>) -> Self::Admission<'a> {
+    fn admission<'borrow, 'ctx>(
+        &self,
+        item: &'borrow mut ItemExec<'ctx>,
+    ) -> Self::Admission<'borrow, 'ctx> {
         NativeProbabilityAdmission::new(item)
     }
 }
@@ -48,19 +54,21 @@ impl crate::exact_probabilistic::route::ProbabilityOperations for NativeProbabil
 /// changes the context. A denial keeps the refusal behind it, so a stop is
 /// never read as a verdict.
 pub(super) struct NativeProbabilityAdmission<'item, 'exec> {
-    item: &'item ItemExec<'exec>,
+    item: &'item mut ItemExec<'exec>,
     leases: Vec<filament_exact::StorageLease>,
     stopped: Option<ProbabilityDocumentError>,
+    key_stop: Option<Stop>,
 }
 
 impl<'item, 'exec> NativeProbabilityAdmission<'item, 'exec> {
     /// Borrow the original item execution context.
     #[implements("FR-204-AC-45")]
-    pub(super) fn new(item: &'item ItemExec<'exec>) -> Self {
+    pub(super) fn new(item: &'item mut ItemExec<'exec>) -> Self {
         Self {
             item,
             leases: Vec::new(),
             stopped: None,
+            key_stop: None,
         }
     }
 
@@ -216,15 +224,46 @@ impl filament_canonical::Reservation for NativeProbabilityAdmission<'_, '_> {
     }
 }
 
-impl<'a> crate::exact_probabilistic::route::ProbabilityFunding<'a>
-    for NativeProbabilityAdmission<'a, 'a>
+impl ProbabilisticKeyBudget for NativeProbabilityAdmission<'_, '_> {
+    fn integer_text(&mut self, value: &Integer, max_bytes: u64) -> Result<String, CanonicalError> {
+        fsl_foundation::scalar_wire::integer_text(
+            value,
+            max_bytes,
+            self.item.ctx().bounds(),
+            self.item.ctx().builder(),
+        )
+        .map_err(|stop| {
+            self.key_stop.get_or_insert(stop);
+            CanonicalError::ReservationDenied { requested: 0 }
+        })
+    }
+
+    fn encode_reference<S: Sink + ?Sized>(
+        &mut self,
+        reference: &filament_exact::ObjectReference,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), CanonicalError> {
+        fsl_eval::simulation::model::encode_reference(reference, writer)
+    }
+
+    fn take_stop(&mut self) -> Option<Stop> {
+        self.key_stop.take()
+    }
+}
+
+impl<'borrow, 'ctx> crate::exact_probabilistic::route::ProbabilityFunding<'ctx>
+    for NativeProbabilityAdmission<'borrow, 'ctx>
 {
-    fn item(&self) -> &'a ItemExec<'a> {
-        self.item
+    fn item(&self) -> &ItemExec<'ctx> {
+        &*self.item
+    }
+
+    fn item_mut(&mut self) -> &mut ItemExec<'ctx> {
+        &mut *self.item
     }
 
     #[implements("FR-204-AC-45")]
-    fn cancel(&self) -> &'a Cancel {
+    fn cancel(&self) -> &'ctx Cancel {
         self.item.cancel()
     }
 
@@ -356,8 +395,8 @@ impl<'a> crate::exact_probabilistic::route::ProbabilityFunding<'a>
     }
 }
 
-impl<'a> crate::exact_probabilistic::route::FundedProbability<'a>
-    for NativeProbabilityAdmission<'a, 'a>
+impl<'borrow, 'ctx> crate::exact_probabilistic::route::FundedProbability<'ctx>
+    for NativeProbabilityAdmission<'borrow, 'ctx>
 {
     #[implements("FR-196-AC-28", "FR-204-AC-45")]
     fn encode_identity(
@@ -439,22 +478,26 @@ pub(super) struct CandidateBudget<'item, 'exec> {
     pub(super) retained: u64,
     storage_bound: u64,
     pub(super) identity: IdentityLimits,
-    item: &'item ItemExec<'exec>,
     admission: NativeProbabilityAdmission<'item, 'exec>,
 }
 impl<'item, 'exec> CandidateBudget<'item, 'exec> {
     #[implements("FR-203-AC-29")]
-    pub(super) fn new(limits: ProbabilityDocumentLimits, item: &'item ItemExec<'exec>) -> Self {
+    pub(super) fn new(limits: ProbabilityDocumentLimits, item: &'item mut ItemExec<'exec>) -> Self {
         Self {
             retained: 0,
             storage_bound: limits.storage_bytes,
             identity: IdentityLimits::default(),
-            item,
             admission: NativeProbabilityAdmission::new(item),
         }
     }
     pub(super) fn admission(&mut self) -> &mut NativeProbabilityAdmission<'item, 'exec> {
         &mut self.admission
+    }
+    pub(super) fn item(&self) -> &ItemExec<'exec> {
+        &*self.admission.item
+    }
+    pub(super) fn item_mut(&mut self) -> &mut ItemExec<'exec> {
+        &mut *self.admission.item
     }
     pub(super) fn reserve(&mut self, bytes: usize) -> Result<(), ProbabilityDocumentError> {
         self.poll()?;
@@ -481,7 +524,7 @@ impl<'item, 'exec> CandidateBudget<'item, 'exec> {
         binding: Option<&ObjectReference>,
         raw: &[u8],
     ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
-        let context = self.item.ctx();
+        let context = self.admission.item().ctx();
         let key = keys::model_state_key_with_budget(binding, raw, self.identity, &context)
             .map_err(|error| key_refusal(&context, error))?;
         // The key is retained in the certificate rows: it counts against the
@@ -501,7 +544,7 @@ impl<'item, 'exec> CandidateBudget<'item, 'exec> {
     }
     /// Poll the route's cancellation and deadline between discrete steps.
     pub(super) fn poll(&self) -> Result<(), ProbabilityDocumentError> {
-        self.item.poll().map_err(ProbabilityDocumentError::Stopped)
+        self.admission.item().poll().map_err(ProbabilityDocumentError::Stopped)
     }
 }
 
@@ -511,7 +554,6 @@ pub(super) fn values(
     bindings: &[fsl_replay::ClaimBinding],
     values: &[ExtRational],
     budget: &mut CandidateBudget<'_, '_>,
-    exec: &ItemExec<'_>,
 ) -> Result<ExactProbabilityCertificate, ProbabilityDocumentError> {
     if product.states.len() != values.len() {
         return Err(ProbabilityDocumentError::Malformed);
@@ -531,7 +573,7 @@ pub(super) fn values(
             budget.reserve(rational_bytes(value))?;
             rows.push(ExactProbabilityValue {
                 state: budget.key(None, &state.model)?,
-                value: super::arithmetic::owned_copy(exec, value).map_err(arithmetic_error)?,
+                value: super::arithmetic::owned_copy(budget.admission.item(), value).map_err(arithmetic_error)?,
             });
         }
     } else {
@@ -579,12 +621,12 @@ pub(super) fn values(
                 budget.reserve(rational_bytes(value))?;
                 rows.push(ExactProbabilityValue {
                     state: budget.key(Some(&binding.reference), &state.model)?,
-                    value: super::arithmetic::owned_copy(exec, value).map_err(arithmetic_error)?,
+                    value: super::arithmetic::owned_copy(budget.admission.item(), value).map_err(arithmetic_error)?,
                 });
             }
         }
     }
-    sort(&mut rows, |row| &row.state, exec.cancel())?;
+    sort(&mut rows, |row| &row.state, budget.admission.cancel())?;
     let mut unique = Vec::with_capacity(rows.len());
     for row in rows {
         if let Some(previous) = unique.last() {
@@ -608,7 +650,6 @@ pub(super) fn positive_infinity_values(
     bindings: &[fsl_replay::ClaimBinding],
     values: &[ExtRational],
     budget: &mut CandidateBudget<'_, '_>,
-    exec: &ItemExec<'_>,
 ) -> Result<Vec<fsl_replay::ProbabilityProductKey>, ProbabilityDocumentError> {
     if product.states.len() != values.len() {
         return Err(ProbabilityDocumentError::Malformed);
@@ -660,7 +701,7 @@ pub(super) fn positive_infinity_values(
             }
         }
     }
-    sort(&mut keys, |key| key, exec.cancel())?;
+    sort(&mut keys, |key| key, budget.admission.cancel())?;
     keys.dedup();
     Ok(keys)
 }
@@ -670,7 +711,6 @@ pub(super) fn values_for_reference(
     binding: Option<&ObjectReference>,
     solved: &[ExtRational],
     budget: &mut CandidateBudget<'_, '_>,
-    exec: &ItemExec<'_>,
 ) -> Result<ExactProbabilityCertificate, ProbabilityDocumentError> {
     let bindings = match binding {
         None => Vec::new(),
@@ -686,7 +726,7 @@ pub(super) fn values_for_reference(
             }]
         }
     };
-    values(product, &bindings, solved, budget, exec)
+    values(product, &bindings, solved, budget)
 }
 
 // Heapsort keeps comparison work logarithmic per item without temporary rows.
@@ -758,9 +798,8 @@ pub(super) fn ranks(
     policy: &[Option<usize>],
     committed: &[bool],
     candidate: &mut CandidateBudget<'_, '_>,
-    exec: &ItemExec<'_>,
 ) -> Result<Vec<Option<u64>>, ProbabilityDocumentError> {
-    ranks_where(product, policy, committed, |_| true, candidate, exec)
+    ranks_where(product, policy, committed, |_| true, candidate)
 }
 
 /// Positive-support ranks within a caller-established state domain. Excluded
@@ -772,7 +811,6 @@ pub(super) fn ranks_where(
     committed: &[bool],
     included: impl Fn(ProbStateId) -> bool,
     candidate: &mut CandidateBudget<'_, '_>,
-    exec: &ItemExec<'_>,
 ) -> Result<Vec<Option<u64>>, ProbabilityDocumentError> {
     let count = product.states.len();
     if committed.len() != count {
@@ -813,17 +851,17 @@ pub(super) fn ranks_where(
             queue.push_back(state.index());
             continue;
         }
-        let choice = policy_action(product, state, policy, exec)
+        let choice = policy_action(product, state, policy, candidate.item())
             .map_err(witness_error)?
             .ok_or(ProbabilityDocumentError::Malformed)?;
-        let steps = action_steps(product, state, &choice, exec)
+        let steps = action_steps(product, state, &choice, candidate.item())
             .map_err(witness_error)?
             .ok_or(ProbabilityDocumentError::Malformed)?;
-        let zero = super::arithmetic::from_integer(exec, &filament_exact::Integer::from(0_u64))
+        let zero = super::arithmetic::from_integer(candidate.item(), &filament_exact::Integer::from(0_u64))
             .map_err(arithmetic_error)?;
         for step in steps {
             candidate.poll()?;
-            if super::arithmetic::compare(exec, &step.probability, &zero)
+            if super::arithmetic::compare(candidate.item(), &step.probability, &zero)
                 .map_err(arithmetic_error)?
                 == std::cmp::Ordering::Greater
                 && included(step.to)
@@ -891,77 +929,75 @@ pub(super) fn arithmetic_error(
 }
 
 #[implements("FR-203-AC-29", "FR-204-AC-45")]
-pub(super) fn build_product<'i>(
-    cx: &ProductCx<'_>,
+pub(super) fn build_product(
+    cx: &mut ProductCx<'_>,
     mut request: ProductRequest<'_>,
-    candidate_budget: Option<&mut candidate::CandidateBudget<'_, '_>>,
-    exec: &'i ItemExec<'i>,
     accounting: &mut accounting::Capture,
 ) -> Step<(ProbBuild, Option<PropertyMonitor>)> {
+    use crate::exact_probabilistic::{
+        build_retaining_monitor_in_scope, build_retaining_monitor_with_admission,
+        BudgetedProductError,
+    };
     let claim = cx.claim;
     let limits = cx.limits;
     let cancel = cx.cancel;
     let simulation = &cx.simulation;
     let subject = cx.subject();
-    let built = if let Some(budget) = candidate_budget {
-        use crate::exact_probabilistic::{
-            build_retaining_monitor_with_budget_in_scope, BudgetedProductError,
-        };
-        let identity = budget.identity;
-        let proof_bounds = std::mem::take(&mut request.subject.proof_bounds);
-        match build_retaining_monitor_with_budget_in_scope(
-            accounting::product(accounting, request),
-            identity,
-            exec,
-            cancel,
-            candidate::NativeProbabilityOperations,
-        ) {
-            Ok(built) => built,
-            Err(BudgetedProductError::Product(error)) => {
-                return stop(build_refusal(error, subject, exec))
-            }
-            Err(BudgetedProductError::Key(error)) => {
-                return stop(document_failure_at_claim(
-                    key_refusal(&exec.ctx(), error),
-                    subject,
-                    claim,
-                    exec,
-                ));
-            }
-            Err(BudgetedProductError::Undefined(_)) => {
-                // The proof-only budgeted builder does not retain a failing path.
-                // Re-explore only that case under the same finite state, edge,
-                // expansion and evaluation limits; keys are bounded by the
-                // model identity owner, then admitted again by native replay.
-                let undefined_request = ProductRequest {
-                    subject: fsl_eval::model_subject::ModelSubject {
-                        simulation: simulation.clone(),
-                        proof_bounds,
-                    },
-                    claim,
-                    limits,
-                };
-                let result = build_retaining_monitor_in_scope(
-                    accounting::product(accounting, undefined_request),
-                    exec,
-                    cancel,
-                    candidate::NativeProbabilityOperations,
-                );
-                match result {
-                    Ok(built) => built,
-                    Err(error) => return stop(build_refusal(error, subject, exec)),
+    let built = if let Some(budget) = cx.candidate_mut() {
+            let identity = budget.identity;
+            let proof_bounds = std::mem::take(&mut request.subject.proof_bounds);
+            match build_retaining_monitor_with_admission(
+                accounting::product(accounting, request),
+                identity,
+                budget.admission(),
+                candidate::NativeProbabilityOperations,
+            ) {
+                Ok(built) => built,
+                Err(BudgetedProductError::Product(error)) => {
+                    return stop(build_refusal(error, subject, budget.item()))
+                }
+                Err(BudgetedProductError::Key(error)) => {
+                    return stop(document_failure_at_claim(
+                        key_refusal(&budget.item().ctx(), error),
+                        subject,
+                        claim,
+                        budget.item(),
+                    ));
+                }
+                Err(BudgetedProductError::Undefined(_)) => {
+                    // The proof-only budgeted builder does not retain a failing path.
+                    // Re-explore only that case under the same finite state, edge,
+                    // expansion and evaluation limits; keys are bounded by the
+                    // model identity owner, then admitted again by native replay.
+                    let undefined_request = ProductRequest {
+                        subject: fsl_eval::model_subject::ModelSubject {
+                            simulation: simulation.clone(),
+                            proof_bounds,
+                        },
+                        claim,
+                        limits,
+                    };
+                    let result = build_retaining_monitor_in_scope(
+                        accounting::product(accounting, undefined_request),
+                        budget.item_mut(),
+                        cancel,
+                        candidate::NativeProbabilityOperations,
+                    );
+                    match result {
+                        Ok(built) => built,
+                        Err(error) => return stop(build_refusal(error, subject, budget.item())),
+                    }
                 }
             }
-        }
     } else {
         match build_retaining_monitor_in_scope(
             accounting::product(accounting, request),
-            exec,
+            cx.item_mut(),
             cancel,
             candidate::NativeProbabilityOperations,
         ) {
             Ok(built) => built,
-            Err(error) => return stop(build_refusal(error, subject, exec)),
+            Err(error) => return stop(build_refusal(error, subject, cx.item())),
         }
     };
     Ok(built)
