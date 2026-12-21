@@ -16,12 +16,7 @@ fn emitted() -> std::sync::Arc<fsl_package_base::Emission> {
         &proved(),
         &fsl_semantics::model::intake::ModelPackageInput::new(),
     );
-    fsl_package::emit(
-        &compiled.package,
-        &fsl_package::EmitRequest::new(fsl_package_base::EmitLimits::fixture())
-            .through_original_operation(),
-    )
-    .expect("genuine checked source emits")
+    std::sync::Arc::clone(compiled.emitted_unit.shared_emission())
 }
 
 #[test]
