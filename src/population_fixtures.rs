@@ -524,7 +524,7 @@ fn package_input_failure(failure: ReadFailure) -> Error {
 
 fn import_view_failure(failure: fsl_package::ImportViewRefusal) -> Error {
     use fsl_foundation::diagnostic::StageFailure;
-    use fsl_package::{EmitRefusal, ImportViewRefusal, V2ReadRefusal};
+    use fsl_package::{EmitRefusal, ImportViewRefusal};
 
     let stop = match &failure {
         ImportViewRefusal::RootEmission { refusal }
@@ -536,7 +536,7 @@ fn import_view_failure(failure: fsl_package::ImportViewRefusal) -> Error {
             _ => None,
         },
         ImportViewRefusal::Read { refusal, .. } => match refusal.as_ref() {
-            StageFailure::Refused(V2ReadRefusal::Stopped(stop)) => Some(stop.as_ref().clone()),
+            StageFailure::Stopped(stop) => Some(stop.clone()),
             StageFailure::Cancelled(cause) => Some(Stop::Cancelled { cause: *cause }),
             _ => None,
         },
