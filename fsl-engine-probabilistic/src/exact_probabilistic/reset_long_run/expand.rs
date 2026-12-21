@@ -119,10 +119,11 @@ pub fn expand<'ctx, Funding: crate::exact_probabilistic::route::ProbabilityFundi
         // every actual position needs one held truth.
         return Err(BuildError::OutsideStage);
     }
-    let mut budget = Admission::<_, 'ctx, Funding> {
+    let mut budget: Admission<'_, 'ctx, Funding> = Admission {
         limits,
         funding,
         retained: 0,
+        context: std::marker::PhantomData,
     };
     let zero = budget.item().zero()?;
     let one = budget.item().one()?;
@@ -360,7 +361,7 @@ fn admit<'borrow, 'ctx, Funding>(
     budget: &mut Admission<'borrow, 'ctx, Funding>,
 ) -> BuildResult<ProbStateId>
 where
-    Funding: crate::exact_probabilistic::route::ProbabilityFundingCore<'ctx> + ?Sized,
+    Funding: crate::exact_probabilistic::route::ProbabilityFundingCore<'ctx>,
 {
     let count = u64::try_from(product.states.len())
         .unwrap_or(u64::MAX)
@@ -412,7 +413,7 @@ fn edge<'borrow, 'ctx, Funding>(
     budget: &mut Admission<'borrow, 'ctx, Funding>,
 ) -> BuildResult<()>
 where
-    Funding: crate::exact_probabilistic::route::ProbabilityFundingCore<'ctx> + ?Sized,
+    Funding: crate::exact_probabilistic::route::ProbabilityFundingCore<'ctx>,
 {
     let EdgeEnds { from, to } = ends;
     let EdgeLabel {

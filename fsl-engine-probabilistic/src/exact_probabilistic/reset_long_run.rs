@@ -133,12 +133,12 @@ pub struct Source {
 struct Admission<
     'borrow,
     'ctx,
-    Funding: crate::exact_probabilistic::route::ProbabilityFundingCore<'ctx> + ?Sized =
-        dyn crate::exact_probabilistic::route::ProbabilityFundingCore<'ctx>,
+    Funding: crate::exact_probabilistic::route::ProbabilityFundingCore<'ctx>,
 > {
     limits: &'borrow ExactProbLimits,
     funding: &'borrow mut Funding,
     retained: u64,
+    context: std::marker::PhantomData<&'ctx ()>,
 }
 
 fn stopped(record: Box<fsl_foundation::stop_record::StopRecord>) -> BuildError {
@@ -148,7 +148,7 @@ fn stopped(record: Box<fsl_foundation::stop_record::StopRecord>) -> BuildError {
 impl<
         'borrow,
         'ctx,
-        Funding: crate::exact_probabilistic::route::ProbabilityFundingCore<'ctx> + ?Sized,
+        Funding: crate::exact_probabilistic::route::ProbabilityFundingCore<'ctx>,
     > Admission<'borrow, 'ctx, Funding>
 {
     fn item(&self) -> &ItemExec<'ctx> {
@@ -217,12 +217,15 @@ fn key_error(item: &ItemExec<'_>, error: ModelKeyError) -> BuildError {
 }
 
 #[implements("FR-203-AC-29")]
-fn key<N: ProbabilityOperations>(
+fn key<'borrow, 'ctx, N: ProbabilityOperations, Funding>(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
-    budget: &mut Admission<'_, '_>,
+    budget: &mut Admission<'borrow, 'ctx, Funding>,
     _operations: N,
-) -> BuildResult<Vec<u8>> {
+) -> BuildResult<Vec<u8>>
+where
+    Funding: ProbabilityFundingCore<'ctx>,
+{
     let read = {
         let item = &*budget.item();
         system.state_key_bytes_with_budget(state, IdentityLimits::default(), &item.ctx())
@@ -321,10 +324,11 @@ where
         // every delay must be free.
         return Err(BuildError::OutsideStage);
     }
-    let mut budget: Admission<'call, 'ctx> = Admission {
+    let mut budget: Admission<'_, 'ctx, N::Admission<'owner, 'ctx>> = Admission {
         limits,
         funding: budget_owner,
         retained: 0,
+        context: std::marker::PhantomData,
     };
     let (scale, caps) = scale_and_caps(timed, &mut budget)?;
     let retained_fields = observed_fields(system, timed, &mut budget)?;
@@ -633,14 +637,17 @@ where
 }
 
 #[implements("FR-204-AC-45")]
-fn initial_states<N: ProbabilityOperations>(
+fn initial_states<'borrow, 'ctx, N: ProbabilityOperations, Funding>(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
     result: &mut Source,
     known: &mut BTreeMap<Vec<u8>, usize>,
-    budget: &mut Admission<'_, '_>,
+    budget: &mut Admission<'borrow, 'ctx, Funding>,
     operations: N,
-) -> BuildResult<()> {
+) -> BuildResult<()>
+where
+    Funding: ProbabilityFundingCore<'ctx>,
+{
     let initial = {
         let item = &*budget.item();
         timed
@@ -676,11 +683,14 @@ fn initial_states<N: ProbabilityOperations>(
 /// Canonical field dependency closure, independently derived from source
 /// declarations. Every placement of a retained field is handled by its owner.
 #[implements("FR-204-AC-48", "FR-196-AC-26")]
-fn observed_fields(
+fn observed_fields<'borrow, 'ctx, Funding>(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
-    budget: &mut Admission<'_, '_>,
-) -> BuildResult<Vec<bool>> {
+    budget: &mut Admission<'borrow, 'ctx, Funding>,
+) -> BuildResult<Vec<bool>>
+where
+    Funding: ProbabilityFundingCore<'ctx>,
+{
     budget.reserve(timed.model().clocks().len())?;
     let mut retained = vec![false; timed.model().clocks().len()];
     for constraint in super::model_constraints::model_constraints(timed) {
@@ -733,14 +743,17 @@ fn observed_fields(
 }
 
 #[implements("FR-204-AC-45")]
-fn intern<N: ProbabilityOperations>(
+fn intern<'borrow, 'ctx, N: ProbabilityOperations, Funding>(
     system: &ModelSystem<'_>,
     model: ModelSimState,
     source: &mut Source,
     known: &mut BTreeMap<Vec<u8>, usize>,
-    budget: &mut Admission<'_, '_>,
+    budget: &mut Admission<'borrow, 'ctx, Funding>,
     operations: N,
-) -> BuildResult<usize> {
+) -> BuildResult<usize>
+where
+    Funding: ProbabilityFundingCore<'ctx>,
+{
     let key = key(system, &model, budget, operations)?;
     if let Some(id) = known.get(&key) {
         return Ok(*id);
@@ -827,7 +840,7 @@ fn admissible(
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-204-AC-43")]
 #[implements("FR-204-AC-48")]
-fn law_at<N: ProbabilityOperations>(
+fn law_at<'borrow, 'ctx, N: ProbabilityOperations, Funding>(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
     action: &Action,
@@ -837,9 +850,12 @@ fn law_at<N: ProbabilityOperations>(
     delay: &Rational,
     source: &mut Source,
     known: &mut BTreeMap<Vec<u8>, usize>,
-    budget: &mut Admission<'_, '_>,
+    budget: &mut Admission<'borrow, 'ctx, Funding>,
     operations: N,
-) -> BuildResult<Option<Vec<Draw>>> {
+) -> BuildResult<Option<Vec<Draw>>>
+where
+    Funding: ProbabilityFundingCore<'ctx>,
+{
     let clocks = uniform(&*budget.item(), delay, timed.places().len())?;
     let zero = budget.item().zero()?;
     let mut result = Vec::new();
@@ -967,12 +983,15 @@ pub fn data_prefix(full: &ModelTransition, data: &ModelTransition) -> bool {
 }
 
 #[implements("FR-196-AC-25")]
-fn scheduled_identities(
+fn scheduled_identities<'borrow, 'ctx, Funding>(
     system: &ModelSystem<'_>,
     action: &Action,
     steps: &[GuardedStep],
-    budget: &mut Admission<'_, '_>,
-) -> BuildResult<Vec<ModelTransition>> {
+    budget: &mut Admission<'borrow, 'ctx, Funding>,
+) -> BuildResult<Vec<ModelTransition>>
+where
+    Funding: ProbabilityFundingCore<'ctx>,
+{
     let zero = budget.item().zero()?;
     let mut identities = BTreeSet::new();
     for step in steps {
@@ -1044,10 +1063,13 @@ fn lcm(left: u64, right: u64) -> Option<u64> {
 }
 
 #[implements("FR-196-AC-27", "FR-204-AC-45")]
-fn scale_and_caps(
+fn scale_and_caps<'borrow, 'ctx, Funding>(
     timed: &TimedSystem<'_, '_>,
-    budget: &mut Admission<'_, '_>,
-) -> BuildResult<(u64, Vec<u64>)> {
+    budget: &mut Admission<'borrow, 'ctx, Funding>,
+) -> BuildResult<(u64, Vec<u64>)>
+where
+    Funding: ProbabilityFundingCore<'ctx>,
+{
     let constants = super::model_constraints::model_constraints(timed);
     let mut scale = 1_u64;
     let reset_values = source_reset_values_with_budget(timed, |bytes, work| {
