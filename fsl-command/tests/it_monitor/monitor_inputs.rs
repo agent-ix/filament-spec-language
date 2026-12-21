@@ -10,7 +10,7 @@ use fsl_eval::temporal::evidence::TraceBinding;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use filament_exact::{Cancel, CancelCause, FieldValue, Integer, Rational, Value, ValueType};
+use filament_exact::{Cancel, CancelCause, FieldValue, Value, ValueType};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::monitor::{

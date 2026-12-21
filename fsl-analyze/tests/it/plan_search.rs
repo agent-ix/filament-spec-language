@@ -19,6 +19,7 @@ use fsl_replay::plan_certificate::{
     Lent, PlanRules, PlanStep, PlanView, RetainedPlanSemanticIncomplete, RuleStop,
 };
 use fsl_replay::plan_certificate_transport::CertificateStep;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, FixtureCheckedCopy};
 
 /// The plan-candidate walk under a route root observing `cancel` (the
 /// evaluator context now carries the cancellation).
@@ -677,6 +678,27 @@ fn integer(value: i64) -> Rational {
     fsl_replay_base::test_support::prelude::fixture_rational(value, 1)
 }
 
+fn copy_plan(
+    plan: &fsl_engine_plan::plan_search::ReportedPlan<PlanStep>,
+) -> fsl_engine_plan::plan_search::ReportedPlan<PlanStep> {
+    use fsl_engine_plan::plan_search::{PlanOutcome, PlanScenario, ReportedPlan};
+    let root = TestRoot::new();
+    let exec = root.exec();
+    ReportedPlan {
+        states: plan.states.clone(),
+        scenarios: plan.scenarios.iter().map(|scenario| PlanScenario {
+            outcomes: scenario.outcomes.iter().map(|outcome| PlanOutcome {
+                state: outcome.state.clone(),
+                probability: outcome.probability.fixture_copy(),
+                monitors: outcome.monitors.clone(),
+            }).collect(),
+        }).collect(),
+        steps: plan.steps.iter().map(|step| {
+            step.checked_copy(&exec).expect("the fixture plan step copies")
+        }).collect(),
+    }
+}
+
 impl PlanRules for Counter<'_> {
     type StepKey = u8;
 
@@ -937,6 +959,7 @@ fn run_with(
     };
     search(
         system,
+        &mut TestRoot::with_cancel(cancel).exec(),
         rules,
         &NativePlanOperations,
         &mut checker,
@@ -1001,7 +1024,7 @@ fn search_source_for_populations<R: PlanRules>(
         checker_stop_cause,
         fsl_replay::check_plan_certificate,
     );
-    search(system, rules, &NativePlanOperations, &mut checker, request)
+    search(system, &mut TestRoot::with_cancel(request.cancel).exec(), rules, &NativePlanOperations, &mut checker, request)
 }
 
 fn operations(
@@ -1262,6 +1285,7 @@ fn search_and_replay_keep_the_original_identity_byte_allowance() {
         );
         let replayed = fsl_engine_plan::plan_search::replay::replay(
             &system,
+            &mut TestRoot::new().exec(),
             &NativePlanOperations,
             &mut rules,
             &plan,
@@ -1378,6 +1402,7 @@ fn probabilistic_replay_retains_the_recorded_support_identity_refusal() {
     let mut replay = |plan: &ReportedPlan<PlanStep>| {
         fsl_engine_plan::plan_search::replay::replay(
             &system,
+            &mut TestRoot::new().exec(),
             &NativePlanOperations,
             &mut rules,
             plan,
@@ -1387,7 +1412,7 @@ fn probabilistic_replay_retains_the_recorded_support_identity_refusal() {
     };
     assert_eq!(replay(&plan).unwrap(), integer(0));
     for replace_support in [false, true] {
-        let mut altered = plan.clone();
+        let mut altered = copy_plan(&plan);
         if replace_support {
             altered.scenarios[0].outcomes[0].state = wrong.clone();
         } else {
@@ -1935,6 +1960,7 @@ fn run_under(
     };
     search(
         system,
+        exec,
         rules,
         &NativePlanOperations,
         &mut checker,
@@ -1942,7 +1968,6 @@ fn run_under(
             lengths: PlanLengths::new(lengths.0, lengths.1).expect("a length range"),
             limits,
             cancel: &Cancel::new(),
-            exec,
             fault,
         },
     )
@@ -2239,10 +2264,11 @@ fn timed_replay_checks_a_recorded_delay_against_the_native_guard() {
     assert_eq!(plan.steps[0].delay(), &integer(2));
     let kind = rules.objective_kind();
 
-    plan.steps[0] = plan.steps[0].clone().with_delay(integer(3));
+    plan.steps[0] = plan.steps[0].checked_copy(&TestRoot::new().exec()).expect("the plan step copies").with_delay(integer(3));
     assert_eq!(
         fsl_engine_plan::plan_search::replay::replay(
             &system,
+            &mut TestRoot::new().exec(),
             &NativePlanOperations,
             &mut rules,
             &plan,
@@ -2252,10 +2278,11 @@ fn timed_replay_checks_a_recorded_delay_against_the_native_guard() {
         .unwrap(),
         integer(1),
     );
-    plan.steps[0] = plan.steps[0].clone().with_delay(integer(1));
+    plan.steps[0] = plan.steps[0].checked_copy(&TestRoot::new().exec()).expect("the plan step copies").with_delay(integer(1));
     assert!(matches!(
         fsl_engine_plan::plan_search::replay::replay(
             &system,
+            &mut TestRoot::new().exec(),
             &NativePlanOperations,
             &mut rules,
             &plan,
@@ -2444,6 +2471,7 @@ fn finite_reference_arguments_drain_two_servers_and_survive_replay() {
     assert_eq!(
         fsl_engine_plan::plan_search::replay::replay(
             &system,
+            &mut TestRoot::new().exec(),
             &NativePlanOperations,
             &mut rules,
             &plan,
@@ -2454,14 +2482,15 @@ fn finite_reference_arguments_drain_two_servers_and_survive_replay() {
         integer(2)
     );
 
-    let mut identities = plan.clone();
+    let mut identities = copy_plan(&plan);
     for step in &mut identities.steps {
-        *step = PlanStep::new(step.invocation().clone(), step.outcome_ordinal());
+        *step = PlanStep::new(step.invocation().clone(), step.outcome_ordinal(), &TestRoot::new().exec()).unwrap();
     }
     rules.begin_replay();
     assert_eq!(
         replay::replay(
             &system,
+            &mut TestRoot::new().exec(),
             &NativePlanOperations,
             &mut rules,
             &identities,
@@ -2479,10 +2508,10 @@ fn finite_reference_arguments_drain_two_servers_and_survive_replay() {
         filament_canonical::Limits::new(4096),
     )
     .unwrap();
-    let mut inconsistent = plan.clone();
-    inconsistent.steps[0] = PlanStep::new(forged, plan.steps[0].outcome_ordinal());
+    let mut inconsistent = copy_plan(&plan);
+    inconsistent.steps[0] = PlanStep::new(forged, plan.steps[0].outcome_ordinal(), &TestRoot::new().exec()).unwrap();
     rules.begin_replay();
-    assert!(replay::replay(&system, &NativePlanOperations, &mut rules, &inconsistent, PlanLengths::new(0, 2).unwrap(), ObjectiveKind::StepSum).is_err(),
+    assert!(replay::replay(&system, &mut TestRoot::new().exec(), &NativePlanOperations, &mut rules, &inconsistent, PlanLengths::new(0, 2).unwrap(), ObjectiveKind::StepSum).is_err(),
         "another server argument violates drain's receiver-equality contract and the recorded transition");
 }
 
@@ -2661,7 +2690,7 @@ fn finite_arguments_keep_mixed_receiver_types_and_source_union_cases() {
     let receivers: Vec<_> = plan
         .steps
         .iter()
-        .map(|step| step.native_values().unwrap().0.object_type().clone())
+        .map(|step| step.native_values().unwrap().0.object_type())
         .collect();
     assert_ne!(receivers[0], receivers[2]);
 }
@@ -2774,7 +2803,7 @@ fn finite_reference_arguments_preserve_subtypes_and_canonical_identity_order() {
                     let [Value::Reference(target)] = arguments else {
                         panic!("one admitted reference argument");
                     };
-                    values.push((receiver.clone(), target.clone()));
+                    values.push((receiver.checked_copy(fixture_bounds(), fixture_storage()).unwrap(), target.checked_copy(fixture_bounds(), fixture_storage()).unwrap()));
                 }
                 Control::Continue
             },
@@ -2790,6 +2819,7 @@ fn finite_reference_arguments_preserve_subtypes_and_canonical_identity_order() {
             &system
                 .try_initial(&mut crate::route::TestRoot::new().exec())
                 .expect("the fixture native initial domain constructs")[0],
+            &TestRoot::new().exec(),
         )
         .unwrap()
         .into_iter()
@@ -2802,12 +2832,12 @@ fn finite_reference_arguments_preserve_subtypes_and_canonical_identity_order() {
         .flat_map(|receiver| {
             expected
                 .iter()
-                .map(move |target| (receiver.clone(), target.clone()))
+                .map(move |target| (receiver.checked_copy(fixture_bounds(), fixture_storage()).unwrap(), target.checked_copy(fixture_bounds(), fixture_storage()).unwrap()))
         })
         .collect();
     assert_eq!(values, expected_pairs);
     assert_ne!(expected[0].object_type(), expected[1].object_type());
-    let mut lexical = expected.clone();
+    let mut lexical: Vec<_> = expected.iter().map(|reference| reference.checked_copy(fixture_bounds(), fixture_storage()).unwrap()).collect();
     lexical.sort_by_key(|reference| {
         fsl_eval::simulation::model::reference_canonical_text(reference).unwrap()
     });
@@ -2856,7 +2886,7 @@ fn finite_reference_arguments_exclude_objects_deleted_by_an_earlier_step() {
     let mut historical = None;
     system.visit_plan(&initial,&native_order(&system,&["choose"]),None,&mut |event| {
         if let Event::Completed { arguments, .. }=event {
-            if matches!(&arguments[0],Value::Reference(reference) if reference.object().as_str()=="n2") { historical=Some(arguments[0].clone()); }
+            if matches!(&arguments[0],Value::Reference(reference) if reference.object().as_str()=="n2") { historical=Some(arguments[0].checked_copy(fixture_bounds(), fixture_storage()).unwrap()); }
         }
         Control::Continue
     }).unwrap();
@@ -3240,6 +3270,7 @@ fn native_replay_and_certificate_bind_each_multiple_outcome_ordinal() {
     assert_eq!(
         replay::replay(
             &system,
+            &mut TestRoot::new().exec(),
             &NativePlanOperations,
             &mut rules,
             &plan,
@@ -3250,12 +3281,13 @@ fn native_replay_and_certificate_bind_each_multiple_outcome_ordinal() {
         integer(1)
     );
     for ordinal in [None, Some(0), Some(4)] {
-        let mut forged = plan.clone();
-        forged.steps[0] = PlanStep::new(plan.steps[0].invocation().clone(), ordinal);
+        let mut forged = copy_plan(&plan);
+        forged.steps[0] = PlanStep::new(plan.steps[0].invocation().clone(), ordinal, &TestRoot::new().exec()).unwrap();
         assert!(
             matches!(
                 replay::replay(
                     &system,
+                    &mut TestRoot::new().exec(),
                     &NativePlanOperations,
                     &mut rules,
                     &forged,
@@ -3319,12 +3351,13 @@ fn native_replay_refuses_single_outcome_ordinals_and_wrong_receivers() {
     assert_eq!(result.status, PlanStatus::Optimal);
     let plan = result.plan.expect("a reported plan");
     assert_eq!(plan.steps[0].outcome_ordinal(), None);
-    let mut ordinal = plan.clone();
-    ordinal.steps[0] = PlanStep::new(plan.steps[0].invocation().clone(), Some(0));
+    let mut ordinal = copy_plan(&plan);
+    ordinal.steps[0] = PlanStep::new(plan.steps[0].invocation().clone(), Some(0), &TestRoot::new().exec()).unwrap();
     assert!(
         matches!(
             replay::replay(
                 &system,
+                &mut TestRoot::new().exec(),
                 &NativePlanOperations,
                 &mut rules,
                 &ordinal,
@@ -3350,12 +3383,13 @@ fn native_replay_refuses_single_outcome_ordinals_and_wrong_receivers() {
         filament_canonical::Limits::new(4096),
     )
     .expect("the forged foreign receiver remains canonical typed JSON");
-    let mut foreign = plan.clone();
-    foreign.steps[0] = PlanStep::new(invocation, None);
+    let mut foreign = copy_plan(&plan);
+    foreign.steps[0] = PlanStep::new(invocation, None, &TestRoot::new().exec()).unwrap();
     assert!(
         matches!(
             replay::replay(
                 &system,
+                &mut TestRoot::new().exec(),
                 &NativePlanOperations,
                 &mut rules,
                 &foreign,
@@ -4810,6 +4844,7 @@ fn assert_policy_diamond(unit_contracts: bool) {
             assert_eq!(
                 fsl_engine_plan::plan_search::replay::replay(
                     &system,
+                    &mut TestRoot::new().exec(),
                     &NativePlanOperations,
                     &mut rules,
                     plan,
@@ -5933,7 +5968,7 @@ fn independent_fixed_plan_rules_reject_forged_goal_free_answers() {
             check_forged_answer,
         );
         let mut rules = fsl_replay::plan_certificate::CheckedPlanReader::new(&world.package, synthesis, &system, vec![policy], leaked_exec(), check_work()).unwrap();
-        let result = search(&system, &mut rules, &NativePlanOperations, &mut checker, PlanSearchRequest {
+        let result = search(&system, &mut TestRoot::new().exec(), &mut rules, &NativePlanOperations, &mut checker, PlanSearchRequest {
             lengths: PlanLengths::new(length, length).unwrap(),
             limits: PlanSearchLimits::default(),
             cancel: &Cancel::new(),
@@ -6026,6 +6061,7 @@ fn independent_dense_plan_rules_reject_flipped_idle_tail_labels() {
                 cancel: &Cancel::new(),
                 fault: None,
             },
+            &mut TestRoot::new().exec(),
         )
         .unwrap();
         assert_eq!(result.status, expected, "{formula}: {result:?}");
@@ -6093,6 +6129,7 @@ fn an_unbounded_dense_source_window_holds_on_every_divergent_tail() {
             cancel: &Cancel::new(),
             fault: None,
         },
+        &mut TestRoot::new().exec(),
     )
     .unwrap();
     assert_eq!(result.status, PlanStatus::Optimal, "{result:?}");
@@ -6214,6 +6251,7 @@ fn independent_tick_checker_rejects_forged_wins_at_wrong_ticks_and_activations()
             .unwrap();
             let result = search(
                 &system,
+                &mut TestRoot::new().exec(),
                 &mut rules,
                 &NativePlanOperations,
                 &mut checker,
@@ -6377,6 +6415,7 @@ fn independent_counted_checker_requires_the_reported_value_to_have_a_goal() {
         .unwrap();
         let result = search(
             &system,
+            &mut TestRoot::new().exec(),
             &mut rules,
             &NativePlanOperations,
             &mut checker,

@@ -12,6 +12,7 @@ use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::{StateKey, TransitionSystem};
 use fsl_foundation::diagnostic::Code;
+use fsl_replay_base::test_support::prelude::*;
 use fsl_replay::{
     replay_checked_source_model_trace, replay_model_trace_with_temporal_selections,
     settle_model_check_over_stutter_closure, ClosureRule, ClosureStutter, CounterexampleKind,
@@ -113,6 +114,7 @@ fn system(fixture: &Fixture) -> ModelSystem<'_> {
             &fixture.keys,
         )
         .simulation,
+        &mut TestRoot::new().exec(),
     )
     .expect("the subject admits")
 }
@@ -123,6 +125,7 @@ fn key_of(system: &ModelSystem<'_>, state: &ModelSimState) -> StateKey {
             .state_key(
                 state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &TestRoot::new().exec(),
             )
             .expect("the state encodes")
             .0,
@@ -133,8 +136,10 @@ fn key_of(system: &ModelSystem<'_>, state: &ModelSimState) -> StateKey {
 /// `(operation, value reached)` move, and the key of the state they end at.
 fn walk(fixture: &Fixture, moves: &[(&str, i64)]) -> (Vec<ModelStep>, StateKey) {
     let system = system(fixture);
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let mut current = system
-        .try_initial()
+        .try_initial(&mut exec)
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let mut steps = Vec::new();
@@ -146,7 +151,7 @@ fn walk(fixture: &Fixture, moves: &[(&str, i64)]) -> (Vec<ModelStep>, StateKey) 
             .map(|(_, _, text)| text)
             .expect("the operation is declared");
         let (transition, next) = system
-            .successors(&current)
+            .successors(&current, &mut exec)
             .expect("the state expands")
             .successors
             .into_iter()
@@ -254,8 +259,8 @@ fn both_routes(
     selected: bool,
 ) -> [Result<ModelTraceReplayResult, ReplayRefusal>; 2] {
     [
-        replay_entry(fixture, payload.clone(), selected),
-        replay_reference_route(fixture, payload.clone(), selected),
+        replay_entry(fixture, payload.fixture_copy(), selected),
+        replay_reference_route(fixture, payload.fixture_copy(), selected),
     ]
 }
 
@@ -328,14 +333,14 @@ fn the_native_admit_entry_refuses_a_closure_lasso_at_its_alphabet() {
     let (stem, key) = walk(&fixture, &[]);
     let payload = closure_lasso(&fixture, stem, key);
     assert_eq!(
-        reproduced_at(replay_entry(&fixture, payload.clone(), true,)),
+        reproduced_at(replay_entry(&fixture, payload.fixture_copy(), true,)),
         Some(0)
     );
     let system = system(&fixture);
-    let letters = system
-        .clause_letters(&fixture.package.checked().temporal_clauses()[0])
-        .expect("the clause's letters");
     let root = TestRoot::new();
+    let letters = system
+        .clause_letters(&fixture.package.checked().temporal_clauses()[0], &root.exec())
+        .expect("the clause's letters");
     let Err(ReplayRefusal::ModelTrace(refusal)) = fsl_replay::evaluate_model_trace(
         &system,
         &payload,
@@ -361,23 +366,17 @@ fn the_native_admit_entry_refuses_a_closure_lasso_at_its_alphabet() {
 fn a_misplaced_closure_step_refuses_at_its_pointer_in_the_normative_order() {
     let fixture = counter(document(false), "", ZERO);
     let (stem, key) = walk(&fixture, &[("inc", 1)]);
-    let sole = closure_lasso(&fixture, stem.clone(), key.clone());
+    let sole = closure_lasso(&fixture, stem, key.clone());
     let site = |site, delay| ClosureStutter {
         site,
         post_state: key.clone(),
         delay,
     };
-    let zero = Some(
-        filament_exact::Rational::new(
-            filament_exact::Integer::from(0_i64),
-            filament_exact::Integer::from(1_i64),
-        )
-        .expect("a nonzero denominator"),
-    );
+    let zero = || Some(fixture_rational(0, 1));
 
     let mut cases: Vec<(&str, TemporalCounterexample, &str, ClosureRule)> = Vec::new();
 
-    let mut in_prefix = sole.clone();
+    let mut in_prefix = sole.fixture_copy();
     in_prefix
         .closure_stutters
         .insert(0, site(StepSite::Prefix(0), None));
@@ -389,7 +388,7 @@ fn a_misplaced_closure_step_refuses_at_its_pointer_in_the_normative_order() {
     ));
 
     // The loop is a closure step and a model step.
-    let mut two_step = sole.clone();
+    let mut two_step = sole.fixture_copy();
     two_step.lasso = Some(Lasso {
         entry: 0,
         terminal_stutter: false,
@@ -402,7 +401,7 @@ fn a_misplaced_closure_step_refuses_at_its_pointer_in_the_normative_order() {
         ClosureRule::Placement,
     ));
 
-    let mut undefined = sole.clone();
+    let mut undefined = sole.fixture_copy();
     undefined.kind = CounterexampleKind::UndefinedEvaluation(fsl_replay::UndefinedEvaluation {
         site: fsl_replay::UndefinedSite {
             position: 1,
@@ -422,8 +421,8 @@ fn a_misplaced_closure_step_refuses_at_its_pointer_in_the_normative_order() {
         ClosureRule::Kind,
     ));
 
-    let mut delayed = sole.clone();
-    delayed.closure_stutters[0].delay = zero.clone();
+    let mut delayed = sole.fixture_copy();
+    delayed.closure_stutters[0].delay = zero();
     cases.push((
         "a delay member of zero",
         delayed,
@@ -433,18 +432,18 @@ fn a_misplaced_closure_step_refuses_at_its_pointer_in_the_normative_order() {
 
     // The order: the prefix step is refused at its type, not its delay, and
     // before a later loop step that fails too.
-    let mut prefix_with_delay = sole.clone();
+    let mut prefix_with_delay = sole.fixture_copy();
     prefix_with_delay
         .closure_stutters
-        .insert(0, site(StepSite::Prefix(0), zero.clone()));
+        .insert(0, site(StepSite::Prefix(0), zero()));
     cases.push((
         "a prefix step with a delay",
         prefix_with_delay,
         "/prefix/0/transition/type",
         ClosureRule::Placement,
     ));
-    let mut prefix_then_loop = sole.clone();
-    prefix_then_loop.closure_stutters[0].delay = zero.clone();
+    let mut prefix_then_loop = sole.fixture_copy();
+    prefix_then_loop.closure_stutters[0].delay = zero();
     prefix_then_loop
         .closure_stutters
         .insert(0, site(StepSite::Prefix(0), None));
@@ -467,7 +466,7 @@ fn a_misplaced_closure_step_refuses_at_its_pointer_in_the_normative_order() {
     let (_, two) = walk(&fixture, &[("inc", 1), ("inc", 2)]);
     cases.push((
         "another state's key",
-        closure_lasso(&fixture, stem, two),
+        closure_lasso(&fixture, sole.prefix, two),
         "/loop/0/post_state",
         ClosureRule::PostState,
     ));
@@ -605,6 +604,7 @@ fn a_closure_lasso_the_evaluator_does_not_refute_disagrees() {
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let root = TestRoot::new();
     let settled = settle_model_check_over_stutter_closure(
         ModelCheckOutcome::Violated {
             counterexample: Box::new(partial_payload),
@@ -617,7 +617,6 @@ fn a_closure_lasso_the_evaluator_does_not_refute_disagrees() {
                 partial.temporal_clock_selections.clone(),
             ),
             reading: None,
-            cancel: &Cancel::new(),
             replay: Ok(crate::model_settle_support::source_trace_data(
                 &partial.package,
                 &partial.unit,
@@ -627,6 +626,7 @@ fn a_closure_lasso_the_evaluator_does_not_refute_disagrees() {
             )),
         },
         &mut output_admission,
+        &mut root.exec(),
     )
     .expect("the fixture native construction succeeds");
     assert!(
@@ -703,13 +703,13 @@ fn a_mixed_loop_is_written_without_its_closure_stutter_and_never_refutes() {
     });
     assert!(engine.closure_loop().is_none());
 
-    let (pointer, rule) = closure_refusal(replay_entry(&fixture, engine.clone(), true));
+    let (pointer, rule) = closure_refusal(replay_entry(&fixture, engine.fixture_copy(), true));
     assert_eq!(
         (pointer.as_str(), rule),
         ("/loop/0/transition/type", ClosureRule::Placement)
     );
 
-    let mut unbound = engine.clone();
+    let mut unbound = engine.fixture_copy();
     unbound.over_binding = None;
     let wire = fsl_replay::temporal_wire(&unbound, None, None).expect("the lasso is spelled");
     assert_eq!(wire["prefix"].as_array().map(Vec::len), Some(1));

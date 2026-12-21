@@ -522,7 +522,8 @@ mod tests {
     fn join_pending_finish(
         outcome: fsl_replay::ModelCheckOutcome<ProtocolTransition>,
         search: Result<PendingFinish, PendingFinishError>,
-    ) -> Result<fsl_replay::ModelCheckOutcome<ProtocolTransition>, Box<crate::analyze::Refusal>> {
+    ) -> Result<fsl_replay::ModelCheckOutcome<ProtocolTransition>, Box<crate::analyze::Refusal>>
+    {
         let root = crate::test_context::TestRoot::new();
         let exec = root.exec();
         with_pending_finish(outcome, search, &exec)

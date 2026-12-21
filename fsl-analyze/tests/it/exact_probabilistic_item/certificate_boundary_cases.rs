@@ -15,7 +15,7 @@ fn limits() -> ProbabilityDocumentLimits {
         states: 128,
         edges: 1024,
         scalar_bits: 128,
-        accounting: fsl_replay::AccountingLimits::default().0,
+        state_edge_visits: fsl_analyze::exact_probabilistic::ExactProbLimits::default().max_state_edge_visits,
     }
 }
 
@@ -51,6 +51,7 @@ fn changing_the_one_loss_value_rejects_at_the_first_failed_bellman_state() {
                 .expect("one loss leaves delivery probability four fifths");
             row.value = ratio(9, 10);
         },
+        crate::route::value_limits(),
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
@@ -140,7 +141,10 @@ fn correct_bellman_values_cannot_hide_broken_positive_progress_ranks() {
         .expect("document");
     let mut document =
         read_probability_certificate(bytes, limits(), &Cancel::new()).expect("reads");
-    let original_values = document.values.clone();
+    let original_values = document.values.iter().map(|row| fsl_replay::ExactProbabilityValue {
+        state: row.state.clone(),
+        value: row.value.fixture_copy(),
+    }).collect::<Vec<_>>();
     let expected = document
         .ranking
         .iter()

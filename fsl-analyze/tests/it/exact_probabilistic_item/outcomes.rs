@@ -58,6 +58,7 @@ fn an_expected_reward_claim_with_an_undefined_predicate_replays_its_path() {
     let world = World::new(&model);
     let product = fsl_analyze::exact_probabilistic::build_product(
         world.request("RewardUndefined", ModelCheckLimits::default()),
+        &crate::exact_probabilistic::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     )
@@ -148,7 +149,7 @@ fn long_run_and_expected_reward_undefined_replay_reject_adverse_evidence() {
             subject.replay_undefined(&witness.path.item, witness, limits, cancel)
         };
 
-        let mut wrong_position = witness.clone();
+        let mut wrong_position = super::copy_undefined_witness(&world, &witness);
         wrong_position.evaluation.site.position += 1;
         assert!(matches!(
             replay(&wrong_position, &limits, &Cancel::new()),
@@ -176,7 +177,7 @@ fn long_run_and_expected_reward_undefined_replay_reject_adverse_evidence() {
             .into_iter()
             .next()
             .expect("the self-loop has one successor");
-        let mut repeated = witness.clone();
+        let mut repeated = super::copy_undefined_witness(&world, &witness);
         let first = fsl_replay::ProbabilityWitnessStep {
             choice: ProductAction::Identity(Schedule::of(&system, &keep.identity).unwrap()),
             action: Some(keep.identity),

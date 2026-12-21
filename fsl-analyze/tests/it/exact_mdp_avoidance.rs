@@ -1,17 +1,39 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Exact qualitative avoidance on unrestricted finite MDP products.
 
-use filament_exact::{Cancel, Identifier, Integer, Rational, Value};
+use crate::route::TestRoot;
+use filament_exact::{StorageBox, Value};
 use fsl_analyze::exact_probabilistic::{
     build_product, decide_expected_reward, decide_long_run_mdp, decide_reachability,
-    decide_reachability_threshold, ExactProbLimits, ExtRational, LongRunResult, MonitorVerdict,
+    decide_reachability_threshold, ExactProbLimits, ExtRational, ItemExec, LongRunResult, MonitorVerdict,
     ProbBuild, ProbEdge, ProbKey, ProbProduct, ProductAction, ProductKind, UnboundedError,
-    UnboundedObjective, UnboundedOutcome,
+    UnboundedObjective, UnboundedOutcome, Q, Rewards,
+};
+use fsl_replay_base::test_support::prelude::*;
+use fsl_replay_base::test_support::{
+    fixture_bounds, fixture_boxed_rational, fixture_identifier, fixture_storage,
 };
 use ix_trace_rs::trace;
 
-fn ratio(n: i64, d: i64) -> Rational {
-    Rational::new(Integer::from(n), Integer::from(d)).expect("nonzero denominator")
+fn ratio(n: u64, d: u64) -> Q {
+    fixture_boxed_rational(n, d)
+}
+
+fn rewards(cost: Option<i64>) -> Rewards {
+    let values = cost.into_iter()
+        .map(|cost| {
+            (
+                fixture_identifier("cost"),
+                Value::Integer(fixture_integer_value(i128::from(cost))),
+            )
+        })
+        .collect();
+    StorageBox::admitted(values, fixture_bounds(), fixture_storage())
+        .expect("the fixture reward row is admitted")
+}
+
+fn item<'a>(root: &'a TestRoot, limits: &ExactProbLimits) -> ItemExec<'a> {
+    ItemExec::new(root.exec(), limits.max_state_edge_visits)
 }
 
 fn key(id: u8) -> ProbKey {
@@ -26,11 +48,11 @@ fn key(id: u8) -> ProbKey {
     }
 }
 
-fn edge(from: usize, to: usize, n: i64, d: i64, action: u8) -> (usize, usize, i64, i64, u8) {
+fn edge(from: usize, to: usize, n: u64, d: u64, action: u8) -> (usize, usize, u64, u64, u8) {
     (from, to, n, d, action)
 }
 
-fn product(mut edges: Vec<(usize, usize, i64, i64, u8)>) -> ProbProduct {
+fn product(mut edges: Vec<(usize, usize, u64, u64, u8)>) -> ProbProduct {
     edges.sort_by_key(|edge| edge.0);
     let state_count = edges
         .iter()
@@ -63,10 +85,7 @@ fn product(mut edges: Vec<(usize, usize, i64, i64, u8)>) -> ProbProduct {
             to: ids[to],
             probability: ratio(n, d),
             elapsed: ratio(0, 1),
-            rewards: vec![(
-                Identifier::new("cost").expect("identifier"),
-                Value::Integer(Integer::zero()),
-            )],
+            rewards: rewards(Some(0)),
         })
         .collect();
     product
@@ -85,12 +104,13 @@ fn two_actions() -> ProbProduct {
 }
 
 fn value(product: &ProbProduct, objective: UnboundedObjective) -> ExtRational {
+    let limits = ExactProbLimits::default();
     decide_reachability(
         product,
         &[false, true, false],
         objective,
-        &ExactProbLimits::default(),
-        &Cancel::new(),
+        &limits,
+        &item(&TestRoot::new(), &limits),
     )
     .expect("normalized finite MDP")
     .values[0]
@@ -125,7 +145,7 @@ fn two_actions_with_cyclic_positive_failure_keep_fractional_extrema() {
         UnboundedObjective::Min,
         &ratio(1, 2),
         &limits,
-        &Cancel::new(),
+        &item(&TestRoot::new(), &limits),
     )
     .expect("equality falls back to exact policy iteration");
     let UnboundedOutcome::Exact(result) = outcome else {
@@ -150,7 +170,7 @@ fn fractional_minimum_observes_policy_and_arithmetic_budgets() {
             UnboundedObjective::Min,
             &ratio(1, 2),
             &limits,
-            &Cancel::new()
+            &item(&TestRoot::new(), &limits)
         ),
         Ok(UnboundedOutcome::Stopped(
             fsl_replay::ExactProbLimit::MaxPolicyIterations
@@ -166,7 +186,7 @@ fn fractional_minimum_observes_policy_and_arithmetic_budgets() {
             &[false, true, false],
             UnboundedObjective::Min,
             &limits,
-            &Cancel::new()
+            &item(&TestRoot::new(), &limits)
         ),
         Err(UnboundedError::MaxRationalBits)
     );
@@ -227,12 +247,13 @@ fn acyclic_failure_sibling_does_not_require_other_successors_to_be_targets() {
         edge(3, 1, 1, 1, 11),
         edge(1, 1, 1, 1, 12),
     ]);
+    let limits = ExactProbLimits::default();
     let result = decide_reachability(
         &product,
         &[false, true, false, false],
         UnboundedObjective::Min,
-        &ExactProbLimits::default(),
-        &Cancel::new(),
+        &limits,
+        &item(&TestRoot::new(), &limits),
     )
     .expect("finite acyclic prefix");
     assert_eq!(result.values[0], ExtRational::Finite(ratio(2, 3)));
@@ -253,7 +274,7 @@ fn positive_nonreach_has_infinite_expected_until_even_with_zero_costs() {
             "cost",
             objective,
             &qualitative_limits,
-            &Cancel::new(),
+            &item(&TestRoot::new(), &qualitative_limits),
         )
         .expect("nonreach is decided qualitatively");
         assert_eq!(result.values[0], ExtRational::PlusInfinity);
@@ -264,13 +285,14 @@ fn positive_nonreach_has_infinite_expected_until_even_with_zero_costs() {
     proper.choice = ProductAction::PostState(Box::new(key(13)));
     product.edges.push(proper);
     product.edges.sort_by_key(|edge| edge.from);
+    let limits = ExactProbLimits::default();
     let result = decide_expected_reward(
         &product,
         &[false, true, false],
         "cost",
         UnboundedObjective::Min,
-        &ExactProbLimits::default(),
-        &Cancel::new(),
+        &limits,
+        &item(&TestRoot::new(), &limits),
     )
     .expect("a proper zero-cost policy exists");
     assert_eq!(result.values[0], ExtRational::Finite(ratio(0, 1)));
@@ -279,8 +301,8 @@ fn positive_nonreach_has_infinite_expected_until_even_with_zero_costs() {
         &[false, true, false],
         "cost",
         UnboundedObjective::Max,
-        &ExactProbLimits::default(),
-        &Cancel::new(),
+        &limits,
+        &item(&TestRoot::new(), &limits),
     )
     .expect("the avoiding policy remains available");
     assert_eq!(result.values[0], ExtRational::PlusInfinity);
@@ -299,16 +321,17 @@ fn target_leak_without_failure_keeps_expected_reward_finite() {
         .iter_mut()
         .filter(|edge| edge.from.index() == 0)
     {
-        edge.rewards[0].1 = Value::Integer(Integer::one());
+        edge.rewards = rewards(Some(1));
     }
+    let limits = ExactProbLimits::default();
     for objective in [UnboundedObjective::Min, UnboundedObjective::Max] {
         let result = decide_expected_reward(
             &product,
             &[false, true, false],
             "cost",
             objective,
-            &ExactProbLimits::default(),
-            &Cancel::new(),
+            &limits,
+            &item(&TestRoot::new(), &limits),
         )
         .expect("the target is reached almost surely with geometric mean time two");
         assert_eq!(result.values[0], ExtRational::Finite(ratio(2, 1)));
@@ -326,8 +349,12 @@ fn pending_post_state_resolutions_remain_scheduler_choices_after_the_draw() {
         "probabilistic Anyhow using ev on M over (n: M::Node) under every scheduler \
          on origin { probability >= 0.99 [ always[0,2] holds(n.healthy) ] }",
     ));
+    let request = world.request("Anyhow", fsl_replay::ModelCheckLimits::default());
+    let limits = request.limits;
+    let root = TestRoot::new();
     let ProbBuild::Built(product) = build_product(
-        world.request("Anyhow", fsl_replay::ModelCheckLimits::default()),
+        request,
+        &item(&root, &limits),
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     )
@@ -361,8 +388,8 @@ fn pending_post_state_resolutions_remain_scheduler_choices_after_the_draw() {
             &product,
             &target,
             objective,
-            &ExactProbLimits::default(),
-            &Cancel::new(),
+            &limits,
+            &item(&TestRoot::new(), &limits),
         )
         .expect("post-draw alternatives are independent scheduler actions");
         assert_eq!(
@@ -378,7 +405,7 @@ fn cycle_result_matches(
     product: &ProbProduct,
     predicate: &[bool; 3],
     objective: UnboundedObjective,
-    expected: &Rational,
+    expected: &Q,
     result: &LongRunResult,
 ) -> bool {
     let [component] = result.components.as_slice() else {
@@ -422,20 +449,17 @@ fn cycle_result_matches(
     };
     for state in 0..3 {
         let row = &product.edges[state * 4..state * 4 + 4];
-        let centered = ratio(i64::from(predicate[state]), 1).sub(expected);
+        let centered = fixture_sub(&ratio(u64::from(predicate[state]), 1), expected);
         for (choice, edges) in [&row[..1], &row[1..3], &row[3..]].into_iter().enumerate() {
-            let right = edges.iter().fold(ratio(0, 1), |sum, edge| {
-                sum.add(
-                    &edge
-                        .probability
-                        .mul(&centered.add(&bias[edge.to.index()].1)),
-                )
+            let right = edges.iter().fold(fixture_rational(0, 1), |sum, edge| {
+                let continuation = fixture_add(&centered, &bias[edge.to.index()].1);
+                fixture_add(&sum, &fixture_mul(&edge.probability, &continuation))
             });
             let violates_bound = match objective {
-                UnboundedObjective::Min => bias[state].1 > right,
-                UnboundedObjective::Max => bias[state].1 < right,
+                UnboundedObjective::Min => fixture_less(&right, &bias[state].1),
+                UnboundedObjective::Max => fixture_less(&bias[state].1, &right),
             };
-            if violates_bound || (policy[state] == Some(choice) && bias[state].1 != right) {
+            if violates_bound || (policy[state] == Some(choice) && *bias[state].1 != right) {
                 return false;
             }
         }
@@ -451,13 +475,14 @@ fn cycle_result_matches(
 #[test]
 fn long_run_results_do_not_depend_on_the_component_member_order() {
     let solve = |product: &ProbProduct, predicate: &[bool], objective| {
+        let limits = ExactProbLimits::default();
         decide_long_run_mdp(
             product,
             predicate,
             None,
             objective,
-            &ExactProbLimits::default(),
-            &Cancel::new(),
+            &limits,
+            &item(&TestRoot::new(), &limits),
         )
         .expect("the cycle is one maximal end component")
     };
@@ -479,7 +504,7 @@ fn long_run_results_do_not_depend_on_the_component_member_order() {
         cycle.initial.clear();
         cycle.decided.clear();
         for edge in &mut cycle.edges {
-            edge.rewards.clear();
+            edge.rewards = rewards(None);
         }
         cycle
     };
@@ -506,7 +531,11 @@ fn long_run_results_do_not_depend_on_the_component_member_order() {
                     }
                 }
                 let mut changed = [result.clone(), result.clone(), result.clone()];
-                changed[0].values[0] = ExtRational::Finite(expected.add(&ratio(1, 1)));
+                let altered = fixture_add(expected, &ratio(1, 1));
+                changed[0].values[0] = ExtRational::Finite(
+                    StorageBox::admitted(altered, fixture_bounds(), fixture_storage())
+                        .expect("altered exact value is admitted"),
+                );
                 changed[1].components[0].states.swap(0, 1);
                 changed[2].gain_bias[0].bias.swap(0, 1);
                 for changed in &changed {
