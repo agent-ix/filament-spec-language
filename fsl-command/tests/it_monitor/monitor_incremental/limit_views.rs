@@ -91,11 +91,11 @@ fn a_population_refusal_leaves_the_public_monitor_checkpoint_unchanged() {
 #[trace("FSpec-FR-370-AC-23")]
 fn generated_replay_valuation_checks_live_counts_before_value_evaluation() {
     use crate::counter::{clause_text, document, instance, package, subject};
-    use filament_exact::{BoundViolation, Bounds, Cancel, CardinalityBound, Refusal, ValueLimits};
-    use fsl_eval::context::{EvalContext, StorageSettings};
+    use filament_exact::{BoundViolation, CardinalityBound, Refusal, ValueLimits};
     use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
     use fsl_eval::temporal::TemporalRefusal;
     use fsl_package::{BarePackage, BareSupply, EmitLimits, EmitRequest, V2ReadLimits};
+    use fsl_replay_base::test_support::prelude::FixtureContext;
 
     let document = document(false);
     let package = package(
@@ -167,15 +167,8 @@ fn generated_replay_valuation_checks_live_counts_before_value_evaluation() {
         } else {
             (clause.clause(), system.clause_letters(clause).unwrap())
         };
-        let bounds = Bounds::new(value_limits, Cancel::new());
-        let mut context = EvalContext::route_root(
-            &bounds,
-            filament_eval::StorageLimits::default(),
-            StorageSettings {
-                builder: "test.builder_bytes",
-                pending: "test.pending_bytes",
-            },
-        );
+        let fixture = FixtureContext::new().with_limits(value_limits);
+        let mut context = fixture.exec();
         fsl_replay::behaviour_valuations(
             &system,
             formula,

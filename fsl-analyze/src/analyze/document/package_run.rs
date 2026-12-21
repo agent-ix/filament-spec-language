@@ -984,6 +984,7 @@ fn with_package_settlement<R>(
     }
     let mut compositions = PackageCompositions {
         exec: &exec,
+        limits: &limits,
         registry: &registry,
         subject: &subject,
         dependencies: supply.dependencies,
@@ -1463,6 +1464,7 @@ fn with_package_settlement<R>(
             engines,
             analyzed,
             cancel,
+            &exec,
             certification,
             limits.diagnostics,
             &mut output_admission,
@@ -1516,7 +1518,7 @@ fn with_package_settlement<R>(
             Vec::new()
         };
         let (mut records, counterexamples, recording_settlements, precomputed_outcomes) =
-            super::super::split_records_over_retaining_with_precomputed(records, None);
+            super::super::split_records_over_retaining_with_precomputed(records, None, &exec);
         super::gate_compositions(&mut records, &gates);
         let (targets, item_routes) = negotiated_routes(&negotiated, &unrouted_items, engines);
         let mut simulated = Vec::new();
@@ -1583,7 +1585,12 @@ fn with_package_settlement<R>(
                 graphs: SettlementGraphs {
                     own: hybrid_reader.wire().map_or_else(
                         || {
-                            super::super::DocumentGraphs::of_bytes(package_bytes)
+                            super::super::DocumentGraphs::of_bytes(
+                                package_bytes,
+                                limits.read,
+                                super::super::reference_output::identity_limits(&limits),
+                                exec.bounds().cancel(),
+                            )
                                 .map(std::borrow::Cow::Owned)
                         },
                         |wire| Ok(std::borrow::Cow::Borrowed(wire)),
@@ -1602,7 +1609,12 @@ fn with_package_settlement<R>(
                             .map(|artifact| {
                                 (
                                     artifact.identity.clone(),
-                                    super::super::DocumentGraphs::of_bytes(&artifact.bytes),
+                                    super::super::DocumentGraphs::of_bytes(
+                                        &artifact.bytes,
+                                        limits.read,
+                                        super::super::reference_output::identity_limits(&limits),
+                                        exec.bounds().cancel(),
+                                    ),
                                 )
                             })
                             .collect()
@@ -4778,12 +4790,16 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                 if item.kind == Capability::TemporalSatisfaction
                     && form.item_kind == ItemKind::DeadlockFreedom =>
             {
-                PackageDeadlockSubject::new_with_invocation(
+                match PackageDeadlockSubject::new_with_invocation(
                     self.model_item_inputs(),
                     &item.claim,
                     form,
+                    self.exec,
                 )
-                .item(item.request_index)
+                {
+                    Ok(subject) => subject.item(item.request_index),
+                    Err(stop) => stopped_item(crate::model_check::manifest::BACKEND_ID, stop),
+                }
             }
             (Some(ItemForm::Temporal(form)), Some(Route::StateGraph(subject)))
                 if item.kind == Capability::TemporalSatisfaction =>
@@ -5228,6 +5244,7 @@ struct ComponentPackage<'a> {
 /// on.
 struct PackageCompositions<'e, 'r> {
     exec: &'e EvalContext<'e>,
+    limits: &'r AnalyzeLimits,
     registry: &'r Registry,
     subject: &'r SubjectSelection,
     dependencies: &'r [fsl_package::DependencyArtifact],
@@ -5265,7 +5282,12 @@ impl<'r> super::composition_item::CompositionFront for PackageCompositions<'_, '
             .iter()
             .find(|artifact| artifact.identity == identity)
             .ok_or(super::composition_item::Unavailable::NotDependency)?;
-        super::super::DocumentGraphs::of_bytes(&artifact.bytes)
+        super::super::DocumentGraphs::of_bytes(
+            &artifact.bytes,
+            self.limits.read,
+            super::super::reference_output::identity_limits(self.limits),
+            self.exec.bounds().cancel(),
+        )
             .map_err(super::composition_item::Unavailable::Emission)
     }
 

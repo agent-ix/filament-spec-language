@@ -1594,7 +1594,7 @@ fn run_timed(
             (values, policy)
         }
         Ok(FhResult::PrecisionBudget { lower, upper }) => {
-            return finite_horizon_budget(bound, &starts, &lower, &upper, subject, exec);
+            return finite_horizon_budget(bound, &starts, &lower, &upper, &limits, subject, exec);
         }
         // A product with an instance that never activates leaves dead ends the
         // solver cannot value; the per-instance documents price such a claim.
@@ -1829,6 +1829,10 @@ fn run_timed(
         let mut checked = Err(ProbabilityDocumentError::OptimizationMismatch);
         for candidate in candidates.iter().copied() {
             optimization = candidate;
+            let values = match copy_exact_probability_values(exec, &certificate.values) {
+                Ok(values) => values,
+                Err(error) => return (Err(error), optimization),
+            };
             let document = ProbabilityCertificateDocument {
                 cyclic_dtmc: false,
                 identity: identity.clone(),
@@ -1858,7 +1862,7 @@ fn run_timed(
                     },
                     chain: None,
                 }),
-                values: copy_exact_probability_values(exec, &certificate.values)?,
+                values,
                 ranking: Vec::new(),
                 policy: None,
             };
@@ -2933,12 +2937,7 @@ fn run_timed_mean(
                         form: TimedProbabilityForm::ExpectedElapsed,
                         chain: None,
                     }),
-                    values: match copy_exact_probability_values(exec, &certificate.values) {
-                        Ok(values) => values,
-                        Err(error) => {
-                            return document_failure_at_claim(error, subject, claim, exec)
-                        }
-                    },
+                    values: copy_exact_probability_values(exec, &certificate.values)?,
                     ranking: Vec::new(),
                     policy: None,
                 },
@@ -4481,6 +4480,7 @@ fn solve_bounded(
                 &prep.starts,
                 &lower,
                 &upper,
+                &limits,
                 subject,
                 cx.exec,
             ));
@@ -4570,14 +4570,7 @@ fn solve_unbounded(
     let solved = match result {
         Ok(solved) => solved,
         Err(UnboundedError::MaxRationalBits) if shape.bounded_formula.is_none() => {
-            solve_cyclic_interval(
-                cx,
-                shape,
-                prep,
-                &mut interval,
-                &mut exec.ctx_mut(),
-                accounting,
-            )?
+            solve_cyclic_interval(cx, shape, prep, &mut interval, accounting)?
         }
         Err(error) => return stop(unbounded_failure(error, &limits, subject, cx.exec)),
     };
@@ -4597,7 +4590,6 @@ fn solve_cyclic_interval(
     shape: &Shape<'_>,
     prep: &Prepared,
     interval: &mut Option<Interval>,
-    exec: &mut EvalContext<'_>,
     accounting: &mut accounting::Capture,
 ) -> Step<crate::exact_probabilistic::UnboundedResult> {
     let claim = cx.claim;
@@ -4717,7 +4709,7 @@ fn solve_cyclic_interval(
                             Err(Fail::Stopped(record)) => return stop(stopped(&record)),
                             Err(Fail::Kernel(_)) => return stop(broken()),
                         };
-                        *finite = match arithmetic::owned_copy(cx.exec, &complement) {
+                        *finite = match arithmetic::copy(cx.exec, &complement) {
                             Ok(value) => value,
                             Err(Fail::Stopped(record)) => return stop(stopped(&record)),
                             Err(Fail::Kernel(_)) => return stop(broken()),
@@ -4817,8 +4809,13 @@ fn solve_cyclic_interval(
             let (lower, upper) = match claim_ends(bound, &prep.starts, &lower, &upper, cx.exec) {
                 Ok(Some(ends)) => ends,
                 Ok(None) => return stop(broken()),
-                Err(Fail::Stopped(record)) => return stop(stopped(&record)),
-                Err(Fail::Kernel(_)) => return stop(broken()),
+                Err(ClaimEndsFailure::Interval(error)) => {
+                    return stop(bounded_solve_failure(error, &limits, subject, cx.exec))
+                }
+                Err(ClaimEndsFailure::Arithmetic(Fail::Stopped(record))) => {
+                    return stop(stopped(&record))
+                }
+                Err(ClaimEndsFailure::Arithmetic(Fail::Kernel(_))) => return stop(broken()),
             };
             return stop(precision_budget(lower, upper, subject, cx.exec));
         }
@@ -4848,7 +4845,7 @@ fn solve_cyclic_interval(
             return stop(settled(
                 ExactProbBuildIssue::Limit { limit, value },
                 subject,
-                exec,
+                cx.exec,
             ));
         }
         Err(error) => return stop(unbounded_failure(error, &limits, subject, cx.exec)),
@@ -4864,15 +4861,24 @@ fn finite_horizon_budget(
     starts: &[crate::exact_probabilistic::ProbStateId],
     lower: &[crate::exact_probabilistic::Dyadic],
     upper: &[crate::exact_probabilistic::Dyadic],
+    limits: &crate::exact_probabilistic::ExactProbLimits,
     subject: SubjectLimits<'_>,
     exec: &ItemExec<'_>,
 ) -> EngineReport {
     match claim_ends(bound, starts, lower, upper, exec) {
         Ok(Some((lower, upper))) => precision_budget(lower, upper, subject, exec),
         Ok(None) => broken(),
-        Err(Fail::Stopped(record)) => stopped(&record),
-        Err(Fail::Kernel(_)) => broken(),
+        Err(ClaimEndsFailure::Interval(error)) => {
+            bounded_solve_failure(error, limits, subject, exec)
+        }
+        Err(ClaimEndsFailure::Arithmetic(Fail::Stopped(record))) => stopped(&record),
+        Err(ClaimEndsFailure::Arithmetic(Fail::Kernel(_))) => broken(),
     }
+}
+
+enum ClaimEndsFailure {
+    Interval(crate::exact_probabilistic::FhError),
+    Arithmetic(Fail),
 }
 
 /// The claim's interval over every initial product state: the least ends under
@@ -4885,19 +4891,21 @@ fn claim_ends(
     lower: &[crate::exact_probabilistic::Dyadic],
     upper: &[crate::exact_probabilistic::Dyadic],
     exec: &ItemExec<'_>,
-) -> Result<Option<(Rational, Rational)>, Fail> {
+) -> Result<Option<(Rational, Rational)>, ClaimEndsFailure> {
     let extremum = |ends: &[crate::exact_probabilistic::Dyadic]| {
         let mut selected: Option<Rational> = None;
         for start in starts {
             let Some(end) = ends.get(start.index()) else {
                 return Ok(None);
             };
-            let boxed = end.rational(exec)?;
-            let value = arithmetic::copy_boxed(exec, &boxed)?;
+            let boxed = end.rational(exec).map_err(ClaimEndsFailure::Interval)?;
+            let value =
+                arithmetic::copy_boxed(exec, &boxed).map_err(ClaimEndsFailure::Arithmetic)?;
             let replace = match selected.as_ref() {
                 None => true,
                 Some(previous) => {
-                    let ordering = arithmetic::compare(exec, &value, previous)?;
+                    let ordering = arithmetic::compare(exec, &value, previous)
+                        .map_err(ClaimEndsFailure::Arithmetic)?;
                     match bound {
                         Bound::AtLeast(_) => ordering == std::cmp::Ordering::Less,
                         Bound::AtMost(_) => ordering == std::cmp::Ordering::Greater,
@@ -4979,8 +4987,13 @@ fn verdict(
             }) {
                 Some(Ok(Some(ends))) => ends,
                 Some(Ok(None)) | None => return stop(broken()),
-                Some(Err(Fail::Stopped(record))) => return stop(stopped(&record)),
-                Some(Err(Fail::Kernel(_))) => return stop(broken()),
+                Some(Err(ClaimEndsFailure::Interval(error))) => {
+                    return stop(bounded_solve_failure(error, &limits, subject, cx.exec))
+                }
+                Some(Err(ClaimEndsFailure::Arithmetic(Fail::Stopped(record)))) => {
+                    return stop(stopped(&record))
+                }
+                Some(Err(ClaimEndsFailure::Arithmetic(Fail::Kernel(_)))) => return stop(broken()),
             };
             match bound {
                 Bound::AtLeast(threshold) => {
@@ -6453,6 +6466,61 @@ fn copy_exact_probability_values(
         .collect()
 }
 
+fn copy_values(
+    exec: &ItemExec<'_>,
+    values: &[filament_exact::Value],
+) -> Result<Vec<filament_exact::Value>, Fail> {
+    values
+        .iter()
+        .map(|value| {
+            value
+                .checked_copy(exec.bounds(), exec.storage())
+                .map_err(Fail::Stopped)
+        })
+        .collect()
+}
+
+fn copy_scheduled_identity(
+    exec: &ItemExec<'_>,
+    identity: &fsl_eval::simulation::model::ScheduledIdentity,
+) -> Result<fsl_eval::simulation::model::ScheduledIdentity, ProbabilityDocumentError> {
+    Ok(fsl_eval::simulation::model::ScheduledIdentity {
+        operation: identity.operation.clone(),
+        receiver: identity.receiver.clone(),
+        arguments: copy_values(exec, &identity.arguments).map_err(candidate::arithmetic_error)?,
+    })
+}
+
+fn copy_probability_witness_steps(
+    exec: &ItemExec<'_>,
+    steps: &[fsl_replay::ProbabilityWitnessStep],
+) -> Result<Vec<fsl_replay::ProbabilityWitnessStep>, ProbabilityDocumentError> {
+    steps
+        .iter()
+        .map(|step| {
+            Ok(fsl_replay::ProbabilityWitnessStep {
+                choice: step.choice.clone(),
+                action: step
+                    .action
+                    .as_ref()
+                    .map(|identity| copy_scheduled_identity(exec, identity))
+                    .transpose()?,
+                transition: step.transition.clone(),
+                draw: step
+                    .draw
+                    .as_ref()
+                    .map(|values| copy_values(exec, values).map_err(candidate::arithmetic_error))
+                    .transpose()?,
+                post: step.post.clone(),
+                post_key: step.post_key.clone(),
+                resolved: step.resolved.clone(),
+                elapsed: arithmetic::owned_copy(exec, &step.elapsed)
+                    .map_err(candidate::arithmetic_error)?,
+            })
+        })
+        .collect()
+}
+
 /// Preserve the selected claim's typed refusal when a checker reports an
 /// unsupported exact graph shape through the document error channel.
 #[implements("FR-203-AC-18", "FR-203-AC-19", "FR-203-AC-21", "FR-203-AC-22")]
@@ -6848,16 +6916,19 @@ fn finish_interval(
     let accepted = |check: &ExactProbabilityCertificateCheck| {
         matches!(check, ExactProbabilityCertificateCheck::Accepted(_))
     };
-    let rejected = if !accepted(&claim_check) {
-        Some(claim_check)
-    } else if !accepted(&counterpart_check) {
-        Some(counterpart_check)
-    } else {
-        None
-    };
-    if let Some(check) = rejected {
+    if !accepted(&claim_check) {
         return Err(Box::new(checked_report(
-            Ok(check),
+            Ok(claim_check),
+            certificate,
+            binding.cloned(),
+            extremum,
+            subject,
+            exec,
+        )));
+    }
+    if !accepted(&counterpart_check) {
+        return Err(Box::new(checked_report(
+            Ok(counterpart_check),
             certificate,
             binding.cloned(),
             extremum,
@@ -6978,31 +7049,6 @@ fn copy_witness_values(values: &[filament_exact::Value], exec: &ItemExec<'_>) ->
     let mut copied = Vec::with_capacity(values.len());
     for value in values {
         copied.push(exec.kernel(value.checked_copy(exec.bounds(), exec.storage()))?);
-    }
-    Ok(copied)
-}
-
-fn copy_witness_steps(steps: &[ProbabilityWitnessStep], exec: &ItemExec<'_>) -> Result<Vec<ProbabilityWitnessStep>, Fail> {
-    let mut copied = Vec::with_capacity(steps.len());
-    for step in steps {
-        let action = step.action.as_ref().map(|identity| {
-            exec.kernel(fsl_replay_base::product_action::copy_identity(
-                identity,
-                exec.bounds(),
-                exec.storage(),
-            ))
-        }).transpose()?;
-        let draw = step.draw.as_ref().map(|values| copy_witness_values(values, exec)).transpose()?;
-        copied.push(ProbabilityWitnessStep {
-            choice: step.choice.clone(),
-            action,
-            transition: step.transition.clone(),
-            draw,
-            post: step.post.clone(),
-            post_key: step.post_key.clone(),
-            resolved: step.resolved.clone(),
-            elapsed: arithmetic::owned_copy(exec, &step.elapsed)?,
-        });
     }
     Ok(copied)
 }
@@ -7729,15 +7775,15 @@ fn replay_produced_witness<
                     continue;
                 }
                 if let ProductAction::Identity(identity) = &action {
-                    let identity = match exec.kernel(fsl_replay_base::product_action::copy_identity(
-                        identity,
-                        exec.bounds(),
-                        exec.storage(),
-                    )) {
-                        Ok(identity) => identity,
-                        Err(failure) => return witness_copy_failure(failure),
-                    };
-                    spelled_scheduler.push((state_key, identity));
+                    spelled_scheduler.push((
+                        state_key,
+                        match copy_scheduled_identity(exec, identity) {
+                            Ok(identity) => identity,
+                            Err(error) => {
+                                return document_failure_at_claim(error, subject, claim, exec)
+                            }
+                        },
+                    ));
                 }
                 let action = match replay_choice(&action) {
                     Ok(action) => action,
@@ -7752,15 +7798,15 @@ fn replay_produced_witness<
                 let mut distribution = Vec::with_capacity(alternatives.len());
                 for (action, weight) in alternatives {
                     if let ProductAction::Identity(identity) = &action {
-                        let identity = match exec.kernel(fsl_replay_base::product_action::copy_identity(
-                            identity,
-                            exec.bounds(),
-                            exec.storage(),
-                        )) {
-                            Ok(identity) => identity,
-                            Err(failure) => return witness_copy_failure(failure),
-                        };
-                        spelled_scheduler.push((state_key.clone(), identity));
+                        spelled_scheduler.push((
+                            state_key.clone(),
+                            match copy_scheduled_identity(exec, identity) {
+                                Ok(identity) => identity,
+                                Err(error) => {
+                                    return document_failure_at_claim(error, subject, claim, exec)
+                                }
+                            },
+                        ));
                     }
                     match replay_choice(&action) {
                         Ok(action) => match arithmetic::owned_copy(exec, &weight) {
@@ -7880,9 +7926,11 @@ fn replay_produced_witness<
                     ) {
                         return not_yet(NOT_YET);
                     }
-                    let mut extended = match copy_witness_steps(&steps, exec) {
+                    let mut extended = match copy_probability_witness_steps(exec, &steps) {
                         Ok(steps) => steps,
-                        Err(failure) => return witness_copy_failure(failure),
+                        Err(error) => {
+                            return document_failure_at_claim(error, subject, claim, exec)
+                        }
                     };
                     extended.push(ProbabilityWitnessStep {
                         choice: choice.clone(),
@@ -7893,8 +7941,15 @@ fn replay_produced_witness<
                         post_key: post_key.clone(),
                         resolved: None,
                         elapsed: match arithmetic::owned_copy(exec, &step.elapsed) {
-                            Ok(elapsed) => elapsed,
-                            Err(failure) => return witness_copy_failure(failure),
+                            Ok(value) => value,
+                            Err(error) => {
+                                return document_failure_at_claim(
+                                    candidate::arithmetic_error(error),
+                                    subject,
+                                    claim,
+                                    exec,
+                                )
+                            }
                         },
                     });
                     next.push((state, extended));
@@ -7978,15 +8033,39 @@ fn replay_produced_witness<
                                 };
                                 candidates.push(ProbabilityWitnessStep {
                                     choice: choice.clone(),
-                                    action: Some(action),
+                                    action: Some(match copy_scheduled_identity(exec, identity) {
+                                        Ok(identity) => identity,
+                                        Err(error) => {
+                                            return document_failure_at_claim(
+                                                error, subject, claim, exec,
+                                            )
+                                        }
+                                    }),
                                     transition: Some(transition),
-                                    draw: Some(draw),
+                                    draw: Some(match copy_values(exec, &draw.random) {
+                                        Ok(values) => values,
+                                        Err(error) => {
+                                            return document_failure_at_claim(
+                                                candidate::arithmetic_error(error),
+                                                subject,
+                                                claim,
+                                                exec,
+                                            )
+                                        }
+                                    }),
                                     post,
                                     post_key: post_key.clone(),
                                     resolved: None,
                                     elapsed: match arithmetic::owned_copy(exec, &step.elapsed) {
-                                        Ok(elapsed) => elapsed,
-                                        Err(failure) => return witness_copy_failure(failure),
+                                        Ok(value) => value,
+                                        Err(error) => {
+                                            return document_failure_at_claim(
+                                                candidate::arithmetic_error(error),
+                                                subject,
+                                                claim,
+                                                exec,
+                                            )
+                                        }
                                     },
                                 });
                             }
@@ -8042,10 +8121,12 @@ fn replay_produced_witness<
                             exec,
                         );
                     }
-                    extended.extend(match copy_witness_steps(&steps, exec) {
-                        Ok(steps) => steps,
-                        Err(failure) => return witness_copy_failure(failure),
-                    });
+                    match copy_probability_witness_steps(exec, &steps) {
+                        Ok(copied) => extended.extend(copied),
+                        Err(error) => {
+                            return document_failure_at_claim(error, subject, claim, exec)
+                        }
+                    }
                     let post = candidate.post.clone();
                     extended.push(candidate);
                     next.push((post, extended));

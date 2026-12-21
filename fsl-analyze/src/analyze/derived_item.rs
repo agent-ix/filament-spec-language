@@ -161,10 +161,11 @@ pub fn deadlock_model_item<'a>(
             emit: limits.subject.emit,
         },
     };
-    let subject = |binding: &SubjectBinding<'a>| ModelSubject {
-        simulation: simulation(binding),
-        proof_bounds: form.proof_bounds.clone(),
-    };
+    let proof_bounds = form
+        .proof_bounds
+        .iter()
+        .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
+        .collect::<Result<Vec<_>, _>>()?;
     let (binding, form, claim) = (binding.clone(), form.clone(), claim.clone());
     let search = limits.effective_model_check_search();
     let request = ModelCheckRequest {
@@ -172,7 +173,10 @@ pub fn deadlock_model_item<'a>(
         spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
         workers: 1,
         temporal_clock_selections: &[],
-        subject: subject(&binding),
+        subject: ModelSubject {
+            simulation: simulation(&binding),
+            proof_bounds,
+        },
         item: ModelCheckItem::DeadlockFreedom,
         max_depth: None,
         limits: form.limits,
@@ -182,7 +186,7 @@ pub fn deadlock_model_item<'a>(
     };
     let certificate = CertificateRequest {
         temporal_clock_selections: &[],
-        subject: match super::checked_model_subject(&subject(&binding), exec)? {
+        subject: match super::checked_model_subject(&request.subject, exec)? {
             Some(subject) => subject,
             None => return Ok(None),
         },
@@ -230,18 +234,20 @@ pub fn deadlock_model_item<'a>(
 /// ([`fsl_replay::replay_model_trace_from_package`]), never from a source
 /// provision. [`super::derived_model_item`] joins its anchor and terminal
 /// declarations against the admitted package's model selections.
-pub struct PackageDeadlockSubject<'a> {
+pub struct PackageDeadlockSubject<'a, 'f> {
     input: fsl_eval::simulation::model::ModelCheckInput<'a>,
     owner: &'a fsl_eval::simulation::model::PackageModelInput<'a>,
     claim: OccurrenceKey,
     binding: SubjectBinding<'a>,
     limits: AnalyzeLimits,
-    form: TemporalItem,
+    form: &'f TemporalItem,
+    proof_bounds: Vec<fsl_foundation::bound::ProofBound>,
+    certificate_proof_bounds: Vec<fsl_foundation::bound::ProofBound>,
     package_bytes: &'a [u8],
     supply: fsl_replay::HandoffSupply<'a>,
 }
 
-impl<'a> PackageDeadlockSubject<'a> {
+impl<'a, 'f> PackageDeadlockSubject<'a, 'f> {
     /// The deadlock-freedom subject anchored at `claim` over `package`, the
     /// package route's model-check input, whose admitted bytes are
     /// `package_bytes` and whose handoff supply is `supply`, with the item's
@@ -253,8 +259,9 @@ impl<'a> PackageDeadlockSubject<'a> {
         binding: SubjectBinding<'a>,
         limits: AnalyzeLimits,
         claim: &OccurrenceKey,
-        form: &TemporalItem,
-    ) -> Self {
+        form: &'f TemporalItem,
+        exec: &EvalContext<'_>,
+    ) -> Result<Self, Stop> {
         Self::new_with_invocation(
             super::PackageItemInputs {
                 input: package,
@@ -267,6 +274,7 @@ impl<'a> PackageDeadlockSubject<'a> {
             },
             claim,
             form,
+            exec,
         )
     }
 
@@ -274,8 +282,9 @@ impl<'a> PackageDeadlockSubject<'a> {
     pub fn new_with_invocation(
         inputs: super::PackageItemInputs<'a>,
         claim: &OccurrenceKey,
-        form: &TemporalItem,
-    ) -> Self {
+        form: &'f TemporalItem,
+        exec: &EvalContext<'_>,
+    ) -> Result<Self, Stop> {
         let super::PackageItemInputs {
             input: package,
             package_bytes,
@@ -285,16 +294,26 @@ impl<'a> PackageDeadlockSubject<'a> {
             invocation: _invocation,
             source_observation: _,
         } = inputs;
-        Self {
+        let copy_proof_bounds = || {
+            form.proof_bounds
+                .iter()
+                .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
+                .collect::<Result<Vec<_>, Stop>>()
+        };
+        let proof_bounds = copy_proof_bounds()?;
+        let certificate_proof_bounds = copy_proof_bounds()?;
+        Ok(Self {
             input: package.input(),
             owner: package,
             claim: claim.clone(),
             binding,
             limits,
-            form: form.clone(),
+            form,
+            proof_bounds,
+            certificate_proof_bounds,
             package_bytes,
             supply,
-        }
+        })
     }
 
     /// The EN-1 run, its certificate check and its bytes-only replay, which
@@ -304,9 +323,11 @@ impl<'a> PackageDeadlockSubject<'a> {
     #[implements("FR-1051-AC-4")]
     #[implements("FR-255-AC-49")]
     pub fn model_item(self) -> ModelItem<'a> {
-        let subject = || ModelSubject {
-            simulation: self.simulation(),
-            proof_bounds: self.form.proof_bounds.clone(),
+        let request_simulation = self.simulation();
+        let certificate_simulation = self.simulation();
+        let subject = ModelSubject {
+            simulation: request_simulation,
+            proof_bounds: self.proof_bounds,
         };
         let search = self.limits.effective_model_check_search();
         let request = ModelCheckRequest {
@@ -314,7 +335,7 @@ impl<'a> PackageDeadlockSubject<'a> {
             spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
             workers: 1,
             temporal_clock_selections: &[],
-            subject: subject(),
+            subject,
             item: ModelCheckItem::DeadlockFreedom,
             max_depth: None,
             limits: self.form.limits,
@@ -327,8 +348,8 @@ impl<'a> PackageDeadlockSubject<'a> {
             subject: fsl_replay::CheckedSubject {
                 package: fsl_replay::SubjectPackage::Package(self.owner),
                 binding: self.binding.clone(),
-                limits: self.simulation().limits,
-                proof_bounds: self.form.proof_bounds.clone(),
+                limits: certificate_simulation.limits,
+                proof_bounds: self.certificate_proof_bounds,
                 reference_budget: None,
             },
             package_provision: Ok(None),

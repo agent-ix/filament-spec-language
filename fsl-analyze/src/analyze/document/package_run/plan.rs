@@ -93,7 +93,7 @@ pub(crate) fn settle_plan_step(
         });
     }
     let root = limits.route_root(cancel);
-    let exec = root.exec();
+    let mut exec = root.exec();
     let reads = ClaimReads {
         exec: &exec,
         package: declaring,
@@ -197,16 +197,21 @@ pub(crate) fn settle_plan_step(
         source_observation: None,
         streamed: None,
     };
+    let analyzed_item = work.item(route, &negotiated, cancel);
+    drop(work);
+    drop(reads);
     let records = super::super::super::analyze_items_with_diagnostics(
         engines,
-        vec![work.item(route, &negotiated, cancel)],
+        vec![analyzed_item],
         cancel,
+        &exec,
         certification,
         limits.diagnostics,
         output_admission,
     )
     .map_err(AnalyzeDocumentError::from)?;
-    let (records, _, _) = super::super::super::split_records_over_retaining(records, None);
+    let (records, _, _) =
+        super::super::super::split_records_over_retaining(records, None, &exec);
     records
         .into_iter()
         .next()

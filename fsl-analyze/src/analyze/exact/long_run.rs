@@ -38,10 +38,10 @@ type LongRunSolution = (
 #[implements("FR-621-AC-37")]
 #[implements("FR-203-AC-33")]
 #[implements("FR-940-AC-39")]
-pub(super) fn run<'item>(
+pub(super) fn run<'item: 'exec, 'exec>(
     mut request: ProductRequest<'_>,
     cancel: &Cancel,
-    exec: &'item ItemExec<'item>,
+    exec: &'item ItemExec<'exec>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,

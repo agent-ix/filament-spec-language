@@ -273,15 +273,16 @@ pub(super) fn refute<'exec>(
                     }
                     let weight = match arithmetic::owned_copy(exec, &weight) {
                         Ok(weight) => weight,
-                        Err(crate::exact_probabilistic::Fail::Stopped(record)) => {
-                            return Some(stopped(&record))
-                        }
-                        Err(crate::exact_probabilistic::Fail::Kernel(stop)) => {
-                            return Some(document_failure(
-                                ProbabilityDocumentError::Kernel(stop),
-                                request.subject,
-                                exec,
-                            ))
+                        Err(failure) => {
+                            let error = match failure {
+                                crate::exact_probabilistic::Fail::Stopped(record) => {
+                                    ProbabilityDocumentError::Stopped(record)
+                                }
+                                crate::exact_probabilistic::Fail::Kernel(stop) => {
+                                    ProbabilityDocumentError::Kernel(stop)
+                                }
+                            };
+                            return Some(document_failure(error, request.subject, exec));
                         }
                     };
                     copied.push((action, weight));

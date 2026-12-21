@@ -35,14 +35,14 @@ struct Part {
 }
 
 #[implements("FR-204-AC-44", "FR-204-AC-45")]
-fn refine_source_locks<'item>(
+fn refine_source_locks<'item: 'exec, 'exec>(
     source: &mut kernel::Source,
     timed: &TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
     grid: &kernel::Grid,
     needed: &[bool],
     limits: &ExactProbLimits,
-    exec: &'item ItemExec<'item>,
+    route: &'item ItemExec<'exec>,
 ) -> Result<bool, kernel::SourceError> {
     source.mark_ready_source_locks(
         timed,
@@ -50,7 +50,7 @@ fn refine_source_locks<'item>(
         grid,
         needed,
         limits,
-        exec,
+        route,
         candidate::NativeProbabilityOperations,
     )
 }
@@ -64,15 +64,15 @@ fn refine_source_locks<'item>(
     reason = "Borrow the existing original source, cover and candidate owners."
 )]
 #[implements("FR-204-AC-44", "FR-204-AC-45", "FR-921-AC-33")]
-fn complete_source_locks<'item>(
+fn complete_source_locks<'item: 'exec, 'exec>(
     source: &mut kernel::Source,
     accepting: &[Vec<usize>],
     timed: &TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
     grid: &kernel::Grid,
     limits: &ExactProbLimits,
-    candidate: &mut CandidateBudget<'item, 'item>,
-    exec: &'item ItemExec<'item>,
+    candidate: &mut CandidateBudget<'item, 'exec>,
+    route: &'item ItemExec<'exec>,
 ) -> Result<(), Failure> {
     let count = source.product.states.len();
     let mut observed = Vec::new();
@@ -92,7 +92,7 @@ fn complete_source_locks<'item>(
         candidate.poll()?;
         *reached = !*reached;
     }
-    refine_source_locks(source, timed, claim, grid, &needed, limits, exec)?;
+    refine_source_locks(source, timed, claim, grid, &needed, limits, route)?;
     Ok(())
 }
 
@@ -108,10 +108,10 @@ fn complete_source_locks<'item>(
 )]
 #[implements("FR-204-AC-49")]
 #[implements("FR-940-AC-39")]
-pub(in crate::analyze::exact) fn run<'item>(
+pub(in crate::analyze::exact) fn run<'item: 'exec, 'exec>(
     request: ProductRequest<'_>,
     cancel: &Cancel,
-    route: &'item ItemExec<'item>,
+    route: &'item ItemExec<'exec>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,

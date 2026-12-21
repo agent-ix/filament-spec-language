@@ -8,14 +8,14 @@ use super::*;
     reason = "Borrow existing source, claim and original candidate owners."
 )]
 #[implements("FR-204-AC-44", "FR-204-AC-45", "FR-924-AC-10", "FSpec-FR-725-AC-15")]
-pub(super) fn original<'item>(
+pub(super) fn original<'item: 'exec, 'exec>(
     source: &mut kernel::Source,
     timed: &TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
     grid: &kernel::Grid,
     limits: &ExactProbLimits,
-    candidate: &mut CandidateBudget<'item, 'item>,
-    exec: &'item ItemExec<'item>,
+    candidate: &mut CandidateBudget<'item, 'exec>,
+    exec: &'item ItemExec<'exec>,
     objective: UnboundedObjective,
     accounting: &mut accounting::Capture,
 ) -> Result<LongRunResult, Failure> {

@@ -656,6 +656,15 @@ fn a_handle_cancelled_before_the_call_returns_cancelled() {
     ));
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
+    let stopped = run(&cancel);
+    let ClauseDisposition::Temporal(TemporalVerdict::Incomplete(incomplete)) = &stopped.disposition
+    else {
+        panic!("a denied charge, got {:?}", stopped.disposition);
+    };
+    assert_eq!(
+        incomplete.cause,
+        fsl_foundation::stop_record::StopCause::Cancelled
+    );
     let bytes = world.document_trace("k2", &[0, 1, 0]);
     let request = MonitorRequest {
         clauses: vec![model_clause("Small")],

@@ -364,9 +364,13 @@ fn direct_outcome_item_consumption_keeps_complete_and_incomplete_streams() {
             work_units: 0,
             output_bytes: 0,
         });
+        let cancel = filament_exact::Cancel::new();
+        let route_root = super::AnalyzeLimits::published(super::DeadlineSupply::Unbounded)
+            .route_root(&cancel);
+        let exec = route_root.exec();
 
         let returned = record
-            .outcome_item(&package, &mut output_owner)
+            .outcome_item(&package, &exec, &mut output_owner)
             .expect("the direct consuming API returns the admitted item")
             .expect("the original admitted item remains valid");
         assert_eq!(returned.result(), expected_result);
