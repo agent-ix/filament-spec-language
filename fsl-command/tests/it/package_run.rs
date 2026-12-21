@@ -194,16 +194,16 @@ fn run_with_read_storage_limit(
 }
 
 fn has_read_storage_refusal(value: &Value) -> bool {
-    value["details"]["setting"] == "i2.read_storage_bytes"
+    value["details"]["stop"]["setting"] == "i2.read_storage_bytes"
         || value["diagnostics"]
             .as_array()
             .into_iter()
             .flatten()
-            .any(|diagnostic| diagnostic["details"]["setting"] == "i2.read_storage_bytes")
+            .any(|diagnostic| diagnostic["details"]["stop"]["setting"] == "i2.read_storage_bytes")
 }
 
 fn read_storage_details(value: &Value) -> &Value {
-    if value["details"]["setting"] == "i2.read_storage_bytes" {
+    if value["details"]["stop"]["setting"] == "i2.read_storage_bytes" {
         &value["details"]
     } else {
         &value["diagnostics"][0]["details"]
@@ -243,18 +243,36 @@ fn assert_read_storage_bound_results(
     for bound in [0, minimum - 1] {
         let (exit, value, outcome) = run_with_read_storage_limit(directory, request.clone(), bound);
         assert_eq!(exit, 22, "{value}");
+        assert_eq!(value["stage"], "package_read", "{value}");
+        assert_eq!(value["code"], "stage_limit_exceeded", "{value}");
         let details = read_storage_details(&value);
-        assert_eq!(details["setting"], "i2.read_storage_bytes", "{value}");
-        assert_eq!(details["bound"], bound.to_string(), "{value}");
-        assert!(details["actual"].as_str().is_some(), "{value}");
-        assert_eq!(details["kind"], "input-bytes-exceeded", "{value}");
+        let stop = &details["stop"];
+        assert_eq!(stop["setting"], "i2.read_storage_bytes", "{value}");
+        assert_eq!(stop["bound"], bound.to_string(), "{value}");
+        assert_eq!(stop["cause"], "storage-limit", "{value}");
+        assert_eq!(stop["needed"]["kind"], "exact", "{value}");
+        assert_eq!(stop["needed"]["unit"], "bytes", "{value}");
+        let needed = stop["needed"]["amount"]
+            .as_str()
+            .unwrap()
+            .parse::<u64>()
+            .unwrap();
+        assert!(needed > bound, "{value}");
+        if bound == minimum - 1 {
+            assert_eq!(needed, minimum, "{value}");
+        }
+        for key in ["kind", "bound", "actual", "setting"] {
+            assert!(details.get(key).is_none(), "{details}");
+        }
         let outcome = outcome.expect("strict-read refusal outcome document");
         super::cli_contract::assert_outcome_schema(&outcome);
         let diagnostic_details = &outcome["diagnostics"][0]["details"];
         assert_eq!(diagnostic_details, details, "{outcome}");
-        if let Some(path) = details.get("path") {
+        if !stop["location"].is_null() {
             assert!(
-                path.as_str().is_some_and(|path| path.starts_with('/')),
+                stop["location"]
+                    .as_str()
+                    .is_some_and(|path| path.starts_with('/')),
                 "package pointer must remain an RFC 6901 path: {value}"
             );
         }

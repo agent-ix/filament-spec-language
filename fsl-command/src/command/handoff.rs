@@ -456,9 +456,9 @@ pub(super) fn admit(
             ready.insert(identity.clone());
         }
     }
-    let budget = fsl_eval::simulation::model::ReferenceExecution::new(
-        intake.bounds(), intake.storage(),
-    );
+    let budget =
+        fsl_eval::simulation::model::ReferenceExecution::new(intake.bounds(), intake.storage());
+    let reader = super::package_read_exec(budget.bounds(), limits);
     while !pending.is_empty() {
         let Some(identity) = ready.pop_first() else {
             return Err(refusal(
@@ -478,10 +478,13 @@ pub(super) fn admit(
             &evidence,
             definition_catalog,
             limits,
-            budget.bounds(),
-            budget.storage(),
+            reader.bounds(),
+            reader.storage().budget(),
         )
-        .map_err(|error| package_failure(intake, &file, error))?;
+        .map_err(|error| {
+            super::package_read_stopped(&error, &reader)
+                .unwrap_or_else(|| package_failure(intake, &file, error))
+        })?;
         if read.package().name() != package.identity {
             return Err(refusal(&file, "conflicting-definition", None, &package.identity).into());
         }
@@ -532,10 +535,14 @@ pub(super) fn admit(
         &evidence,
         definition_catalog,
         limits,
-        budget.bounds(),
-        budget.storage(),
+        reader.bounds(),
+        reader.storage().budget(),
     )
-    .map_err(|error| package_failure(intake, "checked-package.json", error))?;
+    .map_err(|error| {
+        super::package_read_stopped(&error, &reader)
+            .unwrap_or_else(|| package_failure(intake, "checked-package.json", error))
+    })?;
+    drop(reader);
     let mut reachable = BTreeSet::new();
     let mut selected: Vec<_> = package.direct_dependencies().collect();
     while let Some(dependency) = selected.pop() {
