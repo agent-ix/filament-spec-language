@@ -218,7 +218,9 @@ impl V2ReadLimits {
             self.work,
             self.storage.saturating_add(self.read_storage_bytes),
         );
-        let (bounds, storage) = self.execution_resources(&filament_exact::Cancel::new());
+        let storage = budget.storage().clone();
+        let bounds =
+            filament_exact::Bounds::new(self.value_limits(), filament_exact::Cancel::new());
         budget.with_execution(&bounds, &storage)
     }
 

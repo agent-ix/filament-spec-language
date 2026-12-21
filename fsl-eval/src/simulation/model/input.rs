@@ -1716,6 +1716,19 @@ impl<'p> PackageModelInput<'p> {
         input.with_model_object_attributes()
     }
 
+    /// Reconstruct the package model under the caller's execution and storage
+    /// owners, and require checked state-machine and process object attributes.
+    pub fn of_state_objects_bounded(
+        package: &'p BarePackage<'p>,
+        packages: &fsl_semantics::model::intake::ModelPackageInput,
+        normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, PendingPackageForm> {
+        Self::of_bounded(package, packages, normalization, bounds, storage)?
+            .with_model_object_attributes()
+    }
+
     #[implements("FR-940-AC-66", "FR-940-AC-67")]
     fn with_model_object_attributes(self) -> Result<Self, PendingPackageForm> {
         self.world

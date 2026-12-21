@@ -18,16 +18,16 @@ pub(crate) type TransferContext =
 /// Fund the new context owner and its copied source labels before settlement
 /// consumes the original outcome. Node identities clone admitted shared handles.
 #[implements("FR-1030-AC-13", "FSpec-FR-331-AC-87")]
-pub(crate) fn admit_transfer_context(
+pub(crate) fn reserve_transfer_context(
     package: &str,
     claim: &filament_semantic_value::provenance::OccurrenceKey,
     binding: &fsl_replay_base::certificate::subject::vocabulary::SubjectBinding<'_>,
     abstract_initial: Option<&[fsl_semantics::model::observation::DocumentRef]>,
-    owner: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<(), fsl_foundation::budget::OutputAdmissionFailure> {
-    owner.admit_work(1)?;
-    let mut bytes = std::mem::size_of::<TransferContext>()
-        .saturating_add(2 * std::mem::size_of::<usize>())
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<filament_exact::StorageLease, filament_exact::Stop> {
+    bounds.poll()?;
+    let mut bytes = fsl_replay_base::proof_result::shared_storage_bytes::<TransferContext>()
         .saturating_add(package.len())
         .saturating_add(claim.origin().role().as_str().len());
     for document in binding
@@ -36,14 +36,14 @@ pub(crate) fn admit_transfer_context(
         .chain(binding.universe_selectors.iter())
         .chain(abstract_initial.into_iter().flatten())
     {
-        owner.admit_work(1)?;
+        bounds.poll()?;
         bytes = bytes
             .saturating_add(std::mem::size_of_val(document))
             .saturating_add(document.authority.len())
             .saturating_add(document.identity.len());
     }
     for (document, value) in binding.snapshots {
-        owner.admit_work(1)?;
+        bounds.poll()?;
         bytes = bytes
             .saturating_add(std::mem::size_of_val(document))
             .saturating_add(document.authority.len())
@@ -52,19 +52,19 @@ pub(crate) fn admit_transfer_context(
             .saturating_add(value.len());
     }
     for universe in &binding.universes {
-        owner.admit_work(1)?;
+        bounds.poll()?;
         bytes = bytes
             .saturating_add(std::mem::size_of_val(universe))
             .saturating_add(universe.population.package.len())
             .saturating_add(universe.population.node.len());
         for key in &universe.keys {
-            owner.admit_work(1)?;
+            bounds.poll()?;
             bytes = bytes
                 .saturating_add(std::mem::size_of_val(key))
                 .saturating_add(key.len());
         }
     }
-    owner.admit_output_materialization(bytes)
+    storage.reserve(filament_exact::length_amount(bytes))
 }
 
 /// The checked claim side of a transfer context: the claim, its subject
@@ -85,6 +85,7 @@ pub(crate) fn transfer_context(
     kind: filament_checked::model::capability::Capability,
     contract: Option<fsl_replay_base::contract_check::vocabulary::ContractClaim>,
     contract_query: Option<fsl_replay_base::proof_result::certificate_locus::QueryPart>,
+    storage: filament_exact::StorageLease,
 ) -> std::sync::Arc<TransferContext> {
     let TransferSubject {
         claim,
@@ -93,6 +94,7 @@ pub(crate) fn transfer_context(
         stutter_closure,
     } = subject;
     std::sync::Arc::new(TransferContext {
+        storage,
         owner,
         claim: claim.clone(),
         kind,

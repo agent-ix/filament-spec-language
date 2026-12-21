@@ -3333,6 +3333,7 @@ pub(crate) fn finish(
     settled: Option<Result<ProviderAnswer, Refusal>>,
     cancel: &Cancel,
     engine: &Engine,
+    exec: &fsl_eval::context::EvalContext<'_>,
     output: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<EngineReport, crate::analyze::AnalyzeRefusal> {
     let composition = matches!(work.selection, ProviderSelection::Composition(_, _));
@@ -3439,6 +3440,7 @@ pub(crate) fn finish(
                     composition,
                     index,
                     universe_selectors,
+                    exec,
                     output,
                 )? {
                     EngineReport::Provider(report) => account_report(
@@ -3479,6 +3481,7 @@ pub(crate) fn finish(
         composition,
         index,
         universe_selectors,
+        exec,
         output,
     )?;
     Ok(account_engine_report(
@@ -3686,6 +3689,7 @@ fn finish_supported(
     composition: bool,
     index: RequestIndex,
     universe_selectors: &[fsl_semantics::model::observation::DocumentRef],
+    exec: &fsl_eval::context::EvalContext<'_>,
     output: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<EngineReport, crate::analyze::AnalyzeRefusal> {
     let (verdict, evidence) = answer;
@@ -3732,7 +3736,8 @@ fn finish_supported(
                                 package,
                                 &claim,
                                 &claimed,
-                                output,
+                                exec.bounds(),
+                                exec.builder(),
                             )
                         }
                         CompositionScope::Admitted(scope, claim) => {
@@ -3744,7 +3749,6 @@ fn finish_supported(
                                 &claimed,
                                 scope.bounds,
                                 scope.storage,
-                                output,
                             );
                             if let Err(MismatchSettlementRefusal::Package(
                                 fsl_replay::settle::mismatch::PackageMismatchRefusal::Stopped(stop),

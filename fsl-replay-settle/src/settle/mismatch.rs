@@ -35,7 +35,7 @@ pub enum MismatchSettlementRefusal {
         /// The independently computed declaration mismatch.
         original: InterfaceMismatch,
         /// The original invocation's first unpaid output charge.
-        failure: fsl_foundation::budget::OutputAdmissionFailure,
+        failure: Stop,
     },
 }
 
@@ -49,7 +49,8 @@ pub fn settle_source_interface_mismatch(
     package: &fsl_package::CheckedPackage,
     claim: &filament_semantic_value::provenance::OccurrenceKey,
     candidate: &InterfaceMismatch,
-    output: &mut fsl_foundation::budget::OutputAdmission,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<crate::TerminalRecord, MismatchSettlementRefusal> {
     let composition = source_composition(package, claim)?;
     let original = interface_mismatch(composition).ok_or(MismatchSettlementRefusal::Witness)?;
@@ -62,7 +63,8 @@ pub fn settle_source_interface_mismatch(
         Owner::Source(package),
         claim,
         original,
-        output,
+        bounds,
+        storage,
     )
     .map(|(record, _)| record)
 }
@@ -94,7 +96,8 @@ pub fn settle_source_declared_mismatch(
     backend: fsl_foundation::BackendId,
     package: &fsl_package::CheckedPackage,
     claim: &filament_semantic_value::provenance::OccurrenceKey,
-    output: &mut fsl_foundation::budget::OutputAdmission,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<(crate::TerminalRecord, InterfaceMismatch), MismatchSettlementRefusal> {
     let original = interface_mismatch(source_composition(package, claim)?)
         .ok_or(MismatchSettlementRefusal::Witness)?;
@@ -104,46 +107,14 @@ pub fn settle_source_declared_mismatch(
         Owner::Source(package),
         claim,
         original,
-        output,
+        bounds,
+        storage,
     )
-}
-
-/// Recompute a package composition's mismatch from its actual admitted owner
-/// and original query, then compare the caller's candidate before issuance.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "original checked selection, candidate and distinct native/output owners"
-)]
-#[implements("FR-289-AC-3", "FR-1051-AC-43", "FR-940-AC-64", "FSpec-FR-492-AC-13")]
-pub fn settle_package_interface_mismatch(
-    index: fsl_foundation::RequestIndex,
-    backend: fsl_foundation::BackendId,
-    package: &fsl_package::BarePackage<'_>,
-    claim: &filament_semantic_value::provenance::OccurrenceKey,
-    candidate: &InterfaceMismatch,
-    budget: &mut NativeJoinBudget,
-    output: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<crate::TerminalRecord, MismatchSettlementRefusal> {
-    let original = package::check(package, claim, budget)
-        .map_err(MismatchSettlementRefusal::Package)?
-        .ok_or(MismatchSettlementRefusal::Witness)?;
-    if &original != candidate {
-        return Err(MismatchSettlementRefusal::Witness);
-    }
-    seal_mismatch(
-        index,
-        backend,
-        Owner::Admitted(package.package()),
-        claim,
-        original,
-        output,
-    )
-    .map(|(record, _)| record)
 }
 
 /// Recompute and issue an admitted package mismatch under the caller's
 /// bounded execution and storage owners.
-#[implements("FR-289-AC-3", "FR-1051-AC-43", "FSpec-FR-492-AC-13")]
+#[implements("FR-289-AC-3", "FR-1051-AC-43", "FR-940-AC-64", "FSpec-FR-492-AC-13")]
 #[allow(clippy::too_many_arguments, reason = "settlement binds request, owner, claim, candidate, and output")]
 pub fn settle_package_interface_mismatch_bounded(
     index: fsl_foundation::RequestIndex,
@@ -153,7 +124,6 @@ pub fn settle_package_interface_mismatch_bounded(
     candidate: &InterfaceMismatch,
     bounds: &Bounds,
     storage: &StorageBudget,
-    output: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<crate::TerminalRecord, MismatchSettlementRefusal> {
     let original = package::check_bounded(package, claim, bounds, storage)
         .map_err(MismatchSettlementRefusal::Package)?
@@ -167,23 +137,23 @@ pub fn settle_package_interface_mismatch_bounded(
         Owner::Admitted(package.package()),
         claim,
         original,
-        output,
+        bounds,
+        storage,
     )
     .map(|(record, _)| record)
 }
 
-/// Issue the native planner's declaration-only mismatch from the actual byte
-/// owner and cumulative native ledger, returning its computed witness.
+/// Issue the native planner's declaration-only mismatch from its admitted owner.
 #[implements("FR-289-AC-3", "FR-1051-AC-43", "FR-940-AC-64", "FSpec-FR-492-AC-13")]
 pub fn settle_package_declared_mismatch(
     index: fsl_foundation::RequestIndex,
     backend: fsl_foundation::BackendId,
     package: &fsl_package::BarePackage<'_>,
     claim: &filament_semantic_value::provenance::OccurrenceKey,
-    budget: &mut NativeJoinBudget,
-    output: &mut fsl_foundation::budget::OutputAdmission,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<(crate::TerminalRecord, InterfaceMismatch), MismatchSettlementRefusal> {
-    let original = package::check(package, claim, budget)
+    let original = package::check_bounded(package, claim, bounds, storage)
         .map_err(MismatchSettlementRefusal::Package)?
         .ok_or(MismatchSettlementRefusal::Witness)?;
     seal_mismatch(
@@ -192,7 +162,8 @@ pub fn settle_package_declared_mismatch(
         Owner::Admitted(package.package()),
         claim,
         original,
-        output,
+        bounds,
+        storage,
     )
 }
 
@@ -208,25 +179,23 @@ fn seal_mismatch(
     owner: Owner<'_>,
     claim: &filament_semantic_value::provenance::OccurrenceKey,
     original: InterfaceMismatch,
-    output: &mut fsl_foundation::budget::OutputAdmission,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<(crate::TerminalRecord, InterfaceMismatch), MismatchSettlementRefusal> {
     use fsl_replay_base::proof_result::transfer_context::{TransferContextInput, TransferOwner};
     let package_bytes = match owner {
         Owner::Source(_) => 0,
         Owner::Admitted(package) => package.name().len(),
     };
-    let retained = output.admit_work(1).and_then(|()| {
-        output.admit_output_materialization(
-            std::mem::size_of::<TransferContextInput>()
-                .saturating_add(2 * std::mem::size_of::<usize>())
-                .saturating_add(claim.origin().role().as_str().len())
-                .saturating_add(package_bytes),
-        )
-    });
-    if let Err(failure) = retained {
-        return Err(MismatchSettlementRefusal::Retention { original, failure });
-    }
+    let bytes = fsl_replay_base::proof_result::shared_storage_bytes::<TransferContextInput>()
+        .saturating_add(claim.origin().role().as_str().len())
+        .saturating_add(package_bytes);
+    let storage = match bounds.poll().and_then(|()| storage.reserve(filament_exact::length_amount(bytes))) {
+        Ok(storage) => storage,
+        Err(failure) => return Err(MismatchSettlementRefusal::Retention { original, failure }),
+    };
     let context = std::sync::Arc::new(TransferContextInput {
+        storage,
         owner: match owner {
             Owner::Source(package) => TransferOwner::Source(package.shared_graph()),
             Owner::Admitted(package) => TransferOwner::Admitted {

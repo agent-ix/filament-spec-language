@@ -737,7 +737,6 @@ fn readmit_task_counterexample(
                         payload,
                     },
                     resources,
-                    output,
                 ) {
                     Ok(Some(terminal)) => {
                         native_terminal = Some(terminal);
@@ -758,10 +757,10 @@ fn readmit_task_counterexample(
             fsl_replay::settle::model_check::task_settle::TaskTerminalRefusal::Replay(error) => {
                 Refusal::TaskReplay(Box::new(error))
             }
-            fsl_replay::settle::model_check::task_settle::TaskTerminalRefusal::OutputAdmission(
+            fsl_replay::settle::model_check::task_settle::TaskTerminalRefusal::Stopped(
                 failure,
             ) => Refusal::ReplayMaterialization(Box::new(
-                fsl_replay::ReplayRefusal::OutputAdmission(failure),
+                fsl_replay::ReplayRefusal::ValueMaterialization(failure),
             )),
         });
     }

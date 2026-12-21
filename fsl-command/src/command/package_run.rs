@@ -971,7 +971,7 @@ fn execute_state(
     cancel: &filament_exact::Cancel,
 ) -> Result<RunResult> {
     let StateSelection::Clause(selection) = &work.selection else {
-        let result = frame::execute(bare, inputs, &mut budget, value_limits, &work, cancel)?;
+        let result = frame::execute(bare, inputs, budget.storage(), value_limits, &work, cancel)?;
         let mut owner = output_owner();
         return output::clause_report(
             result,
@@ -2613,7 +2613,8 @@ pub(super) fn execute_value_invariants(
         &packages,
         model_limits,
         request,
-        &mut budget,
+        route_ctx.bounds(),
+        budget.storage(),
         &mut output_owner,
     );
     let identity = filament_contract_model::ContractSourceV1 {

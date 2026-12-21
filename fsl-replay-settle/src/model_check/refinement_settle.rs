@@ -69,7 +69,7 @@ use fsl_replay_engine::execute::ReplayRefusal;
 #[derive(Debug)]
 enum RetainedRefinementTraceStorage {
     Inline(RefinementTraceSettlement),
-    Shared(std::sync::Arc<RefinementTraceSettlement>),
+    Shared(fsl_replay_base::proof_result::SharedOutput<RefinementTraceSettlement>),
 }
 
 /// The last native refinement replay result retained during settlement.
@@ -97,14 +97,13 @@ impl RetainedRefinementTraceSettlement {
     )]
     pub fn try_retain(
         original: RefinementTraceSettlement,
-        owner: &mut OutputAdmission,
-    ) -> Result<Self, (RefinementTraceSettlement, OutputAdmissionFailure)> {
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, (RefinementTraceSettlement, filament_exact::Stop)> {
         if matches!(&original, RefinementTraceSettlement::Inconclusive(_)) {
-            if let Err(failure) = owner.admit_output_materialization(Self::retained_bytes()) {
-                return Err((original, failure));
-            }
+            let source = fsl_replay_base::proof_result::RetainedOutput::admit(original, bounds, storage)?;
             Ok(Self {
-                storage: RetainedRefinementTraceStorage::Shared(std::sync::Arc::new(original)),
+                storage: RetainedRefinementTraceStorage::Shared(source),
                 fairness: Vec::new(),
             })
         } else {
@@ -134,16 +133,9 @@ impl RetainedRefinementTraceSettlement {
     }
 
     pub(crate) fn retained_bytes() -> usize {
-        let header = std::alloc::Layout::new::<(
-            std::sync::atomic::AtomicUsize,
-            std::sync::atomic::AtomicUsize,
-        )>();
-        header
-            .extend(std::alloc::Layout::new::<RefinementTraceSettlement>())
-            .expect("Arc header and refinement replay settlement fit address space")
-            .0
-            .pad_to_align()
-            .size()
+        fsl_replay_base::proof_result::shared_storage_bytes::<
+            fsl_replay_base::proof_result::RetainedOutput<RefinementTraceSettlement>,
+        >()
     }
 }
 
@@ -255,7 +247,7 @@ pub fn settle_refinement(
 > {
     let limits = &request.limits;
     let certified = &request.subject;
-    admit_transfer_context(certified, output_owner)?;
+    let transfer_storage = reserve_transfer_context(certified, ctx)?;
     let (safety, safety_replay) = settle_refinement_safety_retaining(
         outcome.safety,
         limits,
@@ -279,7 +271,7 @@ pub fn settle_refinement(
         }
     };
     let mut settled = refinement_record(safety, liveness, liveness_replay.or(safety_replay));
-    retain_transfer_context(&mut settled, certified);
+    retain_transfer_context(&mut settled, certified, transfer_storage);
     Ok(settled)
 }
 
@@ -307,7 +299,7 @@ pub fn settle_refinement_with_assumption_replay(
 > {
     let limits = &request.limits;
     let certified = &request.subject;
-    admit_transfer_context(certified, output_owner)?;
+    let transfer_storage = reserve_transfer_context(certified, ctx)?;
     let (safety, safety_replay) = settle_refinement_safety_with_assumption_replay_retaining(
         outcome.safety,
         limits,
@@ -332,21 +324,21 @@ pub fn settle_refinement_with_assumption_replay(
         }
     };
     let mut settled = refinement_record(safety, liveness, liveness_replay.or(safety_replay));
-    retain_transfer_context(&mut settled, certified);
+    retain_transfer_context(&mut settled, certified, transfer_storage);
     Ok(settled)
 }
 
 #[implements("FR-1030-AC-13")]
-fn admit_transfer_context(
+fn reserve_transfer_context(
     request: &SimulationCertificateRequest<'_>,
-    owner: &mut OutputAdmission,
-) -> Result<(), fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError> {
+    ctx: &fsl_eval::context::EvalContext<'_>,
+) -> Result<Option<filament_exact::StorageLease>, fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError> {
     use fsl_replay_base::certificate::subject::vocabulary::SubjectPackage;
     let SubjectPackage::Source { package, .. } = request.concrete.package else {
-        return Ok(());
+        return Ok(None);
     };
     if !request.concrete.proof_bounds.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
     let graph = package.checker_record();
     if let Some((_, facts)) = graph
@@ -360,18 +352,21 @@ fn admit_transfer_context(
                 }
                 fsl_replay_base::refinement::vocabulary::AbstractInitial::Mapped => None,
             };
-            crate::settling::admit_transfer_context(package.checked().package_name(), claim, &request.concrete.binding, abstract_initial, owner)
-                .map_err(|failure| fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError::RunEndAdmission { failure })?;
+            return crate::settling::reserve_transfer_context(package.checked().package_name(), claim, &request.concrete.binding, abstract_initial, ctx.bounds(), ctx.builder())
+                .map(Some)
+                .map_err(|failure| fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError::RunEndAdmission { failure });
         }
     }
-    Ok(())
+    Ok(None)
 }
 
 #[implements("FR-1030-AC-13")]
 fn retain_transfer_context(
     record: &mut RefinementRecord,
     request: &SimulationCertificateRequest<'_>,
+    storage: Option<filament_exact::StorageLease>,
 ) {
+    let Some(storage) = storage else { return };
     use fsl_replay_base::certificate::subject::vocabulary::SubjectPackage;
     let SubjectPackage::Source { package, .. } = request.concrete.package else {
         return;
@@ -409,6 +404,7 @@ fn retain_transfer_context(
         filament_checked::model::capability::Capability::TemporalSatisfaction,
         None,
         None,
+        storage,
     ));
 }
 
@@ -496,7 +492,8 @@ fn settle_liveness(
             Ok(original) => {
                 let retained = RetainedRefinementTraceSettlement::try_retain(
                     original,
-                    output_owner,
+                    ctx.bounds(),
+                    ctx.builder(),
                 )
                 .map_err(|(original, failure)| {
                     fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError::ReplayRetention {
@@ -729,7 +726,8 @@ fn settle_refinement_safety_retaining(
             Ok(original) => {
                 let retained = RetainedRefinementTraceSettlement::try_retain(
                     original,
-                    output_owner,
+                    ctx.bounds(),
+                    ctx.builder(),
                 )
                 .map_err(|(original, failure)| {
                     fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError::ReplayRetention {

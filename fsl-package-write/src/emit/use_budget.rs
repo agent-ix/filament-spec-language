@@ -23,7 +23,12 @@ impl UseEmissionBudget {
     #[implements("FR-531-AC-68")]
     /// Create the caller's original handle and share its cancellation identity.
     pub fn new(limits: EmitLimits, cancel: &Cancel) -> Self {
-        let bounds = Bounds::new(limits.read_limits().value_limits(), cancel.clone());
+        let graph_limits = filament_contract_model::CheckedPackageReadLimits::bounded();
+        let graph_bytes = usize::try_from(graph_limits.bytes).unwrap_or(usize::MAX);
+        let values = fsl_package_base::V2ReadLimits::bounded(0)
+            .with_artifact_bytes(graph_bytes)
+            .value_limits();
+        let bounds = Bounds::new(values, cancel.clone());
         let storage = StorageBudget::new(StorageClass::Workspace, limits.use_location_storage);
         Self::from_shared(Arc::new(Mutex::new(
             fsl_package_base::UseEmissionBudgetState {
@@ -92,7 +97,6 @@ impl UseEmissionBudget {
 
     pub(crate) fn matches_context(&self, limits: EmitLimits, cancel: &Cancel) -> bool {
         self.bounds.cancel() == cancel
-            && self.bounds.limits() == &limits.read_limits().value_limits()
             && self.storage.bound() == limits.use_location_storage
     }
     /// Preserve a prepared capture's original denial in the emitter envelope.

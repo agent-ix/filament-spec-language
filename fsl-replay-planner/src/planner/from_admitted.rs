@@ -6,7 +6,8 @@ use filament_contract_model::{
     CheckedFairnessKind, NativeJoinBudget, NativeJoinLocus, TemporalClauseName,
 };
 use filament_exact::{
-    EffectiveId, NodeKey, Origin, OriginalDeclarationKey, Role, SemanticStop, Stop, StorageLease,
+    Bounds, EffectiveId, NodeKey, Origin, OriginalDeclarationKey, Role, SemanticStop, Stop,
+    StorageBudget, StorageLease,
 };
 use filament_semantic_value::fairness::{
     FairnessConstraint, FairnessGranularity, FairnessKind, FairnessOperation, PropertyForm,
@@ -107,7 +108,7 @@ fn push_raw_supply(
 ) -> Result<(), PackageCompositionRefusal> {
     let text = work.text(&supply.operation)?;
     let operation =
-        filament_exact::Identifier::construct(text, work.budget.bounds(), work.budget.storage())
+        filament_exact::Identifier::construct(text, work.bounds, work.storage)
             .map_err(|stop| match stop {
                 Stop::Semantic(SemanticStop::InvalidIdentifier) => {
                     PackageCompositionRefusal::Member
@@ -197,7 +198,8 @@ pub enum PackageCompositionRefusal {
 /// cancellation and bounds, and every retained byte is leased from its live
 /// storage owner before it is allocated, held until the projection ends.
 struct Work<'b> {
-    budget: &'b mut NativeJoinBudget,
+    bounds: &'b Bounds,
+    storage: &'b StorageBudget,
     locus: NativeJoinLocus,
     held: Option<StorageLease>,
 }
@@ -217,16 +219,14 @@ impl Work<'_> {
                 None => return Err(PackageCompositionRefusal::Size),
             },
             None => self
-                .budget
-                .storage()
+                .storage
                 .reserve(bytes)
                 .map(|lease| self.held = Some(lease)),
         };
         leased.map_err(|stop| self.stopped(stop))
     }
     fn visit(&mut self) -> Result<(), PackageCompositionRefusal> {
-        self.budget
-            .bounds()
+        self.bounds
             .poll()
             .map_err(|stop| self.stopped(stop))
     }
@@ -285,7 +285,7 @@ impl Work<'_> {
     /// The claim occurrence `claim#0` of a composition clause.
     fn claim_origin(&mut self) -> Result<Origin, PackageCompositionRefusal> {
         let role = self.text("claim")?;
-        let (bounds, storage) = (self.budget.bounds(), self.budget.storage());
+        let (bounds, storage) = (self.bounds, self.storage);
         Role::construct(role, bounds, storage)
             .and_then(|role| Origin::construct(role, 0, bounds, storage))
             .map_err(|stop| self.stopped(stop))
@@ -311,7 +311,7 @@ impl Work<'_> {
         let structural = owner
             .structural_key(node)
             .ok_or(PackageCompositionRefusal::Member)?;
-        match keys.try_key(structural, self.budget.bounds(), self.budget.storage(), self.locus) {
+        match keys.try_key(structural, self.bounds, self.storage, self.locus) {
             Ok(key) => Ok(key),
             Err(StructuralKeyMaterializationError::Wire(e)) => Err(e.into()),
             Err(StructuralKeyMaterializationError::Allocation(e)) => Err(e.into()),
@@ -423,7 +423,7 @@ fn clause<'a, 'p>(
     work: &mut Work<'_>,
     keys: &mut StructuralKeys,
 ) -> Result<usize, PackageCompositionRefusal> {
-    let reference = view.clause(target, work.budget.bounds(), work.budget.storage())?;
+    let reference = view.clause(target, work.bounds, work.storage)?;
     let owner = owner(root, &reference, work)?;
     let name = reference
         .clause_name()
@@ -476,7 +476,8 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
         let root: &'a BarePackage<'a> = root;
         let mut keys = StructuralKeys::default();
         let mut work = Work {
-            budget,
+            bounds: budget.bounds(),
+            storage: budget.storage(),
             locus: NativeJoinLocus {
                 source: filament_contract_model::NativeJoinLocusSource::Package,
                 form: "composition_selected_node",
@@ -494,8 +495,9 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
             }
         }
         let selected = selected.ok_or(PackageCompositionRefusal::Member)?;
-        let view = root.composition(selected, work.budget.bounds(), work.budget.storage())?;
-        PackageComposition::<'a, 'a>::from_view(root, &view, work.budget)
+        let view = root.composition(selected, work.bounds, work.storage)?;
+        drop(work);
+        PackageComposition::<'a, 'a>::from_view(root, &view, budget)
     }
 
     /// The actual declaration's structural identity.
@@ -532,9 +534,10 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
     }
     /// Recompute interface mismatch from complete authenticated clause and
     /// raw supply facts. No provider claim or pooled result is an authority.
-    pub fn interface_mismatch_with_budget(
+    pub fn interface_mismatch_bounded(
         &self,
-        budget: &mut NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Option<super::InterfaceMismatch>, PackageCompositionRefusal> {
         use super::{MismatchClauseFairness, MismatchFacts, MismatchNeed, MismatchSupply};
         let locus = NativeJoinLocus {
@@ -542,7 +545,8 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
             form: "composition_mismatch_facts",
         };
         let mut work = Work {
-            budget,
+            bounds,
+            storage,
             locus,
             held: None,
         };
@@ -613,15 +617,20 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
                 granularity: supply.granularity,
             });
         }
-        Ok(super::interface_mismatch_over(
+        fsl_replay_settle::settle::mismatch::interface_mismatch_bounded(
             MismatchFacts {
                 needs: &needs,
                 declared: &declared,
                 clauses: &clauses,
                 supplies: &supplies,
             },
-            work.budget,
-        )?)
+            bounds,
+            storage,
+        )
+        .map_err(|failure| match failure {
+            super::MismatchRefusal::Stopped(stop) => work.stopped(stop),
+            failure => failure.into(),
+        })
     }
 
     /// Move one actual clause form into its owning execution preparation.
@@ -642,12 +651,15 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
         view: &CompositionView<'p>,
         budget: &mut NativeJoinBudget,
     ) -> Result<Self, PackageCompositionRefusal> {
+        let bounds = budget.bounds().clone();
+        let storage = budget.storage().clone();
         let locus = NativeJoinLocus {
             source: filament_contract_model::NativeJoinLocusSource::Package,
             form: "composition_slots",
         };
         let mut work = Work {
-            budget,
+            bounds: &bounds,
+            storage: &storage,
             locus,
             held: None,
         };
@@ -663,7 +675,7 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
         }
         let mut authored = Vec::new();
         authored.try_reserve_exact(count)?;
-        for member in view.members(work.budget.bounds(), work.budget.storage()) {
+        for member in view.members(work.bounds, work.storage) {
             let (value, source) = member?.into_parts();
             authored.push(CompositionSourceMember {
                 value,
@@ -695,9 +707,9 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
         for member in &authored {
             work.visit()?;
             if let CompositionMemberValue::Component(component) = member.value {
-                let target = view.component_subject(&component.name, work.budget.bounds(), work.budget.storage())?;
+                let target = view.component_subject(&component.name, work.bounds, work.storage)?;
                 let actual_owner = owner(root, &target, &mut work)?;
-                let context = root.model_context_bounded(&[target], work.budget.bounds(), work.budget.storage())?;
+                let context = root.model_context_bounded(&[target], work.bounds, work.storage)?;
                 let subject = work.join(&[
                     component.package.as_ref(),
                     " using ",
@@ -799,8 +811,8 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
         let rows = composition_cycle_rows(
             guarantees.len(),
             &edges,
-            work.budget.bounds(),
-            work.budget.storage(),
+            work.bounds,
+            work.storage,
         )
         .map_err(|error| {
                 match error {
@@ -877,13 +889,13 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
             }
             let forms = component
                 .owner
-                .temporal_clause_forms_with_budget(&names, work.budget)?;
+                .temporal_clause_forms_with_budget(&names, budget)?;
             if forms.len() != indices.len() {
                 return Err(PackageCompositionRefusal::Member);
             }
             for (at, form) in indices.into_iter().zip(forms) {
                 let property = form
-                    .property_form_bounded(work.budget.bounds(), work.budget.storage())
+                    .property_form_bounded(work.bounds, work.storage)
                     .map_err(|failure| match failure {
                         PackagePropertyRefusal::Stopped { stop, locus }
                         | PackagePropertyRefusal::Storage { stop, locus } => {
@@ -902,8 +914,8 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
                     .owner
                     .temporal_clause_constraints_bounded(
                         &clause.name.declaration,
-                        work.budget.bounds(),
-                        work.budget.storage(),
+                        work.bounds,
+                        work.storage,
                     )
                     .map_err(fairness_error)?;
                 result.clauses[at].fairness = Some(fairness);
@@ -963,7 +975,7 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
                 .form
                 .as_ref()
                 .ok_or(PackageCompositionRefusal::Member)?;
-            let fairness = key_build::fairness_keys_with_budget(&form.fairness, work.budget)
+            let fairness = key_build::fairness_keys_bounded(&form.fairness, work.bounds, work.storage)
                 .map_err(key_error)?;
             let origin = work.claim_origin()?;
             let mut key = key_build::item_key(
@@ -977,7 +989,7 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
                     correspondence: None,
                     extent: ExtentClass::Unbounded,
                 },
-                Some(work.budget),
+                Some((work.bounds, work.storage)),
             )
             .map_err(key_error)?;
             key.component_package = Some(work.text(clause.owner.package().name())?);
@@ -1008,9 +1020,10 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
             let source = work.region(&premise.source)?;
             let mut derived = base(premise.role, source, local(premise.role, members));
             derived.premise_subject = Some(
-                key_build::subject_text_with_budget(
+                key_build::subject_text_bounded(
                     &result.clauses[premise.on].subject,
-                    work.budget,
+                    work.bounds,
+                    work.storage,
                 )
                 .map_err(key_error)?,
             );
@@ -1053,11 +1066,11 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
                 .owner
                 .temporal_clause_fairness_bounded(
                     &clause.name.declaration,
-                    work.budget.bounds(),
-                    work.budget.storage(),
+                    work.bounds,
+                    work.storage,
                 )
                 .map_err(fairness_error)?;
-            let keys = key_build::fairness_keys_with_budget(&constraints, work.budget)
+            let keys = key_build::fairness_keys_bounded(&constraints, work.bounds, work.storage)
                 .map_err(key_error)?;
             for (constraint, key) in constraints.into_iter().zip(keys) {
                 let mut duplicate = false;
@@ -1098,8 +1111,8 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
             work.visit()?;
             match member.value {
                 CompositionMemberValue::Supply(supply) => {
-                    let targets = view.supply_contexts(supply, work.budget.bounds(), work.budget.storage())?;
-                    let context = root.model_context_bounded(&targets, work.budget.bounds(), work.budget.storage())?;
+                    let targets = view.supply_contexts(supply, work.bounds, work.storage)?;
+                    let context = root.model_context_bounded(&targets, work.bounds, work.storage)?;
                     let constraint = supplied(&context, supply, &result.clauses, &mut work)?;
                     push_raw_supply(&mut work, &mut result, &context, supply, &constraint)?;
                     work.room(&mut result.supplies)?;
@@ -1108,8 +1121,8 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
                 CompositionMemberValue::Environment(environment) => {
                     let supplies = match &environment.supplies {
                         CheckedEnvironmentSupplies::Fairness(supply) => {
-                            let targets = view.supply_contexts(supply, work.budget.bounds(), work.budget.storage())?;
-                            let context = root.model_context_bounded(&targets, work.budget.bounds(), work.budget.storage())?;
+                            let targets = view.supply_contexts(supply, work.bounds, work.storage)?;
+                            let context = root.model_context_bounded(&targets, work.bounds, work.storage)?;
                             let constraint =
                                 supplied(&context, supply, &result.clauses, &mut work)?;
                             // FSpec FR-176 "Fairness": an environment
@@ -1126,7 +1139,7 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
                         }
                         CheckedEnvironmentSupplies::Assumption(_) => {
                             let target =
-                                view.environment_assumption(environment, work.budget.bounds(), work.budget.storage())?;
+                                view.environment_assumption(environment, work.bounds, work.storage)?;
                             EnvSupplies::Assumption(work.key(
                                 target.owner(),
                                 target.node(),
@@ -1202,10 +1215,10 @@ fn supplied(
         work.effective_cost(identity)?;
         constraint.operation().declaring_type()
     } else {
-        let display =
-            key_build::node_display_text(context.node(), Some(work.budget)).map_err(key_error)?;
+        let display = key_build::node_display_text(context.node(), Some((work.bounds, work.storage)))
+            .map_err(key_error)?;
         let package = work.text(context.node().package())?;
-        let (bounds, storage) = (work.budget.bounds(), work.budget.storage());
+        let (bounds, storage) = (work.bounds, work.storage);
         OriginalDeclarationKey::construct(package, display, bounds, storage)
             .and_then(|original| EffectiveId::construct(None, original, bounds, storage))
             .map_err(|stop| work.stopped(stop))?
@@ -1372,7 +1385,9 @@ mod tests {
             .iter()
             .map(|c| super::super::key::FairnessKey::of(c).expect("source canonical bytes"))
             .collect::<Vec<_>>();
-        let actual_bytes = key_build::fairness_keys_with_budget(projected.supplies(), &mut budget)
+        let actual_bytes = key_build::fairness_keys_bounded(
+            projected.supplies(), budget.bounds(), budget.storage(),
+        )
             .expect("native canonical bytes");
         assert_eq!(actual_bytes, expected_bytes);
         let supply = source
@@ -1436,7 +1451,7 @@ mod tests {
                 .expect("source oracle");
             let mut measured = NativeJoinBudget::new(1_000_000, 1_000_000);
             let actual = projected
-                .interface_mismatch_with_budget(&mut measured)
+                .interface_mismatch_bounded(measured.bounds(), measured.storage())
                 .expect("bounded authenticated mismatch");
             assert_eq!(actual, super::super::interface_mismatch(source));
             assert_eq!(actual.as_ref().map(|witness| witness.reason), reason);
@@ -1449,7 +1464,7 @@ mod tests {
             // with the kernel storage stop at the fact-collection step.
             let mut short = NativeJoinBudget::new(1_000_000, 0);
             let error = projected
-                .interface_mismatch_with_budget(&mut short)
+                .interface_mismatch_bounded(short.bounds(), short.storage())
                 .expect_err("no storage for the facts");
             assert!(
                 matches!(

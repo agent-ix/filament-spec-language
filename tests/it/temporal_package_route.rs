@@ -662,6 +662,7 @@ pub(super) fn cause(failure: &CallFailure) -> String {
 #[test]
 #[trace("NFR-008-M-2", "NFR-008-M-3", "NFR-008-M-4")]
 fn temporal_overflow_eviction_and_forced_stops_never_produce_truth() {
+    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
     for (index, kind) in KINDS.into_iter().enumerate() {
         let profile = match kind {
             "event_position" => "filament.temporal.event-position.false-extension/v1",
@@ -685,7 +686,8 @@ fn temporal_overflow_eviction_and_forced_stops_never_produce_truth() {
         let read = built.read(&built.emission);
         let package = EvidencePackage::from_read(
             &read,
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            evidence_context.bounds(),
+            evidence_context.storage(),
         )
         .expect("read-back temporal package");
         let clause = clause_ids(&package).into_iter().next().expect("a clause");
@@ -741,7 +743,8 @@ fn temporal_overflow_eviction_and_forced_stops_never_produce_truth() {
         let captured_read = captured.read(&captured.emission);
         let captured_package = EvidencePackage::from_read(
             &captured_read,
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            evidence_context.bounds(),
+            evidence_context.storage(),
         )
         .expect("read-back captured temporal package");
         let captured_clause = clause_ids(&captured_package)
@@ -835,6 +838,7 @@ fn boundary_clause(
 #[test]
 #[trace("NFR-008-M-1", "TC-1318")]
 fn temporal_declared_bound_population_returns_only_well_formed_assessments() {
+    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
     let mut cases = 0;
     let mut assessed = 0;
     let mut stopped = 0;
@@ -879,7 +883,8 @@ fn temporal_declared_bound_population_returns_only_well_formed_assessments() {
                             let read = built.read(&built.emission);
                             let package = EvidencePackage::from_read(
                                 &read,
-                                &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+                                evidence_context.bounds(),
+                                evidence_context.storage(),
                             )
                             .expect("boundary package reads");
                             let clause = clause_ids(&package)
@@ -952,6 +957,7 @@ pub(super) fn clause_ids(package: &EvidencePackage<'_>) -> Vec<CheckedNodeId> {
 #[trace("FR-515-AC-18", "FR-515-AC-21", "FR-516-AC-29", "TC-1310", "TC-1311")]
 #[test]
 fn both_routes_hold_the_emissions_rows_and_ids() {
+    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
     let mut seen = Vec::new();
     for kind in KINDS {
         let built = recipe(kind);
@@ -959,12 +965,14 @@ fn both_routes_hold_the_emissions_rows_and_ids() {
         let emitted = EvidencePackage::from_emission(
             &built.emission,
             &read,
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            evidence_context.bounds(),
+            evidence_context.storage(),
         )
         .expect("the emission");
         let back = EvidencePackage::from_read(
             &read,
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            evidence_context.bounds(),
+            evidence_context.storage(),
         )
         .expect("the read-back package");
 
@@ -1037,18 +1045,21 @@ fn both_routes_hold_the_emissions_rows_and_ids() {
 #[trace("FR-515-AC-23", "TC-1310")]
 #[test]
 fn both_routes_give_the_evaluator_the_same_formula() {
+    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
     for kind in KINDS {
         let built = recipe(kind);
         let read = built.read(&built.emission);
         let emitted = EvidencePackage::from_emission(
             &built.emission,
             &read,
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            evidence_context.bounds(),
+            evidence_context.storage(),
         )
         .expect("the emission");
         let back = EvidencePackage::from_read(
             &read,
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            evidence_context.bounds(),
+            evidence_context.storage(),
         )
         .expect("the read-back package");
         for clause in clause_ids(&emitted) {
@@ -1079,7 +1090,8 @@ fn both_routes_give_the_evaluator_the_same_formula() {
     let read = built.read(&built.emission);
     let back = EvidencePackage::from_read(
         &read,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        evidence_context.bounds(),
+        evidence_context.storage(),
     )
     .expect("the read-back package");
     let due = clause_ids(&back)
@@ -1134,18 +1146,21 @@ fn both_routes_give_the_evaluator_the_same_formula() {
 )]
 #[test]
 fn the_call_gives_equal_results_over_both_routes_and_any_replaced_input_differs() {
+    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
     for kind in KINDS {
         let built = recipe(kind);
         let read = built.read(&built.emission);
         let emitted = EvidencePackage::from_emission(
             &built.emission,
             &read,
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            evidence_context.bounds(),
+            evidence_context.storage(),
         )
         .expect("the emission");
         let back = EvidencePackage::from_read(
             &read,
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            evidence_context.bounds(),
+            evidence_context.storage(),
         )
         .expect("the read-back package");
         for clause in clause_ids(&emitted) {
@@ -1250,6 +1265,7 @@ fn the_call_gives_equal_results_over_both_routes_and_any_replaced_input_differs(
 #[trace("FR-516-AC-30", "FR-515-AC-19", "TC-1311", "TC-1310")]
 #[test]
 fn each_clause_pairs_with_its_own_clock_row() {
+    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
     let built = event_clauses(
         "temporal First using t over (c: Config::ConfigVersion) clock \"model-steps\" on origin { eventually[0,1] holds(c.versionNumber <= 1) }\n\
          temporal Second using t over (c: Config::ConfigVersion) clock \"model-steps\" on origin { eventually[0,2] holds(c.versionNumber <= 2) }",
@@ -1259,12 +1275,14 @@ fn each_clause_pairs_with_its_own_clock_row() {
     let emitted = EvidencePackage::from_emission(
         &built.emission,
         &read,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        evidence_context.bounds(),
+        evidence_context.storage(),
     )
     .expect("the emission");
     let back = EvidencePackage::from_read(
         &read,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        evidence_context.bounds(),
+        evidence_context.storage(),
     )
     .expect("the read-back package");
     let ids = clause_ids(&emitted);
@@ -1441,11 +1459,13 @@ fn authority_of(row: &fsl_package::TemporalBinding) -> String {
 #[trace("FR-515-AC-20", "FR-516-AC-32", "FR-516-AC-33", "TC-1310", "TC-1311")]
 #[test]
 fn twins_pair_their_rows_by_key_over_the_read_back_route() {
+    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
     let built = twins();
     let read = built.read(&built.emission);
     let back = EvidencePackage::from_read(
         &read,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        evidence_context.bounds(),
+        evidence_context.storage(),
     )
     .expect("the read-back package");
     let [node] = clause_ids(&back).try_into().expect("one shared node");
@@ -1526,7 +1546,8 @@ fn twins_pair_their_rows_by_key_over_the_read_back_route() {
     let read = single.read(&single.emission);
     let package = EvidencePackage::from_read(
         &read,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        evidence_context.bounds(),
+        evidence_context.storage(),
     )
     .expect("the read-back package");
     let [clause] = clause_ids(&package).try_into().expect("one clause");
@@ -1542,6 +1563,7 @@ fn twins_pair_their_rows_by_key_over_the_read_back_route() {
 #[trace("FR-515-AC-22", "TC-1310")]
 #[test]
 fn instance_bound_atoms_are_derived_and_equal_over_both_routes() {
+    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
     let capture = "capture n: Int[0, 1000] = c.versionNumber; ";
     let build = |atoms: &str| {
         event_clauses(
@@ -1557,12 +1579,14 @@ fn instance_bound_atoms_are_derived_and_equal_over_both_routes() {
         let emitted = EvidencePackage::from_emission(
             &built.emission,
             &read,
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            evidence_context.bounds(),
+            evidence_context.storage(),
         )
         .expect("the emission");
         let back = EvidencePackage::from_read(
             &read,
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            evidence_context.bounds(),
+            evidence_context.storage(),
         )
         .expect("the read-back package");
         let [clause] = clause_ids(&emitted).try_into().expect("one clause");
@@ -1660,13 +1684,15 @@ pub(super) fn same_named_clauses() -> Built {
 #[trace("FR-532-AC-8", "TC-1332")]
 #[test]
 fn twins_pair_their_rows_by_key_over_the_bytes_only_route() {
+    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
     let built = twins();
     let read = built.read(&built.emission);
     let bare =
         fsl_package::BarePackage::new(read.admitted()).with_canonical_bytes(read.canonical_bytes());
     let back = EvidencePackage::from_package(
         &bare,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        evidence_context.bounds(),
+        evidence_context.storage(),
     )
     .expect("the bare package");
     let [node] = clause_ids(&back).try_into().expect("one shared node");
@@ -1747,7 +1773,8 @@ fn twins_pair_their_rows_by_key_over_the_bytes_only_route() {
     let read = single.read(&single.emission);
     let package = EvidencePackage::from_read(
         &read,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        evidence_context.bounds(),
+        evidence_context.storage(),
     )
     .expect("the read-back package");
     let [clause] = clause_ids(&package).try_into().expect("one clause");
@@ -1761,6 +1788,7 @@ fn twins_pair_their_rows_by_key_over_the_bytes_only_route() {
 #[trace("FR-532-AC-8", "TC-1332")]
 #[test]
 fn each_clause_pairs_with_its_own_clock_row_over_the_bytes_only_route() {
+    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
     let built = event_clauses(
         "temporal First using t over (c: Config::ConfigVersion) clock \"model-steps\" on origin { eventually[0,1] holds(c.versionNumber <= 1) }\n\
          temporal Second using t over (c: Config::ConfigVersion) clock \"model-steps\" on origin { eventually[0,2] holds(c.versionNumber <= 2) }",
@@ -1770,14 +1798,16 @@ fn each_clause_pairs_with_its_own_clock_row_over_the_bytes_only_route() {
     let emitted = EvidencePackage::from_emission(
         &built.emission,
         &read,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        evidence_context.bounds(),
+        evidence_context.storage(),
     )
     .expect("the emission");
     let bare =
         fsl_package::BarePackage::new(read.admitted()).with_canonical_bytes(read.canonical_bytes());
     let back = EvidencePackage::from_package(
         &bare,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        evidence_context.bounds(),
+        evidence_context.storage(),
     )
     .expect("the bare package");
     let ids = clause_ids(&emitted);

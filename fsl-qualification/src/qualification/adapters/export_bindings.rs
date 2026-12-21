@@ -3,8 +3,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use fsl_foundation::runtime_value_path_wire::OccurrenceWire;
 use fsl_foundation::identity_text::WireLimits;
+use fsl_foundation::runtime_value_path_wire::OccurrenceWire;
 use fsl_foundation::unique_json::{self, Deep};
 use fsl_package::{BoundItem, ExportRefusal};
 use fsl_replay::{spine, CallerLimits, Cancel};
@@ -161,10 +161,7 @@ pub(super) fn execute(
         }
     }
     let bounds = fsl_replay_spine::route::route_bounds(limits.value, cancel);
-    let exec = fsl_replay_spine::route::route_ctx(
-        &bounds,
-        filament_eval::StorageLimits::default(),
-    );
+    let exec = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let wire_limits = WireLimits::new(&bounds, exec.builder());
     let selectors: Vec<OccurrenceWire> = serde_json::from_slice(selectors)
         .map_err(|error| Failure::decode("/input", error.to_string()))?;
@@ -177,13 +174,12 @@ pub(super) fn execute(
                 .map_err(|error| wire_failure(&exec, format!("/input/{index}"), error))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let packages = match fsl_model_intake::package_input(
-        inputs.models(),
-        &bounds,
-        exec.builder(),
-    ) {
+    let packages = match fsl_model_intake::package_input(inputs.models(), &bounds, exec.builder()) {
         Ok(packages) => packages,
-        Err(refusal) => {
+        Err(fsl_model_intake::ReadFailure::Stopped(stop)) => {
+            return Err(super::kernel_stop_failure(&exec, stop));
+        }
+        Err(fsl_model_intake::ReadFailure::Refused(refusal)) => {
             return super::compile_refusal(&fsl_replay::ReplayRefusal::DomainPackages(Box::new(
                 refusal,
             )))
@@ -231,13 +227,8 @@ pub(super) fn execute(
         Ok(emitted) => emitted.into_value(),
         Err(failure) => return super::front_end_failure(failure),
     };
-    let results = fsl_package::export_bindings(
-        checked.package(),
-        &items,
-        &bounds,
-        exec.builder(),
-    )
-    .map_err(|stop| stop_failure(&exec, stop))?;
+    let results = fsl_package::export_bindings(checked.package(), &items, &bounds, exec.builder())
+        .map_err(|stop| stop_failure(&exec, stop))?;
     let projection = Projection {
         items: results
             .iter()
@@ -309,9 +300,7 @@ fn project(
                 operation: Some(operation.clone()),
             })
         }
-        Err(ExportRefusal::Fault(error)) => {
-            Err(ProjectFailure::Fault(fault(format!("{error:?}"))))
-        }
+        Err(ExportRefusal::Fault(error)) => Err(ProjectFailure::Fault(fault(format!("{error:?}")))),
     }
 }
 
@@ -393,14 +382,8 @@ fn binding<'a>(
                 collection: binding.collection.as_str(),
                 source: binding.source.as_str(),
                 target: binding.target.as_str(),
-                source_position: binding
-                    .source_position
-                    .as_ref()
-                    .map(|field| field.as_str()),
-                target_position: binding
-                    .target_position
-                    .as_ref()
-                    .map(|field| field.as_str()),
+                source_position: binding.source_position.as_ref().map(|field| field.as_str()),
+                target_position: binding.target_position.as_ref().map(|field| field.as_str()),
             })
         }
         (AbstractionKey::Frame(key), CheckedBinding::Frame(checked)) => {
@@ -493,10 +476,7 @@ fn wire_failure(
     }
 }
 
-fn project_failure(
-    exec: &fsl_eval::context::EvalContext<'_>,
-    error: ProjectFailure,
-) -> Failure {
+fn project_failure(exec: &fsl_eval::context::EvalContext<'_>, error: ProjectFailure) -> Failure {
     match error {
         ProjectFailure::Stop(stop) => stop_failure(exec, stop),
         ProjectFailure::Fault(failure) => failure,
@@ -510,6 +490,7 @@ fn fault(message: impl Into<String>) -> Failure {
         cause: Some("binding-export"),
         pointer: String::new(),
         message: message.into(),
+        stopped: None,
     }
 }
 

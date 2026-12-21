@@ -2141,6 +2141,10 @@ impl ValueInvariantsBatchFailure {
     #[implements("FR-100-AC-8", "FR-940-AC-76", "FR-940-AC-67", "FR-531-AC-69")]
     fn from_model_input(refusal: fsl_eval::simulation::model::PendingPackageForm) -> Self {
         use fsl_eval::simulation::model::PendingPackageForm as Pending;
+        let refusal = match refusal.into_stop() {
+            Ok(stop) => return Self::Stopped(stop),
+            Err(refusal) => refusal,
+        };
         let refusal = match refusal {
             Pending::ImportedUse(original) => return Self::ImportedUse(original),
             Pending::Preparation(original) => return Self::Preparation(*original),
@@ -2478,35 +2482,37 @@ fn run_compiled_value_invariants(
         &compiled.packages,
         compiled.model_limits,
         request,
-        &mut budget,
+        &bounds,
+        &storage,
         &mut output_owner,
     )
 }
 
 /// FR-652, FR-940: run a value-invariant selection over a package's admitted
-/// facts. The admission and accounting are [`run_value_invariants`]'s; only
-/// the invariant bodies' evaluator is the package's, and the funded read of
-/// its invariant table continues `budget`, the caller's one native ledger,
-/// under the request's own cancel.
+/// facts. The caller's bounds and storage owner govern package model
+/// reconstruction. The request governs invariant evaluation.
 ///
 /// # Errors
 ///
 /// [`ValueInvariantsBatchFailure::ModelInput`] for a model form the package
 /// route does not read; otherwise as [`run_value_invariants`].
 #[implements("FR-940-AC-68", "FR-940-AC-67")]
+#[allow(clippy::too_many_arguments, reason = "The package and original execution owners are separate inputs.")]
 pub fn run_bare_value_invariants(
     bare: &fsl_package::BarePackage<'_>,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     model_limits: ModelNormalizationLimits,
     request: ValueInvariantsBatchRequest,
-    budget: &mut filament_contract_model::NativeJoinBudget,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ValueInvariantsBatchOutcome, ValueInvariantsBatchFailure> {
-    let model = fsl_eval::simulation::model::PackageModelInput::of_cancellable(
+    let model = fsl_eval::simulation::model::PackageModelInput::of_state_objects_bounded(
         bare,
         packages,
         model_limits,
-        &mut *budget,
+        bounds,
+        storage,
     )
     .map_err(ValueInvariantsBatchFailure::from_model_input)?;
     let input = model.input();
@@ -3533,16 +3539,13 @@ pub(crate) fn admission_disposition(
     }
 }
 
-/// The output owner of a route whose request carries no output work limit:
-/// the route's bounds and cancel stop the work itself, and the owner holds
-/// retained output to the run's `emit.output_bytes`.
+/// The request's projected-node owner. The route's storage owner holds bytes.
 pub(crate) fn output_owner(
     emit: &fsl_package_base::EmitLimits,
 ) -> fsl_foundation::budget::OutputAdmission {
-    fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: u64::MAX,
-        output_bytes: fsl_package_base::internal::emit_limit_values(emit).0,
-    })
+    fsl_foundation::budget::OutputAdmission::new(
+        fsl_package_base::internal::output_admission_limits(emit),
+    )
 }
 
 /// A kernel stop met outside an evaluation outcome, as the run's disposition:

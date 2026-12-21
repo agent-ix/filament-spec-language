@@ -468,7 +468,7 @@ pub(super) fn run_package(
     claim: &filament_contract_model::ClaimNameRow,
     member: &Json,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
-    mut budget: filament_contract_model::NativeJoinBudget,
+    budget: filament_contract_model::NativeJoinBudget,
     intake: &mut Intake<'_>,
     overrides: &super::RequestOverrides<'_>,
     cancel: &Cancel,
@@ -552,11 +552,12 @@ pub(super) fn run_package(
     let mut ctx =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let (mut result, rendered, objective) = {
-        let owner = PackageModelInput::of_with_native_budget(
+        let owner = PackageModelInput::of_bounded(
             bare,
             packages,
             effective.spine.model,
-            &mut budget,
+            ctx.bounds(),
+            budget.storage(),
         )
         .map_err(|original| {
             super::analyze::package_input_refusal(original, package, |stop| {

@@ -91,6 +91,7 @@ fn matrix(
 #[trace("FR-532-AC-1", "FR-516-AC-18", "TC-1332", "FR-944-AC-10")]
 #[test]
 fn the_bare_route_gives_the_same_results_and_usage_as_the_source_routes() {
+    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
     let mut clauses = std::collections::BTreeSet::new();
     let mut seen = std::collections::BTreeSet::new();
     for kind in KINDS {
@@ -99,18 +100,21 @@ fn the_bare_route_gives_the_same_results_and_usage_as_the_source_routes() {
         let emitted = EvidencePackage::from_emission(
             &built.emission,
             &read,
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            evidence_context.bounds(),
+            evidence_context.storage(),
         )
         .expect("emission");
         let back = EvidencePackage::from_read(
             &read,
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            evidence_context.bounds(),
+            evidence_context.storage(),
         )
         .expect("read");
         let bare = BarePackage::new(read.admitted()).with_canonical_bytes(read.canonical_bytes());
         let bytes = EvidencePackage::from_package(
             &bare,
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            evidence_context.bounds(),
+            evidence_context.storage(),
         )
         .expect("bare");
         assert_eq!(emitted.rows(), bytes.rows());
@@ -213,18 +217,21 @@ fn the_bare_route_gives_the_same_results_and_usage_as_the_source_routes() {
 #[trace("FR-532-AC-5", "TC-1332")]
 #[test]
 fn the_progress_binding_names_the_package_and_no_source_label() {
+    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
     let built = recipe("event_position");
     let read = built.read(&built.emission);
     let emitted = EvidencePackage::from_emission(
         &built.emission,
         &read,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        evidence_context.bounds(),
+        evidence_context.storage(),
     )
     .expect("emission");
     let bare = BarePackage::new(read.admitted()).with_canonical_bytes(read.canonical_bytes());
     let bytes = EvidencePackage::from_package(
         &bare,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        evidence_context.bounds(),
+        evidence_context.storage(),
     )
     .expect("bare");
     for clause in clause_ids(&bytes) {
@@ -241,6 +248,7 @@ fn the_progress_binding_names_the_package_and_no_source_label() {
 #[trace("FR-532-AC-10", "TC-1332")]
 #[test]
 fn a_shared_holds_node_is_one_atom_on_every_route() {
+    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
     let shared = event_clauses(
         "temporal Due using t over (c: Config::ConfigVersion) clock \"model-steps\" on origin { \
          always[0,3] (holds(c.versionNumber >= 1) and holds(c.versionNumber >= 1)) }",
@@ -256,18 +264,21 @@ fn a_shared_holds_node_is_one_atom_on_every_route() {
         let emitted = EvidencePackage::from_emission(
             &built.emission,
             &read,
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            evidence_context.bounds(),
+            evidence_context.storage(),
         )
         .expect("emission");
         let back = EvidencePackage::from_read(
             &read,
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            evidence_context.bounds(),
+            evidence_context.storage(),
         )
         .expect("read");
         let bare = BarePackage::new(read.admitted()).with_canonical_bytes(read.canonical_bytes());
         let bytes = EvidencePackage::from_package(
             &bare,
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            evidence_context.bounds(),
+            evidence_context.storage(),
         )
         .expect("bare");
         let [clause] = clause_ids(&bytes).try_into().expect("one clause");
@@ -341,11 +352,13 @@ fn directory(
 #[trace("FR-531-AC-8", "FR-517-AC-1", "TC-1331")]
 #[test]
 fn a_handoff_directory_gives_a_bare_package_and_an_identity_file() {
+    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
     let (_holder, files, package) = directory("event_position");
     let bare = BarePackage::new(&package).with_canonical_bytes(&files["checked-package.json"]);
     let evaluation = EvidencePackage::from_package(
         &bare,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        evidence_context.bounds(),
+        evidence_context.storage(),
     )
     .expect("bare");
     let due = clause_ids(&evaluation)
@@ -1001,11 +1014,13 @@ fn the_consumer_entry_sections_name_the_bare_entry() {
 #[trace("FR-531-AC-4", "TC-1331")]
 #[test]
 fn a_node_that_is_no_temporal_clause_is_unresolved_over_the_bare_package() {
+    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
     let (_holder, files, package) = directory("event_position");
     let bare = BarePackage::new(&package).with_canonical_bytes(&files["checked-package.json"]);
     let evaluation = EvidencePackage::from_package(
         &bare,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        evidence_context.bounds(),
+        evidence_context.storage(),
     )
     .expect("bare");
     let due = clause_ids(&evaluation)
@@ -1063,17 +1078,20 @@ fn record_capture() -> super::temporal_package_route::Built {
 /// identity rows and refuses `clause-unreadable` with reason `capture-type`.
 #[test]
 fn a_record_typed_capture_projects_with_the_source_identities() {
+    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
     let built = record_capture();
     let read = built.read(&built.emission);
     let emitted = EvidencePackage::from_emission(
         &built.emission,
         &read,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        evidence_context.bounds(),
+        evidence_context.storage(),
     )
     .expect("emission");
     let back = EvidencePackage::from_read(
         &read,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        evidence_context.bounds(),
+        evidence_context.storage(),
     )
     .expect("read");
     let [clause] = clause_ids(&emitted).try_into().expect("one clause");
@@ -1105,7 +1123,8 @@ fn a_record_typed_capture_projects_with_the_source_identities() {
     let bare = BarePackage::new(read.admitted()).with_canonical_bytes(read.canonical_bytes());
     let bytes = EvidencePackage::from_package(
         &bare,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        evidence_context.bounds(),
+        evidence_context.storage(),
     )
     .expect("bare");
     let refused = bytes
@@ -1167,6 +1186,7 @@ fn the_reader_refuses_the_packages_that_would_meet_the_defensive_reasons() {
 /// in-process clause declares.
 #[test]
 fn the_supplied_identity_rows_project_a_record_typed_capture_on_the_bare_route() {
+    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
     let built = record_capture();
     let read = built.read(&built.emission);
     let rows = fsl_package::identity_rows(
@@ -1188,7 +1208,8 @@ fn the_supplied_identity_rows_project_a_record_typed_capture_on_the_bare_route()
         .expect("the fixture budget admits the supply");
     let package = EvidencePackage::from_package(
         &bare,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        evidence_context.bounds(),
+        evidence_context.storage(),
     )
     .expect("bare");
     let [clause] = clause_ids(&package).try_into().expect("one clause");
@@ -1324,13 +1345,15 @@ fn with_interval(
 #[trace("FR-532-AC-2", "TC-1332")]
 #[test]
 fn bytes_that_differ_from_the_source_drive_the_bare_result() {
+    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
     let built = event_clauses(ONE_CLAUSE, &[("Due", "authority")]);
     let genuine_read = built.read(&built.emission);
     let genuine_bare = BarePackage::new(genuine_read.admitted())
         .with_canonical_bytes(genuine_read.canonical_bytes());
     let genuine = EvidencePackage::from_package(
         &genuine_bare,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        evidence_context.bounds(),
+        evidence_context.storage(),
     )
     .expect("bare");
     let [clause] = clause_ids(&genuine).try_into().expect("one clause");
@@ -1344,7 +1367,8 @@ fn bytes_that_differ_from_the_source_drive_the_bare_result() {
     let bare = BarePackage::new(read.admitted()).with_canonical_bytes(read.canonical_bytes());
     let package = EvidencePackage::from_package(
         &bare,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        evidence_context.bounds(),
+        evidence_context.storage(),
     )
     .expect("bare");
     let refused = run(&package, &clause, &asked);
@@ -1360,7 +1384,8 @@ fn bytes_that_differ_from_the_source_drive_the_bare_result() {
         EvidencePackage::from_emission(
             &built.emission,
             &read,
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget()
+            evidence_context.bounds(),
+            evidence_context.storage(),
         ),
         Err(fsl_eval::temporal::evidence::PackageMismatch::Bindings)
     ));
@@ -1372,7 +1397,8 @@ fn bytes_that_differ_from_the_source_drive_the_bare_result() {
     let bare = BarePackage::new(read.admitted()).with_canonical_bytes(read.canonical_bytes());
     let package = EvidencePackage::from_package(
         &bare,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        evidence_context.bounds(),
+        evidence_context.storage(),
     )
     .expect("bare");
     let baseline = run(&genuine, &clause, &asked).expect("the genuine package evaluates");
@@ -1385,13 +1411,15 @@ fn bytes_that_differ_from_the_source_drive_the_bare_result() {
     for source_route in [
         EvidencePackage::from_read(
             &read,
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            evidence_context.bounds(),
+            evidence_context.storage(),
         )
         .expect("read"),
         EvidencePackage::from_emission(
             &longer,
             &read,
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            evidence_context.bounds(),
+            evidence_context.storage(),
         )
         .expect("emission"),
     ] {
@@ -1442,6 +1470,7 @@ fn the_reader_refuses_absent_clock_rows_and_a_missing_profile_row() {
 #[trace("FR-532-AC-3", "TC-1332")]
 #[test]
 fn every_temporal_operator_gives_the_same_result_over_the_three_routes() {
+    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
     use fsl_eval::temporal::evidence::EvidencePosition;
     use fsl_eval::temporal::Valuation;
     let p = "holds(c.versionNumber >= 1)";
@@ -1479,18 +1508,21 @@ fn every_temporal_operator_gives_the_same_result_over_the_three_routes() {
         let emitted = EvidencePackage::from_emission(
             &built.emission,
             &read,
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            evidence_context.bounds(),
+            evidence_context.storage(),
         )
         .expect("emission");
         let back = EvidencePackage::from_read(
             &read,
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            evidence_context.bounds(),
+            evidence_context.storage(),
         )
         .expect("read");
         let bare = BarePackage::new(read.admitted()).with_canonical_bytes(read.canonical_bytes());
         let bytes = EvidencePackage::from_package(
             &bare,
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            evidence_context.bounds(),
+            evidence_context.storage(),
         )
         .expect("bare");
         let [clause] = clause_ids(&bytes).try_into().expect("one clause");
@@ -1557,13 +1589,15 @@ fn every_temporal_operator_gives_the_same_result_over_the_three_routes() {
 #[trace("FR-532-AC-5", "TC-1332")]
 #[test]
 fn the_replay_binding_names_the_package_the_source_emits() {
+    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
     for kind in KINDS {
         let built = recipe(kind);
         let read = built.read(&built.emission);
         let bare = BarePackage::new(read.admitted()).with_canonical_bytes(read.canonical_bytes());
         let package = EvidencePackage::from_package(
             &bare,
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            evidence_context.bounds(),
+            evidence_context.storage(),
         )
         .expect("bare");
         for clause in clause_ids(&package) {
@@ -2388,19 +2422,22 @@ fn a_guard_and_a_holds_term_project_their_ieee_operand_binders_at_the_checkers_l
 #[trace("FR-944-AC-13", "FR-944-AC-10", "TC-1332")]
 #[test]
 fn a_clock_naming_a_declared_non_time_unit_is_refused_on_both_routes() {
+    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
     for kind in ["fixed_sample", "timestamped_event"] {
         let built = recipe_naming(kind, Some("U"));
         let read = built.read(&built.emission);
         let emitted = EvidencePackage::from_emission(
             &built.emission,
             &read,
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            evidence_context.bounds(),
+            evidence_context.storage(),
         )
         .expect("emission");
         let bare = BarePackage::new(read.admitted()).with_canonical_bytes(read.canonical_bytes());
         let bytes = EvidencePackage::from_package(
             &bare,
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            evidence_context.bounds(),
+            evidence_context.storage(),
         )
         .expect("bare");
         let mut causes = Vec::new();

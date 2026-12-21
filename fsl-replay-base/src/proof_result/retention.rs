@@ -150,7 +150,9 @@ impl<T> RetainedOutput<T> {
         Arc::new(Self { value, _storage: storage })
     }
 
-    pub(super) fn admit(value: T, bounds: &Bounds, storage: &StorageBudget) -> Result<SharedOutput<T>, (T, Stop)> {
+    /// Retain the payload, returning the original and its kernel stop on denial.
+    #[doc(hidden)]
+    pub fn admit(value: T, bounds: &Bounds, storage: &StorageBudget) -> Result<SharedOutput<T>, (T, Stop)> {
         match Self::reserve(bounds, storage) {
             Ok(lease) => Ok(Self::from_reserved(value, lease)),
             Err(stop) => Err((value, stop)),

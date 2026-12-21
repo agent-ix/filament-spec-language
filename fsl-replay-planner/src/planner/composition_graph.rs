@@ -244,13 +244,14 @@ impl CycleProvision<'_> {
 #[cfg(test)]
 mod cycle_rows_tests {
     use super::*;
-    use filament_exact::{PhysicalStop, Stop};
+    use filament_exact::{Cancel, CancelCause, PhysicalStop, StorageClass};
     use fsl_foundation::source::provenance::RawSourceRef;
 
-    /// A test root context with `visits` discrete visits and `storage` live
-    /// bytes.
-    fn ledger(visits: u64, storage: u64) -> NativeJoinBudget {
-        NativeJoinBudget::new(visits, storage)
+    fn execution(bytes: u64) -> (Bounds, StorageBudget) {
+        (
+            Bounds::new(fsl_package_base::V2ReadLimits::bounded(0).value_limits(), Cancel::new()),
+            StorageBudget::new(StorageClass::Workspace, bytes),
+        )
     }
 
     fn region(start: u64, end: u64) -> SourceRegion {
@@ -292,8 +293,9 @@ mod cycle_rows_tests {
         // The 2/3 component completes before 0/1 through the cross-edge.
         // Cross-edge start 0 is not internal. Equal starts retain SCC order;
         // equal minimum edge starts retain the first authored edge, not its end.
+        let (bounds, storage) = execution(10_000);
         assert_eq!(
-            composition_cycle_rows(8, &edges, &mut ledger(10_000, 10_000)).unwrap(),
+            composition_cycle_rows(8, &edges, &bounds, &storage).unwrap(),
             vec![
                 CompositionCycleRows {
                     guarantees: vec![4],
@@ -320,8 +322,9 @@ mod cycle_rows_tests {
             edge(1, 1, &regions[1]),
             edge(2, 2, &regions[2]),
         ];
+        let (bounds, storage) = execution(10_000);
         assert_eq!(
-            composition_cycle_rows(3, &edges, &mut ledger(10_000, 10_000)).unwrap(),
+            composition_cycle_rows(3, &edges, &bounds, &storage).unwrap(),
             vec![
                 CompositionCycleRows {
                     guarantees: vec![2],
@@ -338,16 +341,16 @@ mod cycle_rows_tests {
             ]
         );
         assert_eq!(
-            composition_cycle_rows(0, &[], &mut ledger(10_000, 10_000)).unwrap(),
+            composition_cycle_rows(0, &[], &bounds, &storage).unwrap(),
             vec![]
         );
         assert_eq!(
-            composition_cycle_rows(3, &[], &mut ledger(10_000, 10_000)).unwrap(),
+            composition_cycle_rows(3, &[], &bounds, &storage).unwrap(),
             vec![]
         );
         let chain = [edge(0, 1, &regions[0]), edge(1, 2, &regions[1])];
         assert_eq!(
-            composition_cycle_rows(4, &chain, &mut ledger(10_000, 10_000)).unwrap(),
+            composition_cycle_rows(4, &chain, &bounds, &storage).unwrap(),
             vec![]
         );
     }
@@ -358,50 +361,50 @@ mod cycle_rows_tests {
         let source = region(0, 1);
         for (count, from, to) in [(0, 0, 0), (2, usize::MAX, 1), (2, 0, usize::MAX)] {
             let edges = [edge(from, to, &source)];
-            let mut budget = ledger(10_000, 10_000);
-            assert!(matches!(composition_cycle_rows(count, &edges, &mut budget),
+            let (bounds, storage) = execution(10_000);
+            assert!(matches!(composition_cycle_rows(count, &edges, &bounds, &storage),
                 Err(CompositionCycleRefusal::InvalidEdge {
                     edge: 0, from: actual_from, to: actual_to, guarantee_count,
                 }) if actual_from == from && actual_to == to && guarantee_count == count));
-            assert_eq!(budget.storage().live(), 0);
+            assert_eq!(storage.live(), 0);
         }
     }
 
     /// Trace: FR-1044-AC-6
     #[test]
-    fn cycle_rows_zero_visits_or_storage_keep_the_graph_refusal_and_its_locus() {
+    fn cycle_rows_preserve_cancellation_and_storage_stops_with_their_locus() {
         let regions = [region(30, 31), region(20, 21), region(10, 11)];
         let edges = [
             edge(0, 0, &regions[0]),
             edge(1, 1, &regions[1]),
             edge(2, 2, &regions[2]),
         ];
-        let mut measured = ledger(10_000, 10_000);
-        let expected = composition_cycle_rows(3, &edges, &mut measured).unwrap();
+        let (bounds, storage) = execution(10_000);
+        let expected = composition_cycle_rows(3, &edges, &bounds, &storage).unwrap();
         assert_eq!(expected.len(), 3);
-        assert_eq!(measured.storage().live(), 0, "the walk's lease ends with it");
-        let mut no_visits = ledger(0, 10_000);
+        assert_eq!(storage.live(), 0, "the walk's lease ends with it");
+        bounds.cancel().cancel(CancelCause::Deadline);
         assert!(matches!(
-            composition_cycle_rows(3, &edges, &mut no_visits),
-            Err(CompositionCycleRefusal::Graph(CompositionGraphRefusal::Visits {
-                limit: 0,
+            composition_cycle_rows(3, &edges, &bounds, &storage),
+            Err(CompositionCycleRefusal::Stopped {
+                stop: Stop::Cancelled { cause: CancelCause::Deadline },
                 locus: NativeJoinLocus {
                     source: NativeJoinLocusSource::Package,
                     form: "composition_cycle_rows",
                 },
-            }))
+            })
         ));
-        assert_eq!(no_visits.storage().live(), 0);
-        let mut no_storage = ledger(10_000, 0);
+        assert_eq!(storage.live(), 0);
+        let (bounds, storage) = execution(0);
         assert!(matches!(
-            composition_cycle_rows(3, &edges, &mut no_storage),
-            Err(CompositionCycleRefusal::Graph(CompositionGraphRefusal::Storage {
-                stop: Stop::Physical(PhysicalStop::WorkspaceLimit { .. }),
+            composition_cycle_rows(3, &edges, &bounds, &storage),
+            Err(CompositionCycleRefusal::Stopped {
+                stop: Stop::Physical(PhysicalStop::WorkspaceLimit { bound: 0, .. }),
                 locus: NativeJoinLocus {
                     form: "composition_cycle_rows",
                     ..
                 },
-            }))
+            })
         ));
     }
 
@@ -412,13 +415,13 @@ mod cycle_rows_tests {
         // unbounded storage owner leases the request, and the standard library
         // then refuses its physical capacity without allocating.
         let count = usize::MAX / core::mem::size_of::<Vec<usize>>() + 1;
-        let mut budget = ledger(1, u64::MAX);
+        let (bounds, storage) = execution(u64::MAX);
         assert!(matches!(
-            composition_cycle_rows(count, &[], &mut budget),
+            composition_cycle_rows(count, &[], &bounds, &storage),
             Err(CompositionCycleRefusal::Graph(
                 CompositionGraphRefusal::Allocation(_)
             ))
         ));
-        assert_eq!(budget.storage().live(), 0, "the refused walk returns its lease");
+        assert_eq!(storage.live(), 0, "the refused walk returns its lease");
     }
 }

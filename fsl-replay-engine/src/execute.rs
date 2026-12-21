@@ -666,7 +666,7 @@ pub struct ReplayJob<'a> {
     /// The request's bounded execution context. Its bounds carry the value
     /// limits and cancellation handle for the complete route.
     pub ctx: &'a mut EvalContext<'a>,
-    /// Storage used for retained canonical result bytes.
+    /// Storage used for copies of selected source observation documents.
     pub storage: &'a filament_exact::StorageBudget,
     /// The counts a hybrid trace replay and its certificate check run under.
     pub hybrid: HybridLimits,
@@ -758,7 +758,8 @@ pub fn replay(job: ReplayJob<'_>) -> Result<ReplayResult, ReplayRefusal> {
         packages,
         route,
         limits,
-        mut ctx,
+        ctx,
+        storage,
         hybrid,
         output_owner,
         #[cfg(feature = "bench-counters")]
@@ -769,6 +770,7 @@ pub fn replay(job: ReplayJob<'_>) -> Result<ReplayResult, ReplayRefusal> {
         packages,
         limits,
         hybrid,
+        storage,
     };
     match route {
         ReplayRoute::Source {
@@ -805,6 +807,7 @@ struct RouteJob<'a> {
     packages: &'a fsl_semantics::model::intake::ModelPackageInput,
     limits: ReplayLimits,
     hybrid: HybridLimits,
+    storage: &'a filament_exact::StorageBudget,
 }
 
 #[cfg(feature = "bench-counters")]
@@ -853,7 +856,7 @@ fn replay_from_checked_package(
         request.source(),
         ReplaySource::Witness(_) | ReplaySource::Input(_)
     ) {
-        admit_function_source_observation(&request, caller.observation, ctx)?;
+        admit_function_source_observation(&request, caller.observation, ctx, job.storage)?;
     }
     request.check_external_package_bytes(
         supply
@@ -1265,7 +1268,7 @@ fn replay_with_temporal_selections_and_counter<C: ParseCallCounter>(
             ReplaySource::Witness(_) | ReplaySource::Input(_)
         )
     {
-        admit_function_source_observation(&request, caller.observation, ctx)?;
+        admit_function_source_observation(&request, caller.observation, ctx, job.storage)?;
     }
     let compiled =
         recompile_with_temporal_selections_and_counter::<fsl_package::UseEmissionBudget, _>(
@@ -1326,6 +1329,7 @@ pub(super) fn admit_function_source_observation(
     request: &ReplayRequest,
     limits: fsl_semantics::model::observation::ObservationLimits,
     ctx: &EvalContext<'_>,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<(), ReplayRefusal> {
     if !matches!(
         request.source(),
@@ -1346,6 +1350,7 @@ pub(super) fn admit_function_source_observation(
         &selected_invocation.identity,
         "filament.state.invocation/v1",
         ctx,
+        storage,
     )?;
     let pre = fsl_semantics::model::observation::function_source_pre_reference(
         &invocation_bytes.bytes,
@@ -1359,6 +1364,7 @@ pub(super) fn admit_function_source_observation(
         &pre.identity,
         "filament.state.snapshot/v1",
         ctx,
+        storage,
     )?;
     ctx.poll().map_err(ReplayRefusal::Stopped)?;
     fsl_semantics::model::observation::check_function_source_observation(
@@ -1405,6 +1411,7 @@ fn resolve_source_document(
     identity: &str,
     expected_format: &str,
     ctx: &EvalContext<'_>,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<SourceDocumentBytes, ReplayRefusal> {
     let mut selected: Option<&[u8]> = None;
     for (provided_authority, provided_identity, bytes) in request.byte_provision().entries() {
@@ -1428,12 +1435,19 @@ fn resolve_source_document(
         }
     }
     let selected = selected.ok_or_else(source_observation_unavailable_refusal)?;
-    let storage = ctx
-        .builder()
-        .reserve(selected.len())
-        .map_err(ReplayRefusal::Stopped)?;
+    ctx.poll().map_err(ReplayRefusal::Stopped)?;
+    let requested = selected.len();
+    let storage = storage.reserve(filament_exact::length_amount(requested))
+        .map_err(ReplayRefusal::ValueMaterialization)?;
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(requested).map_err(|_| ReplayRefusal::ValueMaterialization(
+        filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+            requested_bytes: requested,
+        }),
+    ))?;
+    bytes.extend_from_slice(selected);
     Ok(SourceDocumentBytes {
-        bytes: selected.to_vec(),
+        bytes,
         _storage: storage,
     })
 }

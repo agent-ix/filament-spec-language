@@ -485,7 +485,6 @@ fn complete_item(
         index,
         backend,
         report,
-        output,
         exec.route(),
     ) {
         Ok(report) => {

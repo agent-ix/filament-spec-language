@@ -929,9 +929,10 @@ fn settle_model_check_product(
     ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
 ) -> Result<SettlementProduct<ModelTransition>, Box<(ModelCheckOutcome, ModelCheckSettlementError)>>
 {
-    if let Err(failure) = admit_temporal_transfer_context(certificate, output_owner) {
-        return Err(Box::new((outcome, failure)));
-    }
+    let transfer_storage = match reserve_temporal_transfer_context(certificate, ctx) {
+        Ok(storage) => storage,
+        Err(failure) => return Err(Box::new((outcome, failure))),
+    };
     let mut settled = settle_with_source(
         outcome,
         limits,
@@ -965,7 +966,7 @@ fn settle_model_check_product(
         },
         replay,
     )?;
-    retain_temporal_transfer_context(&mut settled.record, certificate, false);
+    retain_temporal_transfer_context(&mut settled.record, certificate, false, transfer_storage);
     Ok(settled)
 }
 
@@ -1126,10 +1127,10 @@ fn prepare_protocol_certificate<'r, 'p: 'r>(
 }
 
 #[implements("FR-1030-AC-13")]
-fn admit_temporal_transfer_context(
+fn reserve_temporal_transfer_context(
     request: &CertificateRequest<'_>,
-    owner: &mut OutputAdmission,
-) -> Result<(), ModelCheckSettlementError> {
+    ctx: &EvalContext<'_>,
+) -> Result<Option<filament_exact::StorageLease>, ModelCheckSettlementError> {
     use fsl_replay_base::certificate::subject::vocabulary::SubjectPackage;
     use fsl_replay_base::model_check::item::CheckItem;
     if request.subject.proof_bounds.is_empty() {
@@ -1138,17 +1139,19 @@ fn admit_temporal_transfer_context(
                 SubjectPackage::Source { package, .. } => package.checked().package_name(),
                 SubjectPackage::Package(input) => input.package().package().name(),
             };
-            crate::settling::admit_transfer_context(
+            return crate::settling::reserve_transfer_context(
                 package,
                 claim,
                 &request.subject.binding,
                 None,
-                owner,
+                ctx.bounds(),
+                ctx.builder(),
             )
-            .map_err(|failure| ModelCheckSettlementError::RunEndAdmission { failure })?;
+            .map(Some)
+            .map_err(|failure| ModelCheckSettlementError::RunEndAdmission { failure });
         }
     }
-    Ok(())
+    Ok(None)
 }
 
 #[implements("FR-1030-AC-13")]
@@ -1156,12 +1159,11 @@ fn retain_temporal_transfer_context(
     record: &mut ModelCheckRecord,
     request: &CertificateRequest<'_>,
     stutter_closure: bool,
+    storage: Option<filament_exact::StorageLease>,
 ) {
     use fsl_replay_base::certificate::subject::vocabulary::SubjectPackage;
     use fsl_replay_base::model_check::item::CheckItem;
-    if !request.subject.proof_bounds.is_empty() {
-        return;
-    }
+    let Some(storage) = storage else { return };
     if let CheckItem::Clause { claim } = request.item {
         use fsl_replay_base::proof_result::transfer_context::TransferOwner;
         let package = match request.subject.package {
@@ -1183,6 +1185,7 @@ fn retain_temporal_transfer_context(
             filament_checked::model::capability::Capability::TemporalSatisfaction,
             None,
             None,
+            storage,
         ));
     }
 }
@@ -1386,7 +1389,7 @@ pub fn settle_model_check_over_stutter_closure(
 ) -> Result<ModelCheckRecord, ModelCheckSettlementError> {
     let limits = request.limits;
     let certificate = request.certificate;
-    admit_temporal_transfer_context(certificate, output_owner)?;
+    let transfer_storage = reserve_temporal_transfer_context(certificate, ctx)?;
     let mut record = settle(
         outcome,
         limits,
@@ -1442,7 +1445,7 @@ pub fn settle_model_check_over_stutter_closure(
             })
         },
     )?;
-    retain_temporal_transfer_context(&mut record, certificate, true);
+    retain_temporal_transfer_context(&mut record, certificate, true, transfer_storage);
     Ok(record)
 }
 

@@ -174,11 +174,7 @@ type CompletenessFactInput = (
     Option<String>,
     Word<authority::completeness::FactStatus>,
 );
-type CompletenessInput = (
-    String,
-    Object<BoundaryFields>,
-    Vec<CompletenessFactInput>,
-);
+type CompletenessInput = (String, Object<BoundaryFields>, Vec<CompletenessFactInput>);
 type PositionInput = (String, String, String, Vec<(u64, String)>);
 type PartialInput = (
     String,

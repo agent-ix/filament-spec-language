@@ -12,6 +12,7 @@ use ix_trace_rs::trace;
 #[trace("FR-289-AC-3", "FR-1030-AC-13", "FR-1051-AC-43")]
 fn component_refutation_requires_native_temporal_custody_on_both_routes() {
     use filament_contract_model::NativeJoinBudget;
+    use filament_exact::{CancelCause, Stop};
     use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
     use fsl_foundation::{BackendId, RequestIndex};
@@ -72,8 +73,6 @@ fn component_refutation_requires_native_temporal_custody_on_both_routes() {
     let bare = fixture
         .bare(&mut budget)
         .expect("actual original package handoff");
-    let admitted = budget.visits();
-    let mut call_work = None;
     for decision in [
         PremiseDecision::observed(&observed),
         PremiseDecision::native(&wrong_kind),
@@ -91,7 +90,6 @@ fn component_refutation_requires_native_temporal_custody_on_both_routes() {
             ),
             Err(ComponentRefutationRefusal::Premise)
         ));
-        let before = budget.visits();
         assert!(matches!(
             settle_package_component_refutation(
                 RequestIndex::new(0),
@@ -106,11 +104,6 @@ fn component_refutation_requires_native_temporal_custody_on_both_routes() {
             ),
             Err(ComponentRefutationRefusal::Premise)
         ));
-        let consumed = budget.visits() - before;
-        if let Some(expected) = call_work {
-            assert_eq!(consumed, expected);
-        }
-        call_work = Some(consumed);
     }
     // This temporal result was genuinely issued by its independent model
     // replay, but its owner and clause are not the selected component.
@@ -208,61 +201,25 @@ fn component_refutation_requires_native_temporal_custody_on_both_routes() {
             ))
         ));
     }
-    let bound = admitted + call_work.expect("actual native read") - 1;
-    let mut exhausted = NativeJoinBudget::new(bound, 10_000_000);
-    let bare = fixture
-        .bare(&mut exhausted)
-        .expect("the original handoff fits before the selected native read");
-    assert_eq!(exhausted.visits(), admitted);
-    assert!(exhausted.visit_denial().is_none());
+    budget.bounds().cancel().cancel(CancelCause::Deadline);
     let mut owner = output();
-    let refused = settle_package_component_refutation(
-        RequestIndex::new(0),
-        BackendId::new("native"),
-        &bare,
-        &claim,
-        0,
-        PremiseDecision::observed(&observed),
-        &binding,
-        &mut exhausted,
-        &mut owner,
-    )
-    .unwrap_err();
-    let ComponentRefutationRefusal::Package(PackageMismatchRefusal::Property(
-        fsl_semantics::check::PackagePropertyRefusal::Visits {
-            limit: configured_bound,
-            locus,
-        },
-    )) = refused
-    else {
-        panic!("the actual last native property visit precedes the premise decision: {refused:?}");
-    };
-    assert_eq!(configured_bound, bound);
-    assert_eq!(owner.work_units(), 0);
-    assert_eq!(owner.output_bytes(), 0);
-    let repeat = settle_package_component_refutation(
-        RequestIndex::new(0),
-        BackendId::new("native"),
-        &bare,
-        &claim,
-        0,
-        PremiseDecision::observed(&observed),
-        &binding,
-        &mut exhausted,
-        &mut owner,
-    )
-    .unwrap_err();
-    let ComponentRefutationRefusal::Package(PackageMismatchRefusal::Property(
-        fsl_semantics::check::PackagePropertyRefusal::Visits {
-            limit: repeated_bound,
-            locus: repeated_locus,
-        },
-    )) = repeat
-    else {
-        panic!("the latched original refusal is retained");
-    };
-    assert_eq!(repeated_bound, configured_bound);
-    assert_eq!(repeated_locus, locus);
+    for _ in 0..2 {
+        let refused = settle_package_component_refutation(
+            RequestIndex::new(0),
+            BackendId::new("native"),
+            &bare,
+            &claim,
+            0,
+            PremiseDecision::observed(&observed),
+            &binding,
+            &mut budget,
+            &mut owner,
+        );
+        assert!(matches!(refused, Err(ComponentRefutationRefusal::Package(
+            PackageMismatchRefusal::Stopped(Stop::Cancelled { cause: CancelCause::Deadline })
+        ))));
+        assert_eq!(owner.output_bytes(), 0);
+    }
 
     let mut owner = OutputAdmission::new(OutputAdmissionLimits {
         work_units: 7,
@@ -479,16 +436,16 @@ fn source_mismatch_terminal_retains_its_actual_selection_and_first_denial() {
 }
 
 #[test]
-#[ignore = "QSL-4939: section 7 removes native join work accounting assertions"]
 #[trace("FR-289-AC-3", "FR-1051-AC-43", "FR-940-AC-64", "FSpec-FR-492-AC-13")]
-fn package_mismatch_terminal_preserves_source_parity_and_cumulative_native_owner() {
+fn package_mismatch_terminal_preserves_source_parity_and_propagates_cancellation() {
     use filament_contract_model::NativeJoinBudget;
+    use filament_exact::{CancelCause, Stop};
     use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
     use fsl_foundation::{BackendId, RequestIndex};
     use fsl_replay_base::proof_result::transfer_context::TransferOwner;
     use fsl_replay_settle::settle::mismatch::{
-        settle_package_interface_mismatch, settle_source_interface_mismatch,
+        settle_package_interface_mismatch_bounded, settle_source_interface_mismatch,
         MismatchSettlementRefusal, PackageMismatchRefusal,
     };
 
@@ -509,24 +466,23 @@ fn package_mismatch_terminal_preserves_source_parity_and_cumulative_native_owner
         let bare = fixture
             .bare(&mut budget)
             .expect("original strict byte handoff");
-        let admitted = budget.visits();
+        let (bounds, storage) = (budget.bounds(), budget.storage());
         let mut output = OutputAdmission::new(OutputAdmissionLimits {
             work_units: 32,
             output_bytes: 1_000_000,
         });
         output.admit_work(7).unwrap();
-        let terminal = settle_package_interface_mismatch(
+        let terminal = settle_package_interface_mismatch_bounded(
             RequestIndex::new(4),
             BackendId::new("package-mismatch"),
             &bare,
             &claim,
             &candidate,
-            &mut budget,
+            bounds,
+            storage,
             &mut output,
         )
         .expect("native package owner independently derives the same mismatch");
-        let checked = budget.visits();
-        assert!(checked >= admitted);
         assert_eq!(output.work_units(), 8);
         let context = terminal
             .transfer_context()
@@ -564,13 +520,14 @@ fn package_mismatch_terminal_preserves_source_parity_and_cumulative_native_owner
         wrong.premise += 1;
         let before_output = (output.work_units(), output.output_bytes());
         assert!(matches!(
-            settle_package_interface_mismatch(
+            settle_package_interface_mismatch_bounded(
                 RequestIndex::new(4),
                 BackendId::new("package-mismatch"),
                 &bare,
                 &claim,
                 &wrong,
-                &mut budget,
+                bounds,
+                storage,
                 &mut output,
             ),
             Err(MismatchSettlementRefusal::Witness)
@@ -587,13 +544,14 @@ fn package_mismatch_terminal_preserves_source_parity_and_cumulative_native_owner
             fsl_replay_base::test_support::fixture_origin("claim", 0),
         );
         assert!(matches!(
-            settle_package_interface_mismatch(
+            settle_package_interface_mismatch_bounded(
                 RequestIndex::new(4),
                 BackendId::new("package-mismatch"),
                 &bare,
                 &foreign,
                 &candidate,
-                &mut budget,
+                bounds,
+                storage,
                 &mut output,
             ),
             Err(MismatchSettlementRefusal::Package(
@@ -606,13 +564,14 @@ fn package_mismatch_terminal_preserves_source_parity_and_cumulative_native_owner
             output_bytes: 1_000_000,
         });
         stopped_output.admit_work(7).unwrap();
-        let refusal = settle_package_interface_mismatch(
+        let refusal = settle_package_interface_mismatch_bounded(
             RequestIndex::new(4),
             BackendId::new("package-mismatch"),
             &bare,
             &claim,
             &candidate,
-            &mut budget,
+            bounds,
+            storage,
             &mut stopped_output,
         )
         .unwrap_err();
@@ -633,57 +592,24 @@ fn package_mismatch_terminal_preserves_source_parity_and_cumulative_native_owner
             (7, 0)
         );
 
-        // A separate invocation admits its own real byte handoff and first
-        // native item. Its second item uses that SAME original cumulative
-        // ledger, one unit below the measured two-item work requirement.
-        let call_work = checked - admitted;
-        let bound = admitted + 2 * call_work - 1;
-        let mut bounded = NativeJoinBudget::new(bound, 10_000_000);
-        let bounded_bare = fixture
-            .bare(&mut bounded)
-            .expect("same original byte admission");
-        assert_eq!(bounded.visits(), admitted);
-        let mut bounded_output = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 32,
-            output_bytes: 1_000_000,
-        });
-        settle_package_interface_mismatch(
-            RequestIndex::new(4),
-            BackendId::new("package-mismatch"),
-            &bounded_bare,
-            &claim,
-            &candidate,
-            &mut bounded,
-            &mut bounded_output,
-        )
-        .expect("first native item is genuinely funded");
-        let _failure = settle_package_interface_mismatch(
-            RequestIndex::new(5),
-            BackendId::new("package-mismatch"),
-            &bounded_bare,
-            &claim,
-            &candidate,
-            &mut bounded,
-            &mut bounded_output,
-        )
-        .unwrap_err();
-        let stopped = bounded.visits();
-        let _failure = settle_package_interface_mismatch(
-            RequestIndex::new(6),
-            BackendId::new("package-mismatch"),
-            &bounded_bare,
-            &claim,
-            &candidate,
-            &mut bounded,
-            &mut bounded_output,
-        )
-        .unwrap_err();
-        assert_eq!(bounded.visits(), stopped);
-        assert_eq!(
-            bounded_output.work_units(),
-            1,
-            "neither refused item reaches new output retention"
-        );
+        bounds.cancel().cancel(CancelCause::Requested);
+        let before_output = output.output_bytes();
+        for index in [5, 6] {
+            let refused = settle_package_interface_mismatch_bounded(
+                RequestIndex::new(index),
+                BackendId::new("package-mismatch"),
+                &bare,
+                &claim,
+                &candidate,
+                bounds,
+                storage,
+                &mut output,
+            );
+            assert!(matches!(refused, Err(MismatchSettlementRefusal::Package(
+                PackageMismatchRefusal::Stopped(Stop::Cancelled { cause: CancelCause::Requested })
+            ))));
+            assert_eq!(output.output_bytes(), before_output);
+        }
     }
 }
 

@@ -2,7 +2,7 @@
 //! FR-530, FR-940: the planner declaration of an authenticated composition.
 
 use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
-use filament_exact::{Stop, StorageLease};
+use filament_exact::{Bounds, Stop, StorageBudget, StorageLease};
 use fsl_semantics::check::CompositionRule;
 use ix_trace_rs::implements;
 
@@ -17,6 +17,9 @@ pub enum AdmittedDeclarationRefusal {
     /// Original cyclic, authenticated mismatch or native projection refusal.
     #[error(transparent)]
     Composition(Box<PackageCompositionRefusal>),
+    /// The owning package's state-clause declarations refused projection.
+    #[error("component contract projection failed: {0:?}")]
+    Contract(fsl_package::BareSelectionFailure),
     /// A prepaid declaration output buffer could not reserve storage.
     #[error(transparent)]
     Allocation(#[from] std::collections::TryReserveError),
@@ -40,23 +43,24 @@ fn stopped(stop: Stop) -> AdmittedDeclarationRefusal {
 }
 
 /// Observe the original operation's cancellation and bounds before a step.
-fn poll(budget: &NativeJoinBudget) -> Result<(), AdmittedDeclarationRefusal> {
-    budget.bounds().poll().map_err(stopped)
+fn poll(bounds: &Bounds) -> Result<(), AdmittedDeclarationRefusal> {
+    bounds.poll().map_err(stopped)
 }
 
 /// Lease `bytes` of the declaration's new output from the original storage
 /// owner before they are allocated.
 fn reserve(
-    budget: &NativeJoinBudget,
+    bounds: &Bounds,
+    storage: &StorageBudget,
     bytes: usize,
 ) -> Result<StorageLease, AdmittedDeclarationRefusal> {
-    poll(budget)?;
+    poll(bounds)?;
     let bytes = u64::try_from(bytes).map_err(|_| {
         stopped(Stop::Physical(filament_exact::PhysicalStop::Capacity {
             requested: filament_exact::Needed::Unrepresentable,
         }))
     })?;
-    budget.storage().reserve(bytes).map_err(stopped)
+    storage.reserve(bytes).map_err(stopped)
 }
 
 impl PlannerDeclaration {
@@ -72,7 +76,7 @@ impl PlannerDeclaration {
         budget: &mut NativeJoinBudget,
     ) -> Result<Self, AdmittedDeclarationRefusal> {
         let composition = PackageComposition::from_node(owner, node, budget)?;
-        Self::from_admitted(composition, budget)
+        Self::from_admitted(composition, budget.bounds(), budget.storage())
     }
 
     /// Move authenticated package composition facts into their planner declaration.
@@ -94,9 +98,10 @@ impl PlannerDeclaration {
     /// original operation's stop, or an allocation failure.
     pub fn from_admitted(
         composition: PackageComposition<'_, '_>,
-        budget: &mut NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, AdmittedDeclarationRefusal> {
-        poll(budget)?;
+        poll(bounds)?;
         if composition.rule() != CompositionRule::AssumeGuarantee {
             return Err(AdmittedDeclarationRefusal::NotPlannerLocal(
                 composition.rule().as_str(),
@@ -105,10 +110,10 @@ impl PlannerDeclaration {
         if !composition.cycles().is_empty() {
             return Err(PackageCompositionRefusal::Cyclic.into());
         }
-        let mismatch = composition.interface_mismatch_with_budget(budget)?;
+        let mismatch = composition.interface_mismatch_bounded(bounds, storage)?;
 
         let spelling = composition.rule().as_str();
-        let mut output = reserve(budget, spelling.len())?;
+        let mut output = reserve(bounds, storage, spelling.len())?;
         let mut rule = String::new();
         rule.try_reserve_exact(spelling.len())?;
         rule.push_str(spelling);
@@ -117,7 +122,8 @@ impl PlannerDeclaration {
         let mut slots = Vec::new();
         if count != 0 {
             let lease = reserve(
-                budget,
+                bounds,
+                storage,
                 count.saturating_mul(std::mem::size_of::<super::DerivedSlot>()),
             )?;
             output
@@ -125,7 +131,7 @@ impl PlannerDeclaration {
                 .expect("one storage owner backs the declaration output");
             slots.try_reserve_exact(count)?;
         }
-        let contracts = component_contracts(&composition, budget)?;
+        let contracts = component_contracts(&composition, bounds, storage)?;
         for slot in composition.slots {
             slots.push(slot.derived);
         }
@@ -155,12 +161,12 @@ impl PlannerDeclaration {
 /// The effective operation contracts of each `component-guarantee` slot's
 /// component package, read from the package that owns the slot's clause
 /// (FSpec FR-176 "Shared subject"), observing the original operation's
-/// cancellation before each package read. A package whose state clauses do
-/// not read has no entry.
+/// cancellation before each package read.
 #[implements("FSpec-FR-176-AC-10")]
 fn component_contracts(
     composition: &PackageComposition<'_, '_>,
-    budget: &mut NativeJoinBudget,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<super::declaration::Contracts, AdmittedDeclarationRefusal> {
     use filament_checked::model::observation::Observation;
     use filament_semantic_value::temporal::StateClauseKind;
@@ -172,13 +178,14 @@ fn component_contracts(
         let Some(clause) = slot.guarantee.and_then(|at| composition.clauses.get(at)) else {
             continue;
         };
-        let Ok(declared) = clause
+        let declared = clause
             .owner
-            .state_clause_declarations(budget.bounds(), budget.storage())
-        else {
-            continue;
-        };
-        poll(budget)?;
+            .state_clause_declarations(bounds, storage)
+            .map_err(|failure| match failure.into_stop() {
+                Ok(stop) => stopped(stop),
+                Err(failure) => AdmittedDeclarationRefusal::Contract(failure),
+            })?;
+        poll(bounds)?;
         let read = declared
             .into_iter()
             .filter_map(|clause| match clause.observation {
@@ -278,7 +285,8 @@ mod admitted_declaration_tests {
                 PlannerDeclaration::from_package(&fixture.source, projected.node()).unwrap();
             let package_buffer = projected.package.as_ptr();
             let supply_buffer = projected.supplies.as_ptr();
-            let actual = PlannerDeclaration::from_admitted(projected, &mut budget).unwrap();
+            let actual = PlannerDeclaration::from_admitted(projected, budget.bounds(), budget.storage())
+                .unwrap();
             same_declaration(&actual, &expected);
             assert_eq!(actual.role, ItemRole::Composition);
             assert_eq!(actual.rule.as_deref(), Some("assume-guarantee"));
@@ -333,7 +341,7 @@ mod admitted_declaration_tests {
                 .all(|clause| clause.form.is_none()));
             let source = PlannerDeclaration::from_package(&fixture.source, projected.node());
             let before = budget.storage().live();
-            let actual = PlannerDeclaration::from_admitted(projected, &mut budget);
+            let actual = PlannerDeclaration::from_admitted(projected, budget.bounds(), budget.storage());
             if nonlocal {
                 assert!(matches!(
                     source,
@@ -378,7 +386,10 @@ mod admitted_declaration_tests {
         let mut cancelled = ledger(10_000_000, 10_000_000).with_execution(&bounds, &owner);
         let projected = projection(&bare, &mut setup);
         cancel.cancel(filament_exact::CancelCause::Deadline);
-        let refusal = PlannerDeclaration::from_admitted(projected, &mut cancelled).unwrap_err();
+        let refusal = PlannerDeclaration::from_admitted(
+            projected, cancelled.bounds(), cancelled.storage(),
+        )
+        .unwrap_err();
         let AdmittedDeclarationRefusal::Composition(refusal) = refusal else {
             panic!("the stop is kept as a composition stop");
         };
@@ -402,7 +413,10 @@ mod admitted_declaration_tests {
         // storage stop, never an allocation or member refusal.
         let mut no_room = ledger(10_000_000, 0);
         let projected = projection(&bare, &mut setup);
-        let refusal = PlannerDeclaration::from_admitted(projected, &mut no_room).unwrap_err();
+        let refusal = PlannerDeclaration::from_admitted(
+            projected, no_room.bounds(), no_room.storage(),
+        )
+        .unwrap_err();
         let AdmittedDeclarationRefusal::Composition(refusal) = refusal else {
             panic!("the stop is kept as a composition stop");
         };

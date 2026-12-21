@@ -22,7 +22,6 @@ use std::sync::Arc;
 
 use filament_checked::model::expression::ExpressionRecord;
 use filament_checked::CheckedNode;
-use filament_contract_model::NativeJoinBudget;
 use filament_eval::{
     Admission, BodyFactory, CallFailure, Evaluation, Exec, Progress, Registry, Session,
     SessionLimits, Signature,
@@ -842,14 +841,14 @@ pub(crate) fn retain_compiled_closure(
     checked: &CheckedUnit,
     emitted: EmittedUnit,
     package_name: LibraryName,
-    native: &NativeJoinBudget,
+    exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<CheckedClosureCompilation, AdmittedRefusal> {
     let context = context_of(
         checked.package(),
         &package_name,
         emitted.package(),
-        native.bounds(),
-        native.storage(),
+        exec.bounds(),
+        exec.storage().budget(),
     )?;
     Ok(CheckedClosureCompilation {
         package: emitted,

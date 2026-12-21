@@ -2347,7 +2347,7 @@ pub enum AnalyzeRefusal {
         /// The mismatch independently read from the actual checked declaration.
         original: fsl_replay::planner::InterfaceMismatch,
         /// The original invocation's first unpaid output charge.
-        failure: fsl_foundation::budget::OutputAdmissionFailure,
+        failure: filament_exact::Stop,
     },
     /// The package declaration checker keeps its original owner error and
     /// snapshots the same cumulative ledger's first denial before releasing it.
@@ -2384,7 +2384,7 @@ pub enum AnalyzeRefusal {
         /// The actual executed simulation query part, when present.
         query: Option<fsl_replay_base::proof_result::certificate_locus::QueryPart>,
         /// The original owner's first refusal.
-        failure: fsl_foundation::budget::OutputAdmissionFailure,
+        failure: filament_exact::Stop,
     },
     /// The canonical hyper constructor retained its original native report and refusal.
     #[error("hyper terminal retention refused: {0:?}")]
@@ -2566,7 +2566,7 @@ pub enum AnalyzeRefusal {
         /// The same native result and its original counterexample/certificate.
         original: Box<fsl_replay::HybridSettlement>,
         /// The actual request owner's typed first refusal.
-        failure: fsl_foundation::budget::OutputAdmissionFailure,
+        failure: filament_exact::Stop,
     },
     /// A request owner refused state-graph settlement; the original native instance survives.
     #[error("state-graph admission refused: {refusal}")]
@@ -2990,18 +2990,18 @@ impl AnalyzeRefusal {
             }
             Self::ClosedFormRetention { failure, .. }
             | Self::HybridCertificateRetention { failure, .. }
+            | Self::HybridTerminalRetention { failure, .. }
             | Self::CertificateRetention { failure, .. }
             | Self::CertificationRetention { failure, .. }
+            | Self::ContractTerminalRetention { failure, .. }
+            | Self::InterfaceMismatchRetention { failure, .. }
             | Self::ModelMetadataRetention { failure, .. }
             | Self::RefinementMetadataRetention { failure, .. }
             | Self::ProtocolMetadataRetention { failure, .. }
             | Self::ZoneValueRetention { failure, .. }
             | Self::GraphValueRetention { failure, .. } => stopped_retention_document(operation, failure),
             Self::ProviderOutputAdmission(failure)
-            | Self::InterfaceMismatchRetention { failure, .. }
             | Self::ContractOutputAdmission(failure)
-            | Self::ContractTerminalRetention { failure, .. }
-            | Self::HybridTerminalRetention { failure, .. }
             | Self::TaskProofRetention { failure, .. }
             | Self::GraphStopRetention { failure, .. } => {
                 output_retention_document(operation, failure)
@@ -6541,6 +6541,7 @@ fn run(
             settled.remove(&index),
             cancel,
             engine,
+            exec,
             output_admission,
         )?,
     };

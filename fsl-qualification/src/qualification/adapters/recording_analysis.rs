@@ -157,6 +157,7 @@ fn read_failure(error: OutcomeReadError) -> Failure {
         cause: Some(cause.as_str()),
         pointer,
         message,
+        stopped: None,
     }
 }
 

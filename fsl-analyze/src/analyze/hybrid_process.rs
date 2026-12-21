@@ -81,7 +81,6 @@ pub(super) enum ProcessPackages<'a> {
     Selected {
         claim: &'a fsl_package::SelectedHybrid,
         dependencies: &'a [fsl_package::DependencyArtifact],
-        budget: &'a mut filament_contract_model::NativeJoinBudget,
     },
 }
 
@@ -150,6 +149,7 @@ pub(super) fn answer(
 pub(super) fn compose(
     call: &ProcessCall<'_>,
     packages: ProcessPackages<'_>,
+    exec: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<HybridProcessRequest, fsl_replay::HybridProcessRequestRefusal> {
     use fsl_replay::HybridProcessRequestRefusal as Failure;
     let node = match &packages {
@@ -178,7 +178,7 @@ pub(super) fn compose(
     let mut context = HybridProcessPackageContext::new();
     context.support_feature(SUPPORTED_FEATURE);
     match packages {
-        ProcessPackages::Selected { claim, dependencies, budget } => HybridProcessRequest::compose_selected(
+        ProcessPackages::Selected { claim, dependencies } => HybridProcessRequest::compose_selected(
             call.package,
             &mut context,
             call.deadline_ms,
@@ -186,7 +186,8 @@ pub(super) fn compose(
             call.manifest,
             dependencies,
             claim,
-            budget,
+            exec.bounds(),
+            exec.builder(),
         ),
         ProcessPackages::Source(dependencies) => {
             for dependency in &dependencies {

@@ -16,10 +16,7 @@ use fsl_analyze::monitor_root::{
     AdmittedPlanAuthority, PlanAuthorityValidationCaps, PlanRootRefusal,
 };
 use fsl_replay::{spine::SpineLimits, Cancel};
-use fsl_semantics::{
-    library::LibraryName,
-    model::normalize::ModelRefusal,
-};
+use fsl_semantics::{library::LibraryName, model::normalize::ModelRefusal};
 use ix_trace_rs::implements;
 
 use super::super::Expected;
@@ -276,13 +273,13 @@ pub(super) fn with_settlement<R>(
             Err(failure) => settle(Err(failure), None, Some(storage)),
             Ok(native) => {
                 let projected = panic_to_tool(|| {
-                    super::runtime_authority_observation::observe(&native).map(|actual| {
-                        Execution {
+                    super::runtime_authority_observation::observe(&native, bounds, storage).map(
+                        |actual| Execution {
                             actual,
                             bytes: None,
                             partition: Partition::Result,
-                        }
-                    })
+                        },
+                    )
                 });
                 let report = settle(projected, Some(&native), Some(storage));
                 drop(native);

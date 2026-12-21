@@ -1354,7 +1354,6 @@ fn with_package_settlement<R>(
         !binding.initial.is_empty() && is_invariant(claim)
     });
     let (_, admitted_routes) = negotiated_routes(&negotiated, &unrouted_items, engines);
-    let hybrid_process_budget = reference_budget.clone();
     let operation_contract_type_aliases = if negotiated
         .iter()
         .any(|item| item.item.kind == Capability::OperationContract)
@@ -1443,7 +1442,6 @@ fn with_package_settlement<R>(
                     package_bytes,
                     wire,
                     supply,
-                    &hybrid_process_budget,
                     item,
                     engines,
                     limits,
