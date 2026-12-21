@@ -1724,7 +1724,10 @@ mod tests {
         use fsl_foundation::budget::{
             OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits,
         };
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits { output_bytes: 5 });
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: u64::MAX,
+            output_bytes: 5,
+        });
         owner.admit_output_bytes(4).unwrap();
         let failure = owner.admit_output_bytes(2).unwrap_err();
         let cause = super::super::analyze::analyze_document_cause(
@@ -2068,22 +2071,41 @@ mod tests {
     #[trace("TC-452", "FR-100-AC-9")]
     fn refused_foreign_reference_renders_record_and_exits_20() {
         use fsl_replay::spine::CallRefusal;
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
         let root = |name: &str| {
-            filament_exact::NodeKey::new(
-                "pkg",
+            filament_exact::NodeKey::construct(
+                "pkg".to_owned(),
                 vec![filament_exact::PathSegment::Text(name.to_owned())],
                 0,
+                fixture.bounds(),
+                fixture.storage(),
             )
-            .expect("a fixture root type key is well formed")
+            .expect("a bounded fixture root type key is well formed")
         };
-        let (required, supplied) = (root("first"), root("second"));
-        let record = fsl_foundation::diagnostic::kernel_refusal_record(
-            &filament_exact::Refusal::ForeignReference {
-                required: filament_exact::UniverseId::new(required.clone()),
-                supplied: filament_exact::UniverseId::new(supplied.clone()),
-            },
-            None,
+        let (required_key, supplied_key) = (root("first"), root("second"));
+        let required = filament_exact::UniverseId::construct(
+            required_key.clone(),
+            fixture.bounds(),
+            fixture.storage(),
         )
+        .expect("the required universe is bounded");
+        let supplied = filament_exact::UniverseId::construct(
+            supplied_key.clone(),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the supplied universe is bounded");
+        let refusal = filament_exact::Refusal::ForeignReference { required, supplied };
+        let spelling = fsl_foundation::diagnostic::Spelling::new(
+            fixture.bounds(),
+            fixture.storage(),
+        );
+        let record = fsl_foundation::diagnostic::kernel_refusal_record(
+            &refusal,
+            None,
+            &spelling,
+        )
+        .expect("foreign_reference is spellable within fixture bounds")
         .expect("foreign_reference has a code");
         let result = render(CallOutcome::Refused(CallRefusal::Record {
             code: record.code(),
@@ -2099,8 +2121,8 @@ mod tests {
                 "code": "foreign_reference",
                 "cause": "foreign-universe",
                 "fields": {
-                    "required": required.to_string(),
-                    "supplied": supplied.to_string(),
+                    "required": required_key.to_string(),
+                    "supplied": supplied_key.to_string(),
                 },
             })
         );
@@ -2195,8 +2217,10 @@ mod tests {
     #[test]
     #[trace("FR-090-AC-27")]
     fn family_incomplete_source_call_renders_owned_snapshot() {
-        let observation_limits =
-            fsl_foundation::budget::OutputAdmissionLimits { output_bytes: 4096 };
+        let observation_limits = fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: u64::MAX,
+            output_bytes: 4096,
+        };
         let owner = fsl_foundation::budget::OutputAdmission::new(observation_limits);
         #[derive(Debug)]
         struct DynamicFields;
