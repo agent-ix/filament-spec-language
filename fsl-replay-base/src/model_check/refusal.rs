@@ -183,7 +183,7 @@ pub enum ModelCheckRefusal {
         /// The original stop, with its untouched native cause and limit.
         original: Box<crate::proof_result::state_graph_record::RunEnd>,
         /// The actual originating request admission refusal.
-        failure: fsl_foundation::budget::OutputAdmissionFailure,
+        failure: filament_exact::Stop,
     },
     /// A state the check reached cannot be observed, so its `holds` atoms
     /// have no reading (QSL-1039).

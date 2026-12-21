@@ -276,9 +276,7 @@ impl ReplayRefusal {
         &self,
     ) -> Option<&fsl_foundation::budget::OutputAdmissionFailure> {
         match self {
-            Self::OutputAdmission(failure) | Self::CertificateRetention { failure, .. } => {
-                Some(failure)
-            }
+            Self::OutputAdmission(failure) => Some(failure),
             Self::RuntimeValuePathComparison(
                 fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure::Admission(
                     failure,
@@ -380,7 +378,7 @@ impl ReplayRefusal {
             }
             Self::ValueMaterialization(failure) => stop_catalog(failure).0,
             Self::WitnessCodec(error) => error.catalog().0,
-            Self::CertificateRetention { failure, .. } => output_admission_catalog(failure).0,
+            Self::CertificateRetention { failure, .. } => stop_catalog(failure).0,
             Self::OutputAdmission(failure) => output_admission_catalog(failure).0,
             Self::ReplayMaterializationHostAllocationFailed { .. } => {
                 replay_materialization_catalog(ReplayMaterializationFailure::HostAllocation).0
@@ -688,7 +686,7 @@ impl ReplayRefusal {
             }
             Self::ValueMaterialization(failure) => Some(stop_catalog(failure).1),
             Self::WitnessCodec(error) => Some(error.catalog().1),
-            Self::CertificateRetention { failure, .. } => Some(output_admission_catalog(failure).1),
+            Self::CertificateRetention { failure, .. } => Some(stop_catalog(failure).1),
             Self::OutputAdmission(failure) => Some(output_admission_catalog(failure).1),
             Self::ReplayMaterializationHostAllocationFailed { .. } => {
                 Some(replay_materialization_catalog(ReplayMaterializationFailure::HostAllocation).1)

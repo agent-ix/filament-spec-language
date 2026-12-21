@@ -110,12 +110,7 @@ fn no_other_outcome_is_a_missing_fairness_premise() {
         )),
         None
     );
-    let mut owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 64,
-            output_bytes: 4096,
-        },
-    );
+    let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Retained, 4096);
     let outcome = TemporalOutcome::FamilyIncomplete(Box::new(
         fsl_foundation::semantic_incomplete::SemanticIncomplete {
             code: "semantic_incomplete".to_owned(),
@@ -126,16 +121,16 @@ fn no_other_outcome_is_a_missing_fairness_premise() {
             source: None,
         },
     ))
-    .try_share_family(&mut owner)
+    .try_share_family(crate::test_support::fixture_bounds(), &storage)
     .expect("one admitted original family cause");
-    let used = owner.output_bytes();
+    let used = storage.live();
     assert!(matches!(
         outcome,
         TemporalOutcome::FamilyIncompleteShared(_)
     ));
     assert_eq!(UnavailabilityCause::from_temporal_outcome(&outcome), None);
     assert_eq!(
-        owner.output_bytes(),
+        storage.live(),
         used,
         "pure classification does not project or copy the source"
     );

@@ -4,8 +4,8 @@
 use filament_checked::key::DeclarationKey;
 use filament_contract_model::{
     CheckedNodeId, CheckedNodeOwner, CheckedNodePathSegment, CheckedPackageV2,
-    ExactTypeProjectionError, NativeJoinBudget, SelectedExactDeclarationForm,
-    SelectedExactDeclarationRow, SelectedExactIdentities, SelectedExactIdentity,
+    ExactTypeProjectionError, SelectedExactDeclarationForm,
+    SelectedExactDeclarationRow, SelectedExactFieldRow, SelectedExactIdentities, SelectedExactIdentity,
 };
 use filament_exact::{EffectiveId, StorageLease};
 use fsl_semantics::model::domain_package::DomainPackageRecord;
@@ -184,16 +184,6 @@ trait CatalogBudget {
     ) -> Result<Option<StorageLease>, ReferenceCatalogError>;
 }
 
-impl CatalogBudget for NativeJoinBudget {
-    fn charge(
-        &mut self,
-        kind: NativeChargeKind,
-        amount: u128,
-    ) -> Result<Option<StorageLease>, ReferenceCatalogError> {
-        admit(self.bounds(), self.storage(), kind, amount)
-    }
-}
-
 struct CoreCatalogBudget<'b> {
     bounds: &'b filament_exact::Bounds,
     storage: &'b filament_exact::StorageBudget,
@@ -246,6 +236,36 @@ fn reserve(
 
 fn work(budget: &mut dyn CatalogBudget, amount: u64) -> Result<(), ReferenceCatalogError> {
     budget.charge(NativeChargeKind::Work, u128::from(amount)).map(drop)
+}
+
+fn join_catalog_rows<'a>(
+    package: &CheckedPackageV2,
+    declarations: impl Iterator<Item = &'a SelectedExactDeclarationRow>,
+    fields: impl Iterator<Item = &'a SelectedExactFieldRow>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<SelectedExactIdentities, ReferenceCatalogError> {
+    use filament_contract_model::ExactTypeProjectionBoundedError;
+    use fsl_semantics::model::intake::{
+        selected_exact_declaration_row_matches_node, selected_exact_field_row_matches_node,
+    };
+
+    let nodes = &package.resolved_graph().nodes;
+    SelectedExactIdentities::from_stage_rows_bounded(
+        package,
+        declarations
+            .filter(|row| nodes.iter().any(|node| selected_exact_declaration_row_matches_node(row, node)))
+            .cloned(),
+        fields
+            .filter(|row| nodes.iter().any(|node| selected_exact_field_row_matches_node(row, node)))
+            .cloned(),
+        bounds,
+        storage,
+    )
+    .map_err(|error| match error {
+        ExactTypeProjectionBoundedError::Refused(error) => ReferenceCatalogError::Projection(error),
+        ExactTypeProjectionBoundedError::Stopped(stop) => ReferenceCatalogError::Denied(stop),
+    })
 }
 
 fn text_equal(
@@ -322,7 +342,7 @@ fn admitted_source_row(
     bare: &BarePackage<'_>,
     row: &SelectedExactDeclarationRow,
     owner: &mut dyn CatalogBudget,
-    core: &mut NativeJoinBudget,
+    core: &mut CoreCatalogBudget<'_>,
 ) -> Result<bool, ReferenceCatalogError> {
     let Ok((supply, _)) = bare.witness() else {
         return Ok(false);
@@ -532,8 +552,10 @@ impl<'a> ReferenceCatalog<'a> {
     pub fn from_checked_model(
         source: &'a CheckedPackage,
         model: &'a StateModel,
-        budget: &mut NativeJoinBudget,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Self, ReferenceCatalogError> {
+        let budget = &mut CoreCatalogBudget { bounds, storage };
         let owners = model
             .normalized_models()
             .ok_or(ReferenceCatalogError::ForeignModel)?;
@@ -622,12 +644,14 @@ impl<'a> ReferenceCatalog<'a> {
     pub fn from_admitted_model(
         package: &'a CheckedPackageV2,
         model: &'a StateModel,
-        budget: &mut NativeJoinBudget,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Self, ReferenceCatalogError> {
         let owners = model
             .normalized_models()
             .ok_or(ReferenceCatalogError::ForeignModel)?;
-        Self::from_admitted_call(package, owners, budget)?.bind_runtime(model, budget)
+        Self::from_admitted_call(package, owners, bounds, storage)?
+            .bind_runtime(model, &mut CoreCatalogBudget { bounds, storage })
     }
 
     /// Join model references including the source objects authenticated by
@@ -640,12 +664,14 @@ impl<'a> ReferenceCatalog<'a> {
     pub fn from_bare_model(
         package: &BarePackage<'a>,
         model: &'a StateModel,
-        budget: &mut NativeJoinBudget,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Self, ReferenceCatalogError> {
         let owners = model
             .normalized_models()
             .ok_or(ReferenceCatalogError::ForeignModel)?;
-        let mut catalog = Self::from_admitted_call(package.package(), owners, budget)?;
+        let mut catalog = Self::from_admitted_call(package.package(), owners, bounds, storage)?;
+        let budget = &mut CoreCatalogBudget { bounds, storage };
         if package
             .witness()
             .is_ok_and(|(supply, _)| !supply.identities.source_objects().is_empty())
@@ -664,11 +690,11 @@ impl<'a> ReferenceCatalog<'a> {
     fn join_source_rows(
         owners: &'a [fsl_semantics::model::intake::NormalizedModel],
         declarations: &mut Retained<'a>,
-        core: &mut NativeJoinBudget,
+        core: &mut CoreCatalogBudget<'_>,
         mut admitted: impl FnMut(
             &SelectedExactDeclarationRow,
             &mut dyn CatalogBudget,
-            &mut NativeJoinBudget,
+            &mut CoreCatalogBudget<'_>,
         ) -> Result<bool, ReferenceCatalogError>,
     ) -> Result<(), ReferenceCatalogError> {
         for owner in owners {
@@ -706,7 +732,7 @@ impl<'a> ReferenceCatalog<'a> {
     fn bind_runtime(
         mut self,
         model: &'a StateModel,
-        budget: &mut NativeJoinBudget,
+        budget: &mut CoreCatalogBudget<'_>,
     ) -> Result<Self, ReferenceCatalogError> {
         let mut keep = 0;
         for index in 0..self.declarations.items.len() {
@@ -772,9 +798,11 @@ impl<'a> ReferenceCatalog<'a> {
     pub fn from_admitted_call(
         package: &'a CheckedPackageV2,
         models: &'a [fsl_semantics::model::intake::NormalizedModel],
-        budget: &mut NativeJoinBudget,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Self, ReferenceCatalogError> {
         for model in models {
+            bounds.poll().map_err(ReferenceCatalogError::Denied)?;
             let rows = model
                 .exact_declaration_rows()
                 .len()
@@ -786,31 +814,12 @@ impl<'a> ReferenceCatalog<'a> {
                 )
                 .map_err(ReferenceCatalogError::Normalization)?;
         }
-        let identities = SelectedExactIdentities::from_stage_rows(
+        let identities = join_catalog_rows(
             package,
-            models
-                .iter()
-                .flat_map(|model| model.exact_declaration_rows())
-                .filter(|row| {
-                    package.resolved_graph().nodes.iter().any(|node| {
-                        fsl_semantics::model::intake::selected_exact_declaration_row_matches_node(
-                            row, node,
-                        )
-                    })
-                })
-                .cloned(),
-            models
-                .iter()
-                .flat_map(|model| model.exact_field_rows())
-                .filter(|row| {
-                    package.resolved_graph().nodes.iter().any(|node| {
-                        fsl_semantics::model::intake::selected_exact_field_row_matches_node(
-                            row, node,
-                        )
-                    })
-                })
-                .cloned(),
-            budget,
+            models.iter().flat_map(|model| model.exact_declaration_rows()),
+            models.iter().flat_map(|model| model.exact_field_rows()),
+            bounds,
+            storage,
         )?;
         let mut declarations = Retained::default();
         for admitted in identities.declaration_rows() {
@@ -818,6 +827,7 @@ impl<'a> ReferenceCatalog<'a> {
             for model in models {
                 let mut owner = SnapshotCatalogBudget(model);
                 for row in model.exact_declaration_rows() {
+                    bounds.poll().map_err(ReferenceCatalogError::Denied)?;
                     work(&mut owner, 1)?;
                     if row.form != SelectedExactDeclarationForm::ObjectType
                         || !object_node_equal(
@@ -932,14 +942,14 @@ impl<'a> ReferenceCatalog<'a> {
     pub fn from_source(
         read: &'a AdmittedPackageRead<'_>,
         model: &'a StateModel,
-        budget: &mut NativeJoinBudget,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Self, ReferenceCatalogError> {
         let source = read.source();
-        source
-            .selected_rows()
-            .exact_identities(read.admitted(), budget)?;
+        let rows = source.selected_rows();
+        join_catalog_rows(read.admitted(), rows.declarations().iter(), rows.fields().iter(), bounds, storage)?;
         if model.normalized_models().is_some() {
-            let mut catalog = Self::from_checked_model(read.source(), model, budget)?;
+            let mut catalog = Self::from_checked_model(read.source(), model, bounds, storage)?;
             catalog.package = Some(read.admitted());
             return Ok(catalog);
         }
@@ -948,7 +958,7 @@ impl<'a> ReferenceCatalog<'a> {
             Some(read.source()),
             model,
             source.selected_rows().declarations(),
-            budget,
+            &mut CoreCatalogBudget { bounds, storage },
         )
     }
 
@@ -961,18 +971,22 @@ impl<'a> ReferenceCatalog<'a> {
         package: &'a CheckedPackageV2,
         models: &'a SelectedModels,
         model: &'a StateModel,
-        budget: &mut NativeJoinBudget,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Self, ReferenceCatalogError> {
-        models.exact_identities(package, budget)?;
+        join_catalog_rows(
+            package, models.exact_declaration_rows().iter(), models.exact_field_rows().iter(),
+            bounds, storage,
+        )?;
         if model.normalized_models().is_some() {
-            return Self::from_admitted_model(package, model, budget);
+            return Self::from_admitted_model(package, model, bounds, storage);
         }
         Self::join(
             package,
             None,
             model,
             models.exact_declaration_rows(),
-            budget,
+            &mut CoreCatalogBudget { bounds, storage },
         )
     }
 
@@ -981,7 +995,7 @@ impl<'a> ReferenceCatalog<'a> {
         source: Option<&'a CheckedPackage>,
         model: &'a StateModel,
         rows: &'a [SelectedExactDeclarationRow],
-        budget: &mut NativeJoinBudget,
+        budget: &mut CoreCatalogBudget<'_>,
     ) -> Result<Self, ReferenceCatalogError> {
         let mut declarations = Retained::default();
         for row in rows {

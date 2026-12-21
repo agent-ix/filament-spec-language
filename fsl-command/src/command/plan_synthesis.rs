@@ -218,7 +218,7 @@ pub(super) fn run(
                 )
             })?,
         };
-        let mut output_owner = super::package_run::output_owner(output_bytes);
+        let mut output_owner = super::package_run::output_owner();
         let value =
             effective_limits(RunRoute::PlanSynthesis, RequestLimits::default(), overrides)?.value;
         return run_hybrid_plan(
@@ -236,6 +236,7 @@ pub(super) fn run(
             &request,
             deadline,
             &mut output_owner,
+            output_bytes,
         );
     }
     let lengths = lengths(checked).map_err(super::synthesis::after_package_read)?;
@@ -427,13 +428,17 @@ pub(super) fn run(
         objective: &objective,
         limits: &request.limits,
     };
+    let output_storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        emit_output_bytes,
+    );
     let document = plan_request::plan_outcome(
         header,
         &mut result,
         rendered.as_ref(),
-        Some(&mut super::package_run::output_owner(emit_output_bytes)),
+        Some(&mut super::package_run::output_owner()),
         intake.bounds(),
-        intake.storage(),
+        &output_storage,
     )
     .map_err(plan_failure)?;
     Ok((plan_request::exit_code(result.status), document))
@@ -462,11 +467,10 @@ pub(super) fn run_package(
     claim: &filament_contract_model::ClaimNameRow,
     member: &Json,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
-    mut budget: filament_contract_model::NativeJoinBudget,
+    budget: filament_contract_model::NativeJoinBudget,
     intake: &mut Intake<'_>,
     overrides: &super::RequestOverrides<'_>,
     cancel: &Cancel,
-    mut ctx: &mut EvalContext<'_>,
     #[cfg(feature = "test-support")] plan_fault: Option<&fsl_analyze::plan_search::PlanFault>,
 ) -> super::Result<(u8, Json)> {
     use fsl_analyze::plan_adapter::{
@@ -547,11 +551,12 @@ pub(super) fn run_package(
     let mut ctx =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let (mut result, rendered, objective) = {
-        let owner = PackageModelInput::of_with_native_budget(
+        let owner = PackageModelInput::of_bounded(
             bare,
             packages,
             effective.spine.model,
-            &mut budget,
+            ctx.bounds(),
+            budget.storage(),
         )
         .map_err(|original| {
             super::analyze::package_input_refusal(original, package, |stop| {
@@ -697,6 +702,10 @@ pub(super) fn run_package(
         })?;
         (result, rendered, objective)
     };
+    let output_storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        emit_output_bytes,
+    );
     let document = plan_request::plan_outcome(
         OutcomeHeader {
             package,
@@ -706,9 +715,9 @@ pub(super) fn run_package(
         },
         &mut result,
         rendered.as_ref(),
-        Some(&mut super::package_run::output_owner(emit_output_bytes)),
+        Some(&mut super::package_run::output_owner()),
         ctx.bounds(),
-        ctx.builder(),
+        &output_storage,
     )
     .map_err(plan_failure)?;
     Ok((plan_request::exit_code(result.status), document))
@@ -747,6 +756,7 @@ fn run_hybrid_plan(
     request: &PlanRequest,
     deadline: &RouteDeadline<'_>,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    output_bytes: u64,
 ) -> super::Result<(u8, Json)> {
     let HybridPlanContext {
         package_name,
@@ -865,13 +875,17 @@ fn run_hybrid_plan(
             } else {
                 Some(output_owner)
             };
+            let output_storage = filament_exact::StorageBudget::new(
+                filament_exact::StorageClass::Builder,
+                output_bytes,
+            );
             let outcome = plan_request::plan_outcome(
                 header,
                 &mut result,
                 rendered.as_ref(),
                 output_admission,
                 ctx.bounds(),
-                ctx.builder(),
+                &output_storage,
             )
             .map_err(plan_failure)?;
             Ok((plan_request::exit_code(result.status), outcome))
@@ -1197,7 +1211,7 @@ fn render<'a, T: fsl_eval::value::PlanTerms<'a>>(
                 .zip(step.arguments())
                 .map(|((name, _), text)| {
                     let value = rendered_argument(text)?;
-                    Ok::<(String, Json), PlanRenderError>((name.clone(), value))
+                    Ok((name.clone(), value))
                 })
                 .collect::<Result<_, PlanRenderError>>()?;
             let delay = rules

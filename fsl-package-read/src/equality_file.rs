@@ -16,7 +16,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use filament_contract_model::{
-    AdmittedEqualityReadError, CheckedNodeId, CheckedNodeOwner, CheckedOccurrence,
+    AdmittedEqualityBoundedReadError, CheckedNodeId, CheckedNodeOwner, CheckedOccurrence,
     CheckedPackageV2, CheckedRational, CheckedSourceMapEntry, EqualityDimensionRole,
     EqualityFactWitness, EqualityOperandTypeRole, EqualityUnitRole, LeasedEqualityDecision,
     SelectedEqualityApplicationRow, SelectedEqualityFactRow, SelectedSourceUnitRow,
@@ -90,11 +90,11 @@ pub enum EqualityWitnessRefusal {
     Foreign,
 }
 
-/// Failure while admitting one equality decision under the entry budget.
+/// Failure while admitting one equality decision under the route's bounds.
 #[cfg(not(feature = "test-support"))]
 pub(crate) enum EqualityDecisionFailure {
     Witness(EqualityWitnessRefusal),
-    Exhausted(Box<AdmittedEqualityReadError>),
+    Stopped(filament_exact::Stop),
 }
 
 /// Test-support view of an equality decision admission failure.
@@ -102,7 +102,7 @@ pub(crate) enum EqualityDecisionFailure {
 #[doc(hidden)]
 pub enum EqualityDecisionFailure {
     Witness(EqualityWitnessRefusal),
-    Exhausted(Box<AdmittedEqualityReadError>),
+    Stopped(filament_exact::Stop),
 }
 
 // ---- the ordered JSON tree ------------------------------------------------
@@ -1822,7 +1822,7 @@ impl ReadEqualityRows {
     }
 
     /// The admitted equality decision of `application`, read through IR's
-    /// `admitted_equality` from these rows (FR-533 "Equality slots").
+    /// `admitted_equality_bounded` from these rows (FR-533 "Equality slots").
     ///
     /// # Errors
     ///
@@ -1833,43 +1833,44 @@ impl ReadEqualityRows {
         &self,
         package: &CheckedPackageV2,
         application: &CheckedNodeId,
-        budget: &mut filament_contract_model::NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<
         LeasedEqualityDecision,
         EqualityDecisionFailure,
     > {
+        bounds.poll().map_err(EqualityDecisionFailure::Stopped)?;
         if self.package != package.name() {
             return Err(EqualityDecisionFailure::Witness(
                 EqualityWitnessRefusal::Foreign,
             ));
         }
-        let row = self
-            .applications
-            .iter()
-            .find(|row| &row.application == application)
-            .ok_or(EqualityDecisionFailure::Witness(
-                EqualityWitnessRefusal::Unknown,
-            ))?;
+        let mut occurrence = None;
+        for row in &self.applications {
+            bounds.poll().map_err(EqualityDecisionFailure::Stopped)?;
+            if &row.application == application {
+                occurrence = Some(&row.occurrence);
+                break;
+            }
+        }
+        let occurrence = occurrence.ok_or(EqualityDecisionFailure::Witness(
+            EqualityWitnessRefusal::Unknown,
+        ))?;
         package
-            .admitted_equality(
+            .admitted_equality_bounded(
                 application,
-                &row.occurrence,
+                occurrence,
                 &self.applications,
                 &self.facts,
                 &self.source_units,
-                budget,
+                bounds,
+                storage,
             )
-            .map_err(|error: AdmittedEqualityReadError| {
-                if matches!(
-                    error.code,
-                    filament_contract_model::AdmittedEqualityReadErrorCode::WorkLimit
-                        | filament_contract_model::AdmittedEqualityReadErrorCode::Stopped
-                ) || error.stop.is_some()
-                {
-                    EqualityDecisionFailure::Exhausted(Box::new(error))
-                } else {
+            .map_err(|error| match error {
+                AdmittedEqualityBoundedReadError::Stopped(stop) =>
+                    EqualityDecisionFailure::Stopped(stop),
+                AdmittedEqualityBoundedReadError::Refused(_) =>
                     EqualityDecisionFailure::Witness(EqualityWitnessRefusal::Unknown)
-                }
             })
     }
 
@@ -1878,12 +1879,13 @@ impl ReadEqualityRows {
         &self,
         package: &CheckedPackageV2,
         application: &CheckedNodeId,
-        budget: &mut filament_contract_model::NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<
         LeasedEqualityDecision,
         EqualityDecisionFailure,
     > {
-        self.decision_impl(package, application, budget)
+        self.decision_impl(package, application, bounds, storage)
     }
 
     #[cfg(feature = "test-support")]
@@ -1892,12 +1894,13 @@ impl ReadEqualityRows {
         &self,
         package: &CheckedPackageV2,
         application: &CheckedNodeId,
-        budget: &mut filament_contract_model::NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<
         LeasedEqualityDecision,
         EqualityDecisionFailure,
     > {
-        self.decision_impl(package, application, budget)
+        self.decision_impl(package, application, bounds, storage)
     }
 
     /// Whether these rows were produced for `package` (FR-531-AC-16).

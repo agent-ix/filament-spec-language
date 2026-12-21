@@ -2,7 +2,7 @@
 //! Consuming terminal projection of the closed-form checker's own claim.
 
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
+use filament_exact::{Bounds, Stop, StorageBudget};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay_base::proof_result::closed_form_outcome::ClosedFormOutcome;
 use fsl_replay_base::proof_result::TerminalValue;
@@ -18,7 +18,7 @@ pub enum ClosedFormTerminalRefusal {
     /// This settlement belongs to a different checked occurrence.
     ForeignClaim(ClosedFormSettlement),
     /// The original output owner refused retention of the stopped source.
-    Retention(ClosedFormSettlement, OutputAdmissionFailure),
+    Retention(ClosedFormSettlement, Stop),
 }
 
 /// Bind the checker's own occurrence before moving its verdict into native
@@ -42,12 +42,13 @@ pub fn closed_form_terminal(
     backend: BackendId,
     expected: &OccurrenceKey,
     settlement: ClosedFormSettlement,
-    owner: &mut OutputAdmission,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<(TerminalRecord, ClosedFormOutcome), ClosedFormTerminalRefusal> {
     if settlement.claim() != expected {
         return Err(ClosedFormTerminalRefusal::ForeignClaim(settlement));
     }
-    let (value, outcome, _) = settlement.into_retained_parts(owner)
+    let (value, outcome, _) = settlement.into_retained_parts(bounds, storage)
         .map_err(|(original, failure)| ClosedFormTerminalRefusal::Retention(original, failure))?;
     let record = if matches!(value.native_value(), TerminalValue::Refuted) {
         refuted_record(index, backend, None)

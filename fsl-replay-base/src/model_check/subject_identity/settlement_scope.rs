@@ -6,7 +6,7 @@ use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{Bounds, Integer, NodeKey, NodePathIter, Stop, StorageBudget};
+use filament_exact::{Bounds, Integer, NodeKey, NodePathIter, Stop, StorageBudget, StorageLease};
 use fsl_foundation::bound::{DomainKind, FiniteBound, ProofBound};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_foundation::node_wire::{project_node_key, NodeIdentitySink};
@@ -17,7 +17,7 @@ use super::{Bound, DomainKey, SubjectIdentity};
 /// Why settlement metadata could not be projected.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ScopeProjectionError {
-    /// The caller's output owner refused the work or the retained bytes.
+    /// The caller's output owner refused another projected node.
     Policy(OutputAdmissionFailure),
     /// The allocator refused an admitted reservation of `requested` bytes.
     Allocation {
@@ -29,7 +29,7 @@ pub enum ScopeProjectionError {
         /// The bytes that could not be represented.
         requested: usize,
     },
-    /// The kernel stopped an integer spelling under the caller's bounds.
+    /// The kernel stopped projection under the caller's bounds or storage owner.
     Stopped(Stop),
 }
 
@@ -61,6 +61,7 @@ impl SubjectIdentity {
                 owner,
                 bounds,
                 storage,
+                held: storage.reserve(0).map_err(Error::Stopped)?,
             },
         )
     }
@@ -91,6 +92,7 @@ pub fn project_settlement_scope(
             owner,
             bounds,
             storage,
+            held: storage.reserve(0).map_err(Error::Stopped)?,
         },
     )
 }
@@ -180,12 +182,16 @@ struct Projection<'a> {
     owner: &'a mut OutputAdmission,
     bounds: &'a Bounds,
     storage: &'a StorageBudget,
+    held: StorageLease,
 }
 
 impl Projection<'_> {
     #[implements("FR-1051-AC-43")]
     fn reserve<T>(&mut self, values: &mut Vec<T>, additional: usize) -> Result<(), Error> {
-        self.owner.admit_work(1).map_err(Error::Policy)?;
+        self.bounds.poll().map_err(Error::Stopped)?;
+        if values.capacity().saturating_sub(values.len()) >= additional {
+            return Ok(());
+        }
         let requested = values
             .len()
             .checked_add(additional)
@@ -193,9 +199,7 @@ impl Projection<'_> {
             .ok_or(Error::Capacity {
                 requested: usize::MAX,
             })?;
-        self.owner
-            .admit_output_materialization(requested)
-            .map_err(Error::Policy)?;
+        self.reserve_storage(requested)?;
         values
             .try_reserve_exact(additional)
             .map_err(|_| Error::Allocation { requested })
@@ -203,6 +207,7 @@ impl Projection<'_> {
 
     #[implements("FR-1051-AC-43")]
     fn array(&mut self, length: usize) -> Result<Vec<Value>, Error> {
+        self.owner.admit_projected_nodes(1).map_err(Error::Policy)?;
         let mut values = Vec::new();
         self.reserve(&mut values, length)?;
         Ok(values)
@@ -210,12 +215,9 @@ impl Projection<'_> {
 
     #[implements("FR-1051-AC-43")]
     fn text(&mut self, text: &str) -> Result<Value, Error> {
-        self.owner
-            .admit_work(u64::try_from(text.len()).unwrap_or(u64::MAX))
-            .map_err(Error::Policy)?;
-        self.owner
-            .admit_output_materialization(text.len())
-            .map_err(Error::Policy)?;
+        self.bounds.poll().map_err(Error::Stopped)?;
+        self.owner.admit_projected_nodes(1).map_err(Error::Policy)?;
+        self.reserve_storage(text.len())?;
         let mut owned = String::new();
         owned
             .try_reserve_exact(text.len())
@@ -229,7 +231,6 @@ impl Projection<'_> {
     #[implements("FR-1051-AC-43")]
     fn unsigned(&mut self, value: u64) -> Result<Value, Error> {
         // Twenty digits hold every u64 without an intermediate allocation.
-        self.owner.admit_work(20).map_err(Error::Policy)?;
         let mut bytes = [0_u8; 20];
         let mut at = bytes.len();
         let mut remaining = value;
@@ -242,6 +243,12 @@ impl Projection<'_> {
             }
         }
         self.text(std::str::from_utf8(&bytes[at..]).expect("decimal digits are UTF-8"))
+    }
+
+    fn reserve_storage(&mut self, requested: usize) -> Result<(), Error> {
+        let requested = self.held.bytes().checked_add(filament_exact::length_amount(requested))
+            .ok_or(Error::Capacity { requested: usize::MAX })?;
+        self.held.resize(requested).map_err(Error::Stopped)
     }
 
     #[implements("FR-1051-AC-43")]
@@ -371,8 +378,7 @@ impl NodeIdentitySink for NodeProjection<'_, '_> {
     type Error = Error;
     #[implements("FR-1051-AC-43")]
     fn visit(&mut self) -> Result<(), Error> {
-        self.output.bounds.poll().map_err(Error::Stopped)?;
-        self.output.owner.admit_work(1).map_err(Error::Policy)
+        self.output.bounds.poll().map_err(Error::Stopped)
     }
     #[implements("FR-1051-AC-43")]
     fn begin_object(&mut self) -> Result<(), Error> {
@@ -393,6 +399,7 @@ impl NodeIdentitySink for NodeProjection<'_, '_> {
     }
     #[implements("FR-1051-AC-43")]
     fn begin_array(&mut self) -> Result<(), Error> {
+        self.output.owner.admit_projected_nodes(1).map_err(Error::Policy)?;
         self.output.reserve(&mut self.frames, 1)?;
         self.frames.push(Vec::new());
         Ok(())

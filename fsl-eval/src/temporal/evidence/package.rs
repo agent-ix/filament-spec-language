@@ -22,8 +22,8 @@ use filament_checked::model::temporal::{
 };
 use filament_contract_model::{
     CheckedNodeId, CheckedNodeKind, CheckedOccurrence, CheckedPackageV2, CheckedSelection,
-    ExactTypeProjection, ExactTypeProjectionError, NativeJoinBudget, SelectedExactIdentities,
-    TemporalBinding,
+    ExactTypeProjection, ExactTypeProjectionBoundedError, ExactTypeProjectionError,
+    SelectedExactIdentities, TemporalBinding,
 };
 use filament_eval::CallFailure;
 use filament_exact::{Bounds, Stop, StorageBox, StorageBudget};
@@ -146,11 +146,6 @@ pub enum PackageMismatch {
     /// to one clause occurrence.
     #[error("a clause name does not pair one name row to one clause")]
     AmbiguousName,
-    /// The caller's native join work or storage budget was consumed while the
-    /// package joined the source's selected identities (FR-358). IR's own
-    /// refusal; the identities are neither empty nor unknown.
-    #[error("the native join budget was consumed: {0}")]
-    Exhausted(Box<fsl_package_base::NativeJoinFailure>),
     /// A bound or an interruption stopped reading the package.
     #[error("reading the package stopped")]
     Stopped(Stop),
@@ -250,7 +245,7 @@ pub struct EvidencePackage<'p> {
     package: &'p CheckedPackageV2,
     canonical_package_bytes: Option<&'p [u8]>,
     source: Option<SourceCheck<'p>>,
-    /// Capture types projected once under the admission entry's native budget.
+    /// Capture types projected once under the admission entry's bounds.
     /// The bare route borrows the projections retained by its owner.
     projections: std::borrow::Cow<
         'p,
@@ -271,12 +266,12 @@ impl<'p> EvidencePackage<'p> {
     /// # Errors
     ///
     /// [`PackageMismatch`] when `emission` is not the one `read` was read
-    /// from, or [`PackageMismatch::Exhausted`] when `budget`, the caller's one
-    /// native allowance for the pass, runs out.
+    /// from, or [`PackageMismatch::Stopped`] when bounded execution stops.
     pub fn from_emission(
         emission: &Emission,
         read: &'p AdmittedPackageRead<'p>,
-        budget: &mut NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, PackageMismatch> {
         let rows = PackageRows::of_read(read)?;
         let held = emission.temporal_rows();
@@ -310,7 +305,8 @@ impl<'p> EvidencePackage<'p> {
             Some(read.canonical_bytes()),
             Some(SourceCheck { read, clauses }),
             rows,
-            budget,
+            bounds,
+            storage,
         )
     }
 
@@ -324,16 +320,18 @@ impl<'p> EvidencePackage<'p> {
     ///
     /// [`PackageMismatch::AmbiguousName`] when two clauses of the checked
     /// graph carry one name or two name rows pair to one occurrence, and
-    /// [`PackageMismatch::Exhausted`] when `budget`, the caller's one native
-    /// allowance for the pass, runs out.
+    /// [`PackageMismatch::Stopped`] when bounded execution stops.
     pub fn from_read(
         read: &'p AdmittedPackageRead<'p>,
-        budget: &mut NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, PackageMismatch> {
+        bounds.poll().map_err(PackageMismatch::Stopped)?;
         let rows = PackageRows::of_read(read)?;
         let graph = read.source().checked();
         let mut clauses: Vec<TemporalClauseRef> = Vec::new();
         for row in &rows.names {
+            bounds.poll().map_err(PackageMismatch::Stopped)?;
             let mut named = graph
                 .temporal_clauses()
                 .iter()
@@ -360,7 +358,8 @@ impl<'p> EvidencePackage<'p> {
             Some(read.canonical_bytes()),
             Some(SourceCheck { read, clauses }),
             rows,
-            budget,
+            bounds,
+            storage,
         )
     }
 
@@ -369,19 +368,19 @@ impl<'p> EvidencePackage<'p> {
     /// the package is evaluated as admitted. The temporal call reads nothing
     /// but the package and its owner type projections. Projections the bare
     /// package already retained are borrowed. Otherwise capture types are
-    /// projected once under `budget`, the caller's native allowance for the
-    /// pass; evaluation neither projects nor copies them again.
+    /// projected once under the caller's bounds and storage owner.
     ///
     /// # Errors
     ///
     /// [`PackageMismatch::AmbiguousName`] when two `temporal_clause_names`
     /// rows pair to one `{ declaration, occurrence }`, or
-    /// [`PackageMismatch::Exhausted`] when a capture projection consumes
-    /// `budget`.
+    /// [`PackageMismatch::Stopped`] when bounded execution stops.
     pub fn from_package(
         bare: &'p BarePackage<'p>,
-        budget: &mut NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, PackageMismatch> {
+        bounds.poll().map_err(PackageMismatch::Stopped)?;
         let rows = PackageRows::of_bare(bare)?;
         let retained = bare.exact_type_projections();
         let mut complete = true;
@@ -389,8 +388,8 @@ impl<'p> EvidencePackage<'p> {
             let subject = temporal_subject(
                 bare.package(),
                 &row.declaration,
-                budget.bounds(),
-                budget.storage(),
+                bounds,
+                storage,
             )
             .map_err(PackageMismatch::Stopped)?;
             // Unreadable clauses keep their existing subject-stage refusal.
@@ -414,7 +413,8 @@ impl<'p> EvidencePackage<'p> {
                 bare.package(),
                 &rows,
                 identities,
-                budget,
+                bounds,
+                storage,
             )?)
         };
         let time_unit_scales = collect_time_unit_scales(
@@ -422,8 +422,8 @@ impl<'p> EvidencePackage<'p> {
             &rows,
             None,
             Some(bare),
-            budget.bounds(),
-            budget.storage(),
+            bounds,
+            storage,
         )
         .map_err(PackageMismatch::Stopped)?;
         Ok(Self::assemble(
@@ -441,30 +441,29 @@ impl<'p> EvidencePackage<'p> {
         canonical_package_bytes: Option<&'p [u8]>,
         source: Option<SourceCheck<'p>>,
         rows: PackageRows,
-        budget: &mut NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, PackageMismatch> {
         let identities = match source.as_ref().map(|held| {
             fsl_package_base::CheckedPackage::selected_rows(held.read.source())
-                .exact_identities(held.read.admitted(), budget)
+                .exact_identities(held.read.admitted(), bounds, storage)
         }) {
             Some(Ok(identities)) => identities,
-            Some(Err(refusal))
-                if fsl_semantics::model::intake::is_native_budget_denial(&refusal) =>
-            {
-                return Err(PackageMismatch::Exhausted(Box::new(
-                    fsl_package_base::NativeJoinFailure::from(refusal).with_budget(budget),
-                )));
+            Some(Err(ExactTypeProjectionBoundedError::Stopped(stop))) => {
+                return Err(PackageMismatch::Stopped(stop));
             }
-            Some(Err(_)) | None => SelectedExactIdentities::empty(),
+            Some(Err(ExactTypeProjectionBoundedError::Refused(_))) | None => {
+                SelectedExactIdentities::empty()
+            }
         };
-        let projections = Self::project_captures(package, &rows, &identities, budget)?;
+        let projections = Self::project_captures(package, &rows, &identities, bounds, storage)?;
         let time_unit_scales = collect_time_unit_scales(
             package,
             &rows,
             source.as_ref(),
             None,
-            budget.bounds(),
-            budget.storage(),
+            bounds,
+            storage,
         )
         .map_err(PackageMismatch::Stopped)?;
         Ok(Self::assemble(
@@ -481,7 +480,8 @@ impl<'p> EvidencePackage<'p> {
         package: &CheckedPackageV2,
         rows: &PackageRows,
         identities: &SelectedExactIdentities,
-        budget: &mut NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<
         BTreeMap<CheckedNodeId, Result<ExactTypeProjection, ExactTypeProjectionError>>,
         PackageMismatch,
@@ -489,7 +489,7 @@ impl<'p> EvidencePackage<'p> {
         let mut projections = BTreeMap::new();
         for row in &rows.names {
             let subject =
-                temporal_subject(package, &row.declaration, budget.bounds(), budget.storage())
+                temporal_subject(package, &row.declaration, bounds, storage)
                     .map_err(PackageMismatch::Stopped)?;
             let Ok(view) = subject else {
                 // Unreadable clauses keep their existing subject-stage refusal.
@@ -499,16 +499,14 @@ impl<'p> EvidencePackage<'p> {
                 if projections.contains_key(initializer) {
                     continue;
                 }
-                let projection = package.project_exact_type(initializer, identities, budget);
-                let projection = match projection {
-                    Err(denial)
-                        if fsl_semantics::model::intake::is_native_budget_denial(&denial) =>
-                    {
-                        return Err(PackageMismatch::Exhausted(Box::new(
-                            fsl_package_base::NativeJoinFailure::from(denial).with_budget(budget),
-                        )));
+                let projection = match package.project_exact_type_bounded(
+                    initializer, identities, bounds, storage,
+                ) {
+                    Ok(projection) => Ok(projection),
+                    Err(ExactTypeProjectionBoundedError::Refused(refusal)) => Err(refusal),
+                    Err(ExactTypeProjectionBoundedError::Stopped(stop)) => {
+                        return Err(PackageMismatch::Stopped(stop));
                     }
-                    projection => projection,
                 };
                 projections.insert(initializer.clone(), projection);
             }

@@ -499,14 +499,19 @@ mod tests {
     #[test]
     fn shared_family_stop_keeps_original_source_instead_of_static_code() {
         use std::sync::Arc;
-        let source = Arc::new(fsl_foundation::semantic_incomplete::SemanticIncomplete {
-            code: "unavailable_observation".into(),
-            cause: "missing-required-valuation".into(),
-            fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None),
-            occurrence_index: Some(3),
-            value_path: None,
-            source: None,
-        });
+        let source = fsl_foundation::semantic_incomplete::RetainedSemanticIncomplete::admit(
+            Box::new(fsl_foundation::semantic_incomplete::SemanticIncomplete {
+                code: "unavailable_observation".into(),
+                cause: "missing-required-valuation".into(),
+                fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None),
+                occurrence_index: Some(3),
+                value_path: None,
+                source: None,
+            }),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("retain the fixture family cause");
         let refusal = SampledWitnessRefusal::Read(WitnessReadStop::FamilyIncompleteShared(
             Arc::clone(&source),
         ));

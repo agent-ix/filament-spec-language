@@ -276,6 +276,7 @@ pub mod internal {
         };
         pub use crate::package_admission::{
             admit_checked_package_with_catalog, admit_checked_package_with_evidence,
+            admit_checked_package_with_evidence_bounded,
             checked_package_evidence, incomplete_limit, read_checked_package_with_extensions,
             read_checked_package_with_extensions_bounded,
             stopped_refusal, PackageAdmissionReaderFailure, PackageAdmissionRefusal,
@@ -314,8 +315,7 @@ pub mod internal {
         }
     }
     pub use crate::plan_candidate::{
-        locate_plan_candidate_refusal, locate_plan_candidate_refusal_bounded,
-        plan_candidate_refusal, plan_candidate_refusal_bounded,
+        locate_plan_candidate_refusal_bounded, plan_candidate_refusal_bounded,
     };
     #[doc(hidden)]
     pub mod read {

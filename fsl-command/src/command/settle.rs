@@ -365,11 +365,9 @@ fn settle_admitted_call(
         original,
         &route_ctx,
     )?;
-    // The settlement's allowance: one ledger the supply, the join and the
-    // settlement continue. The strict reader's own ledger is internal to
-    // Contract IR's `read_checked_package`, which returns no consumed ledger.
+    let supply = fsl_package::source_supply(read, route_ctx.bounds(), route_ctx.builder())
+        .map_err(supply_cause)?;
     let mut budget = limits.read.native_join_budget();
-    let supply = fsl_package::source_supply(read, &mut budget).map_err(supply_cause)?;
     let bare = supply
         .bare(read, &mut budget)
         .map_err(super::analyze::dependency_join_cause)?;

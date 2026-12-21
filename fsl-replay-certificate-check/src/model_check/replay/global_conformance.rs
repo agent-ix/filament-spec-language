@@ -245,6 +245,7 @@ fn scan<M: MemoryModel>(
     let mut states = Vec::new();
     let mut queue = Vec::new();
     let mut seen = Vec::new();
+    let mut held = ctx.builder().reserve(0).map_err(|stop| stop_refusal(ctx, stop))?;
     let mut initials = system.initial_iter();
     let mut initial = 0usize;
     while let Some(state) = initials.next_with(ctx) {
@@ -252,16 +253,16 @@ fn scan<M: MemoryModel>(
         let state = state.map_err(|refusal| refused(ModelTraceRefusal::Protocol(refusal)))?;
         let key = native_wire::global_state_key(system, &state, ctx)?;
         if !seen.contains(&key) {
-            reserve(&mut seen, owner)?;
+            reserve(&mut seen, &mut held, ctx)?;
             seen.push(key);
             let index = states.len();
-            reserve(&mut states, owner)?;
+            reserve(&mut states, &mut held, ctx)?;
             states.push(Reached {
                 initial,
                 state,
                 parent: None,
             });
-            reserve(&mut queue, owner)?;
+            reserve(&mut queue, &mut held, ctx)?;
             queue.push(index);
         }
         initial += 1;
@@ -281,9 +282,6 @@ fn scan<M: MemoryModel>(
             return Ok(cut(ModelCheckLimit::MaxStates, expanded));
         }
         expanded += 1;
-        owner
-            .admit_work(1)
-            .map_err(ReplayRefusal::OutputAdmission)?;
         let (expansion, _) = system
             .successors_bounded(&states[index].state, ctx)
             .map_err(ReplayRefusal::NativeExpansion)?;
@@ -296,7 +294,8 @@ fn scan<M: MemoryModel>(
             let mut prefix = Vec::new();
             let mut cursor = index;
             while let Some((parent, step)) = &states[cursor].parent {
-                reserve(&mut prefix, owner)?;
+                owner.admit_projected_nodes(1).map_err(ReplayRefusal::OutputAdmission)?;
+                reserve(&mut prefix, &mut held, ctx)?;
                 prefix.push(
                     step.copy_within(ctx.bounds(), ctx.builder())
                         .map_err(|stop| stop_refusal(ctx, stop))?,
@@ -308,7 +307,7 @@ fn scan<M: MemoryModel>(
                 TemporalCounterexample {
                     initial_state: states[index].initial,
                     prefix,
-                    over_binding: Some(retain_binding(&request.subject.over, owner)?),
+                    over_binding: Some(retain_binding(&request.subject.over, &mut held, ctx)?),
                     fairness: Vec::new(),
                     kind: CounterexampleKind::Deadlock,
                     lasso: None,
@@ -326,12 +325,12 @@ fn scan<M: MemoryModel>(
             transitions += 1;
             let key = native_wire::global_state_key(system, &state, ctx)?;
             if !seen.contains(&key) {
-                reserve(&mut seen, owner)?;
+                reserve(&mut seen, &mut held, ctx)?;
                 let post_state = key.clone();
                 seen.push(key);
                 let next = states.len();
                 let initial = states[index].initial;
-                reserve(&mut states, owner)?;
+                reserve(&mut states, &mut held, ctx)?;
                 states.push(Reached {
                     initial,
                     state,
@@ -344,7 +343,7 @@ fn scan<M: MemoryModel>(
                         },
                     )),
                 });
-                reserve(&mut queue, owner)?;
+                reserve(&mut queue, &mut held, ctx)?;
                 queue.push(next);
             }
         }
@@ -356,16 +355,12 @@ fn scan<M: MemoryModel>(
 #[implements("FR-1051-AC-43")]
 fn retain_binding(
     binding: &ModelInstance,
-    owner: &mut OutputAdmission,
+    held: &mut filament_exact::StorageLease,
+    ctx: &EvalContext<'_>,
 ) -> Result<ModelInstance, ReplayRefusal> {
     #[implements("FR-1051-AC-43")]
-    fn text(value: &str, owner: &mut OutputAdmission) -> Result<String, ReplayRefusal> {
-        owner
-            .admit_work(u64::try_from(value.len()).unwrap_or(u64::MAX))
-            .map_err(ReplayRefusal::OutputAdmission)?;
-        owner
-            .admit_output_materialization(value.len())
-            .map_err(ReplayRefusal::OutputAdmission)?;
+    fn text(value: &str, held: &mut filament_exact::StorageLease, ctx: &EvalContext<'_>) -> Result<String, ReplayRefusal> {
+        super::reserve_scratch(ctx, held, value.len())?;
         let mut retained = String::new();
         retained.try_reserve_exact(value.len()).map_err(|_| {
             ReplayRefusal::ReplayMaterializationHostAllocationFailed {
@@ -377,10 +372,10 @@ fn retain_binding(
     }
     Ok(ModelInstance {
         population: filament_checked::key::DeclarationKey {
-            package: text(&binding.population.package, owner)?,
-            node: text(&binding.population.node, owner)?,
+            package: text(&binding.population.package, held, ctx)?,
+            node: text(&binding.population.node, held, ctx)?,
         },
-        key: text(&binding.key, owner)?,
+        key: text(&binding.key, held, ctx)?,
     })
 }
 
@@ -394,11 +389,12 @@ fn cut(limit: ModelCheckLimit, value: usize) -> GlobalConformanceScan {
     }
 }
 
-fn reserve<T>(values: &mut Vec<T>, owner: &mut OutputAdmission) -> Result<(), ReplayRefusal> {
+fn reserve<T>(values: &mut Vec<T>, held: &mut filament_exact::StorageLease, ctx: &EvalContext<'_>) -> Result<(), ReplayRefusal> {
+    if values.len() < values.capacity() {
+        return Ok(());
+    }
     let requested = std::mem::size_of::<T>();
-    owner
-        .admit_output_materialization(requested)
-        .map_err(ReplayRefusal::OutputAdmission)?;
+    super::reserve_scratch(ctx, held, requested)?;
     values
         .try_reserve_exact(1)
         .map_err(|_| ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested })

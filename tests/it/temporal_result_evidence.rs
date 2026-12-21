@@ -27,9 +27,11 @@ fn claim(ordinal: u64) -> CheckedOccurrence {
 }
 
 fn read_back<'a>(read: &'a AdmittedPackageRead<'a>) -> EvidencePackage<'a> {
+    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
     EvidencePackage::from_read(
         read,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        evidence_context.bounds(),
+        evidence_context.storage(),
     )
     .expect("the read-back package")
 }

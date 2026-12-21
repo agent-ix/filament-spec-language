@@ -412,7 +412,7 @@ pub enum RuleStop {
     /// A native temporal settlement that supplies no Boolean policy decision.
     TemporalOutcome(fsl_eval::temporal::TemporalOutcome),
     /// An original family cause already retained by its native shared owner.
-    SharedFamilyIncomplete(std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
+    SharedFamilyIncomplete(fsl_foundation::semantic_incomplete::SharedSemanticIncomplete),
     /// The original evaluator contract fault, distinct from cancellation.
     Fault(filament_semantic_value::catalog::InternalFault),
     /// The original native model constructor stopped before a state existed.

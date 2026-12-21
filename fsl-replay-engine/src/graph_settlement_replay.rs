@@ -145,8 +145,9 @@ impl GraphReplayData<'_> {
             source_transport.unwrap_or_default();
         // Only these model settings belong to graph replay's wire domain. The
         // other stage entries retain their original reader/certificate owners.
-        let stage_limits = bind_model_limits(self.stage_limits, model_limits, owner)?;
-        let stage_limits = bind_subject_limits(stage_limits, selected.limits, owner)?;
+        let mut wire_storage = ctx.builder().reserve(0).map_err(ReplayRefusal::ValueMaterialization)?;
+        let stage_limits = bind_model_limits(self.stage_limits, model_limits, owner, ctx, &mut wire_storage)?;
+        let stage_limits = bind_subject_limits(stage_limits, selected.limits, owner, ctx, &mut wire_storage)?;
         let envelope = self.envelope;
         let wire = ReplayRequestWire {
             package: ReplayPackage::read(bytes, self.limits.input_bytes)
@@ -167,7 +168,7 @@ impl GraphReplayData<'_> {
             value_limits: envelope.run_limits(),
             source: std::sync::Arc::new(ReplaySource::ModelGraph(Box::new(envelope))),
             stage_limits,
-            documents: crate::settlement_replay::documents(selected, &[], owner)?,
+            documents: crate::settlement_replay::documents(selected, &[], owner, ctx, &mut wire_storage)?,
             certificate: None,
             replay_target: Default::default(),
             invocation: None,
@@ -225,6 +226,8 @@ fn bind_model_limits(
     mut stage_limits: std::collections::BTreeMap<String, u64>,
     model_limits: ModelCheckLimits,
     owner: &mut OutputAdmission,
+    ctx: &EvalContext<'_>,
+    storage: &mut filament_exact::StorageLease,
 ) -> Result<std::collections::BTreeMap<String, u64>, ReplayRefusal> {
     let model_settings = [
         (
@@ -241,7 +244,7 @@ fn bind_model_limits(
         ),
         ("identity.input_bytes", model_limits.identity.input_bytes),
     ];
-    bind_settings(&mut stage_limits, &model_settings, owner)?;
+    bind_settings(&mut stage_limits, &model_settings, owner, ctx, storage)?;
     Ok(stage_limits)
 }
 
@@ -252,6 +255,8 @@ pub(crate) fn bind_subject_limits(
     mut stage_limits: std::collections::BTreeMap<String, u64>,
     subject: fsl_eval::simulation::model::SubjectRunLimits,
     owner: &mut OutputAdmission,
+    ctx: &EvalContext<'_>,
+    storage: &mut filament_exact::StorageLease,
 ) -> Result<std::collections::BTreeMap<String, u64>, ReplayRefusal> {
     use fsl_foundation::Setting;
     let n = subject.normalization;
@@ -282,7 +287,7 @@ pub(crate) fn bind_subject_limits(
         (Setting::ObservationObjects.name(), o.objects_per_document),
         (Setting::ObservationValues.name(), o.values_per_document),
     ];
-    bind_settings(&mut stage_limits, &settings, owner)?;
+    bind_settings(&mut stage_limits, &settings, owner, ctx, storage)?;
     Ok(stage_limits)
 }
 
@@ -293,8 +298,11 @@ pub(crate) fn bind_settings(
     stage_limits: &mut std::collections::BTreeMap<String, u64>,
     settings: &[(&'static str, u64)],
     owner: &mut OutputAdmission,
+    ctx: &EvalContext<'_>,
+    storage: &mut filament_exact::StorageLease,
 ) -> Result<(), ReplayRefusal> {
     for &(name, value) in settings {
+        fsl_replay_certificate_check::model_check::replay::poll_cancel(ctx)?;
         if let Some(claimed) = stage_limits.get(name) {
             if *claimed != value {
                 return Err(ReplayRefusal::Request(
@@ -304,15 +312,13 @@ pub(crate) fn bind_settings(
             continue;
         }
         owner
-            .admit_work(1)
+            .admit_projected_nodes(1)
             .map_err(ReplayRefusal::OutputAdmission)?;
         let requested = name
             .len()
             .checked_add(std::mem::size_of::<(String, u64)>())
             .ok_or(ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
-        owner
-            .admit_output_materialization(requested)
-            .map_err(ReplayRefusal::OutputAdmission)?;
+        crate::settlement_replay::reserve_wire_storage(storage, requested)?;
         let mut owned_name = String::new();
         owned_name
             .try_reserve_exact(name.len())

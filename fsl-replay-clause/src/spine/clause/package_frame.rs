@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The native frame selection over an admitted package and its original model bindings.
 
-use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
+use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
 use filament_eval::FamilyOutcome;
-use filament_exact::{Cancel, Value};
+use filament_exact::{Cancel, StorageBudget, Value};
 use filament_semantic_value::location::{ExpressionOwner, OperationClauseKind};
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{PackageModelInput, PendingPackageForm};
@@ -68,11 +68,11 @@ pub enum PackageFrameFailure {
 /// Run the source frame semantics over the handoff's carried operation.
 ///
 /// # Errors
-/// The original package or budget failure, or a missing required contract fact.
+/// The original package refusal or caller stop, or a missing required contract fact.
 #[implements("FR-1039-AC-19")]
 pub fn run_package_frame(
     request: &PackageFrameRun<'_, '_>,
-    budget: &mut NativeJoinBudget,
+    storage: &StorageBudget,
 ) -> Result<ClauseRunReport, PackageFrameFailure> {
     let report = |disposition| {
         let mut report = undecided_report(disposition);
@@ -102,11 +102,12 @@ pub fn run_package_frame(
     else {
         return Ok(missing());
     };
-    let model = PackageModelInput::of_with_native_budget(
+    let model = PackageModelInput::of_bounded(
         request.package,
         request.packages,
         request.model_limits,
-        budget,
+        ctx.bounds(),
+        storage,
     )
     .map_err(Box::new)?;
     let input = model.input();

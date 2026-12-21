@@ -48,6 +48,7 @@ pub(super) fn normalize_then_bind(
     items: &Option<Vec<ItemSelection>>,
     documents: &DocumentProvision,
     request: &[u8],
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<
     fsl_analyze::analyze::document::SettledRun,
     fsl_analyze::analyze::document::AnalyzeDocumentError,
@@ -55,7 +56,7 @@ pub(super) fn normalize_then_bind(
     if operation == fsl_replay::Operation::Prove {
         run = normalize(run)?;
     }
-    run.bind_effect_decisions(items.as_deref().unwrap_or_default(), documents)?;
+    run.bind_effect_decisions(items.as_deref().unwrap_or_default(), documents, route_ctx)?;
     run.bind_run(request)?;
     Ok(run)
 }

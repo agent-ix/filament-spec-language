@@ -40,20 +40,10 @@ impl<'a> TemporalTarget<'a> {
             .map_err(clause_failure)?;
         let mut capture_atoms = std::collections::BTreeSet::new();
         if !clause.captures().is_empty() {
-            let model = input.input();
-            let (original, _) = model.reference_budget().ok_or_else(|| {
-                clause_failure(super::super::PendingClauseForm::BudgetUnavailable)
-            })?;
-            let mut budget = original.lock().map_err(|original| {
-                ModelBasedTestError::Fault(super::super::input::poisoned_input_lock(
-                    "reference-budget",
-                    original,
-                ))
-            })?;
             for (position, node) in clause.formula().nodes().iter().enumerate() {
                 let reads = match node {
                     FormulaNode::Holds => bare
-                        .project_holds_for_use(claim, position, &mut budget)
+                        .project_holds_for_use(claim, position, bounds, storage)
                         .map_err(projection_failure)?
                         .binders()
                         .iter()
@@ -88,7 +78,7 @@ impl<'a> TemporalTarget<'a> {
                             },
                         ] {
                             if let Some(term) = bare
-                                .project_aggregate_component_for_use(claim, &slot, &mut budget)
+                                .project_aggregate_component_for_use(claim, &slot, bounds, storage)
                                 .map_err(projection_failure)?
                             {
                                 reads |= term

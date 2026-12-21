@@ -1612,9 +1612,7 @@ impl<'a> AnalyzeReadContext<'a> {
                     .map(|route| (record.request_index(), route))
             })
             .collect();
-        let mut output_admission = crate::command::package_run::output_owner(
-            fsl_package_base::internal::emit_limit_values(&self.inputs.limits.subject.emit).0,
-        );
+        let mut output_admission = crate::command::package_run::output_owner();
         let native = fsl_analyze::analyze::analyze_document_routed(
             &mut records,
             &counterexamples,

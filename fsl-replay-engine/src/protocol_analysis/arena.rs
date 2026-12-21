@@ -10,12 +10,13 @@ use fsl_replay_base::protocol_analysis::arena::vocabulary::ArenaNamesExt as _;
 use std::collections::BTreeMap;
 
 use filament_contract_model::CheckedNodeId;
+use filament_exact::{Bounds, Stop, StorageLease};
 use fsl_eval::simulation::model::ModelFinding;
 use fsl_eval::simulation::protocol::{
     ProtocolState, ProtocolSystem, ProtocolTransition, Sc, StepKind,
 };
 use fsl_eval::simulation::ExpansionStop;
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
+use fsl_foundation::identity_text::WireLimits;
 use fsl_package::protocol_view::ViewRefusal;
 use ix_trace_rs::implements;
 
@@ -45,9 +46,6 @@ pub enum ArenaError {
     /// The protocol refused while settling an initial state.
     #[error(transparent)]
     Protocol(fsl_eval::simulation::protocol::ProtocolRefusal),
-    /// The request owner refused retaining or comparing protocol observations.
-    #[error("the request owner refused protocol observation work: {0:?}")]
-    Admission(OutputAdmissionFailure),
     /// A protocol read refused.
     #[error(transparent)]
     View(#[from] ViewRefusal),
@@ -71,9 +69,9 @@ impl From<ExpansionStop> for ArenaError {
     }
 }
 
-impl From<OutputAdmissionFailure> for ArenaError {
-    fn from(failure: OutputAdmissionFailure) -> Self {
-        Self::Admission(failure)
+impl From<Stop> for ArenaError {
+    fn from(stop: Stop) -> Self {
+        Self::ValueCopy(stop)
     }
 }
 
@@ -163,17 +161,22 @@ fn channel(names: &ArenaNames, qualified: &str) -> Result<(usize, usize), ArenaE
 pub struct Seen {
     captures: Vec<(u64, Vec<u8>)>,
     steps: Vec<ObservationClass>,
+    storage: StorageLease,
 }
 
 impl Seen {
     /// Nothing shown to any of `roles` roles.
-    #[must_use]
     #[implements("FR-571-AC-4")]
-    pub fn new(roles: usize) -> Self {
-        Self {
+    pub fn new(roles: usize, wire: &WireLimits<'_>) -> Result<Self, ArenaError> {
+        wire.bounds.poll()?;
+        let mut storage = wire.storage.reserve(0)?;
+        let mut steps = observation_storage(roles, &mut storage)?;
+        steps.resize_with(roles, Vec::new);
+        Ok(Self {
             captures: Vec::new(),
-            steps: vec![Vec::new(); roles],
-        }
+            steps,
+            storage,
+        })
     }
 
     /// Arena::bind already admitted the moved payload. Vector growth moves old
@@ -183,8 +186,9 @@ impl Seen {
         &mut self,
         instance: u64,
         payload: Vec<u8>,
-        owner: &mut OutputAdmission,
+        bounds: &Bounds,
     ) -> Result<(), ArenaError> {
+        bounds.poll()?;
         if let Err(index) = self
             .captures
             .binary_search_by_key(&instance, |(held, _)| *held)
@@ -199,7 +203,10 @@ impl Seen {
                 .ok_or_else(|| observation_capacity(usize::MAX))?;
             std::alloc::Layout::array::<(u64, Vec<u8>)>(count)
                 .map_err(|_| observation_capacity(bytes))?;
-            owner.admit_output_materialization(std::mem::size_of::<(u64, Vec<u8>)>())?;
+            let requested = std::mem::size_of::<(u64, Vec<u8>)>()
+                .checked_add(payload.capacity())
+                .ok_or_else(|| observation_capacity(usize::MAX))?;
+            reserve_observation_storage(&mut self.storage, requested)?;
             self.captures
                 .try_reserve_exact(1)
                 .map_err(|_| observation_allocation(bytes))?;
@@ -209,8 +216,7 @@ impl Seen {
     }
 
     /// This play extended by `step`, when a role takes it.
-    /// Every retained prefix buffer is admitted before it is copied. A refusal
-    /// leaves this original history unchanged and keeps the owner's admitted work.
+    /// Every retained prefix buffer is admitted before it is copied.
     ///
     /// # Errors
     /// Returns the original request admission or native value-copy failure.
@@ -221,30 +227,29 @@ impl Seen {
     pub fn extended(
         &self,
         step: Option<&RoleStep>,
-        owner: &mut OutputAdmission,
+        wire: &WireLimits<'_>,
     ) -> Result<Self, ArenaError> {
-        if let Some(step) = step {
-            charge_observation_work(&step.observed, owner)?;
-        }
-        let mut captures = observation_storage(self.captures.len(), owner)?;
+        wire.bounds.poll()?;
+        let mut storage = wire.storage.reserve(0)?;
+        let mut captures = observation_storage(self.captures.len(), &mut storage)?;
         for (instance, payload) in &self.captures {
-            owner.admit_work(observation_work_bytes(payload.len()).saturating_add(1))?;
-            captures.push((*instance, copy_observation_payload(payload, owner)?));
+            wire.bounds.poll()?;
+            captures.push((*instance, copy_observation_payload(payload, &mut storage)?));
         }
-        let mut steps = observation_storage(self.steps.len(), owner)?;
+        let mut steps = observation_storage(self.steps.len(), &mut storage)?;
         for (role, prefix) in self.steps.iter().enumerate() {
-            charge_observation_work(prefix, owner)?;
+            wire.bounds.poll()?;
             let appended = step.filter(|step| step.role == role);
             let count = prefix
                 .len()
                 .checked_add(appended.map_or(0, |step| step.observed.len()))
                 .ok_or_else(|| observation_capacity(usize::MAX))?;
-            let mut copied = observation_storage(count, owner)?;
+            let mut copied = observation_storage(count, &mut storage)?;
             for observation in prefix
                 .iter()
                 .chain(appended.into_iter().flat_map(|step| step.observed.iter()))
             {
-                copied.push(copy_observation(observation, owner)?);
+                copied.push(copy_observation(observation, wire.bounds, &mut storage)?);
             }
             steps.push(copied);
         }
@@ -254,7 +259,7 @@ impl Seen {
                 "an arena-classified step names an existing role"
             );
         }
-        Ok(Self { captures, steps })
+        Ok(Self { captures, steps, storage })
     }
 
     /// Whether some role's own steps exceed `max_history`.
@@ -276,31 +281,28 @@ impl Seen {
     #[implements("FR-571-AC-4")]
     pub fn observations(
         &self,
-        owner: &mut OutputAdmission,
+        bounds: &Bounds,
+        storage: &mut StorageLease,
     ) -> Result<Vec<ObservationClass>, ArenaError> {
-        for observations in &self.steps {
-            let capture_work = self.captures.iter().fold(0u64, |total, (_, payload)| {
-                total.saturating_add(observation_work_bytes(payload.len()))
-            });
-            owner.admit_work(capture_work)?;
-            charge_observation_work(observations, owner)?;
-        }
-        let mut observations = observation_storage(self.steps.len(), owner)?;
+        bounds.poll()?;
+        let mut observations = observation_storage(self.steps.len(), storage)?;
         for own in &self.steps {
+            bounds.poll()?;
             let count = self
                 .captures
                 .len()
                 .checked_add(own.len())
                 .ok_or_else(|| observation_capacity(usize::MAX))?;
-            let mut class = observation_storage(count, owner)?;
+            let mut class = observation_storage(count, storage)?;
             for (instance, payload) in &self.captures {
+                bounds.poll()?;
                 class.push(Observed::Captures {
                     instance: *instance,
-                    payload: copy_observation_payload(payload, owner)?,
+                    payload: copy_observation_payload(payload, storage)?,
                 });
             }
             for observed in own {
-                class.push(copy_observation(observed, owner)?);
+                class.push(copy_observation(observed, bounds, storage)?);
             }
             observations.push(class);
         }
@@ -308,14 +310,15 @@ impl Seen {
     }
 
     /// Whether this role's observation class matches another under the
-    /// request's funded work and native-storage budget, without copying either class.
+    /// request's bounds, borrowing both classes.
     #[implements("FR-571-AC-4")]
     pub(crate) fn same_observations(
         &self,
         other: &Self,
         role: usize,
-        owner: &mut OutputAdmission,
+        bounds: &Bounds,
     ) -> Result<bool, ArenaError> {
+        bounds.poll()?;
         if self.captures.len() != other.captures.len()
             || self.steps.get(role).map(Vec::len) != other.steps.get(role).map(Vec::len)
         {
@@ -326,10 +329,7 @@ impl Seen {
         loop {
             match (left_captures.next(), right_captures.next()) {
                 (Some((left_id, left_payload)), Some((right_id, right_payload))) => {
-                    owner.admit_work(
-                        observation_work_bytes(left_payload.len())
-                            .saturating_add(observation_work_bytes(right_payload.len())),
-                    )?;
+                    bounds.poll()?;
                     if left_id != right_id || left_payload != right_payload {
                         return Ok(false);
                     }
@@ -343,18 +343,12 @@ impl Seen {
             return Ok(false);
         };
         for (left, right) in left_steps.iter().zip(right_steps) {
-            let work = observation_work(left).saturating_add(observation_work(right));
-            owner.admit_work(work)?;
+            bounds.poll()?;
             let equal = match (left, right) {
                 (
                     Observed::ActingInstance { object: left },
                     Observed::ActingInstance { object: right },
-                ) => {
-                    // The kernel reference comparison reads its shared identity
-                    // triple and allocates nothing.
-                    owner.admit_work(1)?;
-                    left == right
-                }
+                ) => left == right,
                 (
                     Observed::Captures {
                         instance: left,
@@ -384,7 +378,7 @@ impl Seen {
                         node: right,
                         payload: right_payload,
                     },
-                ) => observation_nodes_equal(left, right, owner)? && left_payload == right_payload,
+                ) => left == right && left_payload == right_payload,
                 _ => false,
             };
             if !equal {
@@ -393,18 +387,6 @@ impl Seen {
         }
         Ok(true)
     }
-}
-
-#[implements("FR-571-AC-4")]
-fn observation_nodes_equal(
-    left: &CheckedNodeId,
-    right: &CheckedNodeId,
-    owner: &mut OutputAdmission,
-) -> Result<bool, ArenaError> {
-    // A checked node compares its package, path and ordinal in place; the
-    // comparison allocates nothing.
-    owner.admit_work(1)?;
-    Ok(left == right)
 }
 
 fn observation_capacity(requested: usize) -> ArenaError {
@@ -425,13 +407,12 @@ fn observation_allocation(requested_bytes: usize) -> ArenaError {
 }
 
 #[implements("FSpec-FR-331-AC-87")]
-fn observation_storage<T>(count: usize, owner: &mut OutputAdmission) -> Result<Vec<T>, ArenaError> {
-    owner.admit_work(1)?;
+fn observation_storage<T>(count: usize, held: &mut StorageLease) -> Result<Vec<T>, ArenaError> {
     let bytes = count
         .checked_mul(std::mem::size_of::<T>())
         .ok_or_else(|| observation_capacity(usize::MAX))?;
     std::alloc::Layout::array::<T>(count).map_err(|_| observation_capacity(bytes))?;
-    owner.admit_output_materialization(bytes)?;
+    reserve_observation_storage(held, bytes)?;
     let mut storage = Vec::new();
     storage
         .try_reserve_exact(count)
@@ -439,28 +420,45 @@ fn observation_storage<T>(count: usize, owner: &mut OutputAdmission) -> Result<V
     Ok(storage)
 }
 
+fn reserve_observation_storage(held: &mut StorageLease, bytes: usize) -> Result<(), ArenaError> {
+    let total = held.bytes()
+        .checked_add(filament_exact::length_amount(bytes))
+        .ok_or_else(|| observation_capacity(usize::MAX))?;
+    held.resize(total)?;
+    Ok(())
+}
+
 fn copy_observation_payload(
     payload: &[u8],
-    owner: &mut OutputAdmission,
+    storage: &mut StorageLease,
 ) -> Result<Vec<u8>, ArenaError> {
-    let mut copied = observation_storage(payload.len(), owner)?;
+    let mut copied = observation_storage(payload.len(), storage)?;
     copied.extend_from_slice(payload);
     Ok(copied)
 }
 
 #[implements("FSpec-FR-331-AC-87")]
-/// Copy one observed node, admitting its storage under the original output
-/// owner before it is allocated.
+/// Copy an observed node under the original bounds and storage owner.
 ///
 /// # Errors
 /// The owner's admission refusal, or the copy's capacity or allocation stop.
 pub fn copy_observation_node_funded(
     node: &CheckedNodeId,
-    owner: &mut OutputAdmission,
+    wire: &WireLimits<'_>,
 ) -> Result<CheckedNodeId, ArenaError> {
-    let mut path = observation_storage(node.path.len(), owner)?;
+    let mut storage = wire.storage.reserve(0)?;
+    copy_observation_node(node, wire.bounds, &mut storage)
+}
+
+fn copy_observation_node(
+    node: &CheckedNodeId,
+    bounds: &Bounds,
+    storage: &mut StorageLease,
+) -> Result<CheckedNodeId, ArenaError> {
+    bounds.poll()?;
+    let mut path = observation_storage(node.path.len(), storage)?;
     for segment in &node.path {
-        owner.admit_work(1)?;
+        bounds.poll()?;
         path.push(segment.clone());
     }
     Ok(CheckedNodeId {
@@ -472,54 +470,30 @@ pub fn copy_observation_node_funded(
 
 fn copy_observation(
     observation: &Observed,
-    owner: &mut OutputAdmission,
+    bounds: &Bounds,
+    storage: &mut StorageLease,
 ) -> Result<Observed, ArenaError> {
+    bounds.poll()?;
     match observation {
         Observed::ActingInstance { object } => {
             // The kernel reference copy shares its identity; it allocates nothing.
-            owner.admit_work(1)?;
             Ok(Observed::ActingInstance {
                 object: object.clone(),
             })
         }
         Observed::Captures { instance, payload } => Ok(Observed::Captures {
             instance: *instance,
-            payload: copy_observation_payload(payload, owner)?,
+            payload: copy_observation_payload(payload, storage)?,
         }),
         Observed::Sent { node, payload } => Ok(Observed::Sent {
-            node: copy_observation_node_funded(node, owner)?,
-            payload: copy_observation_payload(payload, owner)?,
+            node: copy_observation_node(node, bounds, storage)?,
+            payload: copy_observation_payload(payload, storage)?,
         }),
         Observed::Received { node, payload } => Ok(Observed::Received {
-            node: copy_observation_node_funded(node, owner)?,
-            payload: copy_observation_payload(payload, owner)?,
+            node: copy_observation_node(node, bounds, storage)?,
+            payload: copy_observation_payload(payload, storage)?,
         }),
     }
-}
-
-fn observation_work(observed: &Observed) -> u64 {
-    let payload = match observed {
-        Observed::Captures { payload, .. }
-        | Observed::Sent { payload, .. }
-        | Observed::Received { payload, .. } => payload.len(),
-        Observed::ActingInstance { .. } => 0,
-    };
-    observation_work_bytes(std::mem::size_of_val(observed).saturating_add(payload))
-}
-
-fn observation_work_bytes(bytes: usize) -> u64 {
-    u64::try_from(bytes).unwrap_or(u64::MAX)
-}
-
-fn charge_observation_work(
-    observations: &[Observed],
-    owner: &mut OutputAdmission,
-) -> Result<(), ArenaError> {
-    let work = observations.iter().fold(0u64, |total, observed| {
-        total.saturating_add(observation_work(observed))
-    });
-    owner.admit_work(work)?;
-    Ok(())
 }
 
 /// The findings' value; the FR-220 deferred and shared records classify
@@ -563,8 +537,10 @@ impl Arena<'_, '_> {
     pub fn classify(
         &self,
         transition: &ProtocolTransition,
-        owner: &mut OutputAdmission,
+        bounds: &Bounds,
+        storage: &mut StorageLease,
     ) -> Result<Option<RoleStep>, ArenaError> {
+        bounds.poll()?;
         let unnamed = |what: &str| ArenaError::UnnamedNode(what.to_owned());
         let path = transition.node().unwrap_or_default();
         let (role, receive_from) = match transition.kind() {
@@ -582,13 +558,13 @@ impl Arena<'_, '_> {
             }
             _ => return Ok(None),
         };
-        let node = node(&self.names, path)?.clone();
+        let node = copy_observation_node(node(&self.names, path)?, bounds, storage)?;
         let payload = self
             .system
             .binder_record_bytes(transition)?
             .unwrap_or_default();
-        owner.admit_output_bytes(payload.len())?;
-        let mut observed = Vec::new();
+        reserve_observation_storage(storage, payload.capacity())?;
+        let mut observed = observation_storage(1 + usize::from(transition.actor().is_some()), storage)?;
         if let Some(actor) = transition.actor() {
             observed.push(Observed::ActingInstance {
                 object: actor.object.clone(),
@@ -597,12 +573,12 @@ impl Arena<'_, '_> {
         let (action, event) = match receive_from {
             Some(sender) => (
                 StrategyAction::Receive {
-                    peer: self.names.roles()[sender].clone(),
+                    peer: copy_observation_node(&self.names.roles()[sender], bounds, storage)?,
                 },
                 Observed::Received { node, payload },
             ),
             None => (
-                StrategyAction::Send { node: node.clone() },
+                StrategyAction::Send { node: copy_observation_node(&node, bounds, storage)? },
                 Observed::Sent { node, payload },
             ),
         };
@@ -628,11 +604,11 @@ impl Arena<'_, '_> {
         &self,
         state: &ProtocolState<Sc>,
         mut seen: Seen,
-        owner: &mut OutputAdmission,
+        bounds: &Bounds,
     ) -> Result<Seen, ArenaError> {
+        bounds.poll()?;
         for (instance, payload) in self.system.capture_bytes(state)? {
-            owner.admit_output_bytes(payload.len())?;
-            seen.bind_capture(instance, payload, owner)?;
+            seen.bind_capture(instance, payload, bounds)?;
         }
         Ok(seen)
     }

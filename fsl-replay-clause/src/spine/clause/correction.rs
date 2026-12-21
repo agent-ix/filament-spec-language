@@ -12,10 +12,11 @@
 //! held at all.
 
 use fsl_replay_spine::spine::evidence_ledger::{CorrectionRefusalExt as _, LedgerView as _, EvidenceKeyView as _};
-use std::borrow::Cow;
 use std::cmp::Ordering;
+use std::sync::Arc;
 
-use fsl_foundation::budget::OutputAdmission;
+use filament_exact::{length_amount, Bounds, StorageLease};
+use fsl_foundation::identity_text::WireLimits;
 use ix_trace_rs::implements;
 use serde::ser::SerializeSeq;
 use serde::{Serialize, Serializer};
@@ -28,7 +29,7 @@ use fsl_replay_spine::spine::evidence_ledger::{
 use fsl_replay_spine::spine::{ClauseRunSelection, NativeRunResultError, TraceInput};
 
 /// FR-526: a finite-window result's place in its correction chain.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct CorrectionRecord {
     /// The result's identity: its input identity under its relation.
     pub result_identity: String,
@@ -41,7 +42,20 @@ pub struct CorrectionRecord {
     pub lineage: u64,
     /// The updated ledger, in its file form.
     pub ledger: serde_json::Value,
+    _storage: StorageLease,
 }
+
+impl PartialEq for CorrectionRecord {
+    fn eq(&self, other: &Self) -> bool {
+        self.result_identity == other.result_identity
+            && self.input_identity == other.input_identity
+            && self.relation == other.relation
+            && self.lineage == other.lineage
+            && self.ledger == other.ledger
+    }
+}
+
+impl Eq for CorrectionRecord {}
 
 /// Settle the relation of the finite-window result in `report` against
 /// `ledger`, looking its predecessor up by the result's whole obligation
@@ -57,20 +71,20 @@ pub struct CorrectionRecord {
 /// late observation carries, `no-ledger`, `predecessor-unknown`,
 /// `predecessor-not-latest` and `unchanged-input` for the relation, and
 /// `lineage` for a lineage past `u64`.
-/// Output work or materialization denial retains its typed admission failure.
+/// If the invocation stops, the actual stop is returned.
 #[implements("FR-526-AC-1", "FR-526-AC-3", "FSpec-FR-331-AC-87")]
 pub fn settle_correction(
     report: &mut ClauseRunReport,
     relation: RunRelation,
     ledger: Option<EvidenceLedgerFile>,
     admit_late: bool,
-    owner: &mut OutputAdmission,
+    wire: &WireLimits<'_>,
 ) -> Result<(), NativeRunResultError> {
     let Some(window) = report.finite_window.as_mut() else {
         return Ok(());
     };
-    let record = correction(window, &relation, ledger.as_ref(), admit_late, owner)?;
-    *window.correction_mut() = Some(retain_correction(record, owner)?);
+    let record = correction(window, &relation, ledger.as_ref(), admit_late, wire)?;
+    *window.correction_mut() = Some(record);
     Ok(())
 }
 
@@ -80,13 +94,13 @@ fn correction(
     relation: &RunRelation,
     ledger: Option<&EvidenceLedgerFile>,
     admit_late: bool,
-    owner: &mut OutputAdmission,
-) -> Result<CorrectionRecord, NativeRunResultError> {
+    wire: &WireLimits<'_>,
+) -> Result<Arc<CorrectionRecord>, NativeRunResultError> {
+    wire.bounds.poll().map_err(NativeRunResultError::Stopped)?;
     if admit_late && !matches!(relation, RunRelation::Superseding(_)) {
         return Err(CorrectionRefusal::of("admission-without-repair", "admit_late").into());
     }
     if let Some(name) = window.unmatched_admissions().first() {
-        admit_text(name, owner)?;
         return Err(CorrectionRefusal {
             observation: Some(name.clone()),
             ..CorrectionRefusal::of("admitted-not-late", "admit_late")
@@ -97,7 +111,7 @@ fn correction(
     let key = window.key();
     let supplied = ledger.is_some();
     let rows = ledger.map_or(&[][..], |ledger| ledger.rows());
-    let held = find_entry(rows, key, owner)?;
+    let held = find_entry(rows, key, wire.bounds)?;
     let (lineage, previous) = match relation.predecessor() {
         None => (0, None),
         Some(previous) => {
@@ -108,11 +122,11 @@ fn correction(
                 .ok()
                 .and_then(|index| rows.get(index))
                 .ok_or_else(|| CorrectionRefusal::of("predecessor-unknown", "relation"))?;
-            admit_comparison(entry.result_identity(), previous, owner)?;
+            wire.bounds.poll().map_err(NativeRunResultError::Stopped)?;
             if entry.result_identity() != previous {
                 let mut was_superseded = false;
                 for earlier in entry.superseded() {
-                    admit_comparison(earlier, previous, owner)?;
+                    wire.bounds.poll().map_err(NativeRunResultError::Stopped)?;
                     if earlier == previous {
                         was_superseded = true;
                         break;
@@ -125,7 +139,7 @@ fn correction(
                 };
                 return Err(CorrectionRefusal::of(cause, "relation").into());
             }
-            admit_comparison(entry.input_identity(), input, owner)?;
+            wire.bounds.poll().map_err(NativeRunResultError::Stopped)?;
             if entry.input_identity() == input {
                 return Err(CorrectionRefusal::of("unchanged-input", "relation").into());
             }
@@ -142,11 +156,16 @@ fn correction(
             (lineage, Some(entry))
         }
     };
-    admit_identity_work(input, relation, owner)?;
     // SHA-256's textual spelling is seven prefix bytes and two bytes per digest byte.
-    owner
-        .admit_output_materialization(7 + 2 * 32)
-        .map_err(fsl_replay_base::result::CauseCodecError::OutputAdmission)?;
+    let retained = fsl_replay_base::proof_result::shared_storage_bytes::<CorrectionRecord>()
+        .checked_add(7 + 2 * 32)
+        .and_then(|bytes| bytes.checked_add(input.len()))
+        .and_then(|bytes| bytes.checked_add(relation.predecessor().map_or(0, str::len)))
+        .ok_or(fsl_replay_base::result::CauseCodecError::PathAdmissionSizeOverflow)?;
+    let mut storage = wire
+        .storage
+        .reserve(length_amount(retained))
+        .map_err(NativeRunResultError::Stopped)?;
     let result_identity =
         fsl_eval::temporal::correction_identity(input, relation.kind(), relation.predecessor())
             .map_err(|_| CorrectionRefusal::of("result-identity", "relation"))?
@@ -163,18 +182,15 @@ fn correction(
         format: ledger.map_or(EVIDENCE_LEDGER_FORMAT, |ledger| ledger.format_tag()),
         results: LedgerRowsProjection { rows, held, entry },
     };
-    let ledger = materialize_ledger(&projected, owner)?;
-    admit_text(input, owner)?;
-    if let Some(previous) = relation.predecessor() {
-        admit_text(previous, owner)?;
-    }
-    Ok(CorrectionRecord {
+    let ledger = materialize_ledger(&projected, wire.bounds, &mut storage)?;
+    Ok(Arc::new(CorrectionRecord {
         result_identity,
         input_identity: input.to_owned(),
         relation: relation.clone(),
         lineage,
         ledger,
-    })
+        _storage: storage,
+    }))
 }
 
 /// [`settle_correction`] for the run of `selection`: a timestamped trace's
@@ -189,54 +205,31 @@ fn correction(
 pub fn settle_run_correction(
     report: &mut ClauseRunReport,
     selection: &ClauseRunSelection,
-    owner: &mut OutputAdmission,
+    wire: &WireLimits<'_>,
 ) -> Result<(), NativeRunResultError> {
-    let record = match run_correction(report, selection, Some(&mut *owner))? {
-        Some(Cow::Owned(record)) => record,
-        Some(Cow::Borrowed(_)) | None => return Ok(()),
-    };
-    if let Some(window) = report.finite_window.as_mut() {
-        *window.correction_mut() = Some(retain_correction(record, owner)?);
+    let record = run_correction(report, selection, wire)?;
+    if let (Some(window), Some(record)) = (report.finite_window.as_mut(), record) {
+        *window.correction_mut() = Some(record);
     }
     Ok(())
 }
 
-/// Retain one settled owner for native and lifecycle projections. The Arc
-/// header and record storage are admitted once; sharing never copies its ledger.
-#[implements("FR-286-AC-46")]
-fn retain_correction(
-    record: CorrectionRecord,
-    owner: &mut OutputAdmission,
-) -> Result<std::sync::Arc<CorrectionRecord>, NativeRunResultError> {
-    owner
-        .admit_output_materialization(
-            std::mem::size_of::<CorrectionRecord>() + 2 * std::mem::size_of::<usize>(),
-        )
-        .map_err(fsl_replay_base::result::CauseCodecError::OutputAdmission)?;
-    Ok(std::sync::Arc::new(record))
-}
-
-/// The correction record of the finite-window result in `report`, run for
-/// `selection`: the one the report already carries, or the one its
-/// selection's relation and ledger give; `None` for a run with no
-/// finite-window result or over another trace.
-/// An existing record remains borrowed; constructing a new record requires
-/// the originating request's output owner.
+/// Settle a new correction record when the report's window has none.
 ///
 /// # Errors
 ///
 /// As [`settle_correction`].
 #[implements("FR-526-AC-1", "FR-526-AC-3", "FSpec-FR-331-AC-87")]
-pub(crate) fn run_correction<'a>(
-    report: &'a ClauseRunReport,
+pub(crate) fn run_correction(
+    report: &ClauseRunReport,
     selection: &ClauseRunSelection,
-    owner: Option<&mut OutputAdmission>,
-) -> Result<Option<Cow<'a, CorrectionRecord>>, NativeRunResultError> {
+    wire: &WireLimits<'_>,
+) -> Result<Option<Arc<CorrectionRecord>>, NativeRunResultError> {
     let Some(window) = report.finite_window.as_ref() else {
         return Ok(None);
     };
-    if let Some(record) = window.correction() {
-        return Ok(Some(Cow::Borrowed(record)));
+    if window.correction().is_some() {
+        return Ok(None);
     }
     let (ClauseRunSelection::Temporal { trace, .. }
     | ClauseRunSelection::SampledTemporal { trace, .. }) = selection
@@ -247,73 +240,40 @@ pub(crate) fn run_correction<'a>(
         return Ok(None);
     };
     let late = &input.late;
-    let owner = owner.ok_or(fsl_replay_base::result::CauseCodecError::OutputAdmissionUnavailable)?;
     correction(
         window,
         &late.relation,
         late.evidence_ledger.as_ref(),
         !late.admit_late.is_empty(),
-        owner,
+        wire,
     )
-    .map(|record| Some(Cow::Owned(record)))
-}
-
-#[implements("FSpec-FR-331-AC-87")]
-fn admit_text(text: &str, owner: &mut OutputAdmission) -> Result<(), NativeRunResultError> {
-    admit_comparison(text, "", owner)?;
-    owner
-        .admit_output_materialization(text.len())
-        .map_err(fsl_replay_base::result::CauseCodecError::OutputAdmission)?;
-    Ok(())
-}
-
-#[implements("FSpec-FR-331-AC-87")]
-fn admit_comparison(
-    left: &str,
-    right: &str,
-    owner: &mut OutputAdmission,
-) -> Result<(), NativeRunResultError> {
-    let bytes = left
-        .len()
-        .checked_add(right.len())
-        .and_then(|bytes| bytes.checked_add(1))
-        .and_then(|bytes| u64::try_from(bytes).ok())
-        .ok_or(fsl_replay_base::result::CauseCodecError::PathAdmissionSizeOverflow)?;
-    owner
-        .admit_work(bytes)
-        .map_err(fsl_replay_base::result::CauseCodecError::OutputAdmission)?;
-    Ok(())
+    .map(Some)
 }
 
 #[implements("FR-526-AC-9", "FR-526-AC-10", "FSpec-FR-331-AC-87")]
 fn compare_key(
     left: &EvidenceKey,
     right: &EvidenceKey,
-    owner: &mut OutputAdmission,
+    bounds: &Bounds,
 ) -> Result<Ordering, NativeRunResultError> {
     for (left, right) in left.labels().into_iter().zip(right.labels()) {
-        admit_comparison(left, right, owner)?;
+        bounds.poll().map_err(NativeRunResultError::Stopped)?;
         let order = left.cmp(right);
         if order != Ordering::Equal {
             return Ok(order);
         }
     }
-    owner
-        .admit_work(1)
-        .map_err(fsl_replay_base::result::CauseCodecError::OutputAdmission)?;
+    bounds.poll().map_err(NativeRunResultError::Stopped)?;
     let order = left.ordinal().cmp(&right.ordinal());
     if order != Ordering::Equal {
         return Ok(order);
     }
-    owner
-        .admit_work(1)
-        .map_err(fsl_replay_base::result::CauseCodecError::OutputAdmission)?;
     Ok(match (left.trigger(), right.trigger()) {
         (None, None) => Ordering::Equal,
         (None, Some(_)) => Ordering::Less,
         (Some(_), None) => Ordering::Greater,
         (Some(left), Some(right)) => {
-            admit_comparison(left, right, owner)?;
+            bounds.poll().map_err(NativeRunResultError::Stopped)?;
             left.cmp(right)
         }
     })
@@ -323,13 +283,13 @@ fn compare_key(
 fn find_entry(
     rows: &[LedgerResult],
     key: &EvidenceKey,
-    owner: &mut OutputAdmission,
+    bounds: &Bounds,
 ) -> Result<Result<usize, usize>, NativeRunResultError> {
     let mut start = 0;
     let mut end = rows.len();
     while start < end {
         let middle = start + (end - start) / 2;
-        match compare_key(rows[middle].key(), key, owner)? {
+        match compare_key(rows[middle].key(), key, bounds)? {
             Ordering::Less => start = middle + 1,
             Ordering::Equal => return Ok(Ok(middle)),
             Ordering::Greater => end = middle,
@@ -413,25 +373,21 @@ impl Serialize for LedgerRowsProjection<'_> {
 
 #[implements("FSpec-FR-331-AC-87")]
 /// Count the borrowed wire representation while retaining its exact owner denial.
-fn serialized_work(
+pub(super) fn serialized_len(
     value: &impl Serialize,
-    owner: &mut OutputAdmission,
+    bounds: &Bounds,
 ) -> Result<usize, NativeRunResultError> {
     struct Counter<'a> {
-        owner: &'a mut OutputAdmission,
+        bounds: &'a Bounds,
         bytes: usize,
-        denial: Option<fsl_foundation::budget::OutputAdmissionFailure>,
+        denial: Option<filament_exact::Stop>,
         overflow: bool,
     }
     impl std::io::Write for Counter<'_> {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            let Some(work) = u64::try_from(bytes.len()).ok() else {
-                self.overflow = true;
-                return Err(std::io::Error::other("correction work size overflow"));
-            };
-            if let Err(denial) = self.owner.admit_work(work) {
+            if let Err(denial) = self.bounds.poll() {
                 self.denial = Some(denial);
-                return Err(std::io::Error::other("correction work admission stopped"));
+                return Err(std::io::Error::other("correction projection stopped"));
             }
             let Some(next) = self.bytes.checked_add(bytes.len()) else {
                 self.overflow = true;
@@ -446,14 +402,14 @@ fn serialized_work(
         }
     }
     let mut counter = Counter {
-        owner,
+        bounds,
         bytes: 0,
         denial: None,
         overflow: false,
     };
     let result = serde_json::to_writer(&mut counter, value);
     if let Some(denial) = counter.denial {
-        return Err(fsl_replay_base::result::CauseCodecError::OutputAdmission(denial).into());
+        return Err(NativeRunResultError::Stopped(denial));
     }
     if counter.overflow {
         return Err(fsl_replay_base::result::CauseCodecError::PathAdmissionSizeOverflow.into());
@@ -462,43 +418,16 @@ fn serialized_work(
     Ok(counter.bytes)
 }
 
-#[implements("FSpec-FR-331-AC-87")]
-fn admit_identity_work(
-    input: &str,
-    relation: &RunRelation,
-    owner: &mut OutputAdmission,
-) -> Result<(), NativeRunResultError> {
-    let preimage = (
-        "filament.fsl.finite-window-correction/v1",
-        input,
-        relation.kind(),
-        relation.predecessor(),
-    );
-    let bytes = serialized_work(&preimage, owner)?;
-    let work = u64::try_from(bytes)
-        .ok()
-        .and_then(|bytes| bytes.checked_add(7 + 2 * 32))
-        .ok_or(fsl_replay_base::result::CauseCodecError::PathAdmissionSizeOverflow)?;
-    owner
-        .admit_work(work)
-        .map_err(fsl_replay_base::result::CauseCodecError::OutputAdmission)?;
-    Ok(())
-}
-
 #[implements("FR-526-AC-3", "FSpec-FR-331-AC-87")]
 fn materialize_ledger(
     projected: &LedgerProjection<'_>,
-    owner: &mut OutputAdmission,
+    bounds: &Bounds,
+    storage: &mut StorageLease,
 ) -> Result<serde_json::Value, NativeRunResultError> {
-    let bytes = serialized_work(projected, owner)?;
-    let work =
-        u64::try_from(bytes).map_err(|_| fsl_replay_base::result::CauseCodecError::PathAdmissionSizeOverflow)?;
-    owner
-        .admit_work(work)
-        .map_err(fsl_replay_base::result::CauseCodecError::OutputAdmission)?;
-    owner
-        .admit_output_materialization(bytes)
-        .map_err(fsl_replay_base::result::CauseCodecError::OutputAdmission)?;
+    let bytes = serialized_len(projected, bounds)?;
+    let retained = storage.bytes().checked_add(length_amount(bytes))
+        .ok_or(fsl_replay_base::result::CauseCodecError::PathAdmissionSizeOverflow)?;
+    storage.resize(retained).map_err(NativeRunResultError::Stopped)?;
     Ok(serde_json::to_value(projected)?)
 }
 

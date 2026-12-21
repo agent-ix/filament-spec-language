@@ -11,7 +11,7 @@ use fsl_foundation::selection::ModelSelection;
 use std::collections::{BTreeMap, HashMap};
 
 use filament_contract_model::{
-    CheckedNodeId, CheckedNodePathSegment, SelectedExactDeclarationForm,
+    CheckedNodeId, CheckedNodePathSegment, ExactTypeProjectionBoundedError, SelectedExactDeclarationForm,
     SelectedExactDeclarationRow, SelectedExactFieldRow, SelectedExactIdentities,
     SelectedExactIdentity,
 };
@@ -249,14 +249,14 @@ impl SelectedModels {
     }
 
     /// The selected model stage's rows, validated against the package IR
-    /// admission that retained the same selected declarations, charged to
-    /// the caller's `budget`.
+    /// admission that retained the same selected declarations.
     pub fn exact_identities(
         &self,
         package: &filament_contract_model::CheckedPackageV2,
-        budget: &mut filament_contract_model::NativeJoinBudget,
-    ) -> Result<SelectedExactIdentities, filament_contract_model::ExactTypeProjectionError> {
-        self.rows.exact_identities(package, budget)
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<SelectedExactIdentities, ExactTypeProjectionBoundedError> {
+        self.rows.exact_identities(package, bounds, storage)
     }
 
     /// The declaration identity rows minted while the selected domain
@@ -713,18 +713,19 @@ impl SelectedExactRows {
     }
 
     /// The declaration and field rows, validated against the package IR
-    /// admission that retained the same selected declarations, charged to
-    /// the caller's `budget`.
+    /// admission that retained the same selected declarations.
     pub fn exact_identities(
         &self,
         package: &filament_contract_model::CheckedPackageV2,
-        budget: &mut filament_contract_model::NativeJoinBudget,
-    ) -> Result<SelectedExactIdentities, filament_contract_model::ExactTypeProjectionError> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<SelectedExactIdentities, ExactTypeProjectionBoundedError> {
         super::selected_exact_identities_from_rows(
             package,
             &self.declarations,
             &self.fields,
-            budget,
+            bounds,
+            storage,
         )
     }
 
