@@ -294,13 +294,10 @@ fn copy(
             .map_err(|_| CauseCodecError::PathAdmissionSizeOverflow)?
             .size();
             storage(owner, bytes)?;
-            let mut dimensions = Vec::new();
-            dimensions
-                .try_reserve_exact(exhaustive.len())
-                .map_err(|_| CauseCodecError::ProofBasisAllocation { requested: bytes })?;
+            let mut dimensions = std::collections::BTreeSet::new();
             for dimension in exhaustive {
                 owner.wire.bounds.poll()?;
-                dimensions.push(*dimension);
+                dimensions.insert(*dimension);
             }
             if keep_native_solver {
                 return Ok(FundedBasis::Native(ProofBasis::BoundedSolver {
