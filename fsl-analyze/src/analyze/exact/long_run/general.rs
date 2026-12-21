@@ -49,10 +49,7 @@ fn refine_source_locks(
     grid: &kernel::Grid,
     needed: &[bool],
     limits: &ExactProbLimits,
-    storage_bound: u64,
-    candidate: &mut CandidateBudget<'_, '_>,
-    exec: &mut EvalContext<'_>,
-    cancel: &Cancel,
+    route: &ItemExec<'_>,
 ) -> Result<bool, kernel::SourceError> {
     source.mark_ready_source_locks(
         timed,
@@ -60,10 +57,7 @@ fn refine_source_locks(
         grid,
         needed,
         limits,
-        exec,
-        &mut candidate.retained,
-        storage_bound,
-        cancel,
+        route,
         candidate::NativeProbabilityOperations,
     )
 }
@@ -84,16 +78,13 @@ fn complete_source_locks(
     claim: fsl_replay::ClaimRef<'_>,
     grid: &kernel::Grid,
     limits: &ExactProbLimits,
-    storage_bound: u64,
     candidate: &mut CandidateBudget<'_, '_>,
-    exec: &mut EvalContext<'_>,
-    cancel: &Cancel,
+    route: &ItemExec<'_>,
 ) -> Result<(), Failure> {
     let count = source.product.states.len();
     let mut observed = Vec::new();
     {
-        let mut admission = candidate.admission();
-        kernel::reserve_source_capacity(&mut admission, &mut observed, count)?;
+        kernel::reserve_source_capacity(candidate.admission(), &mut observed, count)?;
     }
     observed.resize(count, false);
     for component in accepting {
@@ -110,18 +101,7 @@ fn complete_source_locks(
         candidate.poll()?;
         *reached = !*reached;
     }
-    refine_source_locks(
-        source,
-        timed,
-        claim,
-        grid,
-        &needed,
-        limits,
-        storage_bound,
-        candidate,
-        exec,
-        cancel,
-    )?;
+    refine_source_locks(source, timed, claim, grid, &needed, limits, route)?;
     Ok(())
 }
 
@@ -160,6 +140,7 @@ pub(in crate::analyze::exact) fn run(
     let simulation = request.subject.simulation.clone();
     let subject = SubjectLimits {
         expansion: simulation.limits.expansion,
+        meter: route.bounds().limits(),
     };
     let unavailable = || {
         settled(
@@ -184,8 +165,7 @@ pub(in crate::analyze::exact) fn run(
         Ok(system) => system,
         Err(error) => return build_refusal(error, subject, route),
     };
-    let mut exec = route.ctx_mut();
-    let timed = match TimedSystem::for_subject(&system, claim.subject(), exec) {
+    let timed = match TimedSystem::for_subject(&system, claim.subject(), &route.ctx()) {
         Ok(timed) => timed,
         Err(_) => return unavailable(),
     };
@@ -199,11 +179,11 @@ pub(in crate::analyze::exact) fn run(
     let document_limits = ProbabilityDocumentLimits::for_exact(&limits);
     let mut candidate =
         CandidateBudget::new(accounting::candidate(accounting, document_limits), route);
-    let grid = match kernel::derive_grid(&timed, claim, &limits, cancel, candidate.admission()) {
+    let grid = match kernel::derive_grid(&timed, claim, &limits, candidate.admission()) {
         Ok(grid) => grid,
-        Err(error) => return reset_long_run::build_error(error, subject),
+        Err(error) => return reset_long_run::build_error(error, subject, route),
     };
-    let bindings = match reset_long_run::bindings(&system, claim) {
+    let bindings = match reset_long_run::bindings(&system, claim, route) {
         Ok(bindings) => bindings,
         Err(error) => return build_refusal(error, subject, route),
     };
@@ -212,7 +192,7 @@ pub(in crate::analyze::exact) fn run(
     }
     let identity = match crate::engine_kernel::claim_identity::claim_identity(claim) {
         Ok(identity) => identity,
-        Err(error) => return graph_failure(error, &limits, subject),
+        Err(error) => return graph_failure(error, &limits, subject, route),
     };
     let objective = match bound {
         Bound::AtLeast(_) => UnboundedObjective::Min,
@@ -231,7 +211,7 @@ pub(in crate::analyze::exact) fn run(
             },
             document_limits,
             cancel,
-            candidate.admission(),
+            candidate::NativeProbabilityOperations,
         ) {
             Ok(source) => source,
             Err(error)
@@ -242,7 +222,6 @@ pub(in crate::analyze::exact) fn run(
                 ) || matches!(&error, SourceError::Kernel(error)
                         if matches!(error.as_ref(), BuildError::UndefinedReplay)) =>
             {
-                drop(exec);
                 return super::run(request, cancel, route, tamper, tamper_witness, accounting);
             }
             Err(kernel::SourceError::Document(error)) => {
@@ -252,12 +231,13 @@ pub(in crate::analyze::exact) fn run(
                 return build_refusal(*error, subject, route)
             }
             Err(kernel::SourceError::Kernel(error)) => {
-                return reset_long_run::build_error(*error, subject)
+                return reset_long_run::build_error(*error, subject, route)
             }
             Err(kernel::SourceError::Timed(error)) => {
                 return reset_long_run::build_error(
-                    crate::exact_probabilistic::reset_long_run::timed_error(error),
+                    crate::exact_probabilistic::reset_long_run::timed_error(error, route),
                     subject,
+                    route,
                 )
             }
         };
@@ -272,8 +252,7 @@ pub(in crate::analyze::exact) fn run(
             &limits,
             document_limits,
             &mut candidate,
-            exec,
-            cancel,
+            route,
             objective,
             accounting,
         ) {
@@ -290,12 +269,13 @@ pub(in crate::analyze::exact) fn run(
                 return build_refusal(*error, subject, route)
             }
             Err(Failure::Source(kernel::SourceError::Kernel(error))) => {
-                return reset_long_run::build_error(*error, subject)
+                return reset_long_run::build_error(*error, subject, route)
             }
             Err(Failure::Source(kernel::SourceError::Timed(error))) => {
                 return reset_long_run::build_error(
-                    crate::exact_probabilistic::reset_long_run::timed_error(error),
+                    crate::exact_probabilistic::reset_long_run::timed_error(error, route),
                     subject,
+                    route,
                 )
             }
         };
@@ -319,12 +299,10 @@ pub(in crate::analyze::exact) fn run(
         .iter()
         .map(|part| (&part.source.product, &part.solution))
         .collect::<Vec<_>>();
-    drop(exec);
     let fairness = match fairness_records::fair_records(&system, claim, document_limits, route) {
         Ok(fairness) => fairness,
         Err(error) => return document_failure(error, subject, route),
     };
-    let mut exec = route.ctx_mut();
     let mut document = match document::document(
         document::Subject {
             identity: identity.clone(),
@@ -336,7 +314,7 @@ pub(in crate::analyze::exact) fn run(
         &borrowed,
         fairness,
         &mut candidate,
-        exec,
+        route,
         |part, state, choice, candidate, exec| {
             action(&system, &parts[part].source, state, choice, candidate, exec)
         },
@@ -375,13 +353,11 @@ pub(in crate::analyze::exact) fn run(
             }
         }
     }
-    drop(exec);
     let checker = match check_subject(&simulation, route) {
         Some(Ok(checker)) => checker,
         Some(Err(error)) => return EngineReport::Refused(admission(&error)),
         None => return broken(),
     };
-    let mut exec = route.ctx_mut();
     if let Some((part, state)) = failing {
         let bytes = match write_general_long_run_probability_certificate(
             &document,
@@ -439,7 +415,7 @@ pub(in crate::analyze::exact) fn run(
             &limits,
             subject,
             cancel,
-            exec,
+            route,
         );
     }
     let certificate_values = match document
@@ -449,7 +425,7 @@ pub(in crate::analyze::exact) fn run(
         .map(|row| {
             Ok(ExactProbabilityValue {
                 state: row.state.clone(),
-                value: super::arithmetic::owned_copy(exec, &row.value)
+                value: super::arithmetic::owned_copy(route, &row.value)
                     .map_err(super::candidate::arithmetic_error)?,
             })
         })
@@ -469,7 +445,7 @@ pub(in crate::analyze::exact) fn run(
             .map(|row| {
                 Ok(ExactProbabilityValue {
                     state: row.state.clone(),
-                    value: super::arithmetic::owned_copy(exec, &row.value)
+                    value: super::arithmetic::owned_copy(route, &row.value)
                         .map_err(super::candidate::arithmetic_error)?,
                 })
             })
