@@ -587,8 +587,8 @@ fn rekey(world: &World, name: &str, witness: &mut ProbabilisticCounterexample) {
 #[trace("TC-637", "FR-202-AC-16")]
 #[test]
 fn cancellation_and_configured_native_limits_never_return_a_token() {
-    use filament_exact::CancelCause;
-    use fsl_replay::{ExactProbabilityGraphError, ModelCheckLimit};
+    use filament_exact::{CancelCause, StorageClass};
+    use fsl_replay::{ExactProbBuildIssue, ExactProbabilityGraphError, ModelCheckLimit};
     for fixture in [model(CLAIMS), health(false)] {
         let world = World::new(&fixture);
         let witness = evidence(&world, "Min");
@@ -623,12 +623,14 @@ fn cancellation_and_configured_native_limits_never_return_a_token() {
         assert!(
             matches!(
                 &result,
-                Err(ProbabilityWitnessError::Limit {
-                    limit: ModelCheckLimit::CertificateMaxWorkingBytes,
-                    ..
-                })
+                Err(ProbabilityWitnessError::Build(issue))
+                    if matches!(issue.as_ref(), ExactProbBuildIssue::Expansion(stop)
+                        if matches!(
+                            stop.limit,
+                            Some(fsl_eval::simulation::ExpansionLimit::Storage(StorageClass::Builder))
+                        ))
             ),
-            "zero-storage replay result: {result:?}"
+            "zero-storage replay must preserve the typed builder storage stop: {result:?}"
         );
         let limits = ExactProbLimits {
             max_rational_bits: 1,
