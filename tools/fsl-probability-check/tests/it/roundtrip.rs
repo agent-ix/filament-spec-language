@@ -75,7 +75,13 @@ fn compile_source(
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
     super::bounded::with_route(&cancel, |ctx| {
-    let packages = fsl_model_intake::package_input([DOMAIN], ctx.bounds(), ctx.builder()).unwrap();
+    let packages = match fsl_model_intake::package_input([DOMAIN], ctx.bounds(), ctx.builder()) {
+        Ok(packages) => packages,
+        Err(fsl_model_intake::ReadFailure::Refused(refusal)) => {
+            panic!("the roundtrip fixture package is admitted: {refusal:?}")
+        }
+        Err(fsl_model_intake::ReadFailure::Stopped(stop)) => std::panic::panic_any(stop),
+    };
     let parsed = spine::parse_with_context(
         &ParseRequest {
             source: &identity,

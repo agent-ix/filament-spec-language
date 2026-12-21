@@ -7,6 +7,7 @@ use super::clause_set::{admit, documents, Documents};
 use super::frame_replay::{config_version_unit, unit_for, Unit};
 use super::*;
 use crate::clause_request_fixture::at_most_one;
+use crate::composition_fixture::ComposeFailure;
 use crate::spine::clause::ClauseRunReport;
 use filament_semantic_value::value_path::{
     ObservationIdentity, RuntimeValuePath, ValuePathStep, ValuePathSubject,
@@ -327,17 +328,18 @@ fn sum_domain_clause_refuses_unproved_prefix_and_accepts_in_domain_prefix() {
 fn count_out_of_domain_names_its_cause() {
     let compile = |one: &str| {
         let (unit, packages) = at_most_one(one);
-        compile_result(compose(
+        compose(
             source(),
             super::frame_replay::IDENTITY,
             unit.as_bytes(),
             &packages,
             &DependencyInput::default(),
             SpineLimits::default(),
-        ))
+        )
     };
     let refusal = match compile("Int[0, 1]") {
-        Err(crate::composition_fixture::ComposeFailure::Compile(refusal)) => *refusal,
+        Err(ComposeFailure::Compile(refusal)) => *refusal,
+        Err(ComposeFailure::Stopped(stop)) => std::panic::panic_any(stop),
         Err(failure) => std::panic::panic_any(failure),
         Ok(_) => panic!("the count can reach 2, outside Int[0, 1]"),
     };
@@ -346,6 +348,7 @@ fn count_out_of_domain_names_its_cause() {
     assert_eq!(refusal.code().category().exit_code(), 20);
     match compile("Int[0, 2]") {
         Ok(_) => {}
+        Err(ComposeFailure::Stopped(stop)) => std::panic::panic_any(stop),
         Err(failure) => std::panic::panic_any(failure),
     }
 }

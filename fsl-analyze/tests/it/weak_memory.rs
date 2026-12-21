@@ -236,7 +236,7 @@ fn the_resolved_model_is_the_identity_and_not_the_source_clause() {
             },
             &mut TestRoot::new().exec(),
         )
-        .expect("the SB claim admits within its explicit I2 work budget")
+        .expect("the SB claim admits within its explicit I2 bounds")
     };
     assert!(matches!(claim(&[]), ModelCheckOutcome::Holds { .. }));
     assert!(matches!(

@@ -172,7 +172,7 @@ fn exercise<'model, S: Scenario<'model>>(scenario: &mut S, case: u8) {
                 (5, error) => assert!(storage_stop_at(&error, prefix), "{error:?}"),
                 (6, error) => assert!(interrupted(&error, StopCause::Cancelled), "{error:?}"),
                 (7, error) => assert!(interrupted(&error, StopCause::Deadline), "{error:?}"),
-                (_, error) => panic!("original first stop changed: {error:?}"),
+                (_, error) => std::panic::panic_any(error),
             }
         }
         let live = if case == 5 {
@@ -712,7 +712,7 @@ fn native_schedule_copy_exact_and_short_original_prefix_stop_without_partial_res
                         "the refused copy leaves nothing beyond the allowance"
                     );
                 }
-                (_, other) => panic!("complete native copy disposition changed: {other:?}"),
+                (_, other) => std::panic::panic_any(other),
             }
         drop(admission);
         assert_eq!(encoded_schedule(original), expected);
@@ -740,7 +740,7 @@ fn native_schedule_copy_first_work_and_original_deadline_precede_storage<
                 ),
             ) {
                 (true, Err(error)) if interrupted(&error, StopCause::Deadline) => {}
-                (_, other) => panic!("the actual caller first stop changed: {other:?}"),
+                (_, other) => std::panic::panic_any(other),
             }
         assert_eq!(exact.live(), 31);
         drop(admission);

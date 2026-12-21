@@ -1520,24 +1520,16 @@ fn with_admitted_call<'b, T>(
         )
         .map_err(|stop| Box::new(RunRefusal::Supplied(stop)))?,
     );
-    let restore_reference = |value: &serde_json::Value, argument: usize, node: u64| {
-        let mut run = supplied_run.lock().expect("conversion does not unwind");
-        let admission = super::run_value::SuppliedReferenceAdmission::new(&mut run, argument, node);
-        let charge = |units| admission.charge(units);
-        let restored = references
+    let restore_reference = |value: &serde_json::Value| {
+        references
             .as_ref()
             .ok_or(ReadStop::Fault("call-has-reference-catalog"))?
             .restore_reference(
                 value,
-                crate::reference_budget::ReferenceResources::new(bounds, &storage)
-                    .with_work(&charge),
+                crate::reference_budget::ReferenceResources::new(bounds, &storage),
                 usize::MAX,
             )
-            .map_err(|error| ReadStop::Refusal(super::run_value::reference_refusal(error)));
-        match admission.into_stopped() {
-            Some(stop) => Err(ReadStop::Refusal(Box::new(RunRefusal::Supplied(stop)))),
-            None => restored,
-        }
+            .map_err(|error| ReadStop::Refusal(super::run_value::reference_refusal(error)))
     };
     let ctx: CallContext<'_, 'b> = std::cell::RefCell::new(ctx);
     let encode_value = |value: &Value| {
@@ -1565,11 +1557,7 @@ fn with_admitted_call<'b, T>(
         universe_of: &universe_of,
         restore_reference: references.as_ref().map(|_| {
             &restore_reference
-                as &dyn Fn(
-                    &serde_json::Value,
-                    usize,
-                    u64,
-                ) -> Result<filament_exact::ObjectReference, ReadStop>
+                as &dyn Fn(&serde_json::Value) -> Result<filament_exact::ObjectReference, ReadStop>
         }),
     });
     let forms = Forms::new(
@@ -2251,7 +2239,7 @@ pub(crate) fn admit_wire_arguments(
             forms.read(&serde_json::json!({"reference": {"population": selected.population, "key": selected.key}}), value_type)
         } else if call.canonical_values {
             forms
-                .read_canonical_with_form(&wire.value, value_type, position, run)
+                .read_canonical_with_form(&wire.value, value_type)
                 .map(|(value, form)| {
                     read_arguments.canonical.insert(name.clone(), form);
                     value

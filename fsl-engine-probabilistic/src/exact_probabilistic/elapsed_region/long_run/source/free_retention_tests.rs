@@ -230,7 +230,7 @@ fn exercise<'model, S: Scenario<'model>>(case: u8, scenario: &mut S) {
             (2, Err(Error::Document(_))) => {}
             (3, Err(Error::Document(ref error)))
                 if stop_cause(error) == Some(StopCause::Deadline) => {}
-            (_, other) => panic!("concrete capacity owner first stop changed: {other:?}"),
+            (_, other) => std::panic::panic_any(other),
         }
         assert_eq!(builder.source.positions.as_ptr(), position_ptr);
         assert_eq!(builder.source.product.edges.as_ptr(), edges_ptr);

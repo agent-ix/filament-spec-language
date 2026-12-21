@@ -479,11 +479,18 @@ mod tests {
         let stop = Stop::Physical(PhysicalStop::Capacity {
             requested: Needed::Exact(37),
         });
-        let failure: StageFailure<Cause> = StageFailure::Stopped(stop.clone());
+        let failure: StageFailure<Cause> = StageFailure::Stopped(stop);
 
         assert_eq!(failure.category(), Category::Incomplete);
         assert_eq!(failure.category().exit_code(), 22);
-        assert_eq!(failure.into_refused(), Err(super::Stopped::Kernel(stop)));
+        assert!(matches!(
+            failure.into_refused(),
+            Err(super::Stopped::Kernel(Stop::Physical(
+                PhysicalStop::Capacity {
+                    requested: Needed::Exact(37),
+                }
+            )))
+        ));
     }
 
     /// FR-096-AC-2: a `LimitExceeded` reports

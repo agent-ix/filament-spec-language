@@ -81,18 +81,6 @@ fn run(wire: ReplayRequestWire) -> Result<ReplayResult, ReplayRefusal> {
     replay(wire, ReplayLimits::default())
 }
 
-fn total(events: &[SuppliedEvent]) -> u64 {
-    u64::try_from(events.len()).unwrap()
-}
-
-fn only_h(units: u64) -> SuppliedLimits {
-    SuppliedLimits::default().with_conversion_work_units(units)
-}
-
-fn only_a(units: u64) -> SuppliedLimits {
-    SuppliedLimits::default().with_admission_work_units(units)
-}
-
 /// A pre-call limit: no call, `inconclusive` with cause `NoValue`, and no
 /// kernel `Incomplete`.
 fn pre_call(result: &Result<ReplayResult, ReplayRefusal>) -> &SuppliedStop {
@@ -112,9 +100,9 @@ fn assert_reproduced(result: &Result<ReplayResult, ReplayRefusal>) {
 }
 
 /// FSpec FR-323 AC-10 (TC-278 RE-12, RE-14): an omitted `limits.supplied`
-/// resolves to the published defaults before the request is read, so it is
-/// the same request as one stating them, and changing either ceiling
-/// changes the request.
+/// resolves to the published default before the request is read, so it is
+/// the same request as one stating it, and changing the ceiling changes the
+/// request.
 #[trace("TC-906", "FR-098-AC-12")]
 #[test]
 fn a_defaulted_request_is_the_request_that_states_the_defaults() {
@@ -126,9 +114,7 @@ fn a_defaulted_request_is_the_request_that_states_the_defaults() {
         unit.with(
             "seq",
             vec![booleans(2)],
-            SuppliedLimits::default()
-                .with_admission_work_units(16_777_216)
-                .with_conversion_work_units(16_777_216),
+            SuppliedLimits::default(),
         ),
     );
     assert_eq!(
@@ -172,28 +158,6 @@ fn a_defaulted_request_is_the_request_that_states_the_defaults() {
         "B is part of the request"
     );
     assert_ne!(omitted.supplied_limits(), other_b(4097).supplied_limits());
-
-    let raised_a = decode(unit.with("seq", vec![booleans(2)], only_a(16_777_217)));
-    let raised_h = decode(unit.with("seq", vec![booleans(2)], only_h(16_777_217)));
-    assert_ne!(
-        omitted.supplied_limits(),
-        raised_a.supplied_limits(),
-        "A is part of the request"
-    );
-    assert_ne!(
-        omitted.supplied_limits(),
-        raised_h.supplied_limits(),
-        "H is part of the request"
-    );
-    assert_ne!(raised_a.supplied_limits(), raised_h.supplied_limits());
-    assert_eq!(
-        raised_a.supplied_limits().conversion_work_units(),
-        16_777_216
-    );
-    assert_eq!(
-        raised_h.supplied_limits().admission_work_units(),
-        16_777_216
-    );
 }
 
 /// FSpec FR-323 AC-10 (TC-278 RE-13), FR-255-AC-4: a supplied ceiling is
@@ -203,11 +167,7 @@ fn a_defaulted_request_is_the_request_that_states_the_defaults() {
 #[test]
 fn a_supplied_ceiling_in_stage_limits_refuses_before_any_stage() {
     let unit = unit();
-    for member in [
-        "supplied.admission_work_units",
-        "supplied.conversion_work_units",
-        "supplied.numeric_magnitude_bits",
-    ] {
+    for member in ["supplied.numeric_magnitude_bits"] {
         let mut wire = unit.request("seq", vec![booleans(1)]);
         wire.stage_limits.insert(member.to_owned(), 7);
         let refusal = run(wire).expect_err("a stage entry that is no setting");
@@ -241,7 +201,7 @@ fn a_wire_supplied_object_is_closed_complete_and_u64() {
             member: "numeric_magnitude_bits"
         })
     );
-    for name in ["depth", "admission_work_units", "conversion_work_units"] {
+    for name in ["depth"] {
         let wire = format!(r#"{{"numeric_magnitude_bits":1,"{name}":2}}"#);
         assert_eq!(
             read(&wire),
@@ -409,22 +369,16 @@ fn a_decimal_parameter_replays_and_is_bounded_by_b() {
     assert!(limit.operand.is_some());
 }
 
-/// FR-486-AC-5: the supplied Decimal path keeps evaluator charging separate
-/// from the admission budget for membership, nonmembership, denial, and the
-/// original cancellation handle.
-#[trace("TC-906", "FR-486-AC-5")]
+/// An invalid Decimal argument keeps its `WrongValueKind` refusal at the
+/// conversion phase and identifies its witness materialization event.
+#[trace("TC-906", "FR-098-AC-8", "FR-277-AC-4")]
 #[test]
-fn supplied_decimal_membership_and_stops_leave_evaluation_unentered() {
+fn decimal_nonmembership_keeps_its_conversion_context() {
     let unit = unit();
     let decimal = |coefficient: i64| WitnessValue::Decimal {
         coefficient: fixture_integer_value(i128::from(coefficient)),
         scale: fixture_integer_value(2),
     };
-
-    let admitted = run(unit.request("money", vec![decimal(150)]));
-    assert_reproduced(&admitted);
-    let same_decimal_with_room = run(unit.with("money", vec![decimal(150)], only_a(100)));
-    assert_reproduced(&same_decimal_with_room);
 
     let nonmember = supplied_stop(run(unit.request("money", vec![decimal(15_001)])));
     assert_eq!(
@@ -440,19 +394,6 @@ fn supplied_decimal_membership_and_stops_leave_evaluation_unentered() {
         nonmember.context.event,
         Some(SuppliedEvent::WitnessMaterialization)
     );
-
-    // The zero admission grant identifies the first membership event.
-    let denied = run(unit.with("money", vec![decimal(150)], only_a(0)));
-    let stop = pre_call(&denied);
-    assert_eq!(stop.context.phase, SuppliedPhase::Admission);
-    assert_eq!(stop.context.parameter, Some(0));
-    assert_eq!(stop.context.consumed, 0);
-    assert_eq!(
-        stop.limit().map(|limit| limit.limit_kind),
-        Some(SuppliedLimitKind::AdmissionWorkUnits)
-    );
-
-    assert_eq!(stop.context.event, Some(SuppliedEvent::ValueVisit));
 }
 
 #[test]
@@ -502,35 +443,6 @@ fn tree_witness(unit: &Unit, depth: usize) -> WitnessValue {
     tree
 }
 
-/// The FSV membership events A spends admitting the 10,000-level `Tree`, in
-/// order, enumerated by hand from FSV FR-109. The worklist is last-in
-/// first-out and children are scheduled last to first, so each `Branch` level
-/// is: the union visit, its descriptor query, the scheduling of the option
-/// and then of the integer, the integer's visit, the option's visit, the
-/// option's one type-link comparison (its retained payload type against the
-/// declared one), and the scheduling of the present next level. The `Leaf`
-/// is the union visit, its descriptor query, the scheduling of its one
-/// integer and that integer's visit. An unbounded `Integer` runs no numeric
-/// helper, so it adds nothing to a visit.
-fn tree_admission_events(depth: usize) -> Vec<SuppliedEvent> {
-    use SuppliedEvent::{ChildScheduling, DescriptorQuery, TypeComparison, ValueVisit};
-    let mut events = Vec::new();
-    for _ in 1..depth {
-        events.extend([
-            ValueVisit,
-            DescriptorQuery,
-            ChildScheduling,
-            ChildScheduling,
-            ValueVisit,
-            ValueVisit,
-            TypeComparison,
-            ChildScheduling,
-        ]);
-    }
-    events.extend([ValueVisit, DescriptorQuery, ChildScheduling, ValueVisit]);
-    events
-}
-
 /// The 10,000-level `Tree` encodes to about 1.8 MB, over the 1 MiB default of
 /// `replay.input_bytes`; the caller raises that reader bound (FR-255) and every
 /// other limit stays at its default.
@@ -540,23 +452,13 @@ fn run_wide(wire: ReplayRequestWire) -> Result<ReplayResult, ReplayRefusal> {
 
 /// TC-830 step 4 through the public `replay`, with the unchanged shape of
 /// QSL-503's full-size fixture (10,000 levels, 29,999 semantic occurrences):
-/// the occurrence bound 29,998 denies before evaluation and 29,999 admits,
-/// and with the evaluation limits identical and sufficient the admission
-/// ceiling A-1 denies its actual next event unspent while A admits, where A
-/// is the hand-enumerated event sequence above.
+/// the occurrence bound 29,998 denies before evaluation and 29,999 admits.
 #[trace("TC-830")]
 #[test]
-fn the_full_size_supplied_tree_is_bounded_by_occurrences_and_admission_events() {
+fn the_full_size_supplied_tree_is_bounded_by_occurrences() {
     const DEPTH: usize = 10_000;
     let unit = tree_unit();
     let occurrences = 29_999_u64;
-
-    // Hand arithmetic, independent of the enumerator: 9,999 branch levels of
-    // 8 events and the leaf's 4.
-    let events = tree_admission_events(DEPTH);
-    let a = total(&events);
-    assert_eq!(a, 9_999 * 8 + 4);
-    assert_eq!(a, 79_996);
 
     let request = |limits: SuppliedLimits, bound: u64| {
         let mut wire = unit.with("weigh", vec![tree_witness(&unit, DEPTH)], limits);
@@ -576,28 +478,6 @@ fn the_full_size_supplied_tree_is_bounded_by_occurrences_and_admission_events() 
     assert_eq!(limit.limit, occurrences - 1);
     assert_eq!(limit.next_charge, occurrences);
     assert_reproduced(&run_wide(request(SuppliedLimits::default(), occurrences)));
-
-    // The admission ceiling, under the same sufficient evaluation limits.
-    assert_reproduced(&run_wide(request(only_a(a), occurrences)));
-    let last_level = 8 * (DEPTH / 2);
-    let sampled = (0..=8)
-        .chain(last_level..last_level + 8)
-        .chain(events.len() - 4..events.len());
-    for denied in sampled.map(|index| u64::try_from(index).unwrap()) {
-        let result = run_wide(request(only_a(denied), occurrences));
-        let stop = pre_call(&result);
-        let index = usize::try_from(denied).unwrap();
-        assert_eq!(stop.context.phase, SuppliedPhase::Admission, "{denied}");
-        assert_eq!(stop.context.parameter, Some(0));
-        assert_eq!(stop.context.event, Some(events[index]), "{denied}");
-        assert_eq!(stop.context.consumed, denied, "the denied step is unspent");
-        let limit = stop.limit().expect("a limit");
-        assert_eq!(limit.limit_kind, SuppliedLimitKind::AdmissionWorkUnits);
-        assert_eq!(limit.field(), "supplied.admission_work_units");
-        assert_eq!(limit.limit, denied);
-        assert_eq!(limit.next_charge, 1);
-        assert_eq!(limit.counter, AttemptedCount::Count(denied + 1));
-    }
 }
 
 fn exact(bits: u64) -> WitnessValue {
@@ -752,37 +632,4 @@ fn a_stated_magnitude_bound_overrides_the_default_exactly() {
     let limit = pre_call(&none).limit().expect("a limit");
     assert_eq!(limit.next_charge, 1);
     assert_eq!(limit.operand.map(|operand| operand.as_str()), Some("value"));
-}
-
-/// RE-26: the three bounds are independent. A starved B leaves A and H
-/// unspent in the record; a starved A or H is never reported as B.
-#[trace("TC-906", "FR-277-AC-7")]
-#[test]
-fn a_h_and_b_are_accounted_independently() {
-    let unit = unit();
-    let digit = |limits| unit.with("digit", vec![WitnessValue::Integer(3)], limits);
-    let b = run(digit(
-        SuppliedLimits::default().with_numeric_magnitude_bits(1),
-    ));
-    assert_eq!(
-        pre_call(&b).limit().map(|l| l.limit_kind),
-        Some(SuppliedLimitKind::NumericMagnitudeBits)
-    );
-    let a = run(digit(only_a(0)));
-    assert_eq!(
-        pre_call(&a).limit().map(|l| l.limit_kind),
-        Some(SuppliedLimitKind::AdmissionWorkUnits)
-    );
-    let h = run(digit(only_h(0)));
-    assert_eq!(
-        pre_call(&h).limit().map(|l| l.limit_kind),
-        Some(SuppliedLimitKind::ConversionWorkUnits)
-    );
-    // Raising B does not change what A or H admit.
-    assert_reproduced(&run(digit(
-        SuppliedLimits::default()
-            .with_numeric_magnitude_bits(u64::MAX)
-            .with_admission_work_units(2)
-            .with_conversion_work_units(5),
-    )));
 }

@@ -1815,15 +1815,19 @@ mod settlement {
         ));
     }
 
-    fn solved_horizon(answer: &crate::hybrid::HybridAnswer) -> Option<SolverHorizon> {
+    fn solved_horizon(
+        answer: &crate::hybrid::HybridAnswer,
+    ) -> Result<Option<SolverHorizon>, filament_exact::Stop> {
         match &answer.verdict {
             crate::hybrid::HybridVerdict::Solved(SolverResult {
                 coverage: SolverCoverage::Bounded { horizon, .. },
                 ..
             }) => fsl_eval::simulation::test_route::with_ctx(|ctx| {
-                horizon.checked_copy(ctx.bounds(), ctx.builder()).ok()
+                horizon
+                    .checked_copy(ctx.bounds(), ctx.builder())
+                    .map(Some)
             }),
-            _ => None,
+            _ => Ok(None),
         }
     }
 
@@ -1852,7 +1856,7 @@ mod settlement {
         };
         let answer = read(&proved(rational_json(10))).expect("the object form is read");
         assert_eq!(
-            solved_horizon(&answer),
+            solved_horizon(&answer).unwrap_or_else(std::panic::panic_any),
             Some(fsl_eval::simulation::test_route::with_ctx(|ctx| {
                 SolverHorizon::new(n(10), ctx.bounds(), ctx.builder()).expect("non-negative")
             }))
