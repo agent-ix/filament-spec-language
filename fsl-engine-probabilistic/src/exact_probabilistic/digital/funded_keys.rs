@@ -16,8 +16,8 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, '_, '_, N> {
         {
             return Err(fault("admitted-source-is-an-ordinary-dense-source").into());
         }
-        let admission = self
-            .caller_admission()
+        let caller_admission = self.caller_admission();
+        let admission = caller_admission
             .as_ref()
             .ok_or_else(|| fault("source-caller-admission-exists"))?;
         let dimensions = self.caps.len().saturating_add(1);
@@ -81,14 +81,15 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, '_, '_, N> {
     #[implements("FR-204-AC-55", "FR-204-AC-56")]
     #[implements("FR-196-AC-32", "FR-920-AC-15")]
     pub(super) fn key_of(
-        &self,
+        &mut self,
         state: &DState,
         binding: usize,
         monitor: Option<MonitorState>,
         pending: Option<Pending>,
     ) -> Step<ProbKey> {
         let stale_clocks = self.symbolic_elapsed && {
-            let ctx = self.item().ctx();
+            let item = self.item();
+            let ctx = item.ctx();
             let live = self
                 .timed
                 .live_clocks(&state.model, &ctx)
@@ -385,11 +386,11 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, '_, '_, N> {
                 self.poll()?;
                 let scale = self.item().from_integer(&Integer::from(self.base_scale))?;
                 let true_sum = self
-                    .item
+                    .item()
                     .div(weighted, &scale)?
                     .ok_or_else(|| fault("certificate-scale-is-positive"))?;
                 let total_sum = self
-                    .item
+                    .item()
                     .div(total, &scale)?
                     .ok_or_else(|| fault("certificate-scale-is-positive"))?;
                 let unit = self.timed.source().unit_node();
@@ -464,7 +465,7 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, '_, '_, N> {
     #[implements("FR-196-AC-25", "FR-204-AC-45")]
     pub(super) fn with_key_budget<T>(
         &mut self,
-        apply: impl FnOnce(&mut dyn ProbabilityFunding<'_>) -> Result<T, KeyFailure>,
+        apply: impl FnOnce(&mut dyn FundedProbability<'_>) -> Result<T, KeyFailure>,
     ) -> Step<T> {
         self.ensure_funded()?;
         let admission = self
