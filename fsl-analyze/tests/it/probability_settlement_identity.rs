@@ -15,7 +15,11 @@ use fsl_replay::{
 use ix_trace_rs::trace;
 
 pub(super) fn known_roots(world: &World, name: &str) -> Vec<ProbabilityProductKey> {
-    let system = ModelSystem::new(world.subject().simulation).expect("admitted subject");
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("admitted subject");
     let binding = claim_binding(&system, world.claim(name))
         .expect("admitted binding")
         .map(|binding| binding.reference);

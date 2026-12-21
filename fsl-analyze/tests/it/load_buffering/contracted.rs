@@ -13,7 +13,11 @@ use fsl_eval::simulation::protocol::{
 fn check(name: &str, case: &Case, memory: MemoryModelName, expected: (usize, usize, usize)) {
     let selected = selection(memory);
     let subject = case.subject(&selected);
-    let model = ModelSystem::new(subject.model.simulation.clone()).expect("source model");
+    let model = ModelSystem::new(
+        subject.model.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("source model");
     let protocol = case.checked().checked().protocol("SB").unwrap();
     let source = case.accesses(&selected);
     let warnings = load_buffering_shapes(
@@ -64,7 +68,8 @@ fn check(name: &str, case: &Case, memory: MemoryModelName, expected: (usize, usi
         assert!(simulation.source_package().is_none());
         let package_input = input.input();
         let program = PackageProtocolProgram::new(&package_input, "SB", &selected).unwrap();
-        let model = ModelSystem::new(simulation).unwrap();
+        let model =
+            ModelSystem::new(simulation, &mut crate::route::TestRoot::new().exec()).unwrap();
         let ValueType::Reference(ty) = &program.over_type else {
             panic!("reference over")
         };

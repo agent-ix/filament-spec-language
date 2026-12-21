@@ -8,6 +8,7 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_exact::{Cancel, CancelCause, Integer, Rational, Value};
+use fsl_replay_base::test_support::prelude::*;
 use filament_semantic_value::catalog::UndefinedReason;
 use fsl_analyze::exact_probabilistic::{
     backward_induction, build_product, decide_bounded_event, decide_fair_long_run_mdp,
@@ -30,11 +31,12 @@ use ix_trace_rs::trace;
 use crate::prob_world::{self, World};
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
+    fixture_rational(numerator, denominator)
 }
 
 fn dyadic(value: &fsl_analyze::exact_probabilistic::Dyadic) -> Rational {
-    Rational::from_integer(Integer::from_big(value.mantissa.clone()))
+    fixture_integer(&value.mantissa.to_string())
+        .into()
         .divided_by_power_of_two(u64::from(value.exponent))
 }
 

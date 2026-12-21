@@ -463,12 +463,15 @@ fn a_public_record_projection_requires_its_original_carried_native_witness() {
         );
     }
     let equality = fsl_package::ReadEqualityRows::read(&files["equality.json"], &package).unwrap();
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
     let graph = fsl_package::wire_id::WireGraph::new(
         package
             .resolved_graph()
             .nodes
             .iter()
             .map(|node| &node.node_id),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .unwrap();
     let protocol = package

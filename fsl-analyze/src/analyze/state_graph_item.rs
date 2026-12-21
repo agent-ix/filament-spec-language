@@ -1938,7 +1938,9 @@ mod tests {
     #[trace("TC-710", "FR-239-AC-11")]
     #[test]
     fn an_undefined_guard_stop_settles_incomplete_unresolved_dynamics() {
-        let report = graph_limit_refusal(fsl_replay::DigitalGraphLimit::UndefinedGuard);
+        let root = crate::test_context::TestRoot::new();
+        let exec = root.exec();
+        let report = graph_limit_refusal(fsl_replay::DigitalGraphLimit::UndefinedGuard, &exec);
         assert!(
             matches!(
                 report,

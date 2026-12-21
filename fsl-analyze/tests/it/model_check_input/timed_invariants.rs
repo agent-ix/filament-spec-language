@@ -35,7 +35,8 @@ fn admitted_quantified_time_invariant_bounds_live_slots_and_is_vacuous_when_empt
         .expect("admitted universal invariant input");
         let mut request = world.request();
         request.input = input.input();
-        let package_system = ModelSystem::new(request).expect("package model system");
+        let package_system = ModelSystem::new(request, &mut crate::route::TestRoot::new().exec())
+            .expect("package model system");
         let source_system = world.system();
         let source = TimedSystem::new(&source_system, "M").expect("source timed model");
         let package = TimedSystem::new(&package_system, "test/timed").expect("package timed model");

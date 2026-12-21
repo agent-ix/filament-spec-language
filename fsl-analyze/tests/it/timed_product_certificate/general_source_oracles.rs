@@ -1,3 +1,4 @@
+use fsl_replay_base::test_support::prelude::*;
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original-source General envelopes, separate from reset reductions.
 
@@ -989,8 +990,13 @@ fn observation_core_source_preserves_held_letters_through_finite_timer_return_cy
         let total = &boundary_clocks[1].2;
         assert_eq!(carried.denominator(), ratio(1, 1).denominator());
         assert_eq!(total.denominator(), ratio(1, 1).denominator());
-        let residence = Rational::new(carried.numerator().clone(), total.numerator().clone())
-            .expect("the observed total duration is positive");
+        let residence = Rational::from_parts(
+            carried.numerator(),
+            total.numerator(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("the observed total duration is positive");
         assert_eq!(
             residence, expected,
             "finite original-position residence, N={n}"
@@ -2289,7 +2295,7 @@ fn general_actual_race_post_preserves_the_undefined_predicate_refutation() {
                         .find(|row| row[0] == *identity)
                         .unwrap();
                     let cap = row[2].as_str().unwrap().parse::<u64>().unwrap();
-                    let scaled = value.mul(&Rational::from_integer(Integer::from(scale)));
+                    let scaled = value.mul(&fixture_rational(scale, 1_i64));
                     assert_eq!(scaled.denominator(), &Integer::from(1_u64));
                     let ticks = scaled.numerator().to_string().parse::<u64>().unwrap();
                     fsl_replay::RegionClock {

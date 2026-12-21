@@ -12,14 +12,14 @@
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
+use crate::route::TestRoot;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::Cancel;
-use crate::route::TestRoot;
-use fsl_eval::context::EvalContext;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::{check_protocol, ModelCheckRefusal, ProtocolCheckRequest};
+use fsl_eval::context::EvalContext;
 use fsl_eval::fairness::{check_loop, EdgeLabel, Identity, LassoFairness, LoopStep};
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
@@ -307,7 +307,11 @@ fn flush(branch: &str) -> ProtocolFairness {
 macro_rules! system {
     ($unit:expr, $selection:expr, $memory:expr) => {{
         let subject = $unit.subject($selection);
-        let model = ModelSystem::new(subject.model.simulation.clone()).expect("admits");
+        let model = ModelSystem::new(
+            subject.model.simulation.clone(),
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("admits");
         ProtocolSystem::new(model, &subject, $memory).expect("builds")
     }};
 }

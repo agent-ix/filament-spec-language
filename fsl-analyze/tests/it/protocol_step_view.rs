@@ -115,7 +115,11 @@ fn the_view_labels_every_step_of_the_fsl_eval_system() {
         .iter()
         .any(|step| step.kind == StepKind::Finish && step.node == Some(fixture.named("Done"))));
     let subject = fixture.subject();
-    let model = ModelSystem::new(subject.model.simulation.clone()).expect("the model admits");
+    let model = ModelSystem::new(
+        subject.model.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the model admits");
     let system = protocol_new(model, &subject).expect("the system builds");
     for step in &view.steps {
         assert!(step.from.0 < view.states && step.to.0 < view.states);
@@ -182,7 +186,11 @@ fn the_view_carries_final_states_and_assumptions() {
         );
     }
     let subject = fixture.subject();
-    let model = ModelSystem::new(subject.model.simulation.clone()).expect("the model admits");
+    let model = ModelSystem::new(
+        subject.model.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the model admits");
     let system = protocol_new(model, &subject).expect("the system builds");
     assert_eq!(
         view.assumptions,

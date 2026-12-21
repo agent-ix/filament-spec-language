@@ -12,6 +12,7 @@
 use filament_checked::model::capability::Capability;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     ModelSystem, TimedSubjectRefusal, TimedSystem, DEFAULT_MAX_CLOCKS,
 };
@@ -51,7 +52,7 @@ pub(super) fn digital_clause_item<'a>(
     provision: &'a SourceProvision,
     key: &OccurrenceKey,
     index: RequestIndex,
-    form: &TemporalItem,
+    form: &'a TemporalItem,
 ) -> Option<AnalyzeItem<'a>> {
     let package = analysis.package;
     let node = package

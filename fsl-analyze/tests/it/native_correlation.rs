@@ -250,7 +250,11 @@ impl Fixture {
         self.with_routes(true, |source, native| {
             let source = fill::concrete_sc_system(source);
             let native = ProtocolSystem::new_package(
-                ModelSystem::new(native.model.simulation.clone()).expect("native model"),
+                ModelSystem::new(
+                    native.model.simulation.clone(),
+                    &mut crate::route::TestRoot::new().exec(),
+                )
+                .expect("native model"),
                 native,
                 Sc,
             )
@@ -408,13 +412,21 @@ fn weak_correlation_routes<M: fill::Explored + Clone>(
 ) {
     fixture.with_routes(true, |source, package| {
         let source = ProtocolSystem::new(
-            ModelSystem::new(source.model.simulation.clone()).expect("source model"),
+            ModelSystem::new(
+                source.model.simulation.clone(),
+                &mut crate::route::TestRoot::new().exec(),
+            )
+            .expect("source model"),
             source,
             memory.clone(),
         )
         .expect("source correlation supports this resolved memory model");
         let package = ProtocolSystem::new_package(
-            ModelSystem::new(package.model.simulation.clone()).expect("package model"),
+            ModelSystem::new(
+                package.model.simulation.clone(),
+                &mut crate::route::TestRoot::new().exec(),
+            )
+            .expect("package model"),
             package,
             memory,
         )
@@ -558,8 +570,7 @@ fn package_protocol_forms_weak_results_and_replays_survive_poisoned_source_and_d
             let source = analyze(&path);
             let source_document = source.document();
             assert_eq!(
-                source_document["items"][0]["record"]["result"],
-                "refuted",
+                source_document["items"][0]["record"]["result"], "refuted",
                 "{model}/{position}: exit {} {source_document}",
                 source.exit
             );
@@ -731,7 +742,11 @@ fn sc_attempt_correlation_preserves_candidate_results_poststates_and_both_end_re
     fixture.with_routes(true, |source, native| {
         let source = fill::concrete_sc_system(source);
         let native = ProtocolSystem::new_package(
-            ModelSystem::new(native.model.simulation.clone()).expect("model"),
+            ModelSystem::new(
+                native.model.simulation.clone(),
+                &mut crate::route::TestRoot::new().exec(),
+            )
+            .expect("model"),
             native,
             Sc,
         )
@@ -779,7 +794,7 @@ fn sc_attempt_undefined_end_filters_only_its_candidate_and_retains_findings() {
     fixture.with_routes(true, |source, native| {
         let source = fill::concrete_sc_system(source);
         let native = ProtocolSystem::new_package(
-            ModelSystem::new(native.model.simulation.clone()).expect("model"),
+            ModelSystem::new(native.model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("model"),
             native,
             Sc,
         )
@@ -878,7 +893,11 @@ fn false_send_and_receive_premises_disable_only_their_candidate() {
     undefined.with_routes(true, |source, native| {
         let source = fill::concrete_sc_system(source);
         let native = ProtocolSystem::new_package(
-            ModelSystem::new(native.model.simulation.clone()).expect("model"),
+            ModelSystem::new(
+                native.model.simulation.clone(),
+                &mut crate::route::TestRoot::new().exec(),
+            )
+            .expect("model"),
             native,
             Sc,
         )
@@ -930,7 +949,7 @@ fn correlation_only_capture_and_prior_binder_reads_remain_live_after_an_earlier_
     assert!(has_step(&graph, StepKind::Receive));
     fixture.with_routes(true, |source, native| {
         let source = fill::concrete_sc_system(source);
-        let native = ProtocolSystem::new_package(ModelSystem::new(native.model.simulation.clone()).expect("model"), native, Sc).expect("native");
+        let native = ProtocolSystem::new_package(ModelSystem::new(native.model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("model"), native, Sc).expect("native");
         for system in [&source, &native] {
             let reached = fill::reachable(system);
             let (tx, at, _) = reached.iter().enumerate().flat_map(|(at, state)| state.steps.iter().map(move |(step, next)| (step, at, next)))
@@ -954,7 +973,11 @@ fn missing_authored_carrier_is_typed_unavailable_but_empty_legacy_group_executes
     });
     attempt_fixture("", &attempt("", "true"), true).with_routes(false, |_, native| {
         let system = ProtocolSystem::new_package(
-            ModelSystem::new(native.model.simulation.clone()).expect("model"),
+            ModelSystem::new(
+                native.model.simulation.clone(),
+                &mut crate::route::TestRoot::new().exec(),
+            )
+            .expect("model"),
             native,
             Sc,
         )
@@ -973,7 +996,11 @@ fn missing_authored_carrier_is_typed_unavailable_but_empty_legacy_group_executes
     let free = Fixture::new("", &controls("", ""), true);
     free.with_routes(false, |_, native| {
         let system = ProtocolSystem::new_package(
-            ModelSystem::new(native.model.simulation.clone()).expect("model"),
+            ModelSystem::new(
+                native.model.simulation.clone(),
+                &mut crate::route::TestRoot::new().exec(),
+            )
+            .expect("model"),
             native,
             Sc,
         )
@@ -1577,7 +1604,11 @@ fn the_effect_read_map_narrows_only_an_exact_set_of_effect_nodes() {
         assert!(!program.is_effect(tx.id));
 
         let package = ProtocolSystem::new_package(
-            ModelSystem::new(native.model.simulation.clone()).expect("native model"),
+            ModelSystem::new(
+                native.model.simulation.clone(),
+                &mut crate::route::TestRoot::new().exec(),
+            )
+            .expect("native model"),
             native,
             Sc,
         )
@@ -1697,7 +1728,11 @@ fn the_package_route_reports_message_and_delivery_reads_by_field() {
                 .node_id
                 .clone()
         };
-        let model = ModelSystem::new(native.model.simulation.clone()).expect("native model");
+        let model = ModelSystem::new(
+            native.model.simulation.clone(),
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("native model");
         assert_eq!(
             model.package_clause_step_reads(&key),
             StepReads::Package {

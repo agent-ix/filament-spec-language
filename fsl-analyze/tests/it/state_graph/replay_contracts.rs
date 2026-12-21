@@ -525,7 +525,11 @@ fn a_package_subject_reports_each_undefined_expression_at_its_locus() {
             panic!("undefined: {:?}", result.items[0][0].outcome);
         };
         assert_eq!(stem.steps.len(), 2, "{extra}");
-        let system = ModelSystem::new(subject().simulation).expect("the package admits");
+        let system = ModelSystem::new(
+            subject().simulation,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("the package admits");
         let expected = if let Some(name) = constraint {
             system.state_clause_locus(name)
         } else if extra == UNDEFINED_GUARD {

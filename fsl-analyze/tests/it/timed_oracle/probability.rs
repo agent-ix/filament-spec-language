@@ -11,7 +11,8 @@
 //! post-state of each discrete step and the idle tail's stutter positions. A
 //! delay adds none.
 
-use filament_exact::{Rational, Value};
+use filament_exact::{Integer, Rational, Value};
+use fsl_replay_base::test_support::prelude::*;
 use fsl_eval::simulation::model::{ModelSystem, RegionCause};
 use fsl_eval::temporal::{
     timed_accumulate, timed_delay_fraction, timed_elapsed, timed_fraction, timed_steps,
@@ -83,7 +84,13 @@ fn pay(payoff: &Payoff, world: &World, system: &ModelSystem<'_>, b: &Behaviour) 
                 let Value::Integer(value) = value else {
                     panic!("the hand model declares an integer reward")
                 };
-                Rational::from_integer(value.clone())
+                Rational::from_parts(
+                    value,
+                    &Integer::one(),
+                    fixture_bounds(),
+                    fixture_storage(),
+                )
+                .expect("fixture reward rational is admissible")
             })
             .collect::<Vec<_>>()
     };

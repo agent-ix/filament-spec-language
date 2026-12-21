@@ -2271,7 +2271,7 @@ pub(crate) fn global_behavior_item<'a>(
     binding: crate::analyze::SubjectBinding<'a>,
     limits: crate::analyze::AnalyzeLimits,
     protocol: &'a filament_checked::model::protocol::CheckedProtocol,
-    form: &crate::analyze::TemporalItem,
+    form: &'a crate::analyze::TemporalItem,
 ) -> crate::analyze::AnalyzeItem<'a> {
     let (package, input) = (analysis.package, &analysis.model);
     let form = form.clone();
@@ -2365,7 +2365,14 @@ pub(crate) fn global_behavior_item<'a>(
                         }
                     };
                 let mut reports = Vec::with_capacity(instances.len());
-                let mut remaining = form.clone();
+                let mut remaining = match form.checked_copy(exec.bounds(), exec.builder()) {
+                    Ok(form) => form,
+                    Err(stop) => {
+                        return Ok(crate::analyze::EngineReport::Refused(
+                            crate::analyze::items::kernel_stop_refusal(stop),
+                        ))
+                    }
+                };
                 for over in instances {
                     let subject = if let Some(selected) = form.protocol.as_ref() {
                         match crate::analyze::protocol_item::subject_of(
@@ -2419,7 +2426,7 @@ pub(crate) fn global_behavior_item<'a>(
                         scan_subject,
                         limits.replay,
                         limits.effective_model_check_search(),
-                        form.limits,
+                        remaining.limits,
                         &mut accounting,
                         output_owner,
                         exec,
@@ -3009,7 +3016,7 @@ fn every_behavior_result(
     } else {
         Ok(PendingFinish::Absent)
     };
-    let outcome = match with_pending_finish(outcome, pending_delivery) {
+    let outcome = match with_pending_finish(outcome, pending_delivery, exec) {
         Ok(outcome) => outcome,
         Err(refusal) => return Ok(crate::analyze::EngineReport::Refused(*refusal)),
     };

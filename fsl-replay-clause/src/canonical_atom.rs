@@ -1517,6 +1517,15 @@ mod tests {
     use ix_trace_rs::trace;
 
     static BOOLEAN_TYPE: ValueType = ValueType::Boolean;
+    static INTEGER_TYPE: ValueType = ValueType::Integer;
+    static TRUE_LITERAL: CheckedLiteral = CheckedLiteral(Value::Boolean(true));
+    static FALSE_LITERAL: CheckedLiteral = CheckedLiteral(Value::Boolean(false));
+    fn static_float_literal(bits: u64) -> &'static CheckedLiteral {
+        use std::sync::OnceLock;
+        static FLOATS: OnceLock<[CheckedLiteral; 2]> = OnceLock::new();
+        let literals = FLOATS.get_or_init(|| [float_literal(A), float_literal(0)]);
+        if bits == 0 { &literals[1] } else { &literals[0] }
+    }
 
     fn ordinary<'a>(
         nodes: &mut Vec<ExpressionNode<'a>>,
@@ -1543,7 +1552,7 @@ mod tests {
         nodes.len() - 1
     }
 
-    fn float(nodes: &mut Vec<ExpressionNode<'_>>, literal: &CheckedLiteral) -> usize {
+    fn float<'a>(nodes: &mut Vec<ExpressionNode<'a>>, literal: &'a CheckedLiteral) -> usize {
         ordinary(nodes, NodeKind::Literal(literal))
     }
 
@@ -1902,10 +1911,9 @@ mod tests {
                 arguments: vec![],
             },
         );
-        let truth_literal = CheckedLiteral(Value::Boolean(true));
         let truth = ordinary(
             nodes,
-            NodeKind::Literal(&truth_literal),
+            NodeKind::Literal(&TRUE_LITERAL),
         );
         let arm = |member| filament_checked::node::CaseArm {
             member,
@@ -1951,8 +1959,7 @@ mod tests {
         );
         assert_eq!(
             field_of(&|nodes| {
-                let literal = float_literal(A);
-                let value = float(nodes, &literal);
+                let value = float(nodes, static_float_literal(A));
                 let body = ordinary(nodes, NodeKind::Local(0));
                 ordinary(
                     nodes,
@@ -1968,15 +1975,12 @@ mod tests {
         );
         assert_eq!(
             field_of(&|nodes| {
-                let condition_literal = CheckedLiteral(Value::Boolean(true));
                 let condition = ordinary(
                     nodes,
-                    NodeKind::Literal(&condition_literal),
+                    NodeKind::Literal(&TRUE_LITERAL),
                 );
-                let then_literal = float_literal(A);
-                let otherwise_literal = float_literal(0);
-                let then = float(nodes, &then_literal);
-                let otherwise = float(nodes, &otherwise_literal);
+                let then = float(nodes, static_float_literal(A));
+                let otherwise = float(nodes, static_float_literal(0));
                 ordinary(
                     nodes,
                     NodeKind::If {
@@ -2064,13 +2068,13 @@ mod tests {
                 typed(
                     &mut nodes,
                     NodeKind::Literal(&zero_literal),
-                    &ValueType::Integer,
+                    &INTEGER_TYPE,
                 )
             } else {
                 typed(
                     &mut nodes,
                     NodeKind::Literal(&true_literal),
-                    &ValueType::Boolean,
+                    &BOOLEAN_TYPE,
                 )
             };
             let root = typed(
@@ -2113,7 +2117,7 @@ mod tests {
         let body = typed(
             &mut nodes,
             NodeKind::Literal(&literal),
-            &ValueType::Boolean,
+            &BOOLEAN_TYPE,
         );
         let root = typed(
             &mut nodes,
@@ -2153,7 +2157,7 @@ mod tests {
                 typed(
                     &mut nodes,
                     NodeKind::Literal(&identity_literal),
-                    &ValueType::Integer,
+                    &INTEGER_TYPE,
                 )
             });
             let step = ordinary(&mut nodes, NodeKind::Local(1));
@@ -2168,7 +2172,7 @@ mod tests {
                     step,
                     identity: identity_node,
                 },
-                &ValueType::Integer,
+                &INTEGER_TYPE,
             );
             let expression = CanonicalExpression { nodes, root };
             assert_eq!(
@@ -2221,7 +2225,7 @@ mod tests {
         let result = typed(
             &mut nodes,
             NodeKind::Literal(&result_literal),
-            &ValueType::Integer,
+            &INTEGER_TYPE,
         );
         let only = typed(
             &mut nodes,
@@ -2232,7 +2236,7 @@ mod tests {
                 source: filtered_population,
                 body: result,
             },
-            &ValueType::Integer,
+            &INTEGER_TYPE,
         );
         assert_eq!(
             CanonicalExpression {
@@ -2266,7 +2270,7 @@ mod tests {
                 source: count_population,
                 body: count_condition,
             },
-            &ValueType::Integer,
+            &INTEGER_TYPE,
         );
         assert_eq!(
             CanonicalExpression {
@@ -2305,13 +2309,13 @@ mod tests {
         let summand = typed(
             &mut nodes,
             NodeKind::Literal(&summand_literal),
-            &ValueType::Integer,
+            &INTEGER_TYPE,
         );
         let zero_literal = CheckedLiteral(Value::Integer(Integer::zero()));
         let zero = typed(
             &mut nodes,
             NodeKind::Literal(&zero_literal),
-            &ValueType::Integer,
+            &INTEGER_TYPE,
         );
         let guarded = typed(
             &mut nodes,
@@ -2320,7 +2324,7 @@ mod tests {
                 then: summand,
                 otherwise: zero,
             },
-            &ValueType::Integer,
+            &INTEGER_TYPE,
         );
         let sum = typed(
             &mut nodes,
@@ -2331,7 +2335,7 @@ mod tests {
                 source,
                 body: guarded,
             },
-            &ValueType::Integer,
+            &INTEGER_TYPE,
         );
         assert_eq!(
             CanonicalExpression { nodes, root: sum }
@@ -2372,7 +2376,7 @@ mod tests {
                 source,
                 body: condition,
             },
-            &ValueType::Integer,
+            &INTEGER_TYPE,
         );
         assert_eq!(
             CanonicalExpression { nodes, root: count }
@@ -2418,7 +2422,7 @@ mod tests {
                 source: filtered,
                 body,
             },
-            &ValueType::Integer,
+            &INTEGER_TYPE,
         );
         assert_eq!(
             CanonicalExpression { nodes, root: count }
@@ -2448,7 +2452,7 @@ mod tests {
         let body = typed(
             &mut nodes,
             NodeKind::Literal(&body_literal),
-            &ValueType::Boolean,
+            &BOOLEAN_TYPE,
         );
         let root = typed(
             &mut nodes,

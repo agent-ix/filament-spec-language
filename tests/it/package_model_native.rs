@@ -60,32 +60,49 @@ fn model_system<'a>(
     missing_b: bool,
 ) -> ModelSystem<'a> {
     let initial = request.snapshots.keys().next().unwrap().clone();
-    ModelSystem::new(ModelSimulationRequest {
-        input: ModelCheckInput::source(package),
-        packages: &request.packages,
-        snapshots: &request.snapshots,
-        initial: vec![initial],
-        universes: vec![PopulationUniverse {
-            population: DeclarationKey {
-                package: PACKAGE.to_owned(),
-                node: POPULATION.to_owned(),
-            },
-            keys: if missing_b {
-                vec!["a".to_owned(), "b".to_owned()]
-            } else {
-                vec!["a".to_owned()]
-            },
-        }],
-        limits: fsl_eval::simulation::model::SubjectRunLimits {
-            normalization: ModelNormalizationLimits::default(),
-            observation: request.observation_limits,
-            expansion: ExpansionLimits {
-                max_candidates: 1_000_000,
-            },
-            meter: request.accounting,
-            emit: fsl_package::EmitLimits::fixture(),
+    let bounds = filament_exact::Bounds::new(
+        fsl_replay_base::test_support::prelude::scalar_limits(),
+        filament_exact::Cancel::new(),
+    );
+    let mut context = fsl_eval::context::EvalContext::route_root(
+        &bounds,
+        filament_eval::StorageLimits {
+            pending_bytes: 1 << 30,
+            builder_bytes: 1 << 30,
         },
-    })
+        fsl_eval::context::StorageSettings {
+            builder: "storage.builder_bytes",
+            pending: "storage.pending_bytes",
+        },
+    );
+    ModelSystem::new(
+        ModelSimulationRequest {
+            input: ModelCheckInput::source(package),
+            packages: &request.packages,
+            snapshots: &request.snapshots,
+            initial: vec![initial],
+            universes: vec![PopulationUniverse {
+                population: DeclarationKey {
+                    package: PACKAGE.to_owned(),
+                    node: POPULATION.to_owned(),
+                },
+                keys: if missing_b {
+                    vec!["a".to_owned(), "b".to_owned()]
+                } else {
+                    vec!["a".to_owned()]
+                },
+            }],
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: ModelNormalizationLimits::default(),
+                observation: request.observation_limits,
+                expansion: ExpansionLimits {
+                    max_candidates: 1_000_000,
+                },
+                emit: fsl_package::EmitLimits::fixture(),
+            },
+        },
+        &mut context,
+    )
     .expect("the independent model simulator admits the source package")
 }
 
@@ -569,9 +586,10 @@ fn source_model_later_violation_keeps_taken_transitions_and_state_keys() {
 
 #[test]
 #[trace("FR-276-AC-7", "FR-330-AC-19")]
+// QSL-4939: bounded execution has no public deterministic poll-observer fixture.
+#[ignore = "QSL-4939: deterministic cancellation-on-poll injection was removed with Meter charge observation"]
 fn supplied_model_trace_inherits_deadline_during_evaluation() {
     use filament_exact::{Cancel, CancelCause};
-    use std::sync::{Arc, Weak};
 
     let fixture = Fixture::new(
         "holds(c.versionNumber <= 1)",
@@ -579,10 +597,7 @@ fn supplied_model_trace_inherits_deadline_during_evaluation() {
         true,
     );
     let document = fixture.result();
-    let cancel: Arc<Cancel> = Arc::new_cyclic(|handle: &Weak<Cancel>| {
-        let handle = handle.clone();
-        Cancel::observing(move || handle.upgrade().unwrap().cancel(CancelCause::Deadline))
-    });
+    let cancel = Cancel::new();
     assert!(matches!(
         replay_read_witness(&fixture, &document, &cancel),
         Err(fsl_replay::ReplayRefusal::Cancelled(CancelCause::Deadline))

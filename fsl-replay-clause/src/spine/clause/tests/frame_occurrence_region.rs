@@ -169,8 +169,10 @@ fn frame_occurrence_region_is_the_first_naming_clauses_operation_reference() {
     let [ref frame] = frames[..] else {
         panic!("one frame node: {frames:?}");
     };
+    let fixture = FixtureContext::new();
     let located: Vec<_> = graph
-        .occurrences()
+        .occurrences(fixture.bounds(), fixture.storage())
+        .expect("the fixture bounds admit occurrence reads")
         .filter(|(key, origin, _)| *key == *frame && origin.role().as_str() == "generated")
         .collect();
     let [(_, _, frame_location)] = located[..] else {

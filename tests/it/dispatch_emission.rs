@@ -254,14 +254,26 @@ fn checked_effective_id(identity: &EffectiveId) -> CheckedEffectiveId {
     current.expect("effective declaration identity has an original declaration")
 }
 
+fn read_wire_graph(bytes: &[u8]) -> fsl_package::wire_id::WireGraph {
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let native = filament_contract_model::NativeJoinBudget::new(1 << 30, 1 << 30)
+        .with_execution(fixture.bounds(), fixture.storage());
+    fsl_package::wire_id::WireGraph::read_package_bytes_accounted(
+        bytes,
+        &native,
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+        fixture.bounds().cancel(),
+    )
+    .expect("wire graph resolves structural identities")
+}
+
 fn assert_captured_decisions(
     bytes: &[u8],
     package: &CheckedPackageV2,
     captured: &[CapturedDecision],
 ) {
     let wire: Value = serde_json::from_slice(bytes).unwrap();
-    let wire_graph = fsl_package::wire_id::WireGraph::read_package_bytes(bytes)
-        .expect("wire graph resolves structural identities");
+    let wire_graph = read_wire_graph(bytes);
     let rows = wire["checked_term_data"]["dispatch_tables"]
         .as_array()
         .expect("dispatch carrier");
@@ -663,10 +675,8 @@ fn dispatch_candidate_witness_substitution_refuses_at_candidate_locus() {
         captured, permuted_capture,
         "checked producer identities are stable"
     );
-    let original_graph =
-        fsl_package::wire_id::WireGraph::read_package_bytes(&bytes).expect("original wire graph");
-    let permuted_graph = fsl_package::wire_id::WireGraph::read_package_bytes(&permuted_bytes)
-        .expect("permuted wire graph");
+    let original_graph = read_wire_graph(&bytes);
+    let permuted_graph = read_wire_graph(&permuted_bytes);
     let original_rows = serde_json::from_slice::<Value>(&bytes).unwrap()["checked_term_data"]
         ["dispatch_tables"]
         .clone();

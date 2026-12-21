@@ -91,6 +91,7 @@ pub(super) fn encode(
     result.map_err(|encoding| ModelStepOrderRefusal {
         code: ModelStepOrderRefusalCode::Encoding,
         encoding: Some(encoding),
+        stop: None,
     })?;
     Ok(ModelStepOrder {
         bytes: output.bytes,
@@ -165,7 +166,10 @@ mod tests {
         let Err(PlanAuthorityRefusal::Stopped { stop, locus: at }) = short else {
             panic!("writer returned an encoder surrogate instead of the owner's stop");
         };
-        assert!(matches!(stop, Stop::Physical(PhysicalStop::WorkspaceLimit { .. })));
+        assert!(matches!(
+            stop,
+            Stop::Physical(PhysicalStop::WorkspaceLimit { .. })
+        ));
         assert_eq!(at, locus());
         let cancel = Cancel::new();
         cancel.cancel(CancelCause::Requested);
