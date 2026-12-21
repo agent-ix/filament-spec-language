@@ -257,7 +257,8 @@ fn hyper_letters_refuse_disagreeing_reference_bindings() {
     )
     .expect("the subject admits");
     let evaluator_clause = &fixed.extra.clause;
-    let exec = crate::route::TestRoot::new().exec();
+    let root = crate::route::TestRoot::new();
+    let exec = root.exec();
     let refusal = CheckedHyperLetters::new(
         &fixed.package,
         &evaluator_clause,

@@ -791,8 +791,20 @@ fn an_imported_name_whose_signature_is_package_dependent_refuses() {
         ),
     ] {
         let source = unit(&format!("{declaration}{body}"));
-        let refusal = compile_with(&u, source.as_bytes(), &dependencies)
-            .expect_err("a package-dependent signature is ineligible");
+        let refusal = match compile_with(&u, source.as_bytes(), &dependencies)
+            .expect_err("a package-dependent signature is ineligible")
+        {
+            ComposeFailure::Compile(refusal) => refusal,
+            ComposeFailure::Cancelled(cause) => {
+                panic!("{callee}: composition cancelled unexpectedly: {cause:?}")
+            }
+            ComposeFailure::Stopped(stop) => {
+                panic!("{callee}: composition stopped unexpectedly: {stop:?}")
+            }
+            ComposeFailure::Fault(fault) => {
+                panic!("{callee}: composition faulted unexpectedly: {fault:?}")
+            }
+        };
         assert_eq!(refusal.code(), Code::IllTyped, "{callee}: {refusal}");
         let cause = match &*refusal {
             CompileRefusal::Check { refusals } => refusals[0].cause.cause(),
