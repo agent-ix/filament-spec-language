@@ -1183,7 +1183,7 @@ fn restate<F: CompositionFront>(
     caller: &Value,
 ) -> Result<Value, Box<ResolvedItem>> {
     use fsl_package_base::wire_id::{
-        check_component_key_package, key_holds_index_segment,
+        component_key_structural_bounded, check_component_key_package, key_holds_index_segment,
     };
     let Value::Array(entries) = caller else {
         return Ok(caller.clone());
@@ -1245,14 +1245,16 @@ fn restate<F: CompositionFront>(
         if key.pointer("/assumptions") != Some(&Value::Array(expected)) {
             return Err(invalid());
         }
-        *key = super::held_identity::structuralize(
-            key,
+        *key = component_key_structural_bounded(
             graph,
+            Some(package),
+            key,
+            assumed,
             front.exec().bounds(),
             front.exec().builder(),
         )
         .map_err(|error| match error {
-            super::held_identity::HeldIdentityError::Stopped(stop) => {
+            fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => {
                 unavailable(index, &facts.name, &Unavailable::Stopped(stop))
             }
             _ => invalid(),

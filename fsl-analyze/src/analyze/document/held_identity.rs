@@ -406,7 +406,21 @@ fn hold_composition(
                     ));
                 }
             }
-            rewrite_identities(&key, graph, true, bounds, storage)
+            fsl_package_base::wire_id::component_key_held_bounded(
+                graph,
+                &key,
+                expected,
+                bounds,
+                storage,
+            )
+            .map_err(|error| match error {
+                fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => {
+                    HeldIdentityError::Stopped(stop)
+                }
+                fsl_package_base::wire_id::BoundedWireGraphError::Graph(error) => {
+                    HeldIdentityError::NotInGraph(error.to_string())
+                }
+            })
         } else {
             rewrite_identities(&id, graph, true, bounds, storage)
         };
