@@ -31,6 +31,26 @@ fn options(bound: u64, form: RenderForm) -> ViewQueryOptions {
 type Failure = StageFailure<QueryCause>;
 type Plain<'a> = QuerySubject<'a, (), (), (), ()>;
 
+fn node_key(package: &str, path: Vec<PathSegment>, ordinal: u64) -> NodeKey {
+    let fixture = fsl_replay::test_support::prelude::FixtureContext::new();
+    NodeKey::construct(
+        package.to_owned(),
+        path,
+        ordinal,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("fixture key is admitted")
+}
+
+fn node_key_text(key: &NodeKey) -> String {
+    let fixture = fsl_replay::test_support::prelude::FixtureContext::new();
+    fsl_foundation::node_wire::node_key_to_text(key, fixture.bounds(), fixture.storage())
+        .expect("fixture key text is admitted")
+        .as_str()
+        .to_owned()
+}
+
 fn run<S, T, F, R>(
     subject: QuerySubject<'_, S, T, F, R>,
     bound: u64,
@@ -211,12 +231,11 @@ fn public_node_query_preserves_emitted_occurrences_and_selection_refusals() {
         ));
     }
 
-    let foreign = NodeKey::new(
+    let foreign = node_key(
         "outside",
         vec![PathSegment::Text("not-in-package".to_owned())],
         0,
-    )
-    .expect("the foreign selector is well formed");
+    );
     assert!(matches!(
         run(
             Plain::Node {
@@ -244,7 +263,10 @@ fn regions_and_the_frontier_name_nodes_of_the_package() {
         assert!(graph.node(key.clone()).is_some(), "{key}");
     }
     let bounded = unbounded(Plain::Package { package, emission }, 1);
-    let named: Vec<String> = graph.nodes().map(|node| node.key().to_string()).collect();
+    let named: Vec<String> = graph
+        .nodes()
+        .map(|node| node_key_text(&node.key()))
+        .collect();
     for entry in &bounded.omitted {
         if let super::OmittedEntry::Named { kind: "node", name } = entry {
             assert!(named.contains(name), "{name}");
@@ -411,7 +433,7 @@ fn an_unknown_subject_and_a_result_kind_refuse_when_bound() {
         .find(|node| node.declaration().is_some())
         .expect("a declared node")
         .key();
-    let key = node.to_string();
+    let key = node_key_text(&node);
     assert_eq!(
         bind(document(|value| {
             value["view"] = "node".into();
