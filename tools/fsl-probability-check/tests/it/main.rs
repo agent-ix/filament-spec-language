@@ -4,7 +4,7 @@
 pub(crate) fn fixture_compare_rationals(
     left: &filament_exact::Rational,
     right: &filament_exact::Rational,
-) -> std::cmp::Ordering {
+) -> filament_exact::Outcome<std::cmp::Ordering> {
     let cancel = filament_exact::Cancel::new();
     let bounds = fsl_replay_spine::route::route_bounds(
         fsl_replay::CallerLimits::default().value,
@@ -18,26 +18,34 @@ pub(crate) fn fixture_compare_rationals(
         },
     );
     let operands = filament_exact::OrderedOperands::Rationals(left, right);
-    if filament_exact::order_numbers(
+    match filament_exact::order_numbers(
         filament_exact::OrderingOperator::Less,
         operands,
         context.bounds(),
         context.builder(),
-    )
-    .expect("the small fixture rationals compare within bounds")
-    {
-        std::cmp::Ordering::Less
-    } else if filament_exact::order_numbers(
-        filament_exact::OrderingOperator::Greater,
-        operands,
-        context.bounds(),
-        context.builder(),
-    )
-    .expect("the small fixture rationals compare within bounds")
-    {
-        std::cmp::Ordering::Greater
-    } else {
-        std::cmp::Ordering::Equal
+    ) {
+        filament_exact::Outcome::Stopped(stop) => filament_exact::Outcome::Stopped(stop),
+        filament_exact::Outcome::Completed(true) => {
+            filament_exact::Outcome::Completed(std::cmp::Ordering::Less)
+        }
+        filament_exact::Outcome::Completed(false) => {
+            match filament_exact::order_numbers(
+                filament_exact::OrderingOperator::Greater,
+                operands,
+                context.bounds(),
+                context.builder(),
+            ) {
+                filament_exact::Outcome::Stopped(stop) => {
+                    filament_exact::Outcome::Stopped(stop)
+                }
+                filament_exact::Outcome::Completed(true) => {
+                    filament_exact::Outcome::Completed(std::cmp::Ordering::Greater)
+                }
+                filament_exact::Outcome::Completed(false) => {
+                    filament_exact::Outcome::Completed(std::cmp::Ordering::Equal)
+                }
+            }
+        }
     }
 }
 
