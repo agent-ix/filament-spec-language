@@ -383,8 +383,10 @@ pub fn read_evaluation_emission<'package>(
     emissions.retain(|name, _| closure.contains_key(name));
     closure.insert(identity.clone(), Arc::clone(&read.admitted));
     // The keys are built under the read's own effective limits.
-    let budget = read.effective_limits.native_join_budget();
-    let reader_nodes = reader_node_keys(&read.admitted, budget.bounds(), budget.storage())
+    let (bounds, storage) = read
+        .effective_limits
+        .execution_resources(&filament_exact::Cancel::new());
+    let reader_nodes = reader_node_keys(&read.admitted, &bounds, &storage)
         .map_err(|error| ImportViewRefusal::Read {
             package: identity,
             refusal: Box::new(match error {

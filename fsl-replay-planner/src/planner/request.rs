@@ -18,7 +18,10 @@ use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_foundation::exec::Exec;
 use fsl_package::CheckedPackage;
 use fsl_package_base::wire_id::WireGraph;
-use fsl_semantics::check::{composition_components, ComponentPackages, CompositionSlot};
+use fsl_semantics::check::{
+    strongly_connected_components_bounded, BoundedCompositionGraphRefusal, ComponentPackages,
+    CompositionSlot,
+};
 use ix_trace_rs::implements;
 use serde_json::{Map, Value};
 
@@ -844,14 +847,6 @@ pub enum RequestRefusal {
         /// The planner step the stop refused, when known.
         locus: Option<filament_contract_model::NativeJoinLocus>,
     },
-    /// The original operation's discrete visit limit refused a planner step.
-    #[error("native planner binding visit limit {limit} reached at {locus:?}")]
-    Visits {
-        /// The configured visit limit.
-        limit: u64,
-        /// The planner step the limit refused.
-        locus: filament_contract_model::NativeJoinLocus,
-    },
     /// The original invocation's canonical identity ceiling was reached.
     #[error("planner identity exceeded identity.input_bytes={configured_bound}")]
     IdentityLimit {
@@ -893,7 +888,7 @@ impl RequestRefusal {
             Self::Cancelled(_) => "cancelled",
             Self::BudgetPoisoned => "runtime_invariant",
             Self::Stopped { stop, .. } => stop_catalog(stop).0,
-            Self::Visits { .. } | Self::IdentityLimit { .. } => "stage_limit_exceeded",
+            Self::IdentityLimit { .. } => "stage_limit_exceeded",
             Self::Invalid(fault) => fault.cause.code(),
             Self::Entry { refusal, .. } => refusal.cause.code(),
         }
@@ -906,7 +901,6 @@ impl RequestRefusal {
             Self::Cancelled(_) => "cancelled",
             Self::BudgetPoisoned => "broken-authority",
             Self::Stopped { stop, .. } => stop_catalog(stop).1,
-            Self::Visits { .. } => fsl_foundation::stop_record::StopCause::SearchLimit.as_str(),
             Self::IdentityLimit { .. } => "input-bytes-exceeded",
             Self::Invalid(fault) => fault.cause.as_str(),
             Self::Entry { refusal, .. } => refusal.cause.as_str(),
@@ -920,7 +914,6 @@ impl RequestRefusal {
             Self::Cancelled(_)
             | Self::BudgetPoisoned
             | Self::Stopped { .. }
-            | Self::Visits { .. }
             | Self::IdentityLimit { .. } => String::new(),
             Self::Invalid(fault) => fault.pointer.clone(),
             Self::Entry { pointer, refusal } => format!("{pointer}{}", refusal.pointer),
@@ -1750,30 +1743,16 @@ fn source_sccs(
         peers.sort_unstable();
         peers.dedup();
     }
-    let graph_refusal = |error: fsl_semantics::check::CompositionGraphRefusal| match error {
-        fsl_semantics::check::CompositionGraphRefusal::Visits { limit, locus } => {
-            RequestRefusal::Visits { limit, locus }
-        }
-        fsl_semantics::check::CompositionGraphRefusal::Storage { stop, locus } => {
-            RequestRefusal::stopped(stop, Some(locus))
-        }
-        _ => Fault::invalid("/item/node".to_owned()).into(),
+    let execution = context.map(|context| context.read_context()).transpose()?;
+    let (bounds, storage) = match &execution {
+        Some((bounds, storage)) => (bounds, storage.budget()),
+        None => fsl_replay_base::shared_wire::serde_context(),
     };
-    let components = if let Some(context) = context {
-        context.poll()?;
-        let mut ledger = context
-            .original
-            .0
-            .lock()
-            .map_err(|_| RequestRefusal::BudgetPoisoned)?;
-        context.poll()?;
-        let components = composition_components(&successors, &mut ledger).map_err(graph_refusal)?;
-        context.poll()?;
-        components
-    } else {
-        let (mut ledger, _) = super::accounting::unbound_native();
-        composition_components(&successors, &mut ledger).map_err(graph_refusal)?
-    };
+    let components = strongly_connected_components_bounded(&successors, bounds, storage)
+        .map_err(|failure| match failure {
+            BoundedCompositionGraphRefusal::Stopped(stop) => RequestRefusal::stopped(stop, None),
+            BoundedCompositionGraphRefusal::Graph(_) => Fault::invalid("/item/node".to_owned()).into(),
+        })?;
     let mut groups = components
         .into_iter()
         .map(|mut rows| {

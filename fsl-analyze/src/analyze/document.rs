@@ -7969,7 +7969,7 @@ fn hybrid_certificate_member(identity: Value, recorded: &fsl_replay::Certificate
             );
             member.insert("accepted".to_owned(), false.into());
             member.insert("rule".to_owned(), rule.spelling().into());
-            member.insert("at".to_owned(), at.clone().into());
+            member.insert("at".to_owned(), at.as_str().into());
         }
     }
     Value::Object(member)

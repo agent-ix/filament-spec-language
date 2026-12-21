@@ -101,14 +101,13 @@ pub fn settle_hybrid_answer(
     };
     let settled = match verdict {
         HybridVerdict::Solved(result) => {
-            result.settle_certified_for(input, certificate, bounds, output)
+            result.settle_certified_for(input, certificate, bounds)
         }
         HybridVerdict::Refuted(candidate) => HybridSettlement::from_provider_certified_for(
             input,
             *candidate,
             certificate,
             bounds,
-            output,
         ),
         HybridVerdict::Unsupported(construct) => {
             return Err(HybridTerminalRefusal::Unsupported(Box::new(construct)))

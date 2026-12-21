@@ -136,12 +136,17 @@ impl<T> AsRef<T> for RetainedOutput<T> {
 }
 
 impl<T> RetainedOutput<T> {
-    pub(super) fn reserve(bounds: &Bounds, storage: &StorageBudget) -> Result<StorageLease, Stop> {
+    /// Reserve the shared allocation before building its payload.
+    #[doc(hidden)]
+    pub fn reserve(bounds: &Bounds, storage: &StorageBudget) -> Result<StorageLease, Stop> {
         bounds.poll()?;
         storage.reserve(filament_exact::length_amount(shared_storage_bytes::<Self>()))
     }
 
-    pub(super) fn from_reserved(value: T, storage: StorageLease) -> SharedOutput<T> {
+    /// Move the payload and the allocation's reservation into one shared owner.
+    #[doc(hidden)]
+    pub fn from_reserved(value: T, storage: StorageLease) -> SharedOutput<T> {
+        debug_assert!(storage.bytes() >= filament_exact::length_amount(shared_storage_bytes::<Self>()));
         Arc::new(Self { value, _storage: storage })
     }
 

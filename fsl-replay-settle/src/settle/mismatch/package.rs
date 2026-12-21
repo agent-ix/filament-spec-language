@@ -9,7 +9,9 @@ use filament_exact::{Identifier, NodeKey, Stop, StorageLease};
 use filament_exact::{Bounds, StorageBudget};
 use fsl_package::{AnalysisView, BarePackage, CompositionMemberValue, CompositionView};
 use fsl_package_base::wire_id::{StructuralKeyMaterializationError, StructuralKeys};
-use fsl_semantics::check::{ClauseRef, CompositionRule};
+use fsl_semantics::check::{
+    BoundedCompositionGraphRefusal, ClauseRef, CompositionRule, PackagePropertyRefusal,
+};
 use ix_trace_rs::implements;
 
 use super::{
@@ -28,13 +30,13 @@ pub enum PackageMismatchRefusal {
     View(#[from] fsl_package::CompositionViewRefusal),
     /// The original owning clause's complete fairness read refused.
     #[error(transparent)]
-    Fairness(#[from] fsl_package::BareFairnessRefusal),
+    Fairness(fsl_package::BareFairnessRefusal),
     /// The selected clause's existing admitted form read refused.
     #[error(transparent)]
     Form(#[from] fsl_package::BareClauseFormRefusal),
     /// The selected clause's existing property classification refused.
     #[error(transparent)]
-    Property(#[from] fsl_semantics::check::PackagePropertyRefusal),
+    Property(PackagePropertyRefusal),
     /// The original context's native owner/identity read refused.
     #[error(transparent)]
     Context(#[from] fsl_package::CompositionModelContextRefusal),
@@ -54,6 +56,34 @@ pub enum PackageMismatchRefusal {
     /// stop is carried as it arose; it is no verdict.
     #[error("composition mismatch read stopped: {0:?}")]
     Stopped(Stop),
+}
+
+impl From<fsl_package::BareFairnessRefusal> for PackageMismatchRefusal {
+    fn from(failure: fsl_package::BareFairnessRefusal) -> Self {
+        match failure.stop() {
+            Some(stop) => Self::Stopped(stop.clone()),
+            None => Self::Fairness(failure),
+        }
+    }
+}
+
+impl From<BoundedCompositionGraphRefusal> for PackageMismatchRefusal {
+    fn from(failure: BoundedCompositionGraphRefusal) -> Self {
+        match failure {
+            BoundedCompositionGraphRefusal::Stopped(stop) => Self::Stopped(stop),
+            BoundedCompositionGraphRefusal::Graph(failure) => Self::Graph(failure),
+        }
+    }
+}
+
+impl From<PackagePropertyRefusal> for PackageMismatchRefusal {
+    fn from(failure: PackagePropertyRefusal) -> Self {
+        match failure {
+            PackagePropertyRefusal::Stopped { stop, .. }
+            | PackagePropertyRefusal::Storage { stop, .. } => Self::Stopped(stop),
+            other => Self::Property(other),
+        }
+    }
 }
 
 struct Work<'a> {
@@ -181,7 +211,11 @@ fn clause<'a, 'p>(
     }
     let component = work.text(target.component.as_ref())?;
     let name_text = work.text(name.name.as_ref())?;
-    let fairness = owner.temporal_clause_constraints_with_budget(&name.declaration, work.budget)?;
+    let fairness = owner.temporal_clause_constraints_bounded(
+        &name.declaration,
+        work.budget.bounds(),
+        work.budget.storage(),
+    )?;
     work.room(rows)?;
     let position = rows.len();
     rows.push(Clause {
@@ -712,7 +746,11 @@ fn read<'a, 'p>(
             }
         }
     }
-    let components = fsl_semantics::check::strongly_connected_components(&successors, work.budget)?;
+    let components = fsl_semantics::check::strongly_connected_components_bounded(
+        &successors,
+        work.budget.bounds(),
+        work.budget.storage(),
+    )?;
     for component in components {
         work.visit()?;
         if component.len() > 1 {
@@ -858,7 +896,10 @@ fn read<'a, 'p>(
             if !same_model {
                 return Err(PackageMismatchRefusal::Selection);
             }
-            if form.property_form_with_budget(work.budget)?.is_none() {
+            if form
+                .property_form_bounded(work.budget.bounds(), work.budget.storage())?
+                .is_none()
+            {
                 return Err(PackageMismatchRefusal::Selection);
             }
             Some(ComponentFacts {

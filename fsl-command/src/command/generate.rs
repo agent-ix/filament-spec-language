@@ -2267,7 +2267,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         )?;
         let timed = profile == filament_checked::model::temporal::TemporalProfile::Timed;
         let fairness = view
-            .temporal_clause_fairness_with_budget(&row.claim, budget)
+            .temporal_clause_fairness_bounded(&row.claim, self.bounds, self.storage)
             .map_err(|failure| {
                 Self::fairness_error(
                     row_index,

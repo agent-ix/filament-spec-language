@@ -103,8 +103,8 @@ pub enum ReplayRefusal {
     CertificateRetention {
         /// The original rejected certificate rule and pointer.
         rejection: crate::hybrid_replay::Rejection,
-        /// The exact request-owner refusal, including its counters.
-        failure: fsl_foundation::budget::OutputAdmissionFailure,
+        /// The kernel stop from the route's retention owner.
+        failure: filament_exact::Stop,
     },
     /// The request's output owner refused retaining replay's byte materialization.
     #[error("replay output materialization refused: {0:?}")]

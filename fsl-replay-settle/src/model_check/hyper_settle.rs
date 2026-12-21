@@ -296,7 +296,7 @@ pub enum HyperSettleRefusal {
         /// The complete original rejection, returned without copying its locus.
         rejection: Box<fsl_replay_base::certificate::closure::vocabulary::CertificateRejection>,
         /// The original cumulative request-owner denial.
-        failure: OutputAdmissionFailure,
+        failure: filament_exact::Stop,
     },
     /// A reduction whose preservation row reads "no" for a hyper form settles
     /// `ReductionNotPreserving` naming that form (ADR-023 section 5), and the
@@ -570,11 +570,11 @@ enum CertificateInputs<'a, 'p> {
 #[implements("FSpec-FR-331-AC-87")]
 fn certificate_rejection_cause(
     rejection: fsl_replay_base::certificate::closure::vocabulary::CertificateRejection,
-    output: &mut OutputAdmission,
+    ctx: &EvalContext<'_>,
 ) -> Result<InconclusiveCause, HyperSettleRefusal> {
     let fsl_replay_base::certificate::closure::vocabulary::CertificateRejection { rule, at } =
         rejection;
-    match SharedCertificateLocus::try_new(at, output) {
+    match SharedCertificateLocus::try_new(at, ctx.bounds(), ctx.builder()) {
         Ok(at) => Ok(InconclusiveCause::CertificateRejected { rule, at }),
         Err((at, failure)) => Err(HyperSettleRefusal::CertificateRetention {
             rejection: Box::new(
@@ -678,7 +678,7 @@ fn settle_hyper_check_with(
                         fsl_replay_certificate_check::certificate::product::ProductClosureCheck::Accepted => {}
                         fsl_replay_certificate_check::certificate::product::ProductClosureCheck::Rejected(rejection) => {
                             stopped = Some(row_inconclusive(certificate_rejection_cause(
-                                rejection, output,
+                                rejection, ctx,
                             )?));
                             break;
                         }

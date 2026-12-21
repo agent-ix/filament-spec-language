@@ -398,7 +398,7 @@ pub fn settle_state_graph(
     (StateGraphInstanceOutcome, ModelCheckSettlementError),
 > {
     let instance = instance
-        .try_into_shared_end(output)
+        .try_into_shared_end(ctx.bounds(), ctx.builder())
         .map_err(|(instance, failure)| {
             (
                 instance,
@@ -788,7 +788,7 @@ impl Certified<'_, '_> {
             checked => row_of_check(
                 checked,
                 || unreachable!("the accepted check already invoked its callback"),
-                output,
+                ctx,
             ),
         }
     }

@@ -185,11 +185,15 @@ impl From<Vec<RecordedWarning>> for TerminalWarnings {
 }
 
 impl TerminalWarnings {
-    pub(super) fn is_empty(&self) -> bool {
+    pub(super) fn len(&self) -> usize {
         match self {
-            Self::Owned(warnings) => warnings.is_empty(),
-            Self::Retained(source) => source.0.is_empty(),
+            Self::Owned(warnings) => warnings.len(),
+            Self::Retained(source) => source.0.len(),
         }
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 
     #[implements("FSpec-FR-331-AC-87")]

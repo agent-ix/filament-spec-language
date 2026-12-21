@@ -292,6 +292,48 @@ pub fn admit_checked_package_with_evidence(
     }
 }
 
+/// Admit a package and its selected dependencies under the caller's bounds
+/// and live storage owner.
+///
+/// # Errors
+/// Retains the original strict-reader refusal or typed stop.
+#[implements("FR-255-AC-16")]
+pub fn admit_checked_package_with_evidence_bounded(
+    bytes: &[u8],
+    evidence: &CheckedPackageEvidence,
+    limits: V2ReadLimits,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
+    use filament_contract_model::CheckedPackageDispatchResult as Read;
+    match filament_contract_model::read_checked_package_bounded(
+        bytes,
+        limits.for_ir(),
+        evidence,
+        bounds,
+        storage,
+    ) {
+        Read::AdmittedV2(package) => {
+            match crate::internal::plan_candidate_refusal_bounded(&package, bounds, storage)
+                .map_err(stopped_refusal)?
+            {
+                Some(refusal) => Err(of_reader_refusal(&refusal)),
+                None => Ok(*package),
+            }
+        }
+        Read::Refused(refusal) => {
+            let refusal = crate::internal::locate_plan_candidate_refusal_bounded(
+                bytes, refusal, bounds, storage,
+            )
+            .map_err(stopped_refusal)?;
+            Err(of_reader_refusal(&refusal).naming_identity_in(Some(bytes)))
+        }
+        Read::Incomplete(incomplete) => Err(reader_ceiling_refusal(incomplete)),
+        Read::CatalogUnavailable(error) => Err(unavailable_catalog_refusal(error)),
+        Read::Stopped(stop) => Err(stopped_refusal(stop)),
+    }
+}
+
 /// The strict read bound to an extension catalog, charging the catalog
 /// fallback to the caller-owned budget, with Contract IR's typed outcome.
 #[implements("FR-110-AC-16")]

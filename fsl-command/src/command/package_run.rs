@@ -2237,7 +2237,7 @@ fn execute_inner(
         }),
     };
     let called = fsl_replay::spine::run_package(fsl_replay::spine::PackageRun {
-        joins: Some(&mut budget),
+        strict_value_forms: true,
         sources: &sources,
         ..fsl_replay::spine::PackageRun::new(&bare, &call, &objects, views, execution_cancel)
     });

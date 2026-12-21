@@ -55,9 +55,8 @@ pub struct PackageRun<'a, 'p> {
     pub objects: &'a ObjectEnvironment,
     /// Where the call reads the package's selected models from.
     pub views: PackageViews<'a>,
-    /// The caller's cumulative native allowance, which enum form lookup
-    /// spends too.
-    pub joins: Option<&'a mut filament_contract_model::NativeJoinBudget>,
+    /// Require admitted value forms and a catalog for canonical references.
+    pub strict_value_forms: bool,
     /// Caller-admitted rendering sources. Source paths and text supply no
     /// package semantics or authentication.
     pub sources: &'a [fsl_foundation::Source],
@@ -80,7 +79,7 @@ impl<'a, 'p> PackageRun<'a, 'p> {
             call,
             objects,
             views,
-            joins: None,
+            strict_value_forms: false,
             sources: &[],
             cancel,
         }
@@ -144,7 +143,7 @@ fn run_package_resolving(
         call,
         objects,
         views: source,
-        joins,
+        strict_value_forms,
         sources,
         cancel,
     } = request;
@@ -252,7 +251,7 @@ fn run_package_resolving(
     let universe_of = |declared: &filament_exact::EffectiveId| {
         objects.population_universe_for_type(declared).cloned()
     };
-    let catalog = match (call.canonical_values, views, joins.is_some()) {
+    let catalog = match (call.canonical_values, views, strict_value_forms) {
         (true, Some(models), true) => Some(
             fsl_package_read::reference_catalog::ReferenceCatalog::from_admitted_call(
                 package.package(), models, &bounds, &storage,
@@ -332,7 +331,7 @@ fn run_package_resolving(
                     -> Result<filament_exact::ObjectReference, super::run_value::ReadStop>
         }),
     });
-    let forms = Forms::from_admitted(world.types(), world.source_enums(), joins.is_some(), &route)
+    let forms = Forms::from_admitted(world.types(), world.source_enums(), strict_value_forms, &route)
         .with_canonical_writer(&encode)
         .in_world(package.package().name(), object_world.as_ref());
     // Enum scope is admitted before arguments. Existing form and argument

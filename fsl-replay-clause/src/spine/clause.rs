@@ -1794,6 +1794,7 @@ fn run_compiling(
             &evidence,
             request.limits.imports,
             emitted.emission().artifact_identity(),
+            &ctx,
         ) {
             Ok(package) => Some(package),
             Err(disposition) => return Ok(report(*disposition)),
@@ -2727,6 +2728,7 @@ fn compile_program_parts(
             &evidence,
             limits.imports,
             emitted.emission().artifact_identity(),
+            ctx,
         ) {
             Ok(package) => Some(package),
             Err(disposition) => return Err(Box::new(report(*disposition))),

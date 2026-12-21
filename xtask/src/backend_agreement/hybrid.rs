@@ -42,10 +42,7 @@ fn replay_stopped(stop: &StopRecord) -> Recheck {
 fn from_refusal(refusal: &HybridReplayRefusal) -> Recheck {
     match refusal {
         HybridReplayRefusal::Trace(_) => refused("invalid_runtime_input", "invalid-value"),
-        HybridReplayRefusal::CertificateRetention { failure, .. } => {
-            let (code, cause) = fsl_replay::output_admission_catalog(failure);
-            refused(code.as_str(), cause)
-        }
+        HybridReplayRefusal::CertificateRetention { failure, .. } => recheck_kernel_stop(failure.clone()),
         HybridReplayRefusal::Stopped { stop } => replay_stopped(stop),
         other => Recheck::Fault {
             detail: format!("{other:?}"),
@@ -133,18 +130,12 @@ pub(super) fn recheck_hybrid(item: &Item<'_>, record: &CandidateRecord) -> Reche
         },
         cancel,
     );
-    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            projected_nodes: item.limits.spine.package.projected_nodes,
-        },
-    );
     match HybridSettlement::from_provider_certified(
         graph,
         claim,
         counterexample,
         certificate.as_ref(),
         HybridBounds { replay: &replay, check: &check },
-        &mut output_owner,
     ) {
         Ok(settled) => match settled.value() {
             TerminalValue::Refuted => {

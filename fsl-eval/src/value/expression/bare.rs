@@ -83,7 +83,7 @@ pub(crate) fn evaluate_model_capture(
             .into());
         }
         package
-            .project_capture_for_use(claim, index, budget)
+            .project_capture_for_use(claim, index, budget.bounds(), budget.storage())
             .map_err(|failure| match failure {
                 fsl_package_read::BareUseProjectionRefusal::Selection(failure) => {
                     super::TemporalUseFailure::Call(refusal(package, failure))
@@ -236,7 +236,7 @@ pub(crate) fn evaluate_model_holds_for_use_with_types(
         .world(ctx.bounds(), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
     let term = package
-        .project_holds_for_use(claim, atom.position, native_budget)
+        .project_holds_for_use(claim, atom.position, native_budget.bounds(), native_budget.storage())
         .map_err(|failure| match failure {
             fsl_package_read::BareUseProjectionRefusal::Selection(failure) => {
                 super::TemporalUseFailure::Call(refusal(package, failure))
@@ -2447,7 +2447,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
                     ))
                     .into());
                 }
-                self.project_aggregate_component_for_use(claim, slot, budget)
+                self.project_aggregate_component_for_use(claim, slot, budget.bounds(), budget.storage())
                     .map_err(|failure| match failure {
                         fsl_package_read::BareUseProjectionRefusal::Selection(failure) => {
                             super::TemporalUseFailure::Call(refusal(self, failure))
@@ -2851,7 +2851,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             .world(ctx.bounds(), ctx.builder())
             .map_err(|failure| refusal(self, failure))?;
         let term = self
-            .project_holds_for_use(claim, atom.position, native_budget)
+            .project_holds_for_use(claim, atom.position, native_budget.bounds(), native_budget.storage())
             .map_err(|failure| match failure {
                 fsl_package_read::BareUseProjectionRefusal::Selection(failure) => {
                     super::TemporalUseFailure::Call(refusal(self, failure))
@@ -2894,7 +2894,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             .world(ctx.bounds(), ctx.builder())
             .map_err(|failure| refusal(self, failure))?;
         let term = self
-            .project_capture_for_use(claim, index, native_budget)
+            .project_capture_for_use(claim, index, native_budget.bounds(), native_budget.storage())
             .map_err(|failure| match failure {
                 fsl_package_read::BareUseProjectionRefusal::Selection(failure) => {
                     super::TemporalUseFailure::Call(refusal(self, failure))
@@ -2939,7 +2939,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             .world(ctx.bounds(), ctx.builder())
             .map_err(|failure| refusal(self, failure))?;
         let term = self
-            .project_holds_for_use(claim, atom.position, native_budget)
+            .project_holds_for_use(claim, atom.position, native_budget.bounds(), native_budget.storage())
             .map_err(|failure| match failure {
                 fsl_package_read::BareUseProjectionRefusal::Selection(failure) => {
                     super::TemporalUseFailure::Call(refusal(self, failure))
@@ -2985,7 +2985,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             .world(ctx.bounds(), ctx.builder())
             .map_err(|failure| refusal(self, failure))?;
         let term = self
-            .project_holds_for_use(claim, atom.position, native_budget)
+            .project_holds_for_use(claim, atom.position, native_budget.bounds(), native_budget.storage())
             .map_err(|failure| match failure {
                 fsl_package_read::BareUseProjectionRefusal::Selection(failure) => {
                     super::TemporalUseFailure::Call(refusal(self, failure))
@@ -3053,7 +3053,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             .world(ctx.bounds(), ctx.builder())
             .map_err(|failure| refusal(self, failure))?;
         let term = self
-            .project_guard_for_use(claim, native_budget)
+            .project_guard_for_use(claim, native_budget.bounds(), native_budget.storage())
             .map_err(|failure| match failure {
                 fsl_package_read::BareUseProjectionRefusal::Selection(failure) => {
                     super::TemporalUseFailure::Call(refusal(self, failure))
@@ -3100,7 +3100,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             .world(ctx.bounds(), ctx.builder())
             .map_err(|failure| refusal(self, failure))?;
         let term = self
-            .project_guard_for_use(claim, native_budget)
+            .project_guard_for_use(claim, native_budget.bounds(), native_budget.storage())
             .map_err(|failure| match failure {
                 fsl_package_read::BareUseProjectionRefusal::Selection(failure) => {
                     super::TemporalUseFailure::Call(refusal(self, failure))

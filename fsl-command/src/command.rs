@@ -545,7 +545,7 @@ pub fn prepare_check_position(
             PositionCheckOptions {
                 package_name: package_name(source.source().identity()),
                 limits: inputs.limits,
-                output_work_units: limits.projected_nodes,
+        output_limits: limits,
                 bounds: intake.bounds.clone(),
                 storage: intake.storage.clone(),
                 integer_division: inputs.integer_division,

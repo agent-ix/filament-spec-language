@@ -31,7 +31,8 @@ use self::label::{OUTCOME_FORMAT, OUTCOME_SCHEMA_1};
 use self::locus::{OutcomeLocus, WireLocus, WireNode};
 use self::statistical_wire::statistical_verdict_wire;
 use self::wire_values::StateGraphInstance;
-use fsl_foundation::budget::DiagnosticReadContext;
+use fsl_foundation::budget::{DiagnosticReadContext, OutputAdmission};
+use fsl_foundation::identity_text::WireLimits;
 use fsl_replay_base::bounds::ReplayLimits;
 use fsl_replay_base::model_check::bound::verdict::UndecidedCauseExt as _;
 use fsl_replay_base::outcome::accounting;
@@ -51,6 +52,7 @@ use fsl_replay_base::proof_result::axes::OutcomeAxes;
 use fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal;
 use fsl_replay_base::proof_result::IncompleteCauseExt as _;
 use fsl_replay_base::proof_result::RetainedUncertifiedProofExt as _;
+use fsl_replay_base::proof_result::SharedOutput;
 use fsl_replay_base::reference_codec::ReferenceOutput;
 use fsl_replay_base::refinement::vocabulary::ProtocolSystemsRefusal;
 use fsl_replay_base::request::ReplayRequestRefusal;
@@ -101,7 +103,7 @@ use counterexample::task_source_transition_wire;
 use fsl_replay_base::outcome::hint;
 pub use refinement_replay::{RefinementReplayOutput, RefinementReplayTarget};
 
-use filament_exact::{CancelCause, Needed};
+use filament_exact::{CancelCause, Needed, Stop, StorageLease};
 use fsl_foundation::stop_record::{StopCause, StopRecord};
 use fsl_replay_spine::spine::native_result::wire::stop_limit_name;
 use filament_semantic_value::catalog::Category;
@@ -603,9 +605,12 @@ enum VerdictOutput {
 #[derive(Clone, Debug, Serialize)]
 #[serde(untagged)]
 enum ProofBasisOutput {
-    Funded(std::sync::Arc<proof_basis_funding::FundedBasis>),
+    Funded(
+        #[serde(serialize_with = "serialize_funded_proof_basis")]
+        SharedOutput<proof_basis_funding::FundedBasis>,
+    ),
     SharedSource(
-        #[serde(serialize_with = "serialize_shared_proof_basis")] std::sync::Arc<TerminalValue>,
+        #[serde(serialize_with = "serialize_shared_proof_basis")] SharedOutput<TerminalValue>,
     ),
     Backend(ReferenceOutput),
     /// A context-free projection whose copy the fixed serde context stopped.
@@ -625,7 +630,7 @@ impl BasisPreparation {
     #[implements("FR-529-AC-12", "FSpec-FR-492-AC-8")]
     fn for_record<A>(
         record: &fsl_replay_base::proof_result::TerminalStorage<A>,
-        owner: &mut fsl_foundation::budget::OutputAdmission,
+        wire: &WireLimits<'_>,
     ) -> Result<Self, CauseCodecError> {
         let owned = match record.value() {
             TerminalValue::Proved { basis, .. }
@@ -643,20 +648,27 @@ impl BasisPreparation {
         };
         Ok(Self::Funded(
             owned
-                .map(|basis| proof_basis_funding::project(basis, owner))
+                .map(|basis| proof_basis_funding::project(basis, wire))
                 .transpose()?,
         ))
     }
 
     fn take_or_legacy(&mut self, basis: &ProofBasis) -> ProofBasisOutput {
         match self {
-            Self::Legacy => proof_basis_funding::project_unadmitted(basis)
+            Self::Legacy => proof_basis_funding::project(basis, &writer_wire_limits())
                 .unwrap_or_else(|stop| ProofBasisOutput::Stopped(std::sync::Arc::new(stop))),
             Self::Funded(prepared) => prepared
                 .take()
                 .expect("the funded canonical builder prepared this owned proof basis"),
         }
     }
+}
+
+fn serialize_funded_proof_basis<S: serde::Serializer>(
+    basis: &SharedOutput<proof_basis_funding::FundedBasis>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    basis.as_ref().as_ref().serialize(serializer)
 }
 
 /// Fail the writer with the stop that ended a context-free basis copy.
@@ -670,7 +682,7 @@ fn serialize_stopped_proof_basis<S: serde::Serializer>(
 /// Reuse the native basis serializer while borrowing its admitted source.
 #[implements("FSpec-FR-331-AC-87", "FR-1052-AC-5")]
 fn serialize_shared_proof_basis<S: serde::Serializer>(
-    source: &std::sync::Arc<TerminalValue>,
+    source: &SharedOutput<TerminalValue>,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
     source
@@ -1528,6 +1540,8 @@ pub struct OutcomeItem<D = RecordedDiagnosticStream> {
     shared_recording_output: Option<SharedRecordingOutput>,
     #[serde(serialize_with = "category_str")]
     category: Category,
+    #[serde(skip)]
+    cause_storage: Option<StorageLease>,
 }
 
 #[derive(Debug)]
@@ -1656,7 +1670,7 @@ impl<D> OutcomeItem<D> {
     /// The existing native proof basis, when this storage carries one.
     pub fn native_basis(&self) -> Option<&ProofBasis> {
         match self.basis.as_ref()? {
-            ProofBasisOutput::Funded(basis) => match basis.as_ref() {
+            ProofBasisOutput::Funded(basis) => match basis.as_ref().as_ref() {
                 proof_basis_funding::FundedBasis::Native(basis) => Some(basis),
                 proof_basis_funding::FundedBasis::BoundedSolver { .. } => None,
             },
@@ -1827,6 +1841,7 @@ impl<D> OutcomeItem<D> {
             protocol_conformance,
             shared_recording_output,
             category,
+            cause_storage,
         } = self;
         match convert(load_buffering_diagnostics) {
             Ok(load_buffering_diagnostics) => Ok(OutcomeItem {
@@ -1862,6 +1877,7 @@ impl<D> OutcomeItem<D> {
                 protocol_conformance,
                 shared_recording_output,
                 category,
+                cause_storage,
             }),
             Err(original) => {
                 let (load_buffering_diagnostics, original) = *original;
@@ -1899,6 +1915,7 @@ impl<D> OutcomeItem<D> {
                         protocol_conformance,
                         shared_recording_output,
                         category,
+                        cause_storage,
                     },
                     original,
                 ))
@@ -3683,7 +3700,8 @@ impl OutcomeItem {
     #[implements("FR-226-AC-6", "FR-159-AC-3", "FR-621-AC-15")]
     #[implements("FR-226-AC-13", "FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
     fn terminal_item<A>(record: &fsl_replay_base::proof_result::TerminalStorage<A>) -> Self {
-        Self::terminal_item_with_basis(record, BasisPreparation::Legacy)
+        Self::terminal_item_with_basis(record, BasisPreparation::Legacy, None)
+            .expect("the context-free terminal writer settles a stopped verdict")
     }
 
     /// The cause member of a terminal item, built outside the caller's frame.
@@ -3846,7 +3864,8 @@ impl OutcomeItem {
     fn terminal_item_with_basis<A>(
         record: &fsl_replay_base::proof_result::TerminalStorage<A>,
         mut preparation: BasisPreparation,
-    ) -> Self {
+        wire: Option<&WireLimits<'_>>,
+    ) -> Result<Self, CauseCodecError> {
         let value = record.value();
         let result = ItemLabel::of(value);
         let cause = Self::terminal_cause(record, value, &mut preparation);
@@ -3916,7 +3935,8 @@ impl OutcomeItem {
                     .backend_verdict()
                     .map(|wire| Ok(Ok(VerdictOutput::Backend(wire.clone()))))
                     .unwrap_or_else(|| {
-                        statistical_verdict_wire(measured_verdict, &writer_wire_limits())
+                        let legacy = writer_wire_limits();
+                        statistical_verdict_wire(measured_verdict, wire.unwrap_or(&legacy))
                             .map(|spelled| spelled.map(VerdictOutput::Native))
                     }) {
                     Ok(Ok(wire)) => (Some(wire), result, cause, value.category()),
@@ -3926,8 +3946,7 @@ impl OutcomeItem {
                         Some(ItemCause::kind("internal-fault")),
                         TerminalValue::Failed.category(),
                     ),
-                    // Spelling the verdict stopped: the item is incomplete
-                    // with the stop's cause, never an internal failure.
+                    Err(stop) if wire.is_some() => return Err(CauseCodecError::Stopped(stop)),
                     Err(stop) => (
                         None,
                         ItemLabel::Incomplete,
@@ -3954,7 +3973,7 @@ impl OutcomeItem {
             }
             _ => Vec::new(),
         };
-        Self {
+        Ok(Self {
             request_index: record.request_index().get(),
             selection: None,
             record: Some(OutcomeItemRecord::from_terminal(record, diagnostic.clone())),
@@ -4003,7 +4022,8 @@ impl OutcomeItem {
             protocol_conformance: None,
             shared_recording_output: None,
             category,
-        }
+            cause_storage: None,
+        })
     }
 
     /// Build and fund one terminal row's complete outcome wire value under
@@ -4011,11 +4031,12 @@ impl OutcomeItem {
     #[implements("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
     pub fn wire_from_terminal_using<A>(
         record: &fsl_replay_base::proof_result::TerminalStorage<A>,
-        owner: &mut fsl_foundation::budget::OutputAdmission,
+        owner: &mut OutputAdmission,
+        wire: &WireLimits<'_>,
     ) -> Result<serde_json::Value, CauseCodecError> {
-        let item = Self::terminal_item_using(record, owner)?.borrow_terminal_diagnostics(record);
-        Self::admit_wire_bytes(&item, owner)?;
-        Ok(serde_json::to_value(item)?)
+        let item =
+            Self::terminal_item_using(record, owner, wire)?.borrow_terminal_diagnostics(record);
+        Self::materialize_wire(item, wire)
     }
 
     /// Build one terminal item while retaining its typed incomplete cause
@@ -4023,31 +4044,38 @@ impl OutcomeItem {
     #[implements("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
     pub fn from_terminal_using<A>(
         record: &mut fsl_replay_base::proof_result::TerminalStorage<A>,
-        owner: &mut fsl_foundation::budget::OutputAdmission,
+        owner: &mut OutputAdmission,
+        wire: &WireLimits<'_>,
     ) -> Result<Self, CauseCodecError> {
-        let item = Self::terminal_item_using(record, owner)?;
-        Self::admit_terminal_item(item, record, owner)
+        let mut item = Self::terminal_item_using(record, owner, wire)?;
+        item.load_buffering_diagnostics = take_load_buffering_diagnostics(record);
+        Ok(item)
     }
 
     #[implements("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
     fn terminal_item_using<A>(
         record: &fsl_replay_base::proof_result::TerminalStorage<A>,
-        owner: &mut fsl_foundation::budget::OutputAdmission,
+        owner: &mut OutputAdmission,
+        wire: &WireLimits<'_>,
     ) -> Result<Self, CauseCodecError> {
-        accounting::ItemAccounting::admit_warning_views(record, owner).map_err(|failure| {
+        wire.bounds.poll()?;
+        let warning_storage = accounting::ItemAccounting::admit_warning_views(
+            record, owner, wire.bounds, wire.storage,
+        ).map_err(|failure| {
             match failure {
                 accounting::AccountingError::OutputAdmission(failure) => {
                     CauseCodecError::OutputAdmission(failure)
                 }
+                accounting::AccountingError::Stopped(stop) => CauseCodecError::Stopped(stop),
                 accounting::AccountingError::WarningStorageOverflow => {
                     CauseCodecError::PathAdmissionSizeOverflow
                 }
-                _ => unreachable!("warning view admission returns only size or output denial"),
+                _ => unreachable!("warning view admission returns only output or storage denial"),
             }
         })?;
         let incomplete_cause = record.value().incomplete_cause();
         let family_cause = incomplete_cause.and_then(IncompleteCause::semantic_cause);
-        if let Some(cause) = incomplete_cause {
+        let cause_storage = if let Some(cause) = incomplete_cause {
             let additional = std::mem::size_of::<ItemCause>()
                 .checked_add(match family_cause {
                     Some(cause) => cause
@@ -4059,19 +4087,21 @@ impl OutcomeItem {
                     None => cause.measured_bytes(),
                 })
                 .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
-            owner
-                .admit_output_materialization(additional)
-                .map_err(CauseCodecError::OutputAdmission)?;
-        }
-        let preparation = BasisPreparation::for_record(record, owner)?;
-        let mut item = Self::terminal_item_with_basis(record, preparation);
-        item.accounting = recording_accounting::OutcomeAccounting::from_admitted_terminal(record);
+            Some(wire.storage.reserve(filament_exact::length_amount(additional))?)
+        } else {
+            None
+        };
+        let preparation = BasisPreparation::for_record(record, wire)?;
+        let mut item = Self::terminal_item_with_basis(record, preparation, Some(wire))?;
+        item.cause_storage = cause_storage;
+        item.accounting = recording_accounting::OutcomeAccounting::from_admitted_terminal(
+            record, warning_storage,
+        );
         if let Some(cause) = family_cause {
-            let (bounds, storage) = writer_context();
-            let fields = incomplete_fields_json(cause, owner, bounds, storage)?;
+            let fields = incomplete_fields_json(cause, owner, wire.bounds, wire.storage)?;
             let value_path = cause
                 .source_value_path()
-                .map(|path| runtime_value_path_json(path, Some(owner), &writer_wire_limits()))
+                .map(|path| runtime_value_path_json(path, Some(owner), wire))
                 .transpose()?;
             if let ItemCauseMember::Present {
                 cause: Some(item_cause),
@@ -4089,15 +4119,23 @@ impl OutcomeItem {
     }
 
     #[implements("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
-    fn admit_wire_bytes(
-        item: &impl Serialize,
-        owner: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> Result<(), CauseCodecError> {
-        struct Counter(usize);
-        impl std::io::Write for Counter {
+    fn materialize_wire(
+        item: impl Serialize,
+        wire: &WireLimits<'_>,
+    ) -> Result<serde_json::Value, CauseCodecError> {
+        struct Counter<'a> {
+            bounds: &'a filament_exact::Bounds,
+            bytes: usize,
+            stopped: Option<Stop>,
+        }
+        impl std::io::Write for Counter<'_> {
             fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-                self.0 = self
-                    .0
+                if let Err(stop) = self.bounds.poll() {
+                    self.stopped = Some(stop);
+                    return Err(std::io::Error::other("outcome wire sizing stopped"));
+                }
+                self.bytes = self
+                    .bytes
                     .checked_add(bytes.len())
                     .ok_or_else(|| std::io::Error::other("outcome size overflow"))?;
                 Ok(bytes.len())
@@ -4106,11 +4144,20 @@ impl OutcomeItem {
                 Ok(())
             }
         }
-        let mut counter = Counter(0);
-        serde_json::to_writer(&mut counter, item)?;
-        owner
-            .admit_output_bytes(counter.0)
-            .map_err(CauseCodecError::OutputAdmission)
+        let mut counter = Counter {
+            bounds: wire.bounds,
+            bytes: 0,
+            stopped: None,
+        };
+        let result = serde_json::to_writer(&mut counter, &item);
+        if let Some(stop) = counter.stopped {
+            return Err(CauseCodecError::Stopped(stop));
+        }
+        result?;
+        let _storage = wire.storage.reserve(filament_exact::length_amount(counter.bytes))?;
+        let value = serde_json::to_value(item)?;
+        wire.bounds.poll()?;
+        Ok(value)
     }
 
     fn borrow_terminal_diagnostics<A>(
@@ -4127,37 +4174,18 @@ impl OutcomeItem {
         }
     }
 
-    #[implements("FR-226-AC-6", "FR-226-AC-16", "FSpec-FR-331-AC-87")]
-    fn admit_terminal_item<A>(
-        item: Self,
-        record: &mut fsl_replay_base::proof_result::TerminalStorage<A>,
-        owner: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> Result<Self, CauseCodecError> {
-        let borrowed = item.borrow_terminal_diagnostics(record);
-        Self::admit_wire_bytes(&borrowed, owner)?;
-        let mut item = match borrowed.try_map_load_buffering_diagnostics(|_| {
-            Ok::<_, Box<(Option<&RecordedDiagnosticStream>, core::convert::Infallible)>>(
-                None::<RecordedDiagnosticStream>,
-            )
-        }) {
-            Ok(item) => item,
-            Err((_, never)) => match never {},
-        };
-        item.load_buffering_diagnostics = take_load_buffering_diagnostics(record);
-        Ok(item)
-    }
-
-    /// Build an analyze item through the same request owner, including the
-    /// selected counterexample in the cumulative wire-byte admission.
+    /// Build an analyze item under the originating request's bounds.
     #[implements("FR-286-AC-14", "FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
     pub fn from_analyze_using<A>(
         record: &mut fsl_replay_base::proof_result::TerminalStorage<A>,
         counterexample: Option<serde_json::Value>,
         undefined: Option<(String, String)>,
-        owner: &mut fsl_foundation::budget::OutputAdmission,
+        owner: &mut OutputAdmission,
+        wire: &WireLimits<'_>,
     ) -> Result<Self, OutcomeItemError> {
-        let item = Self::analyze_item_using(record, counterexample, undefined, owner)?;
-        Ok(Self::admit_terminal_item(item, record, owner)?)
+        let mut item = Self::analyze_item_using(record, counterexample, undefined, owner, wire)?;
+        item.load_buffering_diagnostics = take_load_buffering_diagnostics(record);
+        Ok(item)
     }
 
     /// Fund an analyze item's complete wire form while borrowing its original
@@ -4167,12 +4195,12 @@ impl OutcomeItem {
         record: &fsl_replay_base::proof_result::TerminalStorage<A>,
         counterexample: Option<serde_json::Value>,
         undefined: Option<(String, String)>,
-        owner: &mut fsl_foundation::budget::OutputAdmission,
+        owner: &mut OutputAdmission,
+        wire: &WireLimits<'_>,
     ) -> Result<serde_json::Value, OutcomeItemError> {
-        let item = Self::analyze_item_using(record, counterexample, undefined, owner)?
+        let item = Self::analyze_item_using(record, counterexample, undefined, owner, wire)?
             .borrow_terminal_diagnostics(record);
-        Self::admit_wire_bytes(&item, owner)?;
-        Ok(serde_json::to_value(item).map_err(CauseCodecError::from)?)
+        Ok(Self::materialize_wire(item, wire)?)
     }
 
     #[implements("FR-286-AC-4", "FR-286-AC-14", "FSpec-FR-331-AC-87")]
@@ -4180,17 +4208,18 @@ impl OutcomeItem {
         record: &fsl_replay_base::proof_result::TerminalStorage<A>,
         counterexample: Option<serde_json::Value>,
         undefined: Option<(String, String)>,
-        owner: &mut fsl_foundation::budget::OutputAdmission,
+        owner: &mut OutputAdmission,
+        wire: &WireLimits<'_>,
     ) -> Result<Self, OutcomeItemError> {
+        wire.bounds.poll().map_err(CauseCodecError::from)?;
         let mut item = match undefined {
             Some((at, cause)) if matches!(record.value(), TerminalValue::Refuted) => {
                 Self::undefined_evaluation(record.request_index(), at, cause)
             }
-            _ => Self::terminal_item_using(record, owner)?,
+            _ => Self::terminal_item_using(record, owner, wire)?,
         };
         if item.label == ItemLabel::Refuted {
             let counterexample = counterexample.ok_or(OutcomeItemError::MissingCounterexample)?;
-            Self::admit_wire_bytes(&counterexample, owner)?;
             item.counterexample = Some(VerdictOutput::Native(counterexample));
         }
         Ok(item)
@@ -4296,6 +4325,7 @@ impl OutcomeItem {
             protocol_conformance: None,
             shared_recording_output: Some(row),
             category,
+            cause_storage: None,
         }
     }
 
@@ -4345,9 +4375,10 @@ impl OutcomeItem {
     pub fn from_state_graph_using<A>(
         record: &mut fsl_replay_base::proof_result::TerminalStorage<A>,
         graph: &fsl_replay_settle::model_check::graph_settle::StateGraphRecord,
-        owner: &mut fsl_foundation::budget::OutputAdmission,
+        owner: &mut OutputAdmission,
+        wire: &WireLimits<'_>,
     ) -> Result<Self, OutcomeItemError> {
-        let mut item = Self::from_terminal_using(record, owner)?;
+        let mut item = Self::from_terminal_using(record, owner, wire)?;
         item.accounting =
             recording_accounting::OutcomeAccounting::from_graph(record.request_index(), graph);
         let output_record = item
@@ -4467,6 +4498,7 @@ impl OutcomeItem {
             protocol_conformance: None,
             shared_recording_output: None,
             category: Category::Violation,
+            cause_storage: None,
         }
     }
 
@@ -4549,6 +4581,7 @@ impl OutcomeItem {
             protocol_conformance: None,
             shared_recording_output: None,
             category,
+            cause_storage: None,
         })
     }
 
@@ -6868,7 +6901,7 @@ impl OutcomeDocument {
     /// appears.
     pub fn from_call(
         outcome: &mut CallOutcome,
-        mut output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
+        output: Option<(&mut OutputAdmission, &WireLimits<'_>)>,
     ) -> Result<Self, CauseCodecError> {
         let mut document = Self::new(
             Operation::Execute,
@@ -6883,9 +6916,10 @@ impl OutcomeDocument {
                 document.diagnostics = vec![OutcomeDiagnostic::from_call_refusal(refusal)];
             }
             CallOutcome::Completed(value) => {
-                let (bounds, storage) = writer_context();
+                let legacy = writer_wire_limits();
+                let wire = output.as_ref().map_or(&legacy, |(_, wire)| *wire);
                 let form = value
-                    .form(bounds, storage)
+                    .form(wire.bounds, wire.storage)
                     .map_err(CauseCodecError::Stopped)?;
                 document.result = Some(OutcomeResult::Execute(ExecuteResult::Completed {
                     value: ResultValue(form),
@@ -6900,16 +6934,14 @@ impl OutcomeDocument {
                 }));
             }
             CallOutcome::FamilyIncomplete(cause) => {
-                let owner = output_owner
-                    .as_deref_mut()
+                let (owner, wire) = output
                     .ok_or(CauseCodecError::OutputAdmissionUnavailable)?;
-                let (bounds, storage) = writer_context();
                 let fields = fsl_replay_base::result::keep_incomplete_fields_json(
-                    cause, owner, bounds, storage,
+                    cause, owner, wire.bounds, wire.storage,
                 )?;
                 let value_path = cause
                     .source_value_path()
-                    .map(|path| runtime_value_path_json(path, output_owner, &writer_wire_limits()))
+                    .map(|path| runtime_value_path_json(path, Some(owner), wire))
                     .transpose()?;
                 document.result = Some(OutcomeResult::Execute(ExecuteResult::FamilyIncomplete {
                     code: cause.code.clone(),
@@ -6940,10 +6972,10 @@ impl OutcomeDocument {
     /// fault is internal failure with its catalog code.
     pub fn from_run(
         result: &mut Result<CallOutcome, Box<RunRefusal>>,
-        owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
+        output: Option<(&mut OutputAdmission, &WireLimits<'_>)>,
     ) -> Result<Self, CauseCodecError> {
         match result {
-            Ok(outcome) => Self::from_call(outcome, owner),
+            Ok(outcome) => Self::from_call(outcome, output),
             Err(refusal) => Ok(Self::from_run_refusal(Operation::Execute, refusal)),
         }
     }

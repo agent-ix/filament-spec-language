@@ -194,6 +194,19 @@ impl V2ReadLimits {
         NativeJoinLimits::new(self.work, self.storage)
     }
 
+    /// The value bounds and live storage owner of one read and its projection.
+    pub fn execution_resources(
+        &self,
+        cancel: &filament_exact::Cancel,
+    ) -> (filament_exact::Bounds, filament_exact::StorageBudget) {
+        let bounds = filament_exact::Bounds::new(self.value_limits(), cancel.clone());
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Workspace,
+            self.storage.saturating_add(self.read_storage_bytes),
+        );
+        (bounds, storage)
+    }
+
     /// The native-join and strict-read budget of a pass over a package read
     /// under these limits; every join and read charge shares this value. Its
     /// value bounds are [`Self::value_limits`], so a pass over an admitted
@@ -205,9 +218,7 @@ impl V2ReadLimits {
             self.work,
             self.storage.saturating_add(self.read_storage_bytes),
         );
-        let storage = budget.storage().clone();
-        let bounds =
-            filament_exact::Bounds::new(self.value_limits(), filament_exact::Cancel::new());
+        let (bounds, storage) = self.execution_resources(&filament_exact::Cancel::new());
         budget.with_execution(&bounds, &storage)
     }
 

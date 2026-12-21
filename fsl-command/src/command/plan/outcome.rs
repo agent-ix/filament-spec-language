@@ -364,7 +364,8 @@ fn result_value(
             value
         }
         PlanResult::Analysis(record) => {
-            let mut entry = fsl_replay::OutcomeItem::wire_from_terminal_using(record, output_owner)
+            let wire = fsl_foundation::identity_text::WireLimits::new(route_ctx.bounds(), route_ctx.builder());
+            let mut entry = fsl_replay::OutcomeItem::wire_from_terminal_using(record, output_owner, &wire)
                 .map_err(NativeRunResultError::from)?;
             if let (fsl_replay::TerminalValue::Measured(verdict), Some(members)) =
                 (record.value(), entry.as_object_mut())

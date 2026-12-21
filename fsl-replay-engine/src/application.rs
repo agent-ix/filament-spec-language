@@ -844,7 +844,13 @@ pub(crate) fn retain_compiled_closure(
     package_name: LibraryName,
     native: &NativeJoinBudget,
 ) -> Result<CheckedClosureCompilation, AdmittedRefusal> {
-    let context = context_of(checked.package(), &package_name, emitted.package(), native)?;
+    let context = context_of(
+        checked.package(),
+        &package_name,
+        emitted.package(),
+        native.bounds(),
+        native.storage(),
+    )?;
     Ok(CheckedClosureCompilation {
         package: emitted,
         context,

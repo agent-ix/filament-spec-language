@@ -66,7 +66,8 @@ pub fn acquire_checked_closure(
         &compiled.checked,
         compiled.emitted,
         compiled.package,
-        native,
+        native.bounds(),
+        native.storage(),
     )
 }
 

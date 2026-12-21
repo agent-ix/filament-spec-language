@@ -73,6 +73,9 @@ fn invalid(member: &str, reason: impl Into<String>) -> RunCause {
 
 #[implements("FR-940-AC-61")]
 pub(super) fn reference_output_cause(error: Box<fsl_replay::ReferenceOutputError>) -> RunCause {
+    if let Some(stop) = error.stop() {
+        return RunCause::NativeStop(stop.clone());
+    }
     let catalog = error.catalog_code();
     RunCause::AnalyzePackage {
         code: fsl_foundation::Code::from_code(catalog.code())
@@ -727,7 +730,7 @@ fn run_package_with<R>(
                         package_run_cause(failure, package.package().name(), &route_ctx)
                     })
                     .and_then(|settled| {
-                        normalize_then_bind(settled, operation, &items, &documents, &request)
+                        normalize_then_bind(settled, operation, &items, &documents, &request, &route_ctx)
                             .map_err(document_cause)
                     })
             }),
@@ -2755,6 +2758,7 @@ fn settle_over_admitted_package<R>(
                             .bind_effect_decisions(
                                 routed.items.as_deref().unwrap_or_default(),
                                 &routed.documents,
+                                route_ctx,
                             )
                             .map_err(document_cause)?;
                         settled.bind_run(&routed.request).map_err(document_cause)?;
@@ -3153,6 +3157,7 @@ fn with_settled_items<'u, R>(
             .bind_effect_decisions(
                 routed.items.as_deref().unwrap_or_default(),
                 &routed.documents,
+                &route_ctx,
             )
             .map_err(document_cause)?;
         settled.bind_run(&routed.request).map_err(document_cause)?;
@@ -3171,6 +3176,7 @@ fn with_settled_items<'u, R>(
                     .bind_effect_decisions(
                         routed.items.as_deref().unwrap_or_default(),
                         &routed.documents,
+                        &route_ctx,
                     )
                     .map_err(document_cause)?;
                 settled.bind_run(&routed.request).map_err(document_cause)?;

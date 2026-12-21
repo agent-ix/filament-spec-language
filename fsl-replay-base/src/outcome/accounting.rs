@@ -973,12 +973,13 @@ impl ItemAccountingExt for ItemAccounting {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Option<StorageLease>, AccountingError> {
-        let count = retained_warning_count(record);
+        let count = record.warning_count();
         if count == 0 {
             return Ok(None);
         }
         bounds.poll().map_err(AccountingError::Stopped)?;
-        let bytes = warning_storage_bytes(count)?;
+        let bytes = usize::try_from(record.warning_copy_bytes())
+            .map_err(|_| AccountingError::WarningStorageOverflow)?;
         let lease = storage.reserve(filament_exact::length_amount(bytes))
             .map_err(AccountingError::Stopped)?;
         owner.admit_projected_nodes(filament_exact::length_amount(count))
@@ -997,15 +998,17 @@ impl ItemAccountingExt for ItemAccounting {
         };
         let mut accounting = Self::new(record.request_index(), settlement)?;
         if settlement == AccountingSettlement::Result {
-            let count = retained_warning_count(record);
+            let count = record.warning_count();
             if count != 0 {
                 let mut warnings = Vec::new();
                 let bytes = warning_storage_bytes(count)?;
-                let lease = warning_storage.ok_or(AccountingError::OutputOwnerRequired)?;
+                if warning_storage.is_none() && retained_warning_count(record) != 0 {
+                    return Err(AccountingError::OutputOwnerRequired);
+                }
                 warnings.try_reserve_exact(count).map_err(|_| warning_allocation(bytes))?;
                 warnings.extend(record.warnings());
                 accounting.warnings = Some(warnings);
-                accounting.warning_storage.0 = Some(std::sync::Arc::new(lease));
+                accounting.warning_storage.0 = warning_storage.map(std::sync::Arc::new);
             }
         }
         Ok(accounting)

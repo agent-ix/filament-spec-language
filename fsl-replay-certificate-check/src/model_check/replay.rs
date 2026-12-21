@@ -4516,6 +4516,17 @@ pub fn stop_refusal(ctx: &EvalContext<'_>, stop: Stop) -> ReplayRefusal {
     }
 }
 
+pub(super) fn reserve_scratch(
+    ctx: &EvalContext<'_>,
+    held: &mut filament_exact::StorageLease,
+    bytes: usize,
+) -> Result<(), ReplayRefusal> {
+    ctx.bounds().poll().map_err(|stop| stop_refusal(ctx, stop))?;
+    let requested = held.bytes().checked_add(filament_exact::length_amount(bytes))
+        .ok_or(ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
+    held.resize(requested).map_err(|stop| stop_refusal(ctx, stop))
+}
+
 /// The occurrence origin `role`/`ordinal`, retained under the route.
 fn occurrence_origin(
     role: &str,

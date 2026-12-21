@@ -24,8 +24,8 @@ pub struct PositionCheckOptions {
     pub package_name: String,
     /// The effective caller's stage limits.
     pub limits: SpineLimits,
-    /// The caller's effective accounting work allowance for the answer.
-    pub output_work_units: u64,
+    /// The caller's projected-node limit for the answer.
+    pub output_limits: OutputAdmissionLimits,
     /// The same value bounds and cancellation handle used while preparing
     /// these inputs.
     pub bounds: Bounds,
@@ -74,10 +74,7 @@ impl PreparedPositionInputs {
         Self {
             source: parsed.source().clone(),
             cancel: options.bounds.cancel().clone(),
-            limits: OutputAdmissionLimits {
-                work_units: options.output_work_units,
-                output_bytes: options.limits.package.output_bytes,
-            },
+            limits: options.output_limits,
             preparation: Preparation::Unit(Box::new(PreparedUnit {
                 parsed,
                 models,

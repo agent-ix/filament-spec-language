@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-1044: bounded cycle rows with the source composition's edge ordering.
 
-use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
-use filament_exact::StorageLease;
+use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
+use filament_exact::{Bounds, Stop, StorageBudget, StorageLease};
 use fsl_foundation::source::provenance::SourceRegion;
-use fsl_semantics::check::{strongly_connected_components, CompositionGraphRefusal};
+use fsl_semantics::check::{
+    strongly_connected_components_bounded, BoundedCompositionGraphRefusal, CompositionGraphRefusal,
+};
 
 /// An authenticated edge between declared guarantees, in rely-then-depends order.
 pub(super) struct CompositionEdge<'a> {
@@ -28,9 +30,12 @@ pub(super) struct CompositionCycleRows {
 /// A cycle projection refusal, without allocating a diagnostic payload.
 #[derive(Debug, thiserror::Error)]
 pub(super) enum CompositionCycleRefusal {
-    /// The shared SCC or native ledger's original refusal, including allocations.
+    /// The shared SCC kernel's refusal, including allocations.
     #[error(transparent)]
     Graph(#[from] CompositionGraphRefusal),
+    /// The caller stopped the cycle projection.
+    #[error("composition cycle projection stopped: {stop:?} at {locus:?}")]
+    Stopped { stop: Stop, locus: NativeJoinLocus },
     /// An input edge names a position outside the declared guarantee rows.
     #[error("composition edge {edge} ({from}, {to}) exceeds {guarantee_count} guarantees")]
     InvalidEdge {
@@ -59,28 +64,25 @@ pub(super) enum CompositionCycleRefusal {
 /// order. The existing iterative Tarjan core supplies components. Internal-edge
 /// tails retain authored order; minimum source starts select original edge rows.
 /// Stable insertion retains Tarjan completion order when cycle starts tie.
-/// Every inspected row, equality/order comparison and moved output entry is a
-/// visit admitted before its operation, and every buffer is leased from the
-/// caller's storage owner before it is reserved. No region or guarantee is
-/// cloned.
+/// Each traversal polls the caller's bounds and leases each buffer from the
+/// caller's storage owner before reserving it.
 pub(super) fn composition_cycle_rows(
     guarantee_count: usize,
     edges: &[CompositionEdge<'_>],
-    budget: &mut NativeJoinBudget,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Vec<CompositionCycleRows>, CompositionCycleRefusal> {
     let mut provision = CycleProvision {
-        budget,
-        visits: 0,
+        bounds,
+        storage,
         held: None,
     };
-    provision.work(1, None)?;
+    provision.poll(None)?;
     for (edge_index, edge) in edges.iter().enumerate() {
-        provision.work(1, Some(edge_index))?;
-        provision.work(1, Some(edge_index))?;
+        provision.poll(Some(edge_index))?;
         if edge.from >= guarantee_count {
             return Err(invalid_edge(edge_index, edge, guarantee_count));
         }
-        provision.work(1, Some(edge_index))?;
         if edge.to >= guarantee_count {
             return Err(invalid_edge(edge_index, edge, guarantee_count));
         }
@@ -89,26 +91,29 @@ pub(super) fn composition_cycle_rows(
     let mut successors = Vec::new();
     provision.room(&mut successors, guarantee_count, None)?;
     for _ in 0..guarantee_count {
-        provision.work(1, None)?;
+        provision.poll(None)?;
         successors.push(Vec::new());
     }
     for (edge_index, edge) in edges.iter().enumerate() {
-        provision.work(1, Some(edge_index))?;
+        provision.poll(Some(edge_index))?;
         let Some(row) = successors.get_mut(edge.from) else {
             return Err(invalid_edge(edge_index, edge, guarantee_count));
         };
         provision.room(row, 1, Some(edge_index))?;
-        provision.work(1, Some(edge_index))?;
         row.push(edge.to);
     }
-    let components = strongly_connected_components(&successors, provision.budget)?;
+    let components = strongly_connected_components_bounded(&successors, bounds, storage)
+        .map_err(|failure| match failure {
+            BoundedCompositionGraphRefusal::Stopped(stop) => CycleProvision::stopped(stop, None),
+            BoundedCompositionGraphRefusal::Graph(failure) => CompositionCycleRefusal::Graph(failure),
+        })?;
     let mut cycles: Vec<CompositionCycleRows> = Vec::new();
     for component in &components {
-        provision.work(1, None)?;
+        provision.poll(None)?;
         let mut guarantees = Vec::new();
         let mut source: Option<(usize, &SourceRegion)> = None;
         for (edge_index, edge) in edges.iter().enumerate() {
-            provision.work(1, Some(edge_index))?;
+            provision.poll(Some(edge_index))?;
             if !provision.contains(component, edge.from, edge_index)?
                 || !provision.contains(component, edge.to, edge_index)?
             {
@@ -116,13 +121,11 @@ pub(super) fn composition_cycle_rows(
             }
             if !provision.contains(&guarantees, edge.from, edge_index)? {
                 provision.room(&mut guarantees, 1, Some(edge_index))?;
-                provision.work(1, Some(edge_index))?;
                 guarantees.push(edge.from);
             }
             match source {
                 None => source = Some((edge_index, edge.source)),
                 Some((_, first)) => {
-                    provision.work(1, Some(edge_index))?;
                     if edge.source.start() < first.start() {
                         source = Some((edge_index, edge.source));
                     }
@@ -135,7 +138,7 @@ pub(super) fn composition_cycle_rows(
         };
         let mut destination = cycles.len();
         for previous in cycles.iter().rev() {
-            provision.work(1, None)?;
+            provision.poll(None)?;
             let previous_source = edges.get(previous.source_edge).ok_or(
                 CompositionCycleRefusal::SourceEdgeIndex {
                     edge: previous.source_edge,
@@ -148,8 +151,7 @@ pub(super) fn composition_cycle_rows(
             destination -= 1;
         }
         provision.room(&mut cycles, 1, None)?;
-        // Vec::insert shifts exactly this suffix and writes one new entry.
-        provision.work((cycles.len() - destination) as u128 + 1, None)?;
+        provision.poll(None)?;
         cycles.insert(
             destination,
             CompositionCycleRows {
@@ -174,43 +176,28 @@ fn invalid_edge(
     }
 }
 
-/// The cycle walk's discrete visits, counted against the join stage's visit
-/// limit, and the live lease its buffers hold on the caller's storage owner
-/// until the rows are returned.
 struct CycleProvision<'a> {
-    budget: &'a mut NativeJoinBudget,
-    visits: u64,
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
     held: Option<StorageLease>,
 }
 
 impl CycleProvision<'_> {
-    fn locus(edge: Option<usize>) -> NativeJoinLocus {
-        NativeJoinLocus {
-            source: edge.map_or(
-                NativeJoinLocusSource::Package,
-                NativeJoinLocusSource::AdapterRow,
-            ),
-            form: "composition_cycle_rows",
+    fn stopped(stop: Stop, edge: Option<usize>) -> CompositionCycleRefusal {
+        CompositionCycleRefusal::Stopped {
+            stop,
+            locus: NativeJoinLocus {
+                source: edge.map_or(
+                    NativeJoinLocusSource::Package,
+                    NativeJoinLocusSource::AdapterRow,
+                ),
+                form: "composition_cycle_rows",
+            },
         }
     }
 
-    fn work(&mut self, amount: u128, edge: Option<usize>) -> Result<(), CompositionCycleRefusal> {
-        let limit = self.budget.visit_limit();
-        match u64::try_from(amount)
-            .ok()
-            .and_then(|amount| self.visits.checked_add(amount))
-            .filter(|visits| *visits <= limit)
-        {
-            Some(visits) => {
-                self.visits = visits;
-                Ok(())
-            }
-            None => Err(CompositionGraphRefusal::Visits {
-                limit,
-                locus: Self::locus(edge),
-            }
-            .into()),
-        }
+    fn poll(&self, edge: Option<usize>) -> Result<(), CompositionCycleRefusal> {
+        self.bounds.poll().map_err(|stop| Self::stopped(stop, edge))
     }
 
     fn room<T>(
@@ -221,16 +208,12 @@ impl CycleProvision<'_> {
     ) -> Result<(), CompositionCycleRefusal> {
         let needed = list.len() as u128 + additional as u128;
         if needed > list.capacity() as u128 {
+            self.poll(edge)?;
             let target = needed.max(list.capacity().saturating_mul(2) as u128);
             let bytes = (target - list.capacity() as u128)
                 .saturating_mul(std::mem::size_of::<T>() as u128)
                 .min(u128::from(u64::MAX)) as u64;
-            let lease = self.budget.storage().reserve(bytes).map_err(|stop| {
-                CompositionGraphRefusal::Storage {
-                    stop,
-                    locus: Self::locus(edge),
-                }
-            })?;
+            let lease = self.storage.reserve(bytes).map_err(|stop| Self::stopped(stop, edge))?;
             match &mut self.held {
                 Some(held) => held
                     .merge(lease)
@@ -244,13 +227,13 @@ impl CycleProvision<'_> {
     }
 
     fn contains(
-        &mut self,
+        &self,
         members: &[usize],
         wanted: usize,
         edge: usize,
     ) -> Result<bool, CompositionCycleRefusal> {
         for member in members {
-            self.work(1, Some(edge))?;
+            self.poll(Some(edge))?;
             if *member == wanted {
                 return Ok(true);
             }

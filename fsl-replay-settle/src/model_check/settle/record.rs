@@ -49,6 +49,7 @@ use fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream;
 #[non_exhaustive]
 #[implements("FR-289-AC-3")]
 pub struct ModelCheckRecord<T: SubjectTransition = ModelTransition, D = RecordedDiagnosticStream> {
+    pub(crate) retained_metadata: Option<filament_exact::StorageLease>,
     /// Checked request and original decision, written only by settlement.
     pub(crate) transfer_context: Option<std::sync::Arc<crate::settling::TransferContext>>,
     /// Structured canonical refusal from the independent certificate checker.
@@ -106,6 +107,13 @@ pub struct ModelCheckRecord<T: SubjectTransition = ModelTransition, D = Recorded
 }
 
 impl<T: SubjectTransition, D> ModelCheckRecord<T, D> {
+    /// Move this report into its caller-reserved metadata allocation.
+    #[doc(hidden)]
+    pub fn into_retained_box(mut self, lease: filament_exact::StorageLease) -> Box<Self> {
+        self.retained_metadata = Some(lease);
+        Box::new(self)
+    }
+
     /// Move only the diagnostic link, retaining this exact record's verdict,
     /// evidence and identity. Returning the previous field allocates nothing.
     #[implements("FR-226-AC-6", "FR-226-AC-16")]
@@ -230,6 +238,7 @@ impl<T: SubjectTransition> ModelCheckRecord<T> {
     reason = "Store the original record fields without a second parts representation"
 )]
 pub(crate) fn model_record_from_parts<T: SubjectTransition, D>(
+    retained_metadata: Option<filament_exact::StorageLease>,
     canonical_refusal: Option<fsl_foundation::diagnostic::EncodingRefusal>,
     value: TerminalValue,
     label: ResultLabel,
@@ -252,6 +261,7 @@ pub(crate) fn model_record_from_parts<T: SubjectTransition, D>(
     transfer_context: Option<std::sync::Arc<crate::settling::TransferContext>>,
 ) -> ModelCheckRecord<T, D> {
     ModelCheckRecord {
+        retained_metadata,
         transfer_context,
         canonical_refusal,
         value,

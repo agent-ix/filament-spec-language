@@ -494,7 +494,9 @@ fn position_inputs_with_models<'a>(
             PositionCheckOptions {
                 package_name: HOST_PACKAGE.into(),
                 limits: limits.spine,
-                output_work_units: limits.spine.package.projected_nodes,
+                output_limits: OutputAdmissionLimits {
+                    projected_nodes: limits.spine.package.projected_nodes,
+                },
                 bounds: fixture.bounds().clone(),
                 storage: fixture.storage().clone(),
                 integer_division: None,
@@ -506,8 +508,7 @@ fn position_inputs_with_models<'a>(
             source,
             failure,
             OutputAdmissionLimits {
-                work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-                output_bytes: limits.spine.package.output_bytes,
+                projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
             },
             cancel.clone(),
         ),

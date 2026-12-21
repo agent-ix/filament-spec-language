@@ -485,6 +485,7 @@ pub fn try_map_model_diagnostics<T: SubjectTransition, D, E, F>(
 ) -> Result<ModelCheckRecord<T, E>, (ModelCheckRecord<T, D>, F)> {
     let verdict_cancellation = model_record_cancellation(&record);
     let ModelCheckRecord {
+        retained_metadata,
         canonical_refusal,
         transfer_context,
         value,
@@ -508,6 +509,7 @@ pub fn try_map_model_diagnostics<T: SubjectTransition, D, E, F>(
     } = record;
     match convert(load_buffering_diagnostics) {
         Ok(load_buffering_diagnostics) => Ok(model_record_from_parts(
+            retained_metadata,
             canonical_refusal,
             value,
             label,
@@ -531,6 +533,7 @@ pub fn try_map_model_diagnostics<T: SubjectTransition, D, E, F>(
         )),
         Err((load_buffering_diagnostics, original)) => Err((
             model_record_from_parts(
+                retained_metadata,
                 canonical_refusal,
                 value,
                 label,
@@ -571,7 +574,7 @@ pub enum ModelCheckTerminalRetentionError<T: SubjectTransition> {
         /// The original record restored with its original value.
         original: ModelCheckRecord<T>,
         /// The original typed output-admission failure.
-        failure: OutputAdmissionFailure,
+        failure: filament_exact::Stop,
     },
 }
 
@@ -620,7 +623,8 @@ pub fn retain_model_terminal<T: SubjectTransition, DLink>(
     record: ModelCheckRecord<T>,
     request_index: RequestIndex,
     backend: BackendId,
-    output_owner: &mut OutputAdmission,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
     diagnostic_link: impl FnOnce(
         Option<&fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream>,
     ) -> Option<DLink>,
@@ -636,6 +640,7 @@ pub fn retain_model_terminal<T: SubjectTransition, DLink>(
 
     let verdict_cancellation = model_record_cancellation(&record);
     let ModelCheckRecord {
+        retained_metadata,
         canonical_refusal,
         transfer_context,
         value,
@@ -658,11 +663,12 @@ pub fn retain_model_terminal<T: SubjectTransition, DLink>(
         ..
     } = record;
     let (warnings, value, terminal_value, retained_warnings) =
-        match warnings.try_split_with_value(value, output_owner) {
+        match warnings.try_split_with_value(value, bounds, storage) {
             Ok(parts) => parts,
             Err((warnings, value, failure)) => {
                 return Err(ModelCheckTerminalRetentionError::OutputAdmission {
                     original: model_record_from_parts(
+                        retained_metadata,
                         canonical_refusal,
                         value,
                         label,
@@ -704,6 +710,7 @@ pub fn retain_model_terminal<T: SubjectTransition, DLink>(
     Ok((
         terminal,
         model_record_from_parts(
+            retained_metadata,
             canonical_refusal,
             value,
             label,
@@ -782,10 +789,11 @@ pub fn model_terminal_with_owner<T: SubjectTransition, D>(
     record: &mut ModelCheckRecord<T, D>,
     request_index: RequestIndex,
     backend: BackendId,
-    output_owner: &mut OutputAdmission,
-) -> Result<TerminalRecord, OutputAdmissionFailure> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<TerminalRecord, filament_exact::Stop> {
     let original = std::mem::replace(&mut record.value, TerminalValue::Failed);
-    let (terminal_value, record_value) = match original.try_split_for_retention(output_owner) {
+    let (terminal_value, record_value) = match original.try_split_for_retention(bounds, storage) {
         Ok(values) => values,
         Err((value, failure)) => {
             record.value = value;
@@ -941,7 +949,7 @@ fn settle_model_check_product(
                             SettlementBasis::ClosedScope,
                         ))
                     },
-                    output_owner,
+                    ctx,
                 ),
                 ProofCertificate::Component(components) => row_of_check(
                     check_components(certificate, components, limits, ctx),
@@ -951,7 +959,7 @@ fn settle_model_check_product(
                             SettlementBasis::ClosedScope,
                         ))
                     },
-                    output_owner,
+                    ctx,
                 ),
             }
         },
@@ -1312,7 +1320,7 @@ pub fn settle_smt_proof_with_evidence(
     };
     if let Err(rejection) = validated {
         return Ok(SmtProofSettlement {
-            value: row_of_smt_check(Err(rejection), basis, output_owner, ctx)?.value,
+            value: row_of_smt_check(Err(rejection), basis, ctx)?.value,
             checker: None,
             query_digests: None,
             cross_check,
@@ -1351,7 +1359,7 @@ pub fn settle_smt_proof_with_evidence(
         ],
     });
     Ok(SmtProofSettlement {
-        value: row_of_smt_check(check, basis, output_owner, ctx)?.value,
+        value: row_of_smt_check(check, basis, ctx)?.value,
         checker,
         query_digests,
         cross_check,
@@ -1403,7 +1411,7 @@ pub fn settle_model_check_over_stutter_closure(
                             SettlementBasis::ClosedScope,
                         ))
                     },
-                    output_owner,
+                    ctx,
                 ),
                 ProofCertificate::Component(components) => row_of_check(
                     check_components_over_stutter_closure(certificate, components, limits, ctx),
@@ -1413,7 +1421,7 @@ pub fn settle_model_check_over_stutter_closure(
                             SettlementBasis::ClosedScope,
                         ))
                     },
-                    output_owner,
+                    ctx,
                 ),
             }
         },
@@ -1661,7 +1669,7 @@ fn settle_protocol_check_product(
                             SettlementBasis::ClosedScope,
                         ))
                     },
-                    output_owner,
+                    ctx,
                 ),
                 ProofCertificate::Component(components) => row_of_check(
                     check_protocol_components(certificate, components, limits, ctx),
@@ -1672,7 +1680,7 @@ fn settle_protocol_check_product(
                             SettlementBasis::ClosedScope,
                         ))
                     },
-                    output_owner,
+                    ctx,
                 ),
             }
         },
@@ -2013,6 +2021,7 @@ fn settle_with_source<T: SubjectTransition>(
         _ => None,
     };
     let mut record = model_record_from_parts(
+        None,
         row.canonical_refusal,
         row.value,
         row.label,
@@ -2063,6 +2072,7 @@ fn stopped_record<T: SubjectTransition>(
     exploration: Option<RunStats>,
 ) -> ModelCheckRecord<T> {
     model_record_from_parts(
+        None,
         row.canonical_refusal,
         row.value,
         row.label,
@@ -2339,10 +2349,10 @@ pub(super) fn row_stopped_run(cause: IncompleteCause, limit: Option<ReachedLimit
 /// resource stop into its terminal limit row.
 #[implements("FR-169-AC-8", "FSpec-FR-331-AC-87")]
 pub(super) fn row_stopped_shared_run(
-    cause: &std::sync::Arc<IncompleteCause>,
+    cause: &fsl_replay_base::proof_result::SharedOutput<IncompleteCause>,
     limit: Option<ReachedLimit>,
 ) -> Row {
-    if matches!(cause.as_ref(), IncompleteCause::ResourceExhausted) && limit.is_some() {
+    if matches!(cause.as_ref().as_ref(), IncompleteCause::ResourceExhausted) && limit.is_some() {
         return row_stopped_run(IncompleteCause::ResourceExhausted, limit);
     }
     Row {
@@ -2366,7 +2376,7 @@ pub(super) fn row_stopped_shared_run(
 pub(super) fn row_of_check(
     check: Result<TemporalCertificateCheck, ClosureRefusal>,
     accepted: impl FnOnce() -> Result<Row, ExpansionStop>,
-    output_owner: &mut OutputAdmission,
+    ctx: &EvalContext<'_>,
 ) -> Result<Row, ModelCheckSettlementError> {
     if let Err(ClosureRefusal::Admission(failure)) = &check {
         if let Some(requested) = failure.allocation_requested() {
@@ -2401,7 +2411,7 @@ pub(super) fn row_of_check(
         }
         Ok(TemporalCertificateCheck::Rejected(rejection)) => {
             let CertificateRejection { rule, at } = rejection;
-            let at = match SharedCertificateLocus::try_new(at, output_owner) {
+            let at = match SharedCertificateLocus::try_new(at, ctx.bounds(), ctx.builder()) {
                 Ok(at) => at,
                 Err((at, failure)) => {
                     return Err(ModelCheckSettlementError::OutputAdmission {
@@ -2483,7 +2493,6 @@ pub(super) fn row_of_check(
 pub(super) fn row_of_smt_check(
     check: Result<SmtProofCheck, CertificateRejection>,
     basis: ProofBasis,
-    output_owner: &mut OutputAdmission,
     ctx: &EvalContext<'_>,
 ) -> Result<Row, ModelCheckSettlementError> {
     Ok(match check {
@@ -2510,7 +2519,7 @@ pub(super) fn row_of_smt_check(
         Ok(SmtProofCheck::Fault(_)) => row_failed(),
         Err(rejection) => {
             let CertificateRejection { rule, at } = rejection;
-            let at = match SharedCertificateLocus::try_new(at, output_owner) {
+            let at = match SharedCertificateLocus::try_new(at, ctx.bounds(), ctx.builder()) {
                 Ok(at) => at,
                 Err((at, failure)) => {
                     return Err(ModelCheckSettlementError::OutputAdmission {

@@ -158,7 +158,7 @@ pub enum PackageCompositionRefusal {
     Form(#[from] BareClauseFormRefusal),
     /// The original world-free property refusal.
     #[error(transparent)]
-    PropertyForm(#[from] PackagePropertyRefusal),
+    PropertyForm(PackagePropertyRefusal),
     /// Authentic candidate contexts were absent or conflicting.
     #[error(transparent)]
     Context(#[from] CompositionModelContextRefusal),
@@ -325,6 +325,16 @@ impl Work<'_> {
     }
 }
 fn fairness_error(error: fsl_package::BareFairnessRefusal) -> PackageCompositionRefusal {
+    if let Some(stop) = error.stop() {
+        let locus = match &error {
+            fsl_package::BareFairnessRefusal::Native(error) => error.locus(),
+            _ => None,
+        };
+        return PackageCompositionRefusal::Stopped {
+            stop: stop.clone(),
+            locus,
+        };
+    }
     match error {
         fsl_package::BareFairnessRefusal::Clause(error) => {
             PackageCompositionRefusal::Form(BareClauseFormRefusal::Form(error))
@@ -786,11 +796,19 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
                 });
             }
         }
-        let rows =
-            composition_cycle_rows(guarantees.len(), &edges, work.budget).map_err(|error| {
+        let rows = composition_cycle_rows(
+            guarantees.len(),
+            &edges,
+            work.budget.bounds(),
+            work.budget.storage(),
+        )
+        .map_err(|error| {
                 match error {
                     CompositionCycleRefusal::Graph(error) => {
                         PackageCompositionRefusal::Graph(error)
+                    }
+                    CompositionCycleRefusal::Stopped { stop, locus } => {
+                        PackageCompositionRefusal::Stopped { stop, locus: Some(locus) }
                     }
                     CompositionCycleRefusal::InvalidEdge { .. }
                     | CompositionCycleRefusal::SourceEdgeIndex { .. } => {
@@ -864,7 +882,15 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
                 return Err(PackageCompositionRefusal::Member);
             }
             for (at, form) in indices.into_iter().zip(forms) {
-                let property = form.property_form_with_budget(work.budget)?;
+                let property = form
+                    .property_form_bounded(work.budget.bounds(), work.budget.storage())
+                    .map_err(|failure| match failure {
+                        PackagePropertyRefusal::Stopped { stop, locus }
+                        | PackagePropertyRefusal::Storage { stop, locus } => {
+                            PackageCompositionRefusal::Stopped { stop, locus: Some(locus) }
+                        }
+                        other => PackageCompositionRefusal::PropertyForm(other),
+                    })?;
                 if property.is_none() {
                     return Err(PackageCompositionRefusal::Property {
                         component: work.text(result.clauses[at].component)?,
@@ -874,7 +900,11 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
                 let clause = &result.clauses[at];
                 let fairness = clause
                     .owner
-                    .temporal_clause_constraints_with_budget(&clause.name.declaration, work.budget)
+                    .temporal_clause_constraints_bounded(
+                        &clause.name.declaration,
+                        work.budget.bounds(),
+                        work.budget.storage(),
+                    )
                     .map_err(fairness_error)?;
                 result.clauses[at].fairness = Some(fairness);
                 result.clauses[at].property = property;
@@ -1021,7 +1051,11 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
             let clause = &result.clauses[at];
             let constraints = clause
                 .owner
-                .temporal_clause_fairness_with_budget(&clause.name.declaration, work.budget)
+                .temporal_clause_fairness_bounded(
+                    &clause.name.declaration,
+                    work.budget.bounds(),
+                    work.budget.storage(),
+                )
                 .map_err(fairness_error)?;
             let keys = key_build::fairness_keys_with_budget(&constraints, work.budget)
                 .map_err(key_error)?;

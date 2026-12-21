@@ -131,10 +131,11 @@ pub enum UseSourceRefusal {
 
 impl UseSourceRefusal {
     /// The caller's stop this refusal retains, if a stop refused the read.
-    fn stop(&self) -> Option<&filament_exact::Stop> {
+    pub fn stop(&self) -> Option<&filament_exact::Stop> {
         use crate::wire_id::StructuralKeyMaterializationError as Key;
         match self {
-            Self::Source(OccurrenceSourceRefusal::Use(
+            Self::Source(OccurrenceSourceRefusal::Stopped(stop))
+            | Self::Source(OccurrenceSourceRefusal::Use(
                 filament_contract_model::CheckedUseLocationReadError::Stopped(stop),
             ))
             | Self::Key(Key::Stopped { stop, .. }) => Some(stop),

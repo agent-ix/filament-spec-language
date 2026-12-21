@@ -589,6 +589,7 @@ fn record_of(
     counterexample: Option<Box<TemporalCounterexample<ConcreteTransition>>>,
 ) -> ModelCheckRecord<ConcreteTransition> {
     model_record_from_parts(
+        None,
         row.canonical_refusal,
         row.value,
         row.label,
@@ -707,7 +708,7 @@ fn settle_refinement_safety_retaining(
                             SettlementBasis::ClosedScope,
                         ))
                     },
-                    output_owner,
+                    ctx,
                 )?,
                 Ok(check) => row_of_check(
                     Ok(check),
@@ -717,7 +718,7 @@ fn settle_refinement_safety_retaining(
                             SettlementBasis::ClosedScope,
                         ))
                     },
-                    output_owner,
+                    ctx,
                 )?,
             }
         }

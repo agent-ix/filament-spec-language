@@ -250,8 +250,9 @@ struct ProcessValidation<'a> {
 
 impl ProcessValidation<'_> {
     fn input(&mut self) -> InputPreparation<'_> {
-        InputPreparation::of(
-            self.budget,
+        InputPreparation::new(
+            self.budget.bounds(),
+            self.budget.storage(),
             NativeJoinLocus {
                 source: NativeJoinLocusSource::Package,
                 form: "hybrid-process-validation",

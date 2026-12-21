@@ -1079,7 +1079,21 @@ impl SharedCertificateLocus {
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<Self, (CertificateLocus, filament_exact::Stop)> {
-        RetainedOutput::admit(locus, bounds, storage).map(Self)
+        let reserve = || {
+            let mut lease = RetainedOutput::<CertificateLocus>::reserve(bounds, storage)?;
+            if let CertificateLocus::CertificatePointer(pointer) = &locus {
+                let requested = lease.bytes().checked_add(filament_exact::length_amount(pointer.capacity()))
+                    .ok_or(filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
+                        requested: filament_exact::Needed::Unrepresentable,
+                    }))?;
+                lease.resize(requested)?;
+            }
+            Ok(lease)
+        };
+        match reserve() {
+            Ok(lease) => Ok(Self(RetainedOutput::from_reserved(locus, lease))),
+            Err(stop) => Err((locus, stop)),
+        }
     }
 
     /// Borrow the original typed locus retained by every handle.
@@ -3318,6 +3332,10 @@ impl<A> TerminalStorage<A> {
     #[implements("FR-226-AC-6")]
     pub fn warnings(&self) -> impl Iterator<Item = RecordedWarning> + '_ {
         self.warnings.iter().chain(self.cross_check_warning())
+    }
+
+    pub(crate) fn warning_count(&self) -> usize {
+        self.warnings.len() + usize::from(matches!(self.cross_check, Some(CrossCheckRun::Absent { .. })))
     }
 
     /// The output bytes needed to materialize warnings for a second owner.
