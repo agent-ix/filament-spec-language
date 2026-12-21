@@ -262,6 +262,7 @@ pub(super) fn model_test_error(
 #[implements("FR-752-AC-25", "FR-753-AC-11")]
 pub(super) fn model_input_error(
     original: fsl_eval::simulation::model::ModelBasedTestError,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> RunCause {
     use fsl_analyze::analyze::document::{
         AnalyzeDocumentError, PackageRunError, PendingFamily, PendingPackageFamily,
@@ -298,9 +299,10 @@ pub(super) fn model_input_error(
                 original => super::analyze::package_input_refusal(
                     PendingPackageForm::World(Box::new(original)),
                     node.package(),
+                    route_ctx,
                 ),
             },
-            original => super::analyze::package_input_refusal(original, node.package()),
+            original => super::analyze::package_input_refusal(original, node.package(), route_ctx),
         },
         E::PackageProjection { node, failure } => match *failure {
             fsl_package::BareUseProjectionRefusal::Use(original) => {
@@ -310,6 +312,7 @@ pub(super) fn model_input_error(
                 super::analyze::package_input_refusal(
                     PendingPackageForm::World(Box::new(original)),
                     node.package(),
+                    route_ctx,
                 )
             }
         },
@@ -326,11 +329,13 @@ pub(super) fn model_input_error(
                     refusal: Box::new(refusal),
                 },
                 node.package(),
+                route_ctx,
             ),
             PendingClauseForm::Read(fsl_package::BareClauseRefusal::Selection(original)) => {
                 super::analyze::package_input_refusal(
                     PendingPackageForm::World(Box::new(original)),
                     node.package(),
+                    route_ctx,
                 )
             }
             PendingClauseForm::Read(fsl_package::BareClauseRefusal::Stopped(stop)) => {
@@ -347,6 +352,7 @@ pub(super) fn model_input_error(
                     note: None,
                 })),
                 node.package(),
+                route_ctx,
             ),
         },
         _ => RunCause::AnalyzeFault,
@@ -1098,7 +1104,7 @@ pub(super) fn prepare(
         &fsl_eval::simulation::model::NativeAdmission,
         &mut ctx,
     )
-    .map_err(model_input_error)?;
+    .map_err(|failure| model_input_error(failure, &ctx))?;
     let exit_code = record.exit_code();
     let record = result_record(
         &record,
