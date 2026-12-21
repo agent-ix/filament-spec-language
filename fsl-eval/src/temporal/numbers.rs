@@ -237,19 +237,28 @@ pub(crate) fn lag_ceiling(numerator: &Integer, denominator: &Integer) -> Option<
 /// the sort makes `O(n log n)` comparisons.
 pub(crate) fn sort_by<T: Copy>(
     items: &mut Vec<T>,
+    mut poll: impl FnMut() -> Result<(), Stop>,
     mut order: impl FnMut(T, T) -> Result<Ordering, Stop>,
 ) -> Result<(), Stop> {
     let length = items.len();
-    let mut source = items.clone();
-    let mut target = items.clone();
+    let mut source = Vec::with_capacity(length);
+    let mut target = Vec::with_capacity(length);
+    for item in items.iter().copied() {
+        poll()?;
+        source.push(item);
+        target.push(item);
+    }
     let mut width = 1_usize;
     while width < length {
+        poll()?;
         let mut start = 0_usize;
         while start < length {
+            poll()?;
             let middle = start.saturating_add(width).min(length);
             let end = start.saturating_add(width.saturating_mul(2)).min(length);
             let (mut left, mut right, mut at) = (start, middle, start);
             while left < middle && right < end {
+                poll()?;
                 if order(source[right], source[left])?.is_lt() {
                     target[at] = source[right];
                     right += 1;
@@ -260,11 +269,13 @@ pub(crate) fn sort_by<T: Copy>(
                 at += 1;
             }
             while left < middle {
+                poll()?;
                 target[at] = source[left];
                 left += 1;
                 at += 1;
             }
             while right < end {
+                poll()?;
                 target[at] = source[right];
                 right += 1;
                 at += 1;
