@@ -175,43 +175,42 @@ fn declaration_index_using(
 mod tests {
     use super::*;
     use filament_exact::{
-        Charge, ChargePoint, Integer, Reservation, ReservationDenied, ScalarLimits,
+        PhysicalStop, Reservation, ReservationDenied, Stop, StorageBudget, StorageClass,
+        StorageLease,
     };
-    use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
-    use fsl_foundation::Setting;
     use ix_trace_rs::trace;
 
     struct Caller<'a> {
-        owner: &'a DiagnosticBudget,
-        stopped: Option<BudgetStop>,
-    }
-
-    impl Caller<'_> {
-        fn admit(&mut self, result: Result<(), BudgetStop>) -> Result<(), ReservationDenied> {
-            result.map_err(|original| {
-                if self.stopped.is_none() {
-                    self.stopped = Some(original);
-                }
-                ReservationDenied
-            })
-        }
+        storage: &'a StorageBudget,
+        leases: Vec<StorageLease>,
+        visits: u64,
+        stopped: Option<Stop>,
     }
 
     impl Reservation for Caller<'_> {
         fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-            self.admit(
-                self.owner
-                    .retain(u64::try_from(bytes).expect("fixture request fits")),
-            )
+            match self
+                .storage
+                .reserve(u64::try_from(bytes).expect("fixture request fits"))
+            {
+                Ok(lease) => {
+                    self.leases.push(lease);
+                    Ok(())
+                }
+                Err(stop) => {
+                    if self.stopped.is_none() {
+                        self.stopped = Some(stop);
+                    }
+                    Err(ReservationDenied)
+                }
+            }
         }
     }
 
     impl IntegerDecimalBudget for Caller<'_> {
         fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
-            self.admit(
-                self.owner
-                    .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(units))),
-            )
+            self.visits = self.visits.saturating_add(units);
+            Ok(())
         }
     }
 
@@ -236,27 +235,12 @@ mod tests {
             .find(|node| node.semantic_form.as_ref() == "object_type")
             .expect("native object declaration, without a state-clause claim")
             .node_id;
-        let run = |retained, work| {
-            let cancel = filament_exact::Cancel::new();
-            let _counting = cancel.count_charges();
-            let owner = DiagnosticBudget::new(
-                retained,
-                ScalarLimits {
-                    integer_bits: 64,
-                    decimal_digits: 64,
-                    scale_expansion: 64,
-                    text_input_bytes: 1_000_000,
-                    text_scalars: 1_000_000,
-                    normalized_scalars: 1_000_000,
-                    unit_edges: 1_000_000,
-                    value_occurrences: 1_000_000,
-                    work_units: work,
-                    result_units: 1_000_000,
-                },
-                &cancel,
-            );
+        let run = |retained| {
+            let storage = StorageBudget::new(StorageClass::Workspace, retained);
             let mut caller = Caller {
-                owner: &owner,
+                storage: &storage,
+                leases: Vec::new(),
+                visits: 0,
                 stopped: None,
             };
             let result = (|| {
@@ -286,50 +270,29 @@ mod tests {
                 )?;
                 Ok::<_, WireGraphPreparationError>((first, second, missing))
             })();
-            assert_eq!(cancel.charges(), 0, "no verdict-phase token is charged");
-            (result, owner.usage(), caller.stopped)
+            (result, storage.live(), caller.visits, caller.stopped)
         };
-        let (result, measured, stopped) = run(1_000_000, 1_000_000);
+        let (result, measured, visits, stopped) = run(1_000_000);
         assert_eq!(result.unwrap(), (Some(0), Some(1), None));
         assert!(stopped.is_none());
-        assert!(measured.retained_bytes > 0);
-        assert!(measured.work_units > 0);
-        for retained in [
-            0,
-            measured.retained_bytes - 1,
-            measured.retained_bytes,
-            measured.retained_bytes + 1,
-        ] {
-            let (result, used, stopped) = run(retained, 1_000_000);
-            if retained < measured.retained_bytes {
+        assert!(measured > 0);
+        assert!(visits > 0);
+        for retained in [0, measured - 1, measured, measured + 1] {
+            let (result, used, observed_visits, stopped) = run(retained);
+            assert_eq!(observed_visits, visits, "storage does not change visit order");
+            if retained < measured {
                 assert!(matches!(result, Err(WireGraphPreparationError::Denied)));
-                let Some(BudgetStop::Limit(original)) = stopped else {
-                    panic!("original retained-byte stop");
+                let Some(Stop::Physical(PhysicalStop::WorkspaceLimit {
+                    class,
+                    bound,
+                    ..
+                })) = stopped
+                else {
+                    panic!("original workspace-storage stop");
                 };
-                assert_eq!(original.setting(), Setting::AnalysisRetainedBytes);
-                assert_eq!(original.configured_bound(), retained);
-                assert!(used.retained_bytes <= retained);
-            } else {
-                assert_eq!(result.unwrap(), (Some(0), Some(1), None));
-                assert_eq!(used, measured);
-                assert!(stopped.is_none());
-            }
-        }
-        for work in [
-            0,
-            measured.work_units - 1,
-            measured.work_units,
-            measured.work_units + 1,
-        ] {
-            let (result, used, stopped) = run(1_000_000, work);
-            if work < measured.work_units {
-                assert!(matches!(result, Err(WireGraphPreparationError::Denied)));
-                let Some(BudgetStop::Accounting(original)) = stopped else {
-                    panic!("original native work stop");
-                };
-                assert_eq!(original.limit_kind, filament_exact::LimitKind::WorkUnits);
-                assert_eq!(original.limit, work);
-                assert!(used.work_units <= work);
+                assert_eq!(class, StorageClass::Workspace);
+                assert_eq!(bound, retained);
+                assert!(used <= retained);
             } else {
                 assert_eq!(result.unwrap(), (Some(0), Some(1), None));
                 assert_eq!(used, measured);
