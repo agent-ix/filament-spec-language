@@ -11,14 +11,15 @@ use ix_trace_rs::trace;
 /// Trace: FR-1051-AC-11, FR-1051-AC-13.
 #[trace("FR-1051-AC-11", "FR-1051-AC-13")]
 #[test]
-pub(crate) fn cyclic_mdp_fair_certificate_rejects_each_single_mutation() {
+pub(crate) fn cyclic_mdp_fair_certificate_rejects_each_single_mutation(
+) -> Result<(), filament_exact::Stop> {
     let source = fair_w_source();
     let (request, settlement) = request_with(
         &source,
         include_bytes!("../../fixtures/link.snapshot.json"),
         ExactProbLimits::default(),
         DOMAIN,
-    );
+    )?;
     let request = request.unwrap_or_else(|| panic!("fair fixture proof: {settlement:?}"));
     let document: Value =
         serde_json::from_str(request["certificate"].as_str().expect("certificate"))
@@ -51,4 +52,5 @@ pub(crate) fn cyclic_mdp_fair_certificate_rejects_each_single_mutation() {
     )
     .expect("all unlisted mutations reject");
     assert!(result > 0, "the fixture has generated single mutations");
+    Ok(())
 }
