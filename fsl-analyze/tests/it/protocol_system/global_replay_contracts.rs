@@ -1061,8 +1061,11 @@ fn source_protocol_emission_denial_survives_both_settlement_entries_and_the_item
         &mut output,
     )
     .expect("the item returns its original emission disposition");
-    let (records, witnesses) =
-        split_records(records, &case.checked, &TestRoot::with_cancel(&cancel).exec());
+    let (records, witnesses) = split_records(
+        records,
+        &case.checked,
+        &TestRoot::with_cancel(&cancel).exec(),
+    );
     assert!(witnesses.is_empty());
     let detail = records[0]
         .disposition_detail()

@@ -33,7 +33,7 @@ pub(crate) fn fixture_package_input<'a>(
     documents: impl IntoIterator<Item = &'a [u8]>,
 ) -> Result<
     fsl_model_intake::ModelPackageInput,
-    fsl_semantics::model::intake::ReadFailure<fsl_semantics::model::intake::ModelRefusal>,
+    impl std::fmt::Debug,
 > {
     let context = fsl_replay_base::test_support::FixtureContext::new();
     fsl_model_intake::package_input(documents, context.bounds(), context.storage())
@@ -51,17 +51,9 @@ pub(crate) fn run_package_temporal_with_cancel(
     request: &fsl_replay_clause::spine::clause::PackageTemporalRequest<'_>,
     cancel: &filament_exact::Cancel,
 ) -> fsl_replay_clause::spine::clause::ClauseRunReport {
-    let fixture = fsl_replay_base::test_support::FixtureContext::new()
-        .with_cancel(cancel.clone());
-    let mut exec = fixture.exec();
-    fsl_eval::context::EvalContext::lend(
-        &mut exec,
-        fsl_eval::context::StorageSettings {
-            builder: "test.builder_bytes",
-            pending: "test.pending_bytes",
-        },
-        |context| fsl_replay_clause::spine::clause::run_package_temporal(request, context),
-    )
+    with_eval_context(fsl_foundation::default_value_limits(), cancel, |context| {
+        fsl_replay_clause::spine::clause::run_package_temporal(request, context)
+    })
 }
 
 /// Run a callback with a fixture-owned bounded evaluation context.
@@ -84,6 +76,16 @@ pub(crate) fn with_eval_context<R>(
     body(&mut context)
 }
 
+/// Preserve a typed kernel stop when a fixture operation is expected to complete.
+pub(crate) fn expect_completed(
+    outcome: filament_exact::Outcome<filament_exact::Value>,
+) -> filament_exact::Value {
+    match outcome {
+        filament_exact::Outcome::Completed(value) => value,
+        filament_exact::Outcome::Stopped(stop) => panic!("fixture value construction stopped: {stop:?}"),
+    }
+}
+
 /// Run the batch monitor under a fixture-owned route context.
 pub(crate) fn monitor(
     package: &fsl_package::CheckedPackage,
@@ -91,7 +93,7 @@ pub(crate) fn monitor(
     limits: &fsl_analyze::monitor::MonitorLimits,
     cancel: &filament_exact::Cancel,
 ) -> Result<
-    fsl_analyze::monitor::Staged<fsl_analyze::monitor::MonitorOutcome>,
+    fsl_foundation::diagnostic::Staged<fsl_analyze::monitor::MonitorOutcome>,
     fsl_foundation::diagnostic::StageFailure<fsl_analyze::monitor::MonitorRefusal>,
 > {
     with_eval_context(fsl_foundation::default_value_limits(), cancel, |context| {
@@ -107,7 +109,7 @@ pub(crate) fn monitor_with_evaluator(
     limits: &fsl_analyze::monitor::MonitorLimits,
     cancel: &filament_exact::Cancel,
 ) -> Result<
-    fsl_analyze::monitor::Staged<fsl_analyze::monitor::MonitorOutcome>,
+    fsl_foundation::diagnostic::Staged<fsl_analyze::monitor::MonitorOutcome>,
     fsl_foundation::diagnostic::StageFailure<fsl_analyze::monitor::MonitorRefusal>,
 > {
     with_eval_context(fsl_foundation::default_value_limits(), cancel, |context| {

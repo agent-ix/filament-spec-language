@@ -73,7 +73,7 @@ fn clock_code(value: CheckedMonitorClockReadErrorCode) -> &'static str {
         CheckedMonitorClockReadErrorCode::WrongRole => "wrong-role",
         CheckedMonitorClockReadErrorCode::UnknownOccurrence => "unknown-occurrence",
         CheckedMonitorClockReadErrorCode::MissingClock => "missing-clock",
-        CheckedMonitorClockReadErrorCode::WorkLimit => "work-limit",
+        _ => "other",
     }
 }
 
@@ -120,7 +120,19 @@ fn nominal(
         Ok(match payload {
             NominalPayload::Enum(value) => json!({"variant":"enum","ordered":value.is_ordered(),"members":value.members(),"owner":original_owner}),
             NominalPayload::Dimension(value) => {
-                let terms = value.terms().iter().map(|(key, exponent)|Ok(json!({"node":node(key, bounds, storage)?,"exponent":exponent.to_string()}))).collect::<Result<Vec<_>,Failure>>()?;
+                let terms = value
+                    .terms()
+                    .iter()
+                    .map(|(key, exponent)| {
+                        let exponent = exponent
+                            .to_decimal_text(bounds, storage)
+                            .map_err(Failure::unclassified_kernel_stop)?;
+                        Ok(json!({
+                            "node": node(key, bounds, storage)?,
+                            "exponent": exponent.as_str()
+                        }))
+                    })
+                    .collect::<Result<Vec<_>, Failure>>()?;
                 json!({"variant":"dimension","base":value.is_base(),"terms":terms,"owner":original_owner})
             }
             NominalPayload::Unit(value) => json!({"variant":"unit","dimension":node(value.dimension(), bounds, storage)?,"target":value.target().map(|key| node(key, bounds, storage)).transpose()?,"factor":ratio(value.factor(), bounds, storage)?,"offset":ratio(value.offset(), bounds, storage)?,"owner":original_owner}),
@@ -215,7 +227,7 @@ fn refusal(value: &OwnerRefusal) -> Result<(&'static str, Value), Failure> {
                 }
                 PlanAuthorityRefusal::ClockRead(error) => (
                     "clock-read",
-                    json!({"code":clock_code(error.code),"at":error.at,"occurrence":format!("{:?}", error.occurrence)}),
+                    json!({"code":clock_code(error.code),"at":format!("{:?}", error.at),"occurrence":format!("{:?}", error.occurrence)}),
                 ),
                 PlanAuthorityRefusal::Order(_)
                 | PlanAuthorityRefusal::ReadCatalogUnavailable(_)
