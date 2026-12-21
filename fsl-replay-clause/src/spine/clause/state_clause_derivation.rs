@@ -124,7 +124,14 @@ pub(crate) fn derive_state_clause_witness(
     if let Some(stop) = prepared.check.report.disposition.take_stop(&ctx) {
         return Err(match stop {
             Ok(record) => DerivationRefusal::Replay(ReplayRefusal::Stopped(record)),
-            Err(fault) => DerivationRefusal::Fault(fault),
+            Err(refusal) => match *refusal {
+                fsl_replay_spine::spine::RunRefusal::Fault(fault) => {
+                    DerivationRefusal::Fault(fault)
+                }
+                refusal => DerivationRefusal::Replay(ReplayRefusal::PackageEvidence(Box::new(
+                    refusal,
+                ))),
+            },
         });
     }
     let range_violations = prepared

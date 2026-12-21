@@ -643,7 +643,7 @@ impl ClauseDisposition {
     pub fn into_stop(
         mut self,
         ctx: &EvalContext<'_>,
-    ) -> Option<Result<Box<fsl_foundation::stop_record::StopRecord>, InternalFault>> {
+    ) -> Option<Result<Box<fsl_foundation::stop_record::StopRecord>, Box<RunRefusal>>> {
         self.take_stop(ctx)
     }
 
