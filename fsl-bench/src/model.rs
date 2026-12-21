@@ -44,13 +44,14 @@ use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord};
 use fsl_semantics::model::index::ModelIndex;
 use fsl_semantics::model::intake::{
     admit, meaning, read_domain_package, read_records, ModelPackageDocument, ModelPackageInput,
+    ReadFailure,
 };
 use fsl_semantics::model::model_query::{evaluate_all_instances, ModelQueryHalt};
 use fsl_semantics::model::normalize::{
     normalize_shared, EffectiveView, ModelRefusal, NormalizeOutcome,
 };
 use fsl_semantics::model::population::PopulationBinding;
-use fsl_semantics::model::population::{
+use fsl_semantics_model::model::population::{
     admit_binding_bounded, admit_invocation_bounded, BoundedAdmissionOutcome,
     InvocationBinding, InvocationContext, InvocationDelta, PopulationAdmissionLimits,
     PopulationDocument, PopulationMember,
@@ -322,12 +323,14 @@ pub fn offer(document: Vec<u8>) -> Offer {
 }
 
 /// Which intake stage refused.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum IntakeFailure {
     /// FR-154's four-check admission table (`intake::admit`) refused.
     Admit(Box<ModelRefusal>),
     /// The per-node reader (`intake::read_records`) refused these nodes.
     Read(Vec<ModelRefusal>),
+    /// The caller's kernel bounds or storage stopped package reading.
+    Stopped(Stop),
 }
 
 // Every call into `model::intake` goes through the three functions below,
@@ -347,22 +350,34 @@ pub fn admit_offer(
 }
 
 /// Parse package bytes the way `admit` does (`fsl_model_intake::parse_document`).
-pub fn parse_document(bytes: &[u8]) -> Result<ModelPackageDocument, Box<ModelRefusal>> {
-    fsl_model_intake::parse_document(bytes, IntakeLimits::default()).map_err(Box::new)
+pub fn parse_document(
+    bytes: &[u8],
+) -> Result<ModelPackageDocument, ReadFailure<ModelRefusal>> {
+    let bounds = crate::route::bounds(crate::check::SCALAR_UNLIMITED);
+    let storage = crate::route::builder();
+    fsl_model_intake::parse_document(bytes, IntakeLimits::default(), &bounds, &storage)
 }
 
 /// The per-node reader (`intake::read_records`) over an admitted document.
 pub fn read(
     document: &ModelPackageDocument,
-) -> Result<Vec<DomainPackageRecord>, Vec<ModelRefusal>> {
-    read_records(PACKAGE, document)
+) -> Result<Result<Vec<DomainPackageRecord>, Vec<ModelRefusal>>, Stop> {
+    let bounds = crate::route::bounds(crate::check::SCALAR_UNLIMITED);
+    let storage = crate::route::builder();
+    read_records(PACKAGE, document, &bounds, &storage)
 }
 
 /// FR-154 intake: [`admit_offer`], then `read_domain_package` so the resulting
 /// package retains each declaration's original meaning and FCD provenance.
 pub fn intake(offer: &Offer) -> Result<DomainPackage, IntakeFailure> {
     let (selection, document) = admit_offer(offer).map_err(IntakeFailure::Admit)?;
-    read_domain_package(selection, &document).map_err(IntakeFailure::Read)
+    let bounds = crate::route::bounds(crate::check::SCALAR_UNLIMITED);
+    let storage = crate::route::builder();
+    match read_domain_package(selection, &document, &bounds, &storage) {
+        Ok(Ok(package)) => Ok(package),
+        Ok(Err(refusals)) => Err(IntakeFailure::Read(refusals)),
+        Err(stop) => Err(IntakeFailure::Stopped(stop)),
+    }
 }
 
 /// FR-150 normalization of `domain_package` under the default limits (NFR-012). The
@@ -394,7 +409,9 @@ pub fn view_with_limits(
     domain_package: &Arc<DomainPackage>,
     limits: ModelNormalizationLimits,
 ) -> EffectiveView {
-    match normalize_shared(Arc::clone(domain_package), limits) {
+    let bounds = crate::route::bounds(crate::check::SCALAR_UNLIMITED);
+    let storage = crate::route::builder();
+    match normalize_shared(Arc::clone(domain_package), limits, &bounds, &storage) {
         NormalizeOutcome::Completed(view) => view,
         other => panic!("the generated package normalizes: {other:?}"),
     }
