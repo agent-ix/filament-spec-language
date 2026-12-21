@@ -5688,6 +5688,7 @@ impl OutcomeDocumentRead {
         storage: &filament_exact::StorageBudget,
     ) -> Result<Result<(), OutcomeReadError>, filament_exact::Stop> {
         for (position, accounting) in self.accounting.iter().enumerate() {
+            bounds.poll()?;
             let Some(accounting) = accounting else {
                 continue;
             };
