@@ -539,7 +539,12 @@ pub(crate) fn package_source_over_local(
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|clause| {
-        fsl_forms::parse_clause_text(&context, clause, fsl_cst::SyntaxLimits::default())
+        fsl_forms::parse_clause_form(
+            &context,
+            clause,
+            fsl_cst::SyntaxLimits::default(),
+            fixture.bounds().cancel(),
+        )
     })
     .expect("the operation clauses parse");
     let graph = PackageDeclarations::assemble(
