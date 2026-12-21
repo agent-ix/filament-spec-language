@@ -972,10 +972,10 @@ pub fn execute_transfer(
     let mut claim_premise_keys = Vec::with_capacity(claim_premises.len());
     let mut items = Vec::new();
     for (mut premise, supplied) in claim_premises.into_iter().zip(&supplied_claim_results) {
-        claim_premise_keys.push(premise.key);
         if supplied.is_none() {
             items.push(take_transfer_claim(&mut premise)?);
         }
+        claim_premise_keys.push(premise.key);
     }
     let analyzed = if items.is_empty() {
         Vec::new()

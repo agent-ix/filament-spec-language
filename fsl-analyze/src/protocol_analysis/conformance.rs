@@ -2052,14 +2052,6 @@ pub(crate) fn package_global_behavior_item<'a>(
                     instances
                 };
                 let mut reports = Vec::with_capacity(instances.len());
-                let mut remaining = match temporal.checked_copy(exec.bounds(), exec.builder()) {
-                    Ok(remaining) => remaining,
-                    Err(stop) => {
-                        return Ok(crate::analyze::EngineReport::Refused(
-                            crate::analyze::items::kernel_stop_refusal(stop),
-                        ))
-                    }
-                };
                 for over in instances {
                     let subject = package_subject(PackageSubjectParts {
                         input: &input,
