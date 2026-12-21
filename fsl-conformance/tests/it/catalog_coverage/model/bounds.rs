@@ -126,9 +126,16 @@ invariant Both using v on M::Order at current {{
             reverse_bare.evaluate_clause(&clause, &facts, ctx).unwrap()
         });
         let (term, funded) = fsl_eval::simulation::test_route::with_ctx(|ctx| {
-            let route = (ctx.bounds(), ctx.builder());
-            fsl_eval::value::evaluate_funded_state_clause(&bare, "Both", &facts, route, ctx)
-                .unwrap()
+            let bounds = ctx.bounds().clone();
+            let storage = ctx.builder().clone();
+            fsl_eval::value::evaluate_funded_state_clause(
+                &bare,
+                "Both",
+                &facts,
+                (&bounds, &storage),
+                ctx,
+            )
+            .unwrap()
         });
         let projection = term.projection();
         let mut links = (0..projection.nodes.len())

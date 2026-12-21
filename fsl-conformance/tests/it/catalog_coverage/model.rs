@@ -357,9 +357,14 @@ invariant SkipField using v on M::Order at current { true or reaches(self, self,
                 decide(checked, bare, name, a, &observed(2), true);
                 let funded = |facts: &AdmittedObservations| {
                     fsl_eval::simulation::test_route::with_ctx(|ctx| {
-                        let route = (ctx.bounds(), ctx.builder());
+                        let bounds = ctx.bounds().clone();
+                        let storage = ctx.builder().clone();
                         fsl_eval::value::evaluate_funded_state_clause(
-                            bare, name, facts, route, ctx,
+                            bare,
+                            name,
+                            facts,
+                            (&bounds, &storage),
+                            ctx,
                         )
                         .unwrap()
                         .1
