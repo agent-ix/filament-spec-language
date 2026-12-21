@@ -963,6 +963,7 @@ fn source_failure(
         | PlanReaderError::Policy(_) => {
             return method_failure(&error.to_string());
         }
+        PlanReaderError::Stopped(stop) => return super::ctx_stop(ctx, stop.clone()),
         PlanReaderError::ConflictingIdentity(conflict) => {
             return match conflict.admission_failure() {
                 fsl_semantics::model::observation::AdmissionFailure::Refused(record) => {
