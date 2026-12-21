@@ -123,7 +123,7 @@ pub fn decide_timed_state_graph(
                 index,
                 &node.state,
                 over,
-                &mut zones.ctx(),
+                zones.ctx_mut(),
                 &mut undefined,
             )
         })
@@ -151,7 +151,7 @@ pub fn decide_timed_state_graph(
                         index,
                         &node.state,
                         over,
-                        &mut zones.ctx(),
+                        zones.ctx_mut(),
                         &mut source_undefined,
                     )
                 })
@@ -242,7 +242,7 @@ fn decide_unique_path(
                 index,
                 &node.state,
                 over,
-                &mut zones.ctx(),
+                zones.ctx_mut(),
                 &mut undefined,
             )
         })
@@ -260,7 +260,7 @@ fn decide_unique_path(
                 index,
                 &node.state,
                 over,
-                &mut zones.ctx(),
+                zones.ctx_mut(),
                 &mut undefined,
             )
         })

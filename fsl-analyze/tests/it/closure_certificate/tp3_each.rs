@@ -65,6 +65,7 @@ impl ModelLetters for ValueLetters {
     fn reads(
         &self,
         _atom: filament_checked::model::temporal::FormulaNodeId,
+        _ctx: &fsl_eval::context::EvalContext<'_>,
     ) -> crate::units::Reads {
         crate::units::unread()
     }
@@ -99,7 +100,10 @@ impl ModelLetters for ValueLetters {
         Ok(reading(guard(crate::counter::value(state, &instance.key))))
     }
 
-    fn activation_reads(&self) -> crate::units::Reads {
+    fn activation_reads(
+        &self,
+        _ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> crate::units::Reads {
         crate::units::unread()
     }
 }

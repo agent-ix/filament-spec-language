@@ -3191,14 +3191,17 @@ fn next_mean_region_corner_delays(
         ),
         corner: current.corner.clone(),
     };
-    if timed
+    let urgent = timed
         .is_urgent(representative.timed.discrete(), &mut meter.ctx_mut())
+        .map_err(|stop| timed_stop_error(meter, stop))?;
+    if urgent {
+        return Ok(Vec::new());
+    }
+    let broken = timed
+        .broken_invariant(&representative.timed, &mut meter.ctx_mut())
         .map_err(|stop| timed_stop_error(meter, stop))?
-        || timed
-            .broken_invariant(&representative.timed, &mut meter.ctx_mut())
-            .map_err(|stop| timed_stop_error(meter, stop))?
-            .is_some()
-    {
+        .is_some();
+    if broken {
         return Ok(Vec::new());
     }
 

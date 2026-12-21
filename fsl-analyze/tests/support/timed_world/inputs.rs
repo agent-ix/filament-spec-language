@@ -16,7 +16,6 @@ use super::{timed_fixture::Prepared, CheckedPackage, EmitLimits, V2ReadLimits};
 use crate::shared_world::{self, write_snapshot, ModelDocuments, OperationClauses, UnitSource};
 use filament_checked::key::DeclarationKey;
 use filament_exact::ValueLimits;
-use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelSimulationRequest, ModelSystem, PopulationUniverse,
 };
@@ -381,13 +380,20 @@ pub(crate) fn try_refusals(
         fsl_model_intake::package_input([document], ctx.bounds(), ctx.builder()).unwrap()
     };
     let unit = unit_text(PACKAGE, profiles, body);
-    unit_declarations(&packages, &unit, true, "fr-239", "package")
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_eval::value::S6aRewardEvaluator,
-        )
-        .map(|_| ())
+    let declarations = unit_declarations(&packages, &unit, true, "fr-239", "package");
+    let context = fixture_context();
+    match Prepared::check(declarations, CheckMode::Linked, &context) {
+        Ok(_prepared) => Ok(()),
+        Err(fsl_semantics::check::ContextSourcePreparedCheckRefusal::Check(refusals)) => {
+            Err(refusals)
+        }
+        Err(fsl_semantics::check::ContextSourcePreparedCheckRefusal::Source(refusal)) => {
+            panic!("the fixture source capture is admitted: {refusal:?}")
+        }
+        Err(fsl_semantics::check::ContextSourcePreparedCheckRefusal::Stopped(stop)) => {
+            std::panic::panic_any(stop)
+        }
+    }
 }
 
 /// [`world`] checked under a distinct source identity, for equal names in
@@ -660,16 +666,32 @@ fn world_built_in_with_protocol_selection_and_source(
         checked_package,
     );
     let context = fixture_context();
-    let prepared = Prepared::check(declarations, mode, &context)
+    let prepared = Prepared::check(declarations, mode)
         .unwrap_or_else(|failure| match failure {
-            fsl_semantics::check::ContextSourcePreparedCheckRefusal::Check(refusals) => {
+            fsl_semantics::check::SourcePreparedCheckRefusal::Check(mut refusals) => {
+                if let Some(index) = refusals.iter().position(|refusal| {
+                    matches!(
+                        refusal.cause.as_ref(),
+                        fsl_semantics::check::CheckCause::Stopped(_)
+                    )
+                }) {
+                    let refusal = refusals.swap_remove(index);
+                    let fsl_semantics::check::CheckCause::Stopped(stop) = *refusal.cause else {
+                        unreachable!("the selected refusal carries a Stop")
+                    };
+                    std::panic::panic_any(stop);
+                }
                 panic!("the unit checks: {refusals:?}")
             }
-            fsl_semantics::check::ContextSourcePreparedCheckRefusal::Source(refusal) => {
-                panic!("the explicit fixture capture allowance admits source: {refusal:?}")
+            fsl_semantics::check::SourcePreparedCheckRefusal::Source(
+                fsl_semantics::check::SourceUseRefusal::Budget(
+                    fsl_package::EmitRefusal::Stopped(stop),
+                ),
+            ) => {
+                std::panic::panic_any(*stop)
             }
-            fsl_semantics::check::ContextSourcePreparedCheckRefusal::Stopped(stop) => {
-                std::panic::panic_any(stop)
+            fsl_semantics::check::SourcePreparedCheckRefusal::Source(refusal) => {
+                panic!("the explicit fixture capture allowance admits source: {refusal:?}")
             }
         });
     let mut fields = json!({"phase": {"integer": "0"}, "inflight": {"boolean": false},
@@ -1000,12 +1022,17 @@ fn refining_from_units(
     .with_unwritten_timed_members()
     .with_unwritten_refinements();
     let regions = declarations.regions();
-    let graph = declarations
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_eval::value::S6aRewardEvaluator,
-        )
+    let context = fixture_context();
+    let prepared = Prepared::check(declarations, CheckMode::Linked, &context)
+        .map_err(|failure| match failure {
+            fsl_semantics::check::ContextSourcePreparedCheckRefusal::Check(refusals) => refusals,
+            fsl_semantics::check::ContextSourcePreparedCheckRefusal::Source(refusal) => {
+                panic!("the explicit fixture capture allowance admits source: {refusal:?}")
+            }
+            fsl_semantics::check::ContextSourcePreparedCheckRefusal::Stopped(stop) => {
+                std::panic::panic_any(stop)
+            }
+        })
         .map_err(|refusals| {
             refusals
                 .into_iter()
@@ -1051,7 +1078,9 @@ fn refining_from_units(
         None,
     );
     Ok(Refining {
-        package: CheckedPackage::link(graph),
+        package: prepared
+            .link()
+            .expect("the original prepared source owner links"),
         packages,
         snapshots,
         concrete_initials: vec![concrete_initial],
