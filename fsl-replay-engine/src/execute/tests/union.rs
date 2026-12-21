@@ -18,7 +18,7 @@ use ix_trace_rs::trace;
 
 use super::{
     default_run, name, parameter, refused_parameter, replay, request, spine, typed_input,
-    EvaluatedValue, ReplayLimits, ReplayResult, WitnessValue, UNLIMITED,
+    EvaluatedValue, ReplayLimits, ReplayResult, WitnessValue,
 };
 use crate::execute::argument::{convert_arguments_in, ReferenceModel, Stopped};
 
@@ -111,12 +111,12 @@ fn union_values_round_trip_through_their_witness_spelling() {
     ];
     for (name, witness, expected) in cases {
         let declared = fixture::union_type(name);
-        let kernel = convert(&declared, &witness, &UNLIMITED).expect("a member of its union");
+        let kernel = convert(&declared, &witness, &fsl_replay_base::limits::default_value_limits()).expect("a member of its union");
         assert!(equal(&kernel, &expected), "{witness:?}");
         let text = super::bounded_witness_text(&witness);
         let again = super::parse_test_witness_value(&text).expect("the text reads back");
         assert_eq!(again, witness);
-        let kernel_again = convert(&declared, &again, &UNLIMITED).expect("converts again");
+        let kernel_again = convert(&declared, &again, &fsl_replay_base::limits::default_value_limits()).expect("converts again");
         assert!(equal(&kernel_again, &expected));
     }
 }
@@ -143,7 +143,7 @@ fn a_witness_union_that_is_not_a_member_of_its_slots_union_is_refused() {
         ),
     ];
     for (case, witness) in refused {
-        let result = convert(&shape, &witness, &UNLIMITED);
+        let result = convert(&shape, &witness, &fsl_replay_base::limits::default_value_limits());
         assert_eq!(
             result.as_ref().err().and_then(refused_parameter),
             Some(0),
@@ -162,7 +162,7 @@ fn a_ten_thousand_level_witness_tree_converts_and_is_bounded_by_occurrences() {
     on_small_stack(|| {
         let declared = fixture::union_type("Tree");
         let witness = tree(10_000);
-        let kernel = convert(&declared, &witness, &UNLIMITED).expect("any depth converts");
+        let kernel = convert(&declared, &witness, &fsl_replay_base::limits::default_value_limits()).expect("any depth converts");
         assert!(equal(&kernel, &fixture::tree(10_000)));
         let context = FixtureContext::new();
         let copied = kernel
@@ -172,7 +172,7 @@ fn a_ten_thousand_level_witness_tree_converts_and_is_bounded_by_occurrences() {
 
         let limits = |value_occurrences| ValueLimits {
             value_occurrences,
-            ..UNLIMITED
+            ..fsl_replay_base::limits::default_value_limits()
         };
         assert!(convert(&declared, &witness, &limits(29_999)).is_ok());
         let Err(Stopped::Supplied(SuppliedFailure::Stop(stop))) =
