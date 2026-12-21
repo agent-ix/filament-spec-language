@@ -99,8 +99,9 @@ fn source(c_has_three_arguments: bool) -> String {
 }
 
 fn key(source: &str, name: &str) -> fsl_replay::NodeKey {
-    let selection = fsl_replay::QualifiedName::unqualified(name, fixture_bounds(), fixture_storage())
-        .expect("function name is a non-empty identifier");
+    let selection =
+        fsl_replay::QualifiedName::unqualified(name, fixture_bounds(), fixture_storage())
+            .expect("function name is a non-empty identifier");
     let bounds = route_bounds(test_limits(), &filament_exact::Cancel::new());
     let exec = route_exec(&bounds);
     call_site(
@@ -194,6 +195,7 @@ fn run(fixture: &Fixture, host_root: bool, c_has_three_arguments: bool, limit: u
             SessionLimits {
                 live_occurrences: limit,
                 held: 0,
+                held_frames: 0,
             },
             &environment,
             ctx.exec_mut(),

@@ -21,8 +21,8 @@ use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::trace;
 
 use crate::ring_world::{
-    boxed_refinement, holder_refinement, key, pair_refinement, parcel_refinement, ring_is_queue,
-    ring_state, RingWorld, Variant, QUEUE, RING,
+    box_value, boxed_refinement, collection_value, holder_refinement, key, pair_refinement,
+    parcel_refinement, ring_is_queue, ring_state, RingWorld, Variant, QUEUE, RING,
 };
 
 fn integer(value: i64) -> Value {
@@ -36,16 +36,13 @@ fn queue_state(system: &ModelSystem<'_>, items: &[i64]) -> ModelState {
         .fields_of(&queue)
         .and_then(|fields| fields.iter().find(|field| field.name == "items"))
         .expect("the queue declares items");
-    let ValueType::Collection(declared) = &field.value_type else {
+    let ValueType::Collection(declared) = field.value_type.as_ref() else {
         panic!("items is a collection");
     };
-    let items = filament_exact::from_admitted(
-        (**declared).clone(),
-        items.iter().map(|item| integer(*item)).collect(),
-    );
+    let items = collection_value(declared, items.iter().map(|item| integer(*item)).collect());
     let object = Arc::new(fsl_semantics::model::state::StateObject {
         type_identity: queue,
-        fields: std::collections::BTreeMap::from([(field.key.clone(), items)]),
+        fields: std::collections::BTreeMap::from([(field.key.clone(), box_value(items))]),
     });
     ModelState {
         populations: std::collections::BTreeMap::from([(
@@ -136,7 +133,7 @@ fn a_reference_inside_a_record_is_lifted_by_field_name() {
     .expect("the state maps");
     let mapped_box =
         &mapped.visible.populations[&key(QUEUE, "queues")]["a"].fields[&key(QUEUE, "Queue/box")];
-    let Value::Composite(box_value) = mapped_box else {
+    let Value::Composite(box_value) = mapped_box.as_ref() else {
         panic!("the mapped field is a Box record");
     };
     let [FieldValue::Present(Value::Reference(target))] = box_value.slots() else {
@@ -172,8 +169,9 @@ fn a_reference_inside_a_tuple_is_lifted_by_position() {
     )
     .expect("the route is not stopped")
     .expect("the state maps");
-    let Value::Composite(pair) =
-        &mapped.visible.populations[&key(QUEUE, "queues")]["r"].fields[&key(QUEUE, "Queue/pair")]
+    let Value::Composite(pair) = mapped.visible.populations[&key(QUEUE, "queues")]["r"].fields
+        [&key(QUEUE, "Queue/pair")]
+        .as_ref()
     else {
         panic!("the mapped field is a Pair tuple");
     };
@@ -212,8 +210,9 @@ fn an_active_union_payload_reference_is_lifted_under_its_tag() {
     )
     .expect("the route is not stopped")
     .expect("the state maps");
-    let Value::Union(holder) =
-        &mapped.visible.populations[&key(QUEUE, "queues")]["r"].fields[&key(QUEUE, "Queue/holder")]
+    let Value::Union(holder) = mapped.visible.populations[&key(QUEUE, "queues")]["r"].fields
+        [&key(QUEUE, "Queue/holder")]
+        .as_ref()
     else {
         panic!("the mapped field is a Holder union");
     };
@@ -226,25 +225,34 @@ fn an_active_union_payload_reference_is_lifted_under_its_tag() {
         .expect("the abstract target exists");
     assert_eq!(target, &expected);
 
-    let ValueType::Composite(holder_type) = &concrete
+    let ValueType::Composite(holder_type) = concrete
         .fields_of(&key(RING, "Ring"))
         .and_then(|fields| fields.iter().find(|field| field.name == "holder"))
         .expect("Ring.holder")
         .value_type
+        .as_ref()
     else {
         panic!("Ring.holder is a union");
     };
-    let empty = filament_exact::UnionValue::from_admitted(
-        filament_exact::UnionMember::from_admitted(holder_type.clone(), "Empty")
-            .expect("the Empty tag is admitted"),
+    let empty = fsl_eval::value::stop::into_stop(filament_exact::UnionValue::construct_admitted(
+        filament_exact::UnionMember::construct(
+            holder_type.clone(),
+            "Empty".to_owned(),
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .expect("the Empty tag is admitted"),
         Vec::new(),
-    );
+        ctx.bounds(),
+        ctx.builder(),
+    ))
+    .expect("the empty union admits");
     let mut concrete_state = ring_state(&concrete, 0, 0, [0, 0]);
     concrete_state
         .object_mut(&key(RING, "rings"), "r")
         .expect("the Ring object")
         .fields
-        .insert(key(RING, "Ring/holder"), empty);
+        .insert(key(RING, "Ring/holder"), box_value(empty));
     let mapped_empty = map_state(
         &world.refinement(),
         &concrete,
@@ -255,8 +263,9 @@ fn an_active_union_payload_reference_is_lifted_under_its_tag() {
     )
     .expect("the route is not stopped")
     .expect("the Empty state maps");
-    let Value::Union(empty) = &mapped_empty.visible.populations[&key(QUEUE, "queues")]["r"].fields
+    let Value::Union(empty) = mapped_empty.visible.populations[&key(QUEUE, "queues")]["r"].fields
         [&key(QUEUE, "Queue/holder")]
+        .as_ref()
     else {
         panic!("the mapped Empty value is a Holder union");
     };
@@ -294,8 +303,9 @@ fn nested_sequence_options_and_references_are_preserved_by_map_state() {
     )
     .expect("the route is not stopped")
     .expect("the state maps");
-    let Value::Composite(parcel) =
-        &mapped.visible.populations[&key(QUEUE, "queues")]["a"].fields[&key(QUEUE, "Queue/parcel")]
+    let Value::Composite(parcel) = mapped.visible.populations[&key(QUEUE, "queues")]["a"].fields
+        [&key(QUEUE, "Queue/parcel")]
+        .as_ref()
     else {
         panic!("the mapped field is a Parcel record");
     };

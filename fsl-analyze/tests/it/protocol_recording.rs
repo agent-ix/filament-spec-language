@@ -345,7 +345,7 @@ fn incremental_workflow_selection_keeps_original_indices_and_awaits_future_obser
     let owner = crate::route::TestRoot::with_cancel(&cancel);
     let owner_exec = owner.exec();
     let native_budget = fsl_package::V2ReadLimits::fixture()
-        .native_join_budget()
+        .native_join_budget(fsl_replay_base::test_support::fixture_bounds())
         .with_execution(owner_exec.bounds(), owner_exec.builder());
     let budget = (
         Arc::new(Mutex::new(native_budget)),

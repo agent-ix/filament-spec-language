@@ -126,7 +126,7 @@ fn original_native_allocation_request_survives_the_outcome_writer() {
         panic!("the admitted source field is an Integer");
     };
     assert_eq!(
-        integer.to_string(),
+        fsl_replay_base::test_support::FixtureNumberExt::fixture_to_string(integer),
         "340282366920938463463374607431768211457"
     );
     assert!(

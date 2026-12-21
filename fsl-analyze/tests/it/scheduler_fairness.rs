@@ -379,7 +379,7 @@ fn package_clause_fairness(
             );
         }
     }
-    let mut budget = V2ReadLimits::fixture().native_join_budget();
+    let mut budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),
         &chatter.documents.packages,
@@ -1176,7 +1176,7 @@ fn an_authored_constraint_targets_its_own_compensation_templates_node() {
         // real temporal-clause form, then compare the typed target to the
         // checked source clause.
         use fsl_package::{AnalysisView, BarePackage, BareSupply, V2ReadLimits};
-        let mut budget = V2ReadLimits::fixture().native_join_budget();
+        let mut budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
         let admitted = fsl_package::admit_checked_package(
             emission.package().bytes(),
             &packages,
@@ -1573,7 +1573,7 @@ fn package_route_closure_refuses_a_forged_set_with_an_authored_branch_target() {
         V2ReadLimits::fixture(),
     )
     .expect("the emitted package admits");
-    let mut join_budget = V2ReadLimits::fixture().native_join_budget();
+    let mut join_budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identities = fsl_package::identity_rows(
         &emitted,
         &admitted,

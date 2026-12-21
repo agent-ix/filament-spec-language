@@ -31,10 +31,19 @@ fn check(text: &str, packages: &ModelPackageInput) -> spine::FrontEndFailure {
         let Some(document) = packages.get(&selection.identity) else {
             continue;
         };
-        if let Err(refusals) = fsl_model_intake::parse_document_with_causes(
+        let refusals = match fsl_model_intake::parse_document_with_causes(
             &document.to_json_bytes(),
             limits.model.intake,
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
         ) {
+            Ok(_) => continue,
+            Err(fsl_semantics::model::intake::ReadFailure::Refused(refusals)) => refusals,
+            Err(fsl_semantics::model::intake::ReadFailure::Stopped(stop)) => {
+                panic!("the malformed-document fixture stopped: {stop:?}");
+            }
+        };
+        {
             let region = fsl_foundation::source::provenance::SourceRegion::new(
                 parsed.source().reference().clone(),
                 u64::try_from(selection.span.start).expect("fixture offset fits u64"),
@@ -54,10 +63,8 @@ fn check(text: &str, packages: &ModelPackageInput) -> spine::FrontEndFailure {
             ));
         }
     }
-    let bounds = fsl_replay_spine::route::route_bounds(
-        fsl_replay_spine::route::test_limits(),
-        &cancel,
-    );
+    let bounds =
+        fsl_replay_spine::route::route_bounds(fsl_replay_spine::route::test_limits(), &cancel);
     let storage = fsl_replay_base::test_support::fixture_storage();
     let models = match spine::select(&parsed, packages, limits.model, &bounds, storage) {
         Ok(models) => models.into_value(),
@@ -175,10 +182,8 @@ fn a_refused_model_lists_every_violation() {
             &UNIT[start..usize::try_from(region.end()).unwrap()],
             "model M = \"acme/orders\";"
         );
-        let expected_locus = serde_json::to_value(fsl_replay::OutcomeLocus::from(
-            &fsl_foundation::diagnostic::Locus::Region(region.clone()),
-        ))
-        .unwrap();
+        let expected_locus =
+            serde_json::to_value(fsl_replay::OutcomeLocus::of_region(region)).unwrap();
         let entries = value.as_array().unwrap();
         assert_eq!(entries.len(), count);
         assert_eq!(refusal.to_string().lines().count(), count);

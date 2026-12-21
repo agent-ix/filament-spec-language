@@ -451,10 +451,12 @@ impl MonitorRefusal {
             Self::NativeConstruction(
                 fsl_replay::spine::NativeConstructionFailure::KernelStop(stop),
             ) => {
-                if let Some(requested) = fsl_foundation::stop_record::stop_allocation_bytes(stop) {
+                if let Some(requested) =
+                    fsl_replay_base::shared_wire::diagnostic::stop_allocation_bytes(stop)
+                {
                     return OutcomeDocument::native_allocation(Operation::Monitor, requested, None);
                 }
-                let (code, cause) = fsl_foundation::stop_record::stop_catalog(stop);
+                let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop);
                 OutcomeDocument::new(Operation::Monitor, None, code.category()).with_diagnostics(
                     vec![OutcomeDiagnostic::new(
                         Some(cause),

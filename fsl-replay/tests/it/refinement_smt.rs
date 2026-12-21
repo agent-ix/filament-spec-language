@@ -403,15 +403,14 @@ fn polynomial_normalization_stops_at_the_certificate_edge_budget() {
             &limits,
             &mut ctx,
             OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 100_000,
-                output_bytes: 1_000_000,
+                projected_nodes: 100_000,
             }),
         )
         .expect("the real certificate check retains its original stopped cause");
         for index in 0..8 {
             assert!(
                 matches!(checked.certificate(index), BackendCertificate::StoppedShared(cause)
-                if matches!(cause.as_ref(), IncompleteCause::LimitReached {
+                if matches!(cause.as_ref().as_ref(), IncompleteCause::LimitReached {
                     limit: ModelCheckLimit::CertificateMaxEdges, value, required: None
                 } if *value == one_short))
             );

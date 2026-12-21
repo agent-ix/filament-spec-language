@@ -55,7 +55,7 @@ fn equal_task_set_labels_keep_each_admitted_claims_own_tasks_and_releases() {
     let admitted =
         fsl_package::admit_checked_package(&bytes, source.packages, V2ReadLimits::fixture())
             .expect("strict admission permits equal task-set display labels");
-    let mut budget = V2ReadLimits::fixture().native_join_budget();
+    let mut budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identities = fsl_package::identity_rows(&emission, &admitted, budget.bounds(), budget.storage())
         .expect("the original genuine identity witnesses still join");
     let equality = fsl_package::equality_witness(&emission, &admitted, budget.bounds(), budget.storage())

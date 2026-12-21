@@ -1672,7 +1672,7 @@ fn package_await_ineligible_matches_refuse_in_both_routes() {
         let mut wire: Value = serde_json::from_slice(&bytes).expect("the emitted package");
         let original = wire.clone();
         let native = fsl_package::V2ReadLimits::fixture()
-            .native_join_budget()
+            .native_join_budget(fsl_replay_base::test_support::fixture_bounds())
             .with_execution(fixture_bounds(), fixture_storage());
         fsl_package::wire_id::resolve_operand_slots(
             &mut wire,

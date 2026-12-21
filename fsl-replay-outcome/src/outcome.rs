@@ -4895,7 +4895,7 @@ fn clause_run_cause(report: &ClauseRunReport, clause: &str) -> Option<ItemCause>
                 Some("resource_exhausted"),
             )),
             RunRefusal::KernelStop(stop) => {
-                let (code, cause) = fsl_foundation::stop_record::stop_catalog(stop);
+                let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop);
                 Some(ItemCause {
                     code: Some(code.as_str().to_owned()),
                     ..ItemCause::kind(cause)
