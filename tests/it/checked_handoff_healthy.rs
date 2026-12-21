@@ -82,8 +82,8 @@ fn checked() -> CheckedUnit {
         fixture.bounds(),
         fixture.storage(),
     )
-        .expect("R selects its model")
-        .into_value();
+    .expect("R selects its model")
+    .into_value();
     spine::check(
         &parsed,
         spine::UnitCheckOptions::new(

@@ -41,6 +41,7 @@ use fsl_replay::{
     ProofBasis, ProofCertificate, ReachedLimit, ResultLabel, SettlementBasis,
     TemporalCertificateCheck, TerminalValue, Translation, UndecidedCause,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_origin, fixture_storage, prelude::*};
 
 use ix_trace_rs::trace;
 
@@ -94,8 +95,6 @@ fn settle_without_replay(
             fsl_replay::ModelSettlementRequest {
                 certificate: request,
                 limits,
-                cancel,
-                exec: &mut root.exec(),
                 clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                 reading: None,
                 replay: Err(fsl_replay::ReplayRefusal::Fault(
@@ -106,6 +105,7 @@ fn settle_without_replay(
                 )),
             },
             output_owner,
+            &mut root.exec(),
         )
         .expect("the fixture native construction succeeds"),
     )
@@ -187,7 +187,7 @@ impl World {
             &self.documents.packages,
             &clause,
             &[],
-            &Cancel::new(),
+            (fixture_bounds(), fixture_storage()),
             EmitLimits::fixture(),
         )
         .expect("the package declares the clause");
@@ -335,7 +335,7 @@ impl World {
                 smt_run: Default::default(),
                 reductions: Default::default(),
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .expect("checked")
     }
@@ -930,7 +930,7 @@ fn the_checker_resolves_each_clause_s_identity_from_the_package() {
             &world.documents.packages,
             clause,
             &[],
-            &Cancel::new(),
+            (fixture_bounds(), fixture_storage()),
             EmitLimits::fixture(),
         )
         .expect("the package declares the clause")
@@ -1038,7 +1038,7 @@ fn a_request_whose_clause_root_does_not_resolve_settles_failed() {
             smt_run: Default::default(),
             reductions: Default::default(),
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     );
     assert!(
         matches!(&refused, Err(ModelCheckRefusal::Item(ItemRefusal::ClauseRoot(refusal))) if *refusal == unresolved),
@@ -1053,14 +1053,13 @@ fn a_request_whose_clause_root_does_not_resolve_settles_failed() {
 #[trace("TC-1080", "FR-338-AC-8")]
 #[test]
 fn an_unlisted_occurrence_of_the_declared_clause_settles_failed() {
-    use filament_exact::{Origin, Role};
     let world = world(CONTRACT, &[("c", 0)]);
     let invariant = world.invariant("always holds(c.value <= 3)", |v| Some(v <= 3));
     let original = fsl_replay::node_occurrence(&invariant.package.checked().temporal_clauses()[0]);
-    assert_eq!(original.origin(), &Origin::new(Role::new("claim"), 0));
+    assert_eq!(original.origin(), &fixture_origin("claim", 0));
     for origin in [
-        Origin::new(Role::new("claim"), 1),
-        Origin::new(Role::new("parameter"), 0),
+        fixture_origin("claim", 1),
+        fixture_origin("parameter", 0),
     ] {
         let missing = fsl_replay::OccurrenceKey::new(original.node().clone(), origin);
         let request = invariant.request_with(&world, CheckItem::Clause { claim: &missing });
@@ -1092,8 +1091,6 @@ fn assert_missing_root_settlement(
         fsl_replay::ModelSettlementRequest {
             certificate: request,
             limits: &ModelCheckLimits::default(),
-            cancel: &Cancel::new(),
-            exec: &mut root.exec(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Err(fsl_replay::ReplayRefusal::Fault(
@@ -1104,6 +1101,7 @@ fn assert_missing_root_settlement(
             )),
         },
         &mut fixture_output_admission(),
+        &mut root.exec(),
     )
     .expect("the fixture native construction succeeds");
     assert_failed_root(&record);
@@ -1429,6 +1427,8 @@ fn a_tp3_clause_is_monitored_only_under_a_stated_subject_kind() {
     let system = world.system();
     let item = claim.item();
     let cancel = Cancel::new();
+    let root = TestRoot::with_cancel(&cancel);
+    let exec = root.exec();
     for kind in [SubjectKind::Ordinary, SubjectKind::Protocol] {
         let instances = item
             .instances_for(
@@ -1437,7 +1437,8 @@ fn a_tp3_clause_is_monitored_only_under_a_stated_subject_kind() {
                     subject: &model_subject,
                     system: &system,
                     temporal_clock_selections: &[],
-                    cancel: &cancel,
+                    bounds: exec.bounds(),
+                    storage: exec.builder(),
                 },
                 kind,
                 64,
@@ -1453,7 +1454,8 @@ fn a_tp3_clause_is_monitored_only_under_a_stated_subject_kind() {
         &model_subject,
         &system,
         &[],
-        &cancel,
+        exec.bounds(),
+        exec.builder(),
     );
     assert!(
         matches!(
@@ -1500,7 +1502,7 @@ fn a_loop_proof_item_is_refused_over_a_model_subject() {
                 smt_run: Default::default(),
                 reductions: Default::default(),
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         );
         assert!(
             matches!(
@@ -1829,8 +1831,6 @@ fn a_stopped_check_names_what_stopped_it() {
         fsl_replay::ModelSettlementRequest {
             certificate: &request,
             limits: &states,
-            cancel: &Cancel::new(),
-            exec: &mut root.exec(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Err(fsl_replay::ReplayRefusal::Fault(
@@ -1841,6 +1841,7 @@ fn a_stopped_check_names_what_stopped_it() {
             )),
         },
         &mut fixture_output_admission(),
+        &mut root.exec(),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -1913,8 +1914,6 @@ fn a_clause_with_no_instance_settles_inconclusive_never_proved_or_refuted() {
         fsl_replay::ModelSettlementRequest {
             certificate: &request,
             limits: &ModelCheckLimits::default(),
-            cancel: &Cancel::new(),
-            exec: &mut root.exec(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Err(fsl_replay::ReplayRefusal::Fault(
@@ -1925,6 +1924,7 @@ fn a_clause_with_no_instance_settles_inconclusive_never_proved_or_refuted() {
             )),
         },
         &mut fixture_output_admission(),
+        &mut root.exec(),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -1966,8 +1966,6 @@ fn a_subject_with_no_initial_state_is_never_certified() {
         fsl_replay::ModelSettlementRequest {
             certificate: &request,
             limits: &ModelCheckLimits::default(),
-            cancel: &Cancel::new(),
-            exec: &mut root.exec(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Err(fsl_replay::ReplayRefusal::Fault(
@@ -1978,6 +1976,7 @@ fn a_subject_with_no_initial_state_is_never_certified() {
             )),
         },
         &mut fixture_output_admission(),
+        &mut root.exec(),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -2125,8 +2124,6 @@ fn a_refused_key_rejects_the_certificate_at_the_least_refused_state() {
             fsl_replay::ModelSettlementRequest {
                 certificate: &request,
                 limits: &ModelCheckLimits::default(),
-                cancel: &Cancel::new(),
-                exec: &mut root.exec(),
                 clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                 reading: None,
                 replay: Err(fsl_replay::ReplayRefusal::Fault(
@@ -2137,6 +2134,7 @@ fn a_refused_key_rejects_the_certificate_at_the_least_refused_state() {
                 )),
             },
             &mut output_owner,
+            &mut root.exec(),
         )
         .expect("the fixture native construction succeeds");
         let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
@@ -2235,7 +2233,7 @@ fn spill_search_parity_for_model_invariants() {
                 smt_run: Default::default(),
                 reductions: Default::default(),
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .unwrap()
     });
@@ -2364,7 +2362,7 @@ fn hyper_product_certificate_is_recomputed_and_rejects_tampering() {
             subjects: subjects
                 .iter()
                 .map(|subject| {
-                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect())
                         .expect("native checked owner")
                 })
                 .collect(),
@@ -2543,7 +2541,7 @@ fn hyper_product_missing_components_precedes_recomputation_for_both_forms() {
                     .map(|subject| {
                         fsl_replay::checked_subject(
                             &subject.simulation,
-                            subject.proof_bounds.clone(),
+                            subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect(),
                         )
                         .expect("native checked owner")
                     })
@@ -2586,7 +2584,7 @@ fn hyper_product_missing_components_precedes_recomputation_for_both_forms() {
 #[test]
 fn hyper_product_rejection_and_checker_stop_never_settle_certified() {
     use crate::hyper_world::{non_interference, Vault, World, EQUAL_INPUTS, STARTS};
-    use fsl_replay::{settle_hyper_check_with_source, HyperOutcome, ProductClosureRequest};
+    use fsl_replay::{settle_hyper_check_with_source, HyperOutcome};
 
     let world = World::new(
         Vault::Secure,
@@ -2599,21 +2597,22 @@ fn hyper_product_rejection_and_checker_stop_never_settle_certified() {
         .run(ModelCheckLimits::default(), &cancel)
         .expect("proof");
     let subjects = [world.subject()];
-    let request = ProductClosureRequest {
-        subject: fsl_replay::CheckedProductSubject {
-            subjects: subjects
-                .iter()
-                .map(|subject| {
-                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
-                        .expect("native checked owner")
-                })
-                .collect(),
-            claim: (&world.extra.clause)
-                .occurrence()
-                .expect("authored claim occurrence")
-                .clone(),
-            position_limit: u64::MAX,
-        },
+    let checked_subject = || fsl_replay::CheckedProductSubject {
+        subjects: subjects
+            .iter()
+            .map(|subject| {
+                fsl_replay::checked_subject(
+                    &subject.simulation,
+                    subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect(),
+                )
+                .expect("native checked owner")
+            })
+            .collect(),
+        claim: (&world.extra.clause)
+            .occurrence()
+            .expect("authored claim occurrence")
+            .clone(),
+        position_limit: u64::MAX,
     };
     let root = TestRoot::with_cancel(&cancel);
     let limits = ModelCheckLimits::default();
@@ -2630,8 +2629,8 @@ fn hyper_product_rejection_and_checker_stop_never_settle_certified() {
         outcome,
         &fsl_replay::HyperSettlementRequest {
             replay: {
-                let mut replay = world.replay_request(&cancel, &mut root.exec());
-                replay.subject = request.subject.clone();
+                let mut replay = world.replay_request(&cancel);
+                replay.subject = checked_subject();
                 replay.identity = limits.identity;
                 replay.max_states = u64::try_from(limits.limits.max_states).unwrap();
                 replay.max_witness_set = limits.max_witness_set;
@@ -2641,6 +2640,7 @@ fn hyper_product_rejection_and_checker_stop_never_settle_certified() {
             requested: &[],
         },
         &mut output_owner,
+        &mut root.exec(),
     )
     .expect("settled core check");
     let record = settled_forged.record();
@@ -2671,8 +2671,8 @@ fn hyper_product_rejection_and_checker_stop_never_settle_certified() {
         outcome,
         &fsl_replay::HyperSettlementRequest {
             replay: {
-                let mut replay = world.replay_request(&cancel, &mut root.exec());
-                replay.subject = request.subject.clone();
+                let mut replay = world.replay_request(&cancel);
+                replay.subject = checked_subject();
                 replay.identity = tight.identity;
                 replay.max_states = u64::try_from(tight.limits.max_states).unwrap();
                 replay.max_witness_set = tight.max_witness_set;
@@ -2682,6 +2682,7 @@ fn hyper_product_rejection_and_checker_stop_never_settle_certified() {
             requested: &[],
         },
         &mut output_owner,
+        &mut root.exec(),
     )
     .expect("settled core check");
     let record = settled_tight.record();
@@ -2721,39 +2722,43 @@ fn hyper_product_closure_is_checked_before_a_projected_violation() {
         &declaration,
     );
     let subject = world.subject();
-    let system = ModelSystem::new(subject.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("subject");
+    let cancel = Cancel::new();
+    let root = TestRoot::with_cancel(&cancel);
+    let mut exec = root.exec();
+    let system = ModelSystem::new(subject.simulation.clone(), &mut exec).expect("subject");
     let systems = vec![&system; world.extra.clause.quantifiers().len()];
     let letters = CheckedHyperLetters::new(
         &world.package,
         &world.extra.evaluator_clause,
         systems.clone(),
+        &exec,
     )
     .expect("letters");
     let matcher = CheckedStepMatch::new(&world.package, &world.extra.evaluator_clause);
-    let cancel = Cancel::new();
-    let root = TestRoot::with_cancel(&cancel);
-    let mut exec = root.exec();
     let instance = instance();
     let limits = ModelCheckLimits::default();
-    let mut product = ProjectedProduct::new(ProjectedInputs {
-        systems,
-        instance: &instance,
-        body: world.extra.evaluator_clause.formula(),
-        profile: world.extra.evaluator_clause.profile(),
-        align_skip: world.extra.evaluator_clause.align_skip(),
-        letters: &letters,
-        matcher: Some(&matcher),
-        max_automaton_states: limits.max_automaton_states,
-        ctx: &mut exec,
-    })
+    let mut product = ProjectedProduct::new(
+        ProjectedInputs {
+            systems,
+            instance: &instance,
+            body: world.extra.evaluator_clause.formula(),
+            profile: world.extra.evaluator_clause.profile(),
+            align_skip: world.extra.evaluator_clause.align_skip(),
+            letters: &letters,
+            matcher: Some(&matcher),
+            max_automaton_states: limits.max_automaton_states,
+        },
+        &exec,
+    )
     .expect("projected product");
-    product.start().expect("initial letters");
+    product.start(&mut exec).expect("initial letters");
     let explored = retain(
         &product,
         limits.limits,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
         None,
         || false,
+        &mut exec,
     )
     .expect("retained product");
     let mut closure = explored
@@ -2764,7 +2769,7 @@ fn hyper_product_closure_is_checked_before_a_projected_violation() {
         .map(|(index, _)| {
             let state = explored
                 .graph
-                .state_at(&product, ProductStateId::from_index(index))
+                .state_at(&product, ProductStateId::from_index(index), &exec)
                 .expect("the retained product path replays");
             product_state_key(&product.key(&state), Default::default()).expect("key")
         })
@@ -2786,7 +2791,7 @@ fn hyper_product_closure_is_checked_before_a_projected_violation() {
             subjects: subjects
                 .iter()
                 .map(|subject| {
-                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect())
                         .expect("native checked owner")
                 })
                 .collect(),
@@ -2801,19 +2806,18 @@ fn hyper_product_closure_is_checked_before_a_projected_violation() {
         matches!(check_product_closure(&request, &proof, &limits, &mut exec).expect("check"),
         fsl_replay::ProductClosureCheck::Rejected(rejection) if rejection.rule == CertificateRule::ViolatingMember)
     );
-    let initial = product
-        .initial()
+    let initial_states = product.initial(&mut exec);
+    let initial = initial_states
         .iter()
         .map(|state| {
             product_state_key(&product.key(state), Default::default()).expect("initial key")
         })
         .collect::<std::collections::BTreeSet<_>>();
-    let missing_target = product
-        .initial()
+    let missing_target = initial_states
         .iter()
         .flat_map(|state| {
             product
-                .successors(state)
+                .successors(state, &mut exec)
                 .expect("an initial product state expands")
                 .successors
         })
@@ -2950,7 +2954,7 @@ fn hyper_product_leaky_closure_rejects_the_secure_partition() {
             subjects: subjects
                 .iter()
                 .map(|subject| {
-                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect())
                         .expect("native checked owner")
                 })
                 .collect(),

@@ -49,7 +49,7 @@ pub(crate) fn prepare_graph_replay_data<'a>(
     source: GraphReplaySource<'a>,
     evidence: &GraphEvidence,
     certificate: Option<
-        &fsl_replay_base::certificate::zone_certificate::vocabulary::StoredZoneCertificate<
+        fsl_replay_base::certificate::zone_certificate::vocabulary::StoredZoneCertificate<
             ItemObligation<()>,
         >,
     >,
@@ -164,7 +164,7 @@ pub(crate) fn prepare_graph_replay_data<'a>(
         document,
     );
     if let Some(certificate) = certificate {
-        envelope = envelope.with_zone_certificate(certificate.clone());
+        envelope = envelope.with_zone_certificate(certificate);
     }
     let route = match source {
         GraphReplaySource::Checked { package, provision } => TraceReplayRoute::Source {

@@ -7,8 +7,7 @@
 //!
 //! The engines build a certificate, a counterexample and a locus with the
 //! structural node id of each node, every operand a nested id. [`hold`]
-//! rewrites one whole item through [`WireGraph::document_value`], the one
-//! conversion the request and export routes also use, against the one graph
+//! rewrites each node identity against the one graph
 //! the item names: the request's own package, or the dependency its `package`
 //! member names; a `composition` item writes the ids of a component slot in the
 //! component's graph. A node id's own `package` member names its owner and never
@@ -18,7 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use fsl_package_base::wire_id::{
-    certificate_identity, component_key_held, foreign_id_container, key_subject_package, WireGraph,
+    certificate_identity, foreign_id_container, key_subject_package, WireGraph,
 };
 use fsl_semantics::check::ComponentPackages;
 use ix_trace_rs::implements;
@@ -174,13 +173,110 @@ pub(super) fn hold(
     storage: &filament_exact::StorageBudget,
 ) -> Result<Value, HeldIdentityError> {
     let mut held = match composition {
-        None => graph
-            .document_value(value)
-            .map_err(|error| HeldIdentityError::NotInGraph(error.to_string()))?,
+        None => rewrite_identities(value, graph, true, bounds, storage)?,
         Some(scope) => hold_composition(value, graph, scope, bounds, storage)?,
     };
     complete_identity_models(&mut held, model);
     Ok(held)
+}
+
+/// Rewrite node identities with the route's bounds and storage owner.
+/// Structural ids are decoded directly; already document-held ids are first
+/// resolved through the graph. Certificate identities and foreign references
+/// retain their existing wire forms.
+fn rewrite_identities(
+    value: &Value,
+    graph: &WireGraph,
+    to_document: bool,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Value, HeldIdentityError> {
+    let mut rewritten = value.clone();
+    let mut pending = vec![&mut rewritten];
+    while let Some(current) = pending.pop() {
+        if current
+            .as_object()
+            .is_some_and(|object| foreign_id_container(object) || certificate_identity(object))
+        {
+            continue;
+        }
+        let is_id = current.as_object().is_some_and(|object| {
+            object.len() == 3
+                && object.contains_key("package")
+                && object.contains_key("path")
+                && object.contains_key("ordinal")
+        });
+        if is_id {
+            let has_dependency_position = current["path"].as_array().is_some_and(|path| {
+                path.iter().any(|segment| {
+                    segment
+                        .as_object()
+                        .is_some_and(|object| object.contains_key("package"))
+                })
+            });
+            if to_document && has_dependency_position {
+                continue;
+            }
+            let key = if to_document
+                && !current["path"].as_array().is_some_and(|path| {
+                    path.iter().any(|segment| {
+                        segment.as_object().is_some_and(|object| {
+                            object.len() == 1 && object.contains_key("node")
+                        })
+                    })
+                })
+            {
+                fsl_foundation::node_wire::node_key_from_json(current, bounds, storage)
+                    .map_err(HeldIdentityError::Stopped)?
+            } else {
+                graph
+                    .key_of_value(current, bounds, storage)
+                    .map_err(|error| match error {
+                        fsl_package_base::wire_id::WireGraphError::Materialization(
+                            fsl_package_base::wire_id::StructuralKeyMaterializationError::Stopped {
+                                stop,
+                                ..
+                            },
+                        )
+                        | fsl_package_base::wire_id::WireGraphError::Materialization(
+                            fsl_package_base::wire_id::StructuralKeyMaterializationError::Wire(
+                                fsl_package_base::wire_id::WireIdError::Stopped(stop),
+                            ),
+                        ) => HeldIdentityError::Stopped(stop),
+                        fsl_package_base::wire_id::WireGraphError::Preparation(
+                            fsl_package_base::wire_id::WireGraphPreparationError::Stopped(stop),
+                        ) => HeldIdentityError::Stopped(stop),
+                        other => HeldIdentityError::NotInGraph(other.to_string()),
+                    })?
+            };
+            *current = if to_document {
+                graph
+                    .wire_value(&key)
+                    .map_err(|error| HeldIdentityError::NotInGraph(error.to_string()))?
+            } else {
+                fsl_foundation::node_wire::node_key_to_json(&key, bounds, storage)
+                    .map_err(HeldIdentityError::Stopped)?
+            };
+            continue;
+        }
+        match current {
+            Value::Object(object) => pending.extend(object.values_mut()),
+            Value::Array(items) => pending.extend(items.iter_mut()),
+            _ => {}
+        }
+    }
+    Ok(rewritten)
+}
+
+/// Resolve document-held identities to their structural form under the
+/// caller's bounds and storage owner.
+pub(super) fn structuralize(
+    value: &Value,
+    graph: &WireGraph,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Value, HeldIdentityError> {
+    rewrite_identities(value, graph, false, bounds, storage)
 }
 
 /// Fill certificate owner names independently of document-held operand ids.
@@ -280,9 +376,7 @@ fn hold_composition(
         };
         taken.push((pointer, package, key, slot.take()));
     }
-    let mut held = graph
-        .document_value(&rest)
-        .map_err(|error| HeldIdentityError::NotInGraph(error.to_string()))?;
+    let mut held = rewrite_identities(&rest, graph, true, bounds, storage)?;
     let mut assumed = scope.assumptions.iter();
     for (pointer, package, key, id) in taken {
         let graph = scope.graph(&package)?;
@@ -298,11 +392,25 @@ fn hold_composition(
                     "a component guarantee has no derived assumption vector".to_owned(),
                 )
             })?;
-            component_key_held(graph, &id, expected)
+            let mut key = id;
+            fsl_package_base::wire_id::check_component_key_package(
+                Some(package.as_str()),
+                &key,
+            )
+                .map_err(|error| HeldIdentityError::NotInGraph(error.to_string()))?;
+            if let Some(object) = key.as_object_mut() {
+                let expected: Vec<Value> = expected.iter().map(|slot| (*slot).into()).collect();
+                if object.get("assumptions") != Some(&Value::Array(expected)) {
+                    return Err(HeldIdentityError::NotInGraph(
+                        "a component guarantee carries different assumption slots".to_owned(),
+                    ));
+                }
+            }
+            rewrite_identities(&key, graph, true, bounds, storage)
         } else {
-            graph.document_value(&id)
+            rewrite_identities(&id, graph, true, bounds, storage)
         };
-        let written = written.map_err(|error| HeldIdentityError::NotInGraph(error.to_string()))?;
+        let written = written?;
         if let Some(slot) = held.pointer_mut(&pointer) {
             *slot = written;
         }

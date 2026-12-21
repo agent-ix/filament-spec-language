@@ -6,7 +6,6 @@
 //! clause through the production letters over FR-124-AC-1's `Counter`
 //! subject.
 
-use filament_exact::Cancel;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
 use crate::route::TestRoot;
@@ -82,7 +81,6 @@ fn run_over(
             smt_run: Default::default(),
             reductions: Default::default(),
         },
-        &Cancel::new(),
         &mut exec,
     )
 }
@@ -410,7 +408,6 @@ fn a_capture_initializer_joins_the_activation_footprint() {
                 ..Default::default()
             },
         },
-        &Cancel::new(),
         &mut exec,
     )
     .expect("checked");
@@ -569,8 +566,6 @@ fn replay_reproduces_an_undefined_capture_located_at_it() {
     let CounterexampleKind::UndefinedEvaluation(claimed) = &counterexample.kind else {
         panic!("expected an undefined evaluation: {counterexample:?}");
     };
-    let claimed = claimed.clone();
-
     let document = world.extra.domain.document.as_slice();
     let node = &world.package.checked().temporal_clauses()[0];
     let identity = node.identity().clone();
@@ -604,7 +599,13 @@ fn replay_reproduces_an_undefined_capture_located_at_it() {
         .0
     };
 
-    let reproduced = replay(counterexample.as_ref().clone());
+    let fresh_payload = || {
+        let ModelCheckOutcome::Violated { counterexample, .. } = run(&world, ModelCheckLimits::default()).expect("checked") else {
+            panic!("the original clause has an undefined capture");
+        };
+        *counterexample
+    };
+    let reproduced = replay(fresh_payload());
     let ModelTraceObservation::Reproduced {
         value: ModelTraceValue::Undefined(found),
         trace_position,
@@ -612,7 +613,7 @@ fn replay_reproduces_an_undefined_capture_located_at_it() {
     else {
         panic!("the same undefined capture must reproduce")
     };
-    assert_eq!(found, claimed);
+    assert_eq!(&found, claimed);
     assert_eq!(trace_position, counterexample.trace_position());
     for edit in [
         (|evaluation: &mut UndefinedEvaluation| evaluation.site.locus = UndefinedLocus::Activation)
@@ -620,7 +621,7 @@ fn replay_reproduces_an_undefined_capture_located_at_it() {
         |evaluation| evaluation.site.locus = UndefinedLocus::Capture("other".to_owned()),
         |evaluation| evaluation.site.position = 1,
     ] {
-        let mut payload = counterexample.as_ref().clone();
+        let mut payload = fresh_payload();
         let CounterexampleKind::UndefinedEvaluation(evaluation) = &mut payload.kind else {
             panic!("an undefined evaluation");
         };
@@ -636,7 +637,7 @@ fn replay_reproduces_an_undefined_capture_located_at_it() {
 }
 
 /// Package activation captures retain the source route's reads, observations,
-/// failures and semantic charges, including compacted trigger/capture slots.
+/// failures and native storage admission, including compacted trigger/capture slots.
 #[trace(
     "FR-337-AC-11",
     "FR-337-AC-12",
@@ -662,12 +663,12 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
         let handoff = world.handoff();
         let bare = handoff.bare();
         let source = world.subject(&["c"]);
-        let native_budget = std::sync::Arc::new(std::sync::Mutex::new(
-            fsl_package::V2ReadLimits::fixture().native_join_budget()));
+        let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
         let input = PackageModelInput::of(&bare, source.simulation.packages,
-            ModelNormalizationLimits::default()).expect("the package model input")
-            .with_reference_budget(native_budget.clone(),
-                filament_semantic_value::identity_limits::IdentityLimits::default());
+            ModelNormalizationLimits::default(), &mut budget).expect("the package model input");
+        let native_budget = std::sync::Arc::new(std::sync::Mutex::new(budget));
+        let input = input.with_reference_budget(native_budget.clone(),
+            filament_semantic_value::identity_limits::IdentityLimits::default());
         let mut bytes = world.subject(&["c"]);
         bytes.simulation.input = input.input();
         assert!(bytes.simulation.source_package().is_none());
@@ -676,8 +677,10 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
         let node = &world.package.checked().temporal_clauses()[0];
         let key = node.identity();
         let claim = OccurrenceKey::new(key.clone(), node.claim().clone());
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
         let (clause, _) = input.temporal_clause_with_source(&claim,
-            filament_semantic_value::checking::CheckingLimits::default().nodes())
+            filament_semantic_value::checking::CheckingLimits::default().nodes(),
+            fixture.bounds(), fixture.storage())
             .expect("package model-check clause with captures");
         let source_letters = source_system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("source letters");
         let bytes_letters = bytes_system.package_clause_letters_for_use(&clause, &claim, &crate::route::TestRoot::new().exec())
@@ -704,7 +707,6 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
         let capture_source_letters = capture_source_system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("capture source letters");
         let capture_bytes_letters = capture_bytes_system.package_clause_letters_for_use(&clause, &claim, &crate::route::TestRoot::new().exec())
             .expect("capture package letters");
-        let before_capture = native_budget.lock().expect("native budget").consumed();
         let read_root = TestRoot::new();
         let mut read_exec = read_root.exec();
         for key in ["c", "absent"] {
@@ -726,9 +728,6 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
             _ => panic!("capture reading differs: {bytes_read:?}, {source_read:?}"),
         }
         }
-        let after_capture = native_budget.lock().expect("native budget").consumed();
-        assert!(after_capture.work > before_capture.work,
-            "capture projection charges the retained invocation ledger");
         for reduced in [false, true] {
             let mut run = |simulation: &fsl_eval::simulation::model::ModelSimulationRequest<'_>, clause, letters| check_model(ModelCheckRequest {
                 workers: 1, temporal_clock_selections: &[],
@@ -740,7 +739,7 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
                 limits: ModelCheckLimits::default(), smt_encoding: Default::default(),
                 smt_run: Default::default(), reductions: fsl_route::reductions::Reductions {
                     partial_order: reduced, ..Default::default() },
-            }, &Cancel::new(), &mut read_exec);
+            }, &mut read_exec);
             let expected = run(&source.simulation, node.clause(), &source_letters);
             let actual = run(&bytes.simulation, &clause, &bytes_letters);
             // FR-337-AC-12: keyability follows the declared capture type on
@@ -758,23 +757,17 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
                     ModelCheckOutcome::HoldsReduced { .. })));
             }
         }
-        {
-            let mut budget = native_budget.lock().expect("native budget");
-            let remaining = budget.work_limit() - budget.consumed().work;
-            budget.accounted_charge(filament_contract_model::NativeJoinChargeKind::Work,
-                u128::from(remaining), filament_contract_model::NativeJoinLocus {
-                    source: filament_contract_model::NativeJoinLocusSource::Package,
-                    form: "capture-budget-control",
-                }).expect("consume the remaining invocation work");
-        }
+        let storage = native_budget.lock().expect("native budget").storage().clone();
+        let bound = storage.bound();
+        let held = storage.reserve(bound - storage.live()).expect("hold the remaining native storage");
         let denied = bytes_letters.captures(&instance, &bytes_system.initial_states(&crate::route::TestRoot::new().exec()).expect("the fixture native initial domain constructs")[0],
             &mut read_exec);
-        assert!(denied.is_err(), "capture selection must stop at the native work ceiling");
-        assert!(bytes_letters.take_use_failure().is_some(),
-            "the native consuming-use refusal survives the letter boundary");
-        let budget = native_budget.lock().expect("native budget");
-        assert!(budget.first_unpaid().is_some());
-        assert!(budget.first_unpaid_locus().is_some());
+        assert!(denied.is_err(), "capture selection must stop when original native storage is full");
+        let failure = bytes_letters.take_use_failure().expect("the native consuming-use refusal survives the letter boundary");
+        assert!(matches!(failure.stop(), Some(filament_exact::Stop::Physical(
+            filament_exact::PhysicalStop::WorkspaceLimit { bound: actual, .. }
+        )) if *actual == bound), "{failure:?}");
+        drop(held);
     }
 }
 
@@ -817,7 +810,6 @@ fn a_reduction_over_a_keyable_capture_read_is_refused() {
                 ..Default::default()
             },
         },
-        &Cancel::new(),
         &mut exec,
     );
     assert!(

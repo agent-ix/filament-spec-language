@@ -2,6 +2,7 @@
 //! FR-940: universal infinite-trace analysis from package facts alone.
 
 use fsl_package::{AnalysisView, BarePackage, BareSupply, ReadEqualityRows, ReadIdentityRows};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_origin, fixture_storage, prelude::*};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -37,7 +38,7 @@ fn universal_parity(bound: u64, expected: &str) {
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted =
         fsl_package::admit_checked_package(&bytes, &models, limits).expect("package admits");
-    let mut budget = limits.native_join_limits().budget();
+    let mut budget = limits.native_join_budget();
     let identities = ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).expect("identity rows"),
         &admitted,
@@ -46,7 +47,7 @@ fn universal_parity(bound: u64, expected: &str) {
     .expect("identities admit");
     let equality = std::fs::read(ws.path(&format!("{HANDOFF}/equality.json")))
         .ok()
-        .map(|bytes| ReadEqualityRows::read(&bytes, &admitted).expect("equality admits"));
+        .map(|bytes| ReadEqualityRows::read(&bytes, &admitted, budget.bounds(), budget.storage()).expect("equality admits"));
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {
@@ -58,20 +59,20 @@ fn universal_parity(bound: u64, expected: &str) {
         .expect("supply joins");
     let selected = bare.claim_name("Equal").expect("named hyper claim");
     let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
-        bare.node_key(&selected.declaration)
+        bare.node_key(&selected.declaration, fixture_bounds(), fixture_storage())
+            .expect("the fixture node key fits")
             .expect("structural claim key"),
-        filament_exact::Origin::new(
-            filament_exact::Role::new("claim"),
-            selected.occurrence.ordinal,
-        ),
+        fixture_origin("claim", u64::from(selected.occurrence.ordinal)),
     );
     let form = bare
-        .hyper_clause_form(&occurrence)
+        .hyper_clause_form(&occurrence, fixture_bounds(), fixture_storage())
         .expect("existing universal package form is readable");
     let (rebuilt, rebuilt_facts) = fsl_semantics::source::package_hyper_clause(
         form,
-        bare.world().expect("package world").types(),
+        bare.world(fixture_bounds(), fixture_storage()).expect("package world").types(),
         1_000_000,
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("existing source-free constructor accepts Equal");
     assert_eq!(
@@ -81,20 +82,20 @@ fn universal_parity(bound: u64, expected: &str) {
     let tight = (expected == "proved").then(|| {
         let selected = bare.claim_name("Tight").expect("named tight claim");
         let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
-            bare.node_key(&selected.declaration)
+            bare.node_key(&selected.declaration, fixture_bounds(), fixture_storage())
+                .expect("the fixture node key fits")
                 .expect("structural claim key"),
-            filament_exact::Origin::new(
-                filament_exact::Role::new("claim"),
-                selected.occurrence.ordinal,
-            ),
+            fixture_origin("claim", u64::from(selected.occurrence.ordinal)),
         );
         let form = bare
-            .hyper_clause_form(&occurrence)
+            .hyper_clause_form(&occurrence, fixture_bounds(), fixture_storage())
             .expect("the tight claim's form is readable");
         fsl_semantics::source::package_hyper_clause(
             form,
-            bare.world().expect("package world").types(),
+            bare.world(fixture_bounds(), fixture_storage()).expect("package world").types(),
             1_000_000,
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the source-free constructor accepts Tight")
     });
@@ -102,6 +103,7 @@ fn universal_parity(bound: u64, expected: &str) {
         &ws,
         &bare,
         &models,
+        &mut budget,
         (&rebuilt, &rebuilt_facts),
         expected == "proved",
         tight.as_ref().map(|(clause, _)| clause),
@@ -497,6 +499,7 @@ fn check_universal_atoms_and_certificate<'a>(
     ws: &Workspace,
     bare: &'a BarePackage<'a>,
     packages: &'a fsl_semantics::model::intake::ModelPackageInput,
+    budget: &mut filament_contract_model::NativeJoinBudget,
     (clause, _facts): (
         &filament_checked::model::hyper::CheckedHyperClause,
         &fsl_semantics::source::HyperClauseFacts,
@@ -505,14 +508,13 @@ fn check_universal_atoms_and_certificate<'a>(
     tight: Option<&filament_checked::model::hyper::CheckedHyperClause>,
 ) {
     use filament_exact::{Cancel, ValueType};
-    use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
     use fsl_analyze::model_check::{check_hyper, HyperCheckRequest};
     use fsl_eval::hyper::{CheckedHyperLetters, CheckedStepMatch, HyperLetters, ParameterBinding};
     use fsl_eval::model_subject::ModelSubject;
     use fsl_eval::simulation::model::{
         ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem, PackageModelInput,
     };
-    use fsl_eval::simulation::{StateKeySet, SubjectSystem, TransitionSystem};
+    use fsl_eval::simulation::{StateKeySet, TransitionSystem};
     use fsl_replay::{
         check_package_hyper_closure, HyperOutcome, ModelCheckLimits, PackageHyperClosureRequest,
         ProductClosure, ProductClosureCheck,
@@ -538,7 +540,7 @@ fn check_universal_atoms_and_certificate<'a>(
     .collect();
     let selected = fsl_analyze::analyze::document::SubjectSelection::default_over(&snapshots);
     let binding = selected.binding(packages, &snapshots);
-    let input = PackageModelInput::of(bare, packages, ModelNormalizationLimits::default())
+    let input = PackageModelInput::of(bare, packages, ModelNormalizationLimits::default(), budget)
         .expect("source-free input");
     let simulation = ModelSimulationRequest {
         input: input.input(),
@@ -557,29 +559,37 @@ fn check_universal_atoms_and_certificate<'a>(
     };
     let package_system = ModelSystem::new(
         simulation.clone(),
-        &mut crate::route::TestRoot::new().exec(),
+        &mut exec,
     )
     .expect("package system");
     let mut source_simulation = simulation.clone();
     source_simulation.input = ModelCheckInput::source(source);
     let source_system =
-        ModelSystem::new(source_simulation, &mut crate::route::TestRoot::new().exec())
+        ModelSystem::new(source_simulation, &mut exec)
             .expect("source system");
     let package_letters = CheckedHyperLetters::for_evaluator(
         bare,
         evaluator_clause,
         vec![&package_system, &package_system],
+        &exec,
     )
     .expect("package letters");
     let source_letters = CheckedHyperLetters::new(
         source,
         source_evaluator_clause,
         vec![&source_system, &source_system],
+        &exec,
     )
     .expect("source letters");
     let parameter = &clause.parameters()[0];
+    let object = parameter.object();
+    let owner = object.checked_owner_effective_type(exec.bounds(), exec.builder())
+        .expect("the parameter owner fits");
+    let reference = ValueType::Reference(filament_exact::EffectiveId::construct(
+        owner.as_ref(), object.original().clone(), exec.bounds(), exec.builder(),
+    ).expect("the parameter identity fits"));
     let instance = package_system
-        .instances(&ValueType::Reference(parameter.object().clone()), fixture_bounds(), fixture_storage())
+        .instances(&reference, exec.bounds(), exec.builder())
         .expect("instances")
         .into_iter()
         .next()
@@ -589,13 +599,13 @@ fn check_universal_atoms_and_certificate<'a>(
         instance,
     }];
     let initial = package_system
-        .try_initial(&mut crate::route::TestRoot::new().exec())
+        .try_initial(&mut exec)
         .expect("the fixture native initial domain constructs")
         .into_iter()
         .next()
         .expect("initial state");
     let initial_key = package_system
-        .state_key(&initial, Default::default(), &crate::route::TestRoot::new().exec())
+        .state_key(&initial, Default::default(), &exec)
         .expect("initial key").1;
     let mut seen = StateKeySet::default();
     seen.insert(initial_key);
@@ -603,13 +613,13 @@ fn check_universal_atoms_and_certificate<'a>(
     let mut cursor = 0;
     while let Some(state) = states.get(cursor).cloned() {
         for (_, next) in package_system
-            .relation_successors(&state, &mut crate::route::TestRoot::new().exec())
+            .relation_successors(&state, &mut exec)
             .expect("reachable Counter successors")
             .successors
         {
             if seen.insert(
                 package_system
-                    .state_key(&next, Default::default(), &crate::route::TestRoot::new().exec())
+                    .state_key(&next, Default::default(), &exec)
                     .expect("state key").1,
             ) {
                 assert!(states.len() < 4, "the bounded Counter has only four states");

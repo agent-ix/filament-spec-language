@@ -19,6 +19,24 @@ fn ratio(n: i64, d: i64) -> filament_exact::Rational {
     fixture_rational(n, d)
 }
 
+/// Move the certificate members out of a proof before assigning a different profile.
+fn take_base(mut proof: fsl_replay::ProbabilityProofDocument) -> fsl_replay::ProbabilityCertificateDocument {
+    let base = proof.document_mut();
+    fsl_replay::ProbabilityCertificateDocument {
+        cyclic_dtmc: base.cyclic_dtmc,
+        identity: base.identity.clone(),
+        targets: std::mem::take(&mut base.targets),
+        event: base.event.take(),
+        failures: std::mem::take(&mut base.failures),
+        reward: base.reward.take(),
+        optimization: base.optimization,
+        timed: base.timed.take(),
+        values: std::mem::take(&mut base.values),
+        ranking: std::mem::take(&mut base.ranking),
+        policy: base.policy.take(),
+    }
+}
+
 fn weighted_nested(valid_half: bool) -> World {
     let package = "test/weighted-nested-zero";
     let (a, a_weight, d, d_weight, b, c, predicate, claims) = if valid_half {
@@ -397,6 +415,7 @@ fn timed_result(
         vec![exact_probabilistic_item(
             fsl_foundation::RequestIndex::new(0),
             request,
+            crate::route::value_limits(),
         )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
@@ -438,7 +457,7 @@ fn qsl4565_deadline_document_cannot_censor_an_elapsed_comparison_at_zero() {
         ),
         Ok(ExactProbabilityCertificateCheck::Accepted(_))
     ));
-    let mut base = document.document().clone();
+    let mut base = take_base(document);
     base.identity = claim_identity(crate::claims::claim_ref(
         world.package.checker_record(),
         "False",
@@ -495,14 +514,16 @@ fn qsl4565_reward_upper_rejects_a_non_target_dead_end_before_properness() {
         initial: serde_json::json!({"phase":{"integer":"0"}}),
     });
     let limits = limits();
+    let honest_bytes = produce(&world, "Control");
     let honest =
-        read_probability_proof_document(&produce(&world, "Control"), limits, &Cancel::new())
+        read_probability_proof_document(&honest_bytes, limits, &Cancel::new())
             .expect("the finite control has an exact document");
     let dead_end = honest.document().targets[0].clone();
     let subject = world.checker();
     let claims = world.package.checked().probabilistic_model().claims();
     let control = assemble_probability_proof_document(
-        honest.document().clone(),
+        take_base(read_probability_proof_document(&honest_bytes, limits, &Cancel::new())
+            .expect("the same finite control reads")),
         ProofProfile::CyclicMdp,
         vec![],
     );
@@ -528,7 +549,7 @@ fn qsl4565_reward_upper_rejects_a_non_target_dead_end_before_properness() {
         ),
         "the target dead end is a valid finite upper"
     );
-    let mut base = honest.document().clone();
+    let mut base = take_base(honest);
     base.identity = claim_identity(world.claim("False")).unwrap();
     base.targets.clear();
     let forged = assemble_probability_proof_document(base, ProofProfile::CyclicMdp, vec![]);

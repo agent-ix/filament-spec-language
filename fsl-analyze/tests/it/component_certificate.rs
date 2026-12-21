@@ -32,6 +32,7 @@ use fsl_replay::{
     ResultLabel, RunStats, SettlementBasis, SmtEncodingLimits, TemporalCertificateCheck,
     TerminalValue,
 };
+use fsl_replay_base::test_support::prelude::*;
 
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -483,8 +484,6 @@ fn a_backward_edge_rejection_is_written_in_the_fspec_locus_form() {
         fsl_replay::ModelSettlementRequest {
             certificate: &request,
             limits: &ModelCheckLimits::default(),
-            cancel: &Cancel::new(),
-            exec: &mut TestRoot::new().exec(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Err(fsl_replay::ReplayRefusal::Fault(
@@ -495,6 +494,7 @@ fn a_backward_edge_rejection_is_written_in_the_fspec_locus_form() {
             )),
         },
         &mut output_admission,
+        &mut TestRoot::new().exec(),
     )
     .expect("the fixture native construction succeeds");
     let mut at = serde_json::to_value(&source).expect("the source state serializes");
@@ -551,7 +551,7 @@ fn a_backward_edge_rejection_is_written_in_the_fspec_locus_form() {
             subjects: subjects
                 .iter()
                 .map(|subject| {
-                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect())
                         .expect("native checked owner")
                 })
                 .collect(),
@@ -567,7 +567,7 @@ fn a_backward_edge_rejection_is_written_in_the_fspec_locus_form() {
         &fsl_replay::HyperSettlementRequest {
             replay: {
                 let mut replay = world.replay_request(&cancel);
-                replay.subject = request.subject.clone();
+                replay.subject = request.subject;
                 replay.identity = limits.identity;
                 replay.max_states = u64::try_from(limits.limits.max_states).unwrap();
                 replay.max_witness_set = limits.max_witness_set;
@@ -625,8 +625,6 @@ fn a_liveness_proof_settles_certified_through_its_component_certificate() {
         fsl_replay::ModelSettlementRequest {
             limits: &ModelCheckLimits::default(),
             certificate: &request,
-            cancel: &Cancel::new(),
-            exec: &mut TestRoot::new().exec(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Err(fsl_replay::ReplayRefusal::Fault(
@@ -637,6 +635,7 @@ fn a_liveness_proof_settles_certified_through_its_component_certificate() {
             )),
         },
         &mut output_admission,
+        &mut TestRoot::new().exec(),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -678,8 +677,6 @@ fn a_liveness_proof_settles_certified_through_its_component_certificate() {
         fsl_replay::ModelSettlementRequest {
             certificate: &request,
             limits: &ModelCheckLimits::default(),
-            cancel: &Cancel::new(),
-            exec: &mut TestRoot::new().exec(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Err(fsl_replay::ReplayRefusal::Fault(
@@ -690,6 +687,7 @@ fn a_liveness_proof_settles_certified_through_its_component_certificate() {
             )),
         },
         &mut output_admission,
+        &mut TestRoot::new().exec(),
     )
     .expect("the fixture native construction succeeds");
     assert_eq!(record.label(), ResultLabel::Inconclusive);
@@ -1187,7 +1185,7 @@ impl<'p> Production<'p> {
 fn with_production_letters<T>(world: &World, run: impl for<'p> FnOnce(&Production<'p>) -> T) -> T {
     let system = ModelSystem::new(world.unlimited().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("the clause has letters");
+    let letters = system.clause_letters(node, &TestRoot::new().exec()).expect("the clause has letters");
     let claim = fsl_replay::node_occurrence(node);
     run(&Production {
         world,
@@ -1216,7 +1214,7 @@ fn guarded_proof(world: &World) -> (ComponentCertificate, RunStats) {
                 smt_run: Default::default(),
                 reductions: Default::default(),
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         ))
     })
 }
@@ -1267,8 +1265,6 @@ fn a_guarded_each_activation_has_its_own_acceptance_set_in_the_certificate() {
             fsl_replay::ModelSettlementRequest {
                 limits: &ModelCheckLimits::default(),
                 certificate: &production.request(production.letters),
-                cancel: &Cancel::new(),
-                exec: &mut TestRoot::new().exec(),
                 clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                 reading: None,
                 replay: Err(fsl_replay::ReplayRefusal::Fault(
@@ -1279,6 +1275,7 @@ fn a_guarded_each_activation_has_its_own_acceptance_set_in_the_certificate() {
                 )),
             },
             &mut output_admission,
+            &mut TestRoot::new().exec(),
         )
         .expect("the fixture native construction succeeds")
     });
@@ -1433,8 +1430,6 @@ fn a_closure_certificate_never_proves_a_liveness_claim() {
             fsl_replay::ModelSettlementRequest {
                 certificate: request,
                 limits: &ModelCheckLimits::default(),
-                cancel: &Cancel::new(),
-                exec: &mut TestRoot::new().exec(),
                 clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                 reading: None,
                 replay: Err(fsl_replay::ReplayRefusal::Fault(
@@ -1445,6 +1440,7 @@ fn a_closure_certificate_never_proves_a_liveness_claim() {
                 )),
             },
             &mut output_admission,
+            &mut TestRoot::new().exec(),
         )
         .expect("the fixture native construction succeeds")
     };
@@ -1543,8 +1539,6 @@ fn components_over_no_initial_state_are_refused_before_not_liveness() {
         fsl_replay::ModelSettlementRequest {
             certificate: &request,
             limits: &ModelCheckLimits::default(),
-            cancel: &Cancel::new(),
-            exec: &mut TestRoot::new().exec(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Err(fsl_replay::ReplayRefusal::Fault(
@@ -1555,6 +1549,7 @@ fn components_over_no_initial_state_are_refused_before_not_liveness() {
             )),
         },
         &mut output_admission,
+        &mut TestRoot::new().exec(),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(

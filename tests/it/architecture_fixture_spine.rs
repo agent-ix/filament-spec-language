@@ -192,9 +192,9 @@ fn architecture_fixture_binds_references_through_spine_i2() {
         fixture.bounds(),
         fixture.storage(),
     )
-        .map_err(failure)
-        .expect("the fixture is selected by model M")
-        .into_value();
+    .map_err(failure)
+    .expect("the fixture is selected by model M")
+    .into_value();
     let selected_model = models
         .models()
         .iter()
@@ -398,8 +398,8 @@ fn spine_check(
         fixture.bounds(),
         fixture.storage(),
     )
-        .map_err(fault)?
-        .into_value();
+    .map_err(fault)?
+    .into_value();
     Ok(fsl_replay::spine::check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(

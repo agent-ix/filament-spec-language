@@ -326,9 +326,10 @@ impl<'a> ClauseSubject<'a> {
                         )));
                     }
                 };
-                let Some(mut certificate_subject) = super::checked_model_subject(&model_subject)
-                else {
-                    return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
+                let mut certificate_subject = match super::checked_model_subject(&model_subject, &exec) {
+                    Ok(Some(subject)) => subject,
+                    Ok(None) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
+                    Err(stop) => return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop))),
                 };
                 certificate_subject.binding.universe_selectors =
                     subject.binding.universe_selectors.clone();
@@ -1768,9 +1769,10 @@ impl<'a> PackageClauseSubject<'a> {
                         )));
                     }
                 };
-                let Some(mut certificate_subject) = super::checked_model_subject(&model_subject)
-                else {
-                    return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
+                let mut certificate_subject = match super::checked_model_subject(&model_subject, &exec) {
+                    Ok(Some(subject)) => subject,
+                    Ok(None) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
+                    Err(stop) => return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop))),
                 };
                 certificate_subject.binding.universe_selectors =
                     subject.binding.universe_selectors.clone();
