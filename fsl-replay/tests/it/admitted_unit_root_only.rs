@@ -135,7 +135,7 @@ fn a_consumer_builds_a_quantity_conversion_from_admitted_units() {
         conversion
             .unit()
             .id(
-                filament_canonical::Limits::default(),
+                filament_canonical::Limits::new(1 << 20),
                 fixture_bounds(),
                 fixture_storage()
             )

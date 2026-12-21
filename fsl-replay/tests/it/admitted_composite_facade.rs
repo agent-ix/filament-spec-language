@@ -420,7 +420,7 @@ fn spine_members(graph: &SourceCheckedGraph, name: &str) -> (NodeKey, Vec<Expect
             // The sealed environment's own binding agrees with the minting.
             let sealed = types
                 .union_member_named(
-                    declaration.key(),
+                    &declaration.key(),
                     member.identifier(),
                     fixture_bounds(),
                     fixture_storage(),
