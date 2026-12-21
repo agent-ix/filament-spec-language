@@ -110,10 +110,12 @@ fn stop_bearing(refusal: ReplayRefusal) -> Result<ReplayRefusal, ReplayRefusal> 
         | R::RuntimeValuePathComparison(
             fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure::Stopped(_),
         )) => Err(original),
-        original @ R::NativeExpansion(ref stop)
-            if stop.kernel.is_some() || stop.limit.is_some() =>
-        {
-            Err(original)
+        R::NativeExpansion(stop) => {
+            if stop.kernel.is_some() || stop.limit.is_some() {
+                Err(R::NativeExpansion(stop))
+            } else {
+                Ok(R::NativeExpansion(stop))
+            }
         }
         R::NativeProtocolKey(original) => {
             use fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal as P;
@@ -126,10 +128,14 @@ fn stop_bearing(refusal: ReplayRefusal) -> Result<ReplayRefusal, ReplayRefusal> 
                 P::Expansion(fsl_eval::simulation::model::ModelKeyExpansionError::Key(
                     fsl_eval::simulation::model::ModelKeyError::Stopped(stop),
                 )) => Err(R::ValueMaterialization(stop)),
-                original @ P::Expansion(
-                    fsl_eval::simulation::model::ModelKeyExpansionError::Expansion(ref stop),
-                ) if stop.kernel.is_some() || stop.limit.is_some() => {
-                    Err(R::NativeProtocolKey(Box::new(original)))
+                P::Expansion(expansion) => {
+                    use fsl_eval::simulation::model::ModelKeyExpansionError as E;
+                    if matches!(&expansion, E::Expansion(stop) if stop.kernel.is_some() || stop.limit.is_some())
+                    {
+                        Err(R::NativeProtocolKey(Box::new(P::Expansion(expansion))))
+                    } else {
+                        Ok(R::NativeProtocolKey(Box::new(P::Expansion(expansion))))
+                    }
                 }
                 original => Ok(R::NativeProtocolKey(Box::new(original))),
             }
@@ -142,7 +148,7 @@ fn stop_bearing(refusal: ReplayRefusal) -> Result<ReplayRefusal, ReplayRefusal> 
             Ok(stop) => Err(R::ValueMaterialization(stop)),
             Err(original) => Ok(R::NativeClausePreparation(Box::new(original))),
         },
-        original @ R::InitialMapping(ref mapping)
+        R::InitialMapping(mapping) => {
             if matches!(
                 &mapping.cause,
                 fsl_replay_base::proof_result::refinement_values::EvalFailure::Evaluation(outcome)
@@ -150,18 +156,23 @@ fn stop_bearing(refusal: ReplayRefusal) -> Result<ReplayRefusal, ReplayRefusal> 
                         outcome.as_ref(),
                         fsl_eval::simulation::model::ClauseOutcome::KernelStopped(_)
                     )
-            ) =>
-        {
-            Err(original)
+            ) {
+                Err(R::InitialMapping(mapping))
+            } else {
+                Ok(R::InitialMapping(mapping))
+            }
         }
-        original @ R::ObservedTemporalRefusal(
-            fsl_eval::temporal::TemporalRefusal::NativeConstruction(ref outcome),
-        ) if matches!(
-            outcome.as_ref(),
-            fsl_eval::simulation::model::ClauseOutcome::KernelStopped(_)
-        ) =>
-        {
-            Err(original)
+        R::ObservedTemporalRefusal(refusal) => {
+            use fsl_eval::temporal::TemporalRefusal as T;
+            if matches!(
+                &refusal,
+                T::NativeConstruction(outcome)
+                    if matches!(outcome.as_ref(), fsl_eval::simulation::model::ClauseOutcome::KernelStopped(_))
+            ) {
+                Err(R::ObservedTemporalRefusal(refusal))
+            } else {
+                Ok(R::ObservedTemporalRefusal(refusal))
+            }
         }
         other => Ok(other),
     }
