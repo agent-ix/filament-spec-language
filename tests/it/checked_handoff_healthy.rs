@@ -6,8 +6,8 @@
 use std::collections::BTreeMap;
 
 use filament_exact::{
-    admit_text, Cancel, FieldValue, NodeKey, ObjectId, ObjectReference, Outcome, PathSegment,
-    TextPayload, TextProfile, TextType, UniverseId, Value,
+    text_from_str, Cancel, FieldValue, NodeKey, ObjectId, ObjectReference, Outcome, PathSegment,
+    TextProfile, TextType, UniverseId, Value,
 };
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_eval::value::CheckedPackageEvaluation;
@@ -105,19 +105,15 @@ fn checked() -> CheckedUnit {
 
 /// A `Text[0, 128; nfc]` value holding `payload`.
 fn text(payload: &str) -> Value {
-    let outcome = fsl_eval::simulation::test_route::with_ctx(|ctx| {
-        let payload = TextPayload::construct(&payload, None, ctx.bounds(), ctx.builder())
-            .expect("the text payload fits fixture bounds");
-        admit_text(
-            &payload,
+    let admitted = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        fsl_eval::value::stop::into_stop(text_from_str(
+            payload,
             &TextType::new(0, 128, TextProfile::Nfc).expect("a text type"),
             ctx.bounds(),
             ctx.builder(),
-        )
-    });
-    let Outcome::Completed(admitted) = outcome else {
-        panic!("the fixture text must admit: {outcome:?}");
-    };
+        ))
+    })
+    .expect("the text admits");
     Value::Text(admitted)
 }
 

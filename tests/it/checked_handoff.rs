@@ -9,9 +9,8 @@ use std::path::{Path, PathBuf};
 use filament_contract_model::{
     read_checked_package, CheckedNodeKind, CheckedPackageDispatchResult, CheckedPackageEvidence,
     CheckedPackageReadLimits, CheckedPackageRefusal, CheckedPackageRefusalCause,
-    CheckedPackageRefusalCode, CheckedPackageRefusalData, CheckedPackageV2, ClockConfiguration,
-    ClockExactNumber,
-    ProtocolForm, TemporalForm,
+    CheckedPackageRefusalCode, CheckedPackageRefusalData, CheckedPackageRefusalLocation,
+    CheckedPackageV2, ClockConfiguration, ClockExactNumber, ProtocolForm, TemporalForm,
 };
 use filament_exact::{Bounds, Stop, StorageBudget};
 use fsl_command::checked_handoff::{
@@ -20,7 +19,6 @@ use fsl_command::checked_handoff::{
     RealEnvironment, SelectionAxis, SelectionRefusal,
 };
 use fsl_command::package_inputs::{self, ClockSelection, Request};
-use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 use serde_json::Value;
 
@@ -160,7 +158,10 @@ fn other_refusal(bounds: &Bounds, storage: &StorageBudget) -> Result<CheckedPack
     CheckedPackageRefusal::from_data(
         CheckedPackageRefusalData {
             code: CheckedPackageRefusalCode::InvalidPackage,
-            loci: vec![],
+            loci: vec![CheckedPackageRefusalLocation {
+                path: None,
+                source_region: None,
+            }],
             cause: None,
             locus: None,
             contract_version: None,
@@ -1216,14 +1217,12 @@ fn the_extreme_rationals_are_package_values() {
 
         let held = evidence(&request(kind, Corpus::None)).unwrap();
         let package = admitted(&files["checked-package.json"], &held);
-        let fixture = FixtureContext::new();
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let bounds = fixture.bounds();
+        let storage = fixture.storage();
         let mut rational_literals = BTreeMap::new();
         for node in &package.resolved_graph().nodes {
-            let Some(literal) = node
-                .body
-                .literal_read(fixture.bounds(), fixture.storage())
-                .expect("literal reads within fixture bounds")
-            else {
+            let Some(literal) = node.body.literal_read(bounds, storage).expect("literal read") else {
                 continue;
             };
             if literal.kind != LiteralKind::Rational {
@@ -1263,7 +1262,7 @@ fn the_extreme_rationals_are_package_values() {
                 "denominator_max",
             ];
             assert_eq!(members.len(), names.len());
-            let bounds: Vec<_> = members
+            let literal_bounds: Vec<_> = members
                 .iter()
                 .zip(names)
                 .map(|(member, expected_name)| {
@@ -1272,8 +1271,8 @@ fn the_extreme_rationals_are_package_values() {
                     };
                     assert_eq!(name.as_ref(), expected_name);
                     let bound = value
-                        .literal_read(fixture.bounds(), fixture.storage())
-                        .expect("the bound reads within fixture bounds")
+                        .literal_read(bounds, storage)
+                        .expect("bound literal read")
                         .expect("the bound is a typed literal");
                     assert_eq!(
                         package.node_kind(bound.type_id),
@@ -1282,12 +1281,18 @@ fn the_extreme_rationals_are_package_values() {
                     let CheckedLiteralValue::Integer(value) = bound.value else {
                         panic!("{kind}: each Rational bound is an exact integer")
                     };
-                    value.fixture_to_string()
+                    value
+                        .to_decimal_text(bounds, storage)
+                        .expect("the bound has decimal text")
+                        .as_str()
+                        .to_owned()
                 })
                 .collect();
+            let numerator = numerator.to_decimal_text(bounds, storage).expect("numerator text");
+            let denominator = denominator.to_decimal_text(bounds, storage).expect("denominator text");
             rational_literals.insert(
-                format!("{}/{}", numerator.fixture_to_string(), denominator.fixture_to_string()),
-                bounds,
+                format!("{}/{}", numerator.as_str(), denominator.as_str()),
+                literal_bounds,
             );
         }
         for (value, expected) in [

@@ -111,11 +111,10 @@ fn nested_value_type_copy_compare_hash_debug_and_drop_use_bounded_stack() {
                 cursor = inner;
             }
             assert!(matches!(cursor, ValueType::Integer));
-            let mut copied = ValueType::Integer;
-            for _ in 0..depth {
-                copied = ValueType::option(copied, fixture.bounds(), fixture.storage())
-                    .expect("the second nested type fits fixture bounds");
-            }
+            assert_eq!(depth, 100_000);
+            let copied = value_type
+                .checked_copy(fixture.bounds(), fixture.storage())
+                .expect("the bounded copy preserves the option type");
             assert_eq!(value_type, copied);
             let mut left = DefaultHasher::new();
             let mut right = DefaultHasher::new();

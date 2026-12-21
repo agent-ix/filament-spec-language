@@ -137,18 +137,19 @@ impl Body for ActionBody {
                 declarations,
                 cancel,
             } => {
+                let declarations = declarations
+                    .iter()
+                    .map(|declaration| {
+                        declaration
+                            .checked_copy(exec.bounds(), exec.builder())
+                            .expect("the declaration copies")
+                    })
+                    .collect::<Vec<_>>();
                 cancel.cancel(CancelCause::Requested);
                 let bounds = Bounds::new(*exec.bounds().limits(), cancel.clone());
                 let storage = exec.builder().clone();
                 match TypeEnvironment::bounded(
-                    declarations
-                        .iter()
-                        .map(|declaration| {
-                            declaration
-                                .checked_copy(&bounds, &storage)
-                                .expect("the declaration copies")
-                        })
-                        .collect::<Vec<_>>(),
+                    declarations,
                     [],
                     TypeEnvironmentLimits::default(),
                     &bounds,

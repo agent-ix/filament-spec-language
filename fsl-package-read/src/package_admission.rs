@@ -559,9 +559,9 @@ impl PackageAdmissionRefusal {
     /// The strict reader's refusal inside a failed evaluation read of a
     /// package the run compiled, with the reader's code, cause and pointer;
     /// `bytes` are the package bytes the read refused, from which a missing
-    /// import names its identity. `None` for a failure that is no admission
-    /// refusal: an emission that did not complete, a broken invariant, a
-    /// cancellation.
+    /// import names its identity. Kernel stops retain the reader's typed
+    /// cause. An emission failure or a broken reader invariant gives no
+    /// admission refusal.
     #[must_use]
     pub fn of_import_view(refusal: &ImportViewRefusal, bytes: Option<&[u8]>) -> Option<Self> {
         let ImportViewRefusal::Read { refusal, .. } = refusal else {
@@ -595,7 +595,8 @@ impl PackageAdmissionRefusal {
             StageFailure::Limit(limit) | StageFailure::LimitWithPayload(limit, _) => {
                 Some(exhausted(limit))
             }
-            StageFailure::Cancelled(_) | StageFailure::Stopped(_) | StageFailure::Fault(_) => None,
+            StageFailure::Stopped(stop) => Some(stopped_refusal(stop.clone())),
+            StageFailure::Cancelled(_) | StageFailure::Fault(_) => None,
         };
         found.map(|found| found.naming_identity_in(bytes))
     }

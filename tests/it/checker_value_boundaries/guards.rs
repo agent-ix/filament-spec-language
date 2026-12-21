@@ -46,7 +46,7 @@ impl Formula {
 #[test]
 #[trace("TC-053")]
 fn accepted_three_variable_guards_never_admit_an_absent_unwrap() {
-    use filament_exact::{OptionValue, Outcome, Value, ValueType};
+    use filament_exact::{OptionValue, Value, ValueType};
     let fixture = FixtureContext::new();
     let atoms = [Formula::Present, Formula::A, Formula::B];
     let mut formulas = Vec::new();
@@ -114,17 +114,14 @@ fn accepted_three_variable_guards_never_admit_an_absent_unwrap() {
                             &[None]
                         };
                         for payload in payloads {
-                            let value = OptionValue::construct(
+                            let value = payload.map(|value| Value::Integer(fixture_integer_value(i128::from(value))));
+                            let x = fsl_eval::value::stop::into_stop(OptionValue::construct(
                                 ValueType::Integer,
-                                payload.map(|value| {
-                                    Value::Integer(fixture_integer_value(i128::from(value)))
-                                }),
+                                value,
                                 fixture.bounds(),
                                 fixture.storage(),
-                            );
-                            let Outcome::Completed(x) = value else {
-                                panic!("the guarded argument fits fixture bounds: {value:?}");
-                            };
+                            ))
+                            .expect("the option value admits");
                             let expected = !formula.holds(present, a, b)
                                 || payload.is_some_and(|value| value > 0);
                             let result = super::evaluation::call(

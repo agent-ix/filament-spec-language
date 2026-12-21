@@ -692,6 +692,7 @@ fn imported_callable_consumer_uses_a_real_emitted_and_admitted_library() {
         &fsl_package::EmitRequest::new(fsl_package_base::EmitLimits::fixture()),
     )
     .unwrap();
+    let (bounds, storage) = crate::test_support::context();
     let view = fsl_package::read_import_view(
         &library,
         &emission,
@@ -700,6 +701,8 @@ fn imported_callable_consumer_uses_a_real_emitted_and_admitted_library() {
         &mut fsl_package_read::AdmittedPackages::default(),
         fsl_package_base::V2ReadLimits::fixture(),
         fsl_package_base::EmitLimits::fixture(),
+        &bounds,
+        &storage,
     )
     .unwrap();
     let callee = library

@@ -9,19 +9,16 @@ use filament_semantic_value::catalog::Category;
 use filament_exact::Needed;
 use fsl_foundation::stop_record::{StopCause, StopNeeded, StopUnit};
 use ix_trace_rs::trace;
-/// TC-921: after the one input node is admitted, a value stage limit the
+/// TC-921: after the one input node is admitted, the value limit the
 /// request names stops the function's evaluation as an incomplete no-value
 /// result carrying the stop's cause, bound and setting.
 #[trace("TC-921", "FR-263-AC-5")]
 #[test]
-fn tc_921_an_accounting_stage_limit_stops_execution_without_a_value() {
-    let fixture = fixture(
-        "function p using v(x: Int[0, 9]): Boolean pure { \
-         x < 5 and x >= 0 and x != 8 }",
-    );
+fn tc_921_a_value_limit_stops_execution_without_a_value() {
+    let fixture = fixture("function p using v(x: Integer): Boolean pure { x + x < 3 }");
     let mut wire = fixture.input("p", int(3));
     wire.value_limits.integer_bits = 10_000;
-    // The argument 3 fits two bits; the literal 5 does not.
+    // The argument and literal 3 fit two bits; the sum 6 needs three.
     wire.stage_limits
         .insert("value.integer_bits".to_owned(), 2);
     let request = fsl_replay_certificate_check::request::decoder::decode(

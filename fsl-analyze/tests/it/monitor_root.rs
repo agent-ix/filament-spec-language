@@ -1741,6 +1741,8 @@ fn reach_model_type(reached: ReachedModelType) {
         },
         limits.imports,
         limits.package.emit(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("genuine typed snapshot plan emits");
     let package = match read_checked_package_bounded(

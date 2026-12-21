@@ -133,6 +133,8 @@ pub(crate) fn refinement_provisions(
     let identity = fsl_semantics::library::LibraryName::new(emission.package().name())
         .expect("the abstract package has a library identity");
     let mut admitted = fsl_package::AdmittedPackages::default();
+    let join_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, join_storage) = limits.read_limits().execution_resources(join_bounds.cancel());
     fsl_package::test_support::read_import_view(
         emission.package(),
         emission.artifact_identity().clone(),
@@ -141,13 +143,13 @@ pub(crate) fn refinement_provisions(
         &mut admitted,
         limits.read_limits(),
         &provision.closure,
+        join_bounds,
+        &join_storage,
     )
     .expect("the abstract package import view reads back");
     let admitted_package = admitted
         .package(&identity)
         .expect("the abstract package is admitted");
-    let join_bounds = fsl_replay_base::test_support::fixture_bounds();
-    let (_, join_storage) = limits.read_limits().execution_resources(join_bounds.cancel());
     let identities = fsl_package::identity_rows(
         emission,
         admitted_package,

@@ -334,7 +334,7 @@ fn a_package_that_arrives_only_as_a_handoff_reaches_realizability() {
             RequestIndex::new(0),
             handoff.admitted(),
             request(&handoff, &snapshots, initial),
-            *fixture.bounds().limits(),
+            limits.value,
         )],
         fixture.bounds().cancel(),
         &exec,

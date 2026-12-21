@@ -212,6 +212,7 @@ fn dependency(identity: &str, clauses: &str, documents: &ModelPackageInput) -> D
     )
     .expect("the actual owner emits");
     let identity = LibraryName::new(identity).unwrap();
+    let fixture = execution();
     let view = read_import_view(
         &package,
         &emission,
@@ -220,6 +221,8 @@ fn dependency(identity: &str, clauses: &str, documents: &ModelPackageInput) -> D
         &mut AdmittedPackages::default(),
         V2ReadLimits::fixture(),
         EmitLimits::fixture(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the actual owner import view strictly admits");
     Dependency {

@@ -5,7 +5,6 @@
 //! the package and the request, never from the evaluator's own output.
 
 use filament_eval::{CallAdmissionFailure, CallFailure};
-use fsl_eval::simulation::test_route::with_ctx;
 use fsl_eval::temporal::evidence::{
     CounterKind, EvidenceCounter, EvidenceIncomplete, EvidencePackage, EvidenceRef,
     EvidenceRequest, EvidenceResult, ResultSubject, TemporalEvidenceLimits, Truth,
@@ -18,7 +17,7 @@ use ix_trace_rs::trace;
 
 use super::checked_handoff::KINDS;
 use super::temporal_package_route::{
-    clause_ids, event_clauses, recipe, request, run, twins, Built,
+    clause_ids, event_clauses, evidence_context, recipe, request, run, twins, Built,
 };
 
 fn claim(ordinal: u64) -> CheckedOccurrence {
@@ -29,11 +28,11 @@ fn claim(ordinal: u64) -> CheckedOccurrence {
 }
 
 fn read_back<'a>(read: &'a AdmittedPackageRead<'a>) -> EvidencePackage<'a> {
-    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
+    let evidence_context = evidence_context();
     EvidencePackage::from_read(
         read,
         evidence_context.bounds(),
-        evidence_context.storage(),
+        evidence_context.builder(),
     )
     .expect("the read-back package")
 }
@@ -99,17 +98,15 @@ fn assert_support_is_admitted(asked: &EvidenceRequest, result: &EvidenceResult) 
 #[trace("FR-526-AC-20", "TC-1321", "NFR-008-M-3", "NFR-008-M-6")]
 #[test]
 fn every_result_names_the_checked_subject_it_was_evaluated_for() {
-    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let evidence_context = evidence_context();
     let mut called = 0;
     for kind in KINDS {
         let built = recipe(kind);
         let read = built.read(&built.emission);
         let package = read_back(&read);
         for clause in clause_ids(&package) {
-            let view = package
-                .temporal_subject(&clause, fixture.bounds(), fixture.storage())
-                .expect("the clause view fits fixture bounds")
-                .expect("reads");
+            let view = package.temporal_subject(&clause, evidence_context.bounds(), evidence_context.builder())
+            .expect("the bounded view read finishes").expect("reads");
             let [only] = view.occurrences() else {
                 continue;
             };
@@ -120,7 +117,10 @@ fn every_result_names_the_checked_subject_it_was_evaluated_for() {
             let result = match run(&package, &clause, &asked) {
                 Ok(result) => result,
                 Err(CallFailure::Admission(failure))
-                    if matches!(&*failure, CallAdmissionFailure::Refused(_)) => continue,
+                    if matches!(&*failure, CallAdmissionFailure::Refused(_)) =>
+                {
+                    continue;
+                }
                 Err(failure) => panic!("{kind}: unexpected evidence failure: {failure:?}"),
             };
             called += 1;
@@ -300,8 +300,10 @@ fn both() -> Built {
 
 /// `a` and `b` true at position 0 and false at position 1.
 fn both_request(package: &EvidencePackage<'_>, clause: &CheckedNodeId) -> EvidenceRequest {
+    let evidence_context = evidence_context();
     let mut asked = request(package, clause, None, 2);
-    let atoms = with_ctx(|ctx| package.subject(clause, None, ctx))
+    let atoms = package
+        .subject(clause, None, &evidence_context)
         .expect("reads")
         .facts
         .formula()

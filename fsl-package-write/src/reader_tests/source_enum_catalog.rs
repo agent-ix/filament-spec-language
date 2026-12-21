@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-use filament_contract_model::{NativeJoinBudget, SelectedExactIdentities};
-use filament_exact::EnumShape;
+use filament_contract_model::SelectedExactIdentities;
+use filament_exact::{Bounds, EnumShape, PhysicalStop, Stop, StorageBudget, StorageClass};
 use fsl_package_base::NativeLedger;
 use fsl_package_read::source_enum_catalog::test_support::{locus, node_equal};
 use fsl_package_read::source_enum_catalog::*;
@@ -109,25 +109,25 @@ mod tests {
         }
     }
 
-    fn ledger(budget: &NativeJoinBudget) -> NativeLedger<'_> {
-        NativeLedger::of(budget).expect("an empty reservation is admitted")
+    fn ledger<'a>(bounds: &'a Bounds, storage: &'a StorageBudget) -> NativeLedger<'a> {
+        NativeLedger::new(bounds, storage).expect("an empty reservation is admitted")
     }
 
     fn build(
         fixture: &Fixture,
-        budget: &mut NativeJoinBudget,
-    ) -> Result<SourceEnumCatalog, String> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> SourceEnumCatalog {
         let sources = fsl_package_read::source_read::selected_rows::selected_source_enum_rows(
             &fixture.emission,
-            &mut ledger(budget),
+            &mut ledger(bounds, storage),
         )
-        .map_err(|error| format!("{error:?}"))?;
+        .expect("source enum rows copy under the caller's storage owner");
         let joined = SelectedExactIdentities::empty()
-            .with_source_enum_rows(&fixture.admitted, sources, budget)
-            .map_err(|error| format!("{error:?}"))?;
-        let mut ledger = NativeLedger::of(&*budget).map_err(|error| format!("{error:?}"))?;
-        SourceEnumCatalog::from_joined(&joined, &[], &mut ledger)
-            .map_err(|error| format!("{error:?}"))
+            .with_source_enum_rows_bounded(&fixture.admitted, sources, bounds, storage)
+            .expect("source enum rows join their checked package");
+        SourceEnumCatalog::from_joined(&joined, &[], &mut ledger(bounds, storage))
+            .expect("the admitted rows produce a source enum catalog")
     }
 
     #[trace("TC-1331", "FR-531-AC-50", "FR-531-AC-44")]
@@ -135,13 +135,12 @@ mod tests {
     fn source_enum_catalog_retains_real_unused_cases_order_keys_and_shared_members() {
         let (bounds, storage) = crate::emit::tests::execution();
         let fixture = fixture(ENUMS, false);
-        let mut budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
         let original = fsl_package_read::source_read::selected_rows::selected_source_enum_rows(
             &fixture.emission,
-            &mut ledger(&budget),
+            &mut ledger(&bounds, &storage),
         )
         .unwrap();
-        let catalog = build(&fixture, &mut budget).unwrap();
+        let catalog = build(&fixture, &bounds, &storage);
         let cloned = catalog.clone();
         assert!(Arc::ptr_eq(
             catalog.retained_data_for_test(),
@@ -149,7 +148,7 @@ mod tests {
         ));
         for row in &original {
             let EnumScope::NamedSource { name } = catalog
-                .classify_shape(&row.declaration.shape, &mut ledger(&budget))
+                .classify_shape(&row.declaration.shape, &mut ledger(&bounds, &storage))
                 .unwrap()
             else {
                 panic!("ordinary source enum keeps its actual name")
@@ -188,7 +187,7 @@ mod tests {
                 ));
                 assert!(matches!(
                     catalog
-                        .classify_variant(&member.variant, &mut ledger(&budget))
+                        .classify_variant(&member.variant, &mut ledger(&bounds, &storage))
                         .unwrap(),
                     EnumScope::NamedSource { .. }
                 ));
@@ -202,7 +201,7 @@ mod tests {
             .expect("a well-formed shape");
             assert!(matches!(
                 catalog
-                    .classify_shape(&wrong, &mut ledger(&budget))
+                    .classify_shape(&wrong, &mut ledger(&bounds, &storage))
                     .unwrap(),
                 EnumScope::Missing
             ));
@@ -295,37 +294,40 @@ mod tests {
             &format!("{ENUMS}\nfunction tier using v(t: M::Tier): M::Tier pure {{ t }}"),
             true,
         );
-        let mut budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
         let sources = fsl_package_read::source_read::selected_rows::selected_source_enum_rows(
             &fixture.emission,
-            &mut ledger(&budget),
+            &mut ledger(&bounds, &storage),
         )
         .unwrap();
         let models =
             fsl_package_read::source_read::selected_rows::selected_ir_model_enum_shape_rows(
                 &fixture.emission,
-                &mut ledger(&budget),
+                &mut ledger(&bounds, &storage),
             )
             .unwrap();
         let joined = SelectedExactIdentities::empty()
-            .with_source_enum_rows(&fixture.admitted, sources.clone(), &mut budget)
+            .with_source_enum_rows_bounded(
+                &fixture.admitted, sources.iter().cloned(), &bounds, &storage,
+            )
             .unwrap()
-            .with_admitted_model_enum_rows(
+            .with_admitted_model_enum_rows_bounded(
                 &fixture.admitted,
                 filament_contract_model::SelectedModelEnumRows {
                     declarations: fixture.emission.selected_model_enum_declaration_rows(),
                     members: fixture.emission.selected_model_enum_member_rows(),
                     shapes: &models,
                 },
-                &mut budget,
+                &bounds,
+                &storage,
             )
             .unwrap();
         let catalog =
-            SourceEnumCatalog::from_joined(&joined, &models, &mut ledger(&budget)).unwrap();
+            SourceEnumCatalog::from_joined(&joined, &models, &mut ledger(&bounds, &storage))
+                .unwrap();
         assert!(!models.is_empty());
         for row in &models {
             let EnumScope::Model { name } = catalog
-                .classify_shape(&row.shape, &mut ledger(&budget))
+                .classify_shape(&row.shape, &mut ledger(&bounds, &storage))
                 .unwrap()
             else {
                 panic!("actual model shape")
@@ -344,7 +346,7 @@ mod tests {
                 );
                 assert!(matches!(
                     catalog
-                        .classify_variant(&case.variant, &mut ledger(&budget))
+                        .classify_variant(&case.variant, &mut ledger(&bounds, &storage))
                         .unwrap(),
                     EnumScope::Model { .. }
                 ));
@@ -359,7 +361,7 @@ mod tests {
                     .is_some());
                 assert!(matches!(
                     catalog
-                        .classify_variant(&member.variant, &mut ledger(&budget))
+                        .classify_variant(&member.variant, &mut ledger(&bounds, &storage))
                         .unwrap(),
                     EnumScope::NamedSource { .. }
                 ));
@@ -371,24 +373,37 @@ mod tests {
     #[test]
     fn source_enum_catalog_build_refuses_without_storage() {
         let fixture = fixture(ENUMS, false);
-        let mut budget = NativeJoinBudget::new(u64::MAX, 0);
-        build(&fixture, &mut budget).unwrap_err();
-        assert_eq!(budget.storage().live(), 0);
+        let (bounds, _) = crate::emit::tests::execution();
+        let storage = StorageBudget::new(StorageClass::Workspace, 0);
+        let error = fsl_package_read::source_read::selected_rows::selected_source_enum_rows(
+            &fixture.emission,
+            &mut ledger(&bounds, &storage),
+        )
+        .expect_err("source enum rows need live storage");
+        assert!(matches!(
+            error.stop(),
+            Some(Stop::Physical(PhysicalStop::WorkspaceLimit {
+                class: StorageClass::Workspace,
+                bound: 0,
+                ..
+            }))
+        ));
+        assert_eq!(storage.live(), 0);
     }
 
     #[trace("TC-1331", "FR-531-AC-44")]
     #[test]
     fn source_enum_catalog_lookups_observe_the_callers_cancellation() {
         let fixture = fixture(ENUMS, false);
-        let mut preparation = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        let catalog = build(&fixture, &mut preparation).unwrap();
+        let (bounds, storage) = crate::emit::tests::execution();
+        let catalog = build(&fixture, &bounds, &storage);
         let row = &catalog.retained_data_for_test().sources[0];
-        let budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
+        let (lookup_bounds, lookup_storage) = crate::emit::tests::execution();
         // The ledgers open before the cancel, so the lookups themselves
         // observe it rather than the ledger's own opening poll.
-        let (mut shape_ledger, mut variant_ledger) = (ledger(&budget), ledger(&budget));
-        budget
-            .bounds()
+        let mut shape_ledger = ledger(&lookup_bounds, &lookup_storage);
+        let mut variant_ledger = ledger(&lookup_bounds, &lookup_storage);
+        lookup_bounds
             .cancel()
             .cancel(filament_exact::CancelCause::Requested);
         let errors = [
@@ -416,17 +431,17 @@ mod tests {
     #[test]
     fn source_enum_catalog_construction_denial_precedes_any_catalog_allocation() {
         let fixture = fixture(ENUMS, false);
-        let mut preparation = NativeJoinBudget::new(u64::MAX, u64::MAX);
+        let (bounds, storage) = crate::emit::tests::execution();
         let rows = fsl_package_read::source_read::selected_rows::selected_source_enum_rows(
             &fixture.emission,
-            &mut ledger(&preparation),
+            &mut ledger(&bounds, &storage),
         )
         .unwrap();
         let joined = SelectedExactIdentities::empty()
-            .with_source_enum_rows(&fixture.admitted, rows, &mut preparation)
+            .with_source_enum_rows_bounded(&fixture.admitted, rows, &bounds, &storage)
             .unwrap();
-        let budget = NativeJoinBudget::new(u64::MAX, 0);
-        let mut ledger = ledger(&budget);
+        let empty = StorageBudget::new(StorageClass::Workspace, 0);
+        let mut ledger = ledger(&bounds, &empty);
         let mut refusal = None;
         let allocation = allocation_counter::measure(|| {
             refusal = Some(SourceEnumCatalog::from_joined(&joined, &[], &mut ledger).unwrap_err());
@@ -438,7 +453,10 @@ mod tests {
         let Some(fsl_package_base::SourceEnumCatalogError::Native(error)) = refusal else {
             panic!("original native denial")
         };
-        assert!(error.stop().is_some());
+        assert!(matches!(
+            error.stop(),
+            Some(Stop::Physical(PhysicalStop::WorkspaceLimit { bound: 0, .. }))
+        ));
         assert_eq!(error.locus(), Some(locus(0, "source_enum_catalog")));
     }
 
@@ -449,10 +467,10 @@ mod tests {
             "type Lengths = Int[0,1];\nsynthesis Reach using v grammar M::Account domain Lengths minimize Reach.length satisfies { true };\n",
             true,
         );
-        let mut budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
+        let (bounds, storage) = crate::emit::tests::execution();
         let rows = fsl_package_read::source_read::selected_rows::selected_source_enum_rows(
             &fixture.emission,
-            &mut ledger(&budget),
+            &mut ledger(&bounds, &storage),
         )
         .unwrap();
         let generated = rows
@@ -482,15 +500,16 @@ mod tests {
             ["Reach", "M", "Op"]
         );
         let joined = SelectedExactIdentities::empty()
-            .with_source_enum_rows(&fixture.admitted, rows.clone(), &mut budget)
+            .with_source_enum_rows_bounded(&fixture.admitted, rows.iter().cloned(), &bounds, &storage)
             .unwrap();
-        let catalog = SourceEnumCatalog::from_joined(&joined, &[], &mut ledger(&budget)).unwrap();
+        let catalog = SourceEnumCatalog::from_joined(&joined, &[], &mut ledger(&bounds, &storage))
+            .unwrap();
         let EnumScope::UnsupportedSourceScope {
             declaration,
             qualified_declaration,
             index,
         } = catalog
-            .classify_shape(&generated.declaration.shape, &mut ledger(&budget))
+            .classify_shape(&generated.declaration.shape, &mut ledger(&bounds, &storage))
             .unwrap()
         else {
             panic!("a generated qualified enum must not acquire a fabricated Forms name")
@@ -501,12 +520,14 @@ mod tests {
             generated.declaration.qualified_declaration.as_slice()
         );
         let strong_count = Arc::strong_count(catalog.retained_data_for_test());
-        let cancelled = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        let no_storage = NativeJoinBudget::new(u64::MAX, 0);
+        let (cancelled, cancellation_storage) = crate::emit::tests::execution();
+        let no_storage = StorageBudget::new(StorageClass::Workspace, 0);
         // Opened before the cancel, so the retention itself observes it.
-        let refusing = [ledger(&cancelled), ledger(&no_storage)];
+        let refusing = [
+            ledger(&cancelled, &cancellation_storage),
+            ledger(&bounds, &no_storage),
+        ];
         cancelled
-            .bounds()
             .cancel()
             .cancel(filament_exact::CancelCause::Requested);
         for mut refusing in refusing {
@@ -521,12 +542,12 @@ mod tests {
                 strong_count
             );
         }
-        let refusal = catalog.unsupported_scope_refusal(index, &mut ledger(&budget));
+        let refusal = catalog.unsupported_scope_refusal(index, &mut ledger(&bounds, &storage));
         assert_eq!(
             Arc::strong_count(catalog.retained_data_for_test()),
             strong_count + 1
         );
-        let second = catalog.unsupported_scope_refusal(index, &mut ledger(&budget));
+        let second = catalog.unsupported_scope_refusal(index, &mut ledger(&bounds, &storage));
         assert_eq!(
             refusal, second,
             "diagnostic equality compares actual retained context"
@@ -550,6 +571,7 @@ mod tests {
     #[trace("TC-1331", "FR-531-AC-44")]
     #[test]
     fn source_enum_catalog_nested_identity_scratch_denies_before_allocating() {
+        let (bounds, storage) = crate::emit::tests::execution();
         let child = crate::emit::tests::node_key(
             "pkg",
             vec![filament_exact::PathSegment::Text("decl".into())],
@@ -557,25 +579,27 @@ mod tests {
         );
         let key =
             crate::emit::tests::node_key("pkg", vec![filament_exact::PathSegment::Node(child)], 0);
-        let none = NativeJoinBudget::new(u64::MAX, 0);
+        let none = StorageBudget::new(StorageClass::Workspace, 0);
         let error = node_equal(
             &key,
             &key,
-            &mut ledger(&none),
+            &mut ledger(&bounds, &none),
             locus(7, "source_enum_nested_identity"),
         )
         .unwrap_err();
         let fsl_package_base::SourceEnumCatalogError::Native(error) = error else {
             panic!("scratch storage must be paid")
         };
-        assert!(error.stop().is_some());
+        assert!(matches!(
+            error.stop(),
+            Some(Stop::Physical(PhysicalStop::WorkspaceLimit { bound: 0, .. }))
+        ));
         assert_eq!(error.locus(), Some(locus(7, "source_enum_nested_identity")));
-        assert_eq!(none.storage().live(), 0);
-        let ample = NativeJoinBudget::new(u64::MAX, u64::MAX);
+        assert_eq!(none.live(), 0);
         assert!(node_equal(
             &key,
             &key,
-            &mut ledger(&ample),
+            &mut ledger(&bounds, &storage),
             locus(7, "source_enum_nested_identity")
         )
         .unwrap());

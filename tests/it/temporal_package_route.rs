@@ -14,7 +14,6 @@ use std::path::Path;
 use std::sync::Arc;
 
 use filament_eval::{CallAdmissionFailure, CallFailure};
-use fsl_eval::simulation::test_route::with_ctx;
 use fsl_eval::temporal::evidence::{
     ActivationState, CaptureFact, CapturedValue, ClauseFormula, ClauseWork, CompletenessRecord,
     EvaluatedEvidence, Evicted, EvidenceCounter, EvidenceIncomplete, EvidencePackage,
@@ -359,6 +358,7 @@ pub(super) struct Built {
     unit: fsl_replay::spine::CheckedUnit,
     pub(super) emission: Arc<Emission>,
     packages: fsl_semantics::model::intake::ModelPackageInput,
+    selections: Vec<TemporalClockSelection>,
 }
 
 impl Built {
@@ -395,12 +395,20 @@ impl Built {
 
     /// This unit with its emission's package bytes replaced by `wire`.
     pub(super) fn with_wire(self, wire: &Value) -> Built {
-        let bytes = crate::support::slotted_package_bytes(wire);
-        let emission = Arc::into_inner(self.emission).expect("the clocked emission is owned");
-        Built {
-            emission: Arc::new(emission.with_package_bytes(bytes)),
-            ..self
-        }
+        self.with_package_bytes(crate::support::slotted_package_bytes(wire))
+    }
+
+    pub(super) fn with_package_bytes(mut self, bytes: Vec<u8>) -> Built {
+        let emission = Arc::into_inner(self.emission).expect("the fixture still owns its emission");
+        self.emission = Arc::new(emission.with_package_bytes(bytes));
+        self
+    }
+
+    /// Produce another owned emission of the exact same checked subject for
+    /// a test that edits producer rows before comparing them.
+    pub(super) fn emit_again(&self) -> Emission {
+        Arc::into_inner(emit_selected(&self.unit, &self.selections))
+            .expect("the new fixture emission has one owner")
     }
 
     pub(super) fn read(&self, emission: &Arc<Emission>) -> AdmittedPackageRead<'_> {
@@ -490,20 +498,29 @@ fn emit(
     clocks: &[(String, ClockConfiguration)],
     packages: fsl_semantics::model::intake::ModelPackageInput,
 ) -> Built {
-    let emission = fsl_package::emit(
-        unit.package(),
-        &fsl_package::EmitRequest {
-            temporal_selections: Some(&selections(&unit, clocks)),
-            ..fsl_package::EmitRequest::new(EmitLimits::fixture())
-        }
-        .through_original_operation(),
-    )
-    .expect("the package emits");
+    let selections = selections(&unit, clocks);
+    let emission = emit_selected(&unit, &selections);
     Built {
         unit,
         emission,
         packages,
+        selections,
     }
+}
+
+fn emit_selected(
+    unit: &fsl_replay::spine::CheckedUnit,
+    selections: &[TemporalClockSelection],
+) -> Arc<Emission> {
+    fsl_package::emit(
+        unit.package(),
+        &fsl_package::EmitRequest {
+            temporal_selections: Some(selections),
+            ..fsl_package::EmitRequest::new(EmitLimits::fixture())
+        }
+        .through_original_operation(),
+    )
+    .expect("the package emits")
 }
 
 /// The package of recipe R of `kind`, compiled as the handoff writer does.
@@ -565,6 +582,13 @@ fn claim(ordinal: u64) -> CheckedOccurrence {
     }
 }
 
+pub(super) fn evidence_context() -> fsl_eval::context::EvalContext<'static> {
+    fsl_replay_spine::route::route_ctx(
+        fsl_replay_base::test_support::fixture_bounds(),
+        filament_eval::StorageLimits::default(),
+    )
+}
+
 /// An origin-activated request over a clause of `package`, valuing its one
 /// `holds` atom true at each of `ticks`, and asserting the clause's own row.
 pub(super) fn request(
@@ -573,7 +597,8 @@ pub(super) fn request(
     occurrence: Option<u64>,
     ticks: u64,
 ) -> EvidenceRequest {
-    let subject = with_ctx(|ctx| package.subject(clause, occurrence.map(claim).as_ref(), ctx))
+    let subject = package
+        .subject(clause, occurrence.map(claim).as_ref(), &evidence_context())
         .expect("the clause reads");
     // Atom 0 is the first `holds` atom of the clause in formula order.
     assert!(subject.facts.formula().atom_count() >= 1);
@@ -632,7 +657,7 @@ pub(super) fn request(
     }
 }
 
-/// The result and the charge log of one call.
+/// The bounded result of one call.
 pub(super) fn run(
     package: &EvidencePackage<'_>,
     clause: &CheckedNodeId,
@@ -669,7 +694,7 @@ pub(super) fn cause(failure: &CallFailure) -> String {
 #[test]
 #[trace("NFR-008-M-2", "NFR-008-M-3", "NFR-008-M-4")]
 fn temporal_overflow_eviction_and_forced_stops_never_produce_truth() {
-    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
+    let evidence_context = evidence_context();
     for (index, kind) in KINDS.into_iter().enumerate() {
         let profile = match kind {
             "event_position" => "filament.temporal.event-position.false-extension/v1",
@@ -694,7 +719,7 @@ fn temporal_overflow_eviction_and_forced_stops_never_produce_truth() {
         let package = EvidencePackage::from_read(
             &read,
             evidence_context.bounds(),
-            evidence_context.storage(),
+            evidence_context.builder(),
         )
         .expect("read-back temporal package");
         let clause = clause_ids(&package).into_iter().next().expect("a clause");
@@ -751,7 +776,7 @@ fn temporal_overflow_eviction_and_forced_stops_never_produce_truth() {
         let captured_package = EvidencePackage::from_read(
             &captured_read,
             evidence_context.bounds(),
-            evidence_context.storage(),
+            evidence_context.builder(),
         )
         .expect("read-back captured temporal package");
         let captured_clause = clause_ids(&captured_package)
@@ -846,7 +871,7 @@ fn boundary_clause(
 #[test]
 #[trace("NFR-008-M-1", "TC-1318")]
 fn temporal_declared_bound_population_returns_only_well_formed_assessments() {
-    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
+    let evidence_context = evidence_context();
     let mut cases = 0;
     let mut assessed = 0;
     let operators = [
@@ -891,7 +916,7 @@ fn temporal_declared_bound_population_returns_only_well_formed_assessments() {
                             let package = EvidencePackage::from_read(
                                 &read,
                                 evidence_context.bounds(),
-                                evidence_context.storage(),
+                                evidence_context.builder(),
                             )
                             .expect("boundary package reads");
                             let clause = clause_ids(&package)
@@ -960,7 +985,7 @@ pub(super) fn clause_ids(package: &EvidencePackage<'_>) -> Vec<CheckedNodeId> {
 #[trace("FR-515-AC-18", "FR-515-AC-21", "FR-516-AC-29", "TC-1310", "TC-1311")]
 #[test]
 fn both_routes_hold_the_emissions_rows_and_ids() {
-    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
+    let evidence_context = evidence_context();
     let mut seen = Vec::new();
     for kind in KINDS {
         let built = recipe(kind);
@@ -969,13 +994,13 @@ fn both_routes_hold_the_emissions_rows_and_ids() {
             &built.emission,
             &read,
             evidence_context.bounds(),
-            evidence_context.storage(),
+            evidence_context.builder(),
         )
         .expect("the emission");
         let back = EvidencePackage::from_read(
             &read,
             evidence_context.bounds(),
-            evidence_context.storage(),
+            evidence_context.builder(),
         )
         .expect("the read-back package");
 
@@ -1018,14 +1043,10 @@ fn both_routes_hold_the_emissions_rows_and_ids() {
         assert_eq!(emitted.rows().names(), back.rows().names());
 
         for clause in clause_ids(&emitted) {
-            let left = emitted
-                .temporal_subject(&clause, evidence_context.bounds(), evidence_context.storage())
-                .expect("the clause view fits fixture bounds")
-                .expect("the clause reads");
-            let right = back
-                .temporal_subject(&clause, evidence_context.bounds(), evidence_context.storage())
-                .expect("the clause view fits fixture bounds")
-                .expect("the clause reads");
+            let left = emitted.temporal_subject(&clause, evidence_context.bounds(), evidence_context.builder())
+            .expect("the bounded view read finishes").expect("the clause reads");
+            let right = back.temporal_subject(&clause, evidence_context.bounds(), evidence_context.builder())
+            .expect("the bounded view read finishes").expect("the clause reads");
             assert_eq!(emitted.profile(&left), back.profile(&right));
             assert_eq!(emitted.profile(&left), Some(left.profile()));
             assert_eq!(emitted.clock(&left), back.clock(&right));
@@ -1054,7 +1075,7 @@ fn both_routes_hold_the_emissions_rows_and_ids() {
 #[trace("FR-515-AC-23", "TC-1310")]
 #[test]
 fn both_routes_give_the_evaluator_the_same_formula() {
-    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
+    let evidence_context = evidence_context();
     for kind in KINDS {
         let built = recipe(kind);
         let read = built.read(&built.emission);
@@ -1062,18 +1083,18 @@ fn both_routes_give_the_evaluator_the_same_formula() {
             &built.emission,
             &read,
             evidence_context.bounds(),
-            evidence_context.storage(),
+            evidence_context.builder(),
         )
         .expect("the emission");
         let back = EvidencePackage::from_read(
             &read,
             evidence_context.bounds(),
-            evidence_context.storage(),
+            evidence_context.builder(),
         )
         .expect("the read-back package");
         for clause in clause_ids(&emitted) {
-            let left = with_ctx(|ctx| emitted.subject(&clause, None, ctx)).expect("the clause reads");
-            let right = with_ctx(|ctx| back.subject(&clause, None, ctx)).expect("the clause reads");
+            let left = emitted.subject(&clause, None, &evidence_context).expect("the clause reads");
+            let right = back.subject(&clause, None, &evidence_context).expect("the clause reads");
             assert_eq!(left.facts, right.facts);
             assert_eq!(left.instance_bound, right.instance_bound);
             let name = left.facts.name();
@@ -1100,23 +1121,20 @@ fn both_routes_give_the_evaluator_the_same_formula() {
     let back = EvidencePackage::from_read(
         &read,
         evidence_context.bounds(),
-        evidence_context.storage(),
+        evidence_context.builder(),
     )
     .expect("the read-back package");
     let due = clause_ids(&back)
         .into_iter()
-        .find(|clause| {
-            with_ctx(|ctx| back.subject(clause, None, ctx))
-                .expect("the clause reads")
-                .facts
-                .name()
-                == "Due"
+        .find_map(|clause| {
+            let subject = back
+                .subject(&clause, None, &evidence_context)
+                .expect("the bounded subject read completes");
+            (subject.facts.name() == "Due").then_some(clause)
         })
         .expect("Due");
-    let view = back
-        .temporal_subject(&due, evidence_context.bounds(), evidence_context.storage())
-        .expect("the clause view fits fixture bounds")
-        .expect("Due reads");
+    let view = back.temporal_subject(&due, evidence_context.bounds(), evidence_context.builder())
+            .expect("the bounded view read finishes").expect("Due reads");
     assert_eq!(
         view.formula_graph()
             .iter()
@@ -1135,8 +1153,8 @@ fn both_routes_give_the_evaluator_the_same_formula() {
         ["filament.op.temporal.always", "filament.op.temporal.holds"]
     );
     assert_eq!(
-        with_ctx(|ctx| ClauseFormula::of_graph(view.formula_graph(), ctx))
-            .expect("the formula graph fits fixture bounds")
+        ClauseFormula::of_graph(view.formula_graph(), &evidence_context)
+            .expect("the bounded formula builds")
             .work()
             .unwrap()
             .formula_nodes,
@@ -1162,7 +1180,7 @@ fn both_routes_give_the_evaluator_the_same_formula() {
 )]
 #[test]
 fn the_call_gives_equal_results_over_both_routes_and_any_replaced_input_differs() {
-    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
+    let evidence_context = evidence_context();
     for kind in KINDS {
         let built = recipe(kind);
         let read = built.read(&built.emission);
@@ -1170,18 +1188,17 @@ fn the_call_gives_equal_results_over_both_routes_and_any_replaced_input_differs(
             &built.emission,
             &read,
             evidence_context.bounds(),
-            evidence_context.storage(),
+            evidence_context.builder(),
         )
         .expect("the emission");
         let back = EvidencePackage::from_read(
             &read,
             evidence_context.bounds(),
-            evidence_context.storage(),
+            evidence_context.builder(),
         )
         .expect("the read-back package");
         for clause in clause_ids(&emitted) {
-            let subject =
-                with_ctx(|ctx| emitted.subject(&clause, None, ctx)).expect("the clause reads");
+            let subject = emitted.subject(&clause, None, &evidence_context).expect("the clause reads");
             if !matches!(subject.facts.name(), "Due" | "DueSample" | "DueTimestamp") {
                 continue;
             }
@@ -1215,7 +1232,7 @@ fn the_call_gives_equal_results_over_both_routes_and_any_replaced_input_differs(
             // One `CheckedNodeId`.
             let mut other = clause.clone();
             other.ordinal += 1;
-            let mut changed = with_ctx(|ctx| emitted.subject(&clause, None, ctx)).expect("reads");
+            let mut changed = emitted.subject(&clause, None, &evidence_context).expect("reads");
             changed.declaration = &other;
             let moved = evaluated(call(&changed));
             assert_ne!(
@@ -1224,7 +1241,7 @@ fn the_call_gives_equal_results_over_both_routes_and_any_replaced_input_differs(
             );
             // One instance-bound atom.
             let atom = 0_u64;
-            let mut changed = with_ctx(|ctx| back.subject(&clause, None, ctx)).expect("reads");
+            let mut changed = back.subject(&clause, None, &evidence_context).expect("reads");
             changed.instance_bound.insert(atom);
             let bound = evaluated(call(&changed));
             assert_ne!(format!("{bound:?}"), format!("{left:?}"));
@@ -1262,7 +1279,7 @@ fn the_call_gives_equal_results_over_both_routes_and_any_replaced_input_differs(
             // One clock row: the same row under another clock name.
             let mut replaced = subject.occurrences[0].clock.expect("a row").clone();
             replaced.clock_name = "another-clock".into();
-            let mut changed = with_ctx(|ctx| emitted.subject(&clause, None, ctx)).expect("reads");
+            let mut changed = emitted.subject(&clause, None, &evidence_context).expect("reads");
             changed.occurrences[0].clock = Some(&replaced);
             match call(&changed) {
                 Err(failure) => assert_eq!(cause(&failure), "binding-mismatch"),
@@ -1282,7 +1299,7 @@ fn the_call_gives_equal_results_over_both_routes_and_any_replaced_input_differs(
 #[trace("FR-516-AC-30", "FR-515-AC-19", "TC-1311", "TC-1310")]
 #[test]
 fn each_clause_pairs_with_its_own_clock_row() {
-    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
+    let evidence_context = evidence_context();
     let built = event_clauses(
         "temporal First using t over (c: Config::ConfigVersion) clock \"model-steps\" on origin { eventually[0,1] holds(c.versionNumber <= 1) }\n\
          temporal Second using t over (c: Config::ConfigVersion) clock \"model-steps\" on origin { eventually[0,2] holds(c.versionNumber <= 2) }",
@@ -1293,13 +1310,13 @@ fn each_clause_pairs_with_its_own_clock_row() {
         &built.emission,
         &read,
         evidence_context.bounds(),
-        evidence_context.storage(),
+        evidence_context.builder(),
     )
     .expect("the emission");
     let back = EvidencePackage::from_read(
         &read,
         evidence_context.bounds(),
-        evidence_context.storage(),
+        evidence_context.builder(),
     )
     .expect("the read-back package");
     let ids = clause_ids(&emitted);
@@ -1474,21 +1491,19 @@ fn authority_of(row: &fsl_package::TemporalBinding) -> String {
 #[trace("FR-515-AC-20", "FR-516-AC-32", "FR-516-AC-33", "TC-1310", "TC-1311")]
 #[test]
 fn twins_pair_their_rows_by_key_over_the_read_back_route() {
-    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
+    let evidence_context = evidence_context();
     let built = twins();
     let read = built.read(&built.emission);
     let back = EvidencePackage::from_read(
         &read,
         evidence_context.bounds(),
-        evidence_context.storage(),
+        evidence_context.builder(),
     )
     .expect("the read-back package");
     let [node] = clause_ids(&back).try_into().expect("one shared node");
 
-    let view = back
-        .temporal_subject(&node, evidence_context.bounds(), evidence_context.storage())
-        .expect("the clause view fits fixture bounds")
-        .expect("the twins read");
+    let view = back.temporal_subject(&node, evidence_context.bounds(), evidence_context.builder())
+            .expect("the bounded view read finishes").expect("the twins read");
     let ordinals: Vec<_> = view
         .occurrences()
         .iter()
@@ -1523,7 +1538,8 @@ fn twins_pair_their_rows_by_key_over_the_read_back_route() {
         // The selector picks the clause occurrence once, and the subject the
         // call reads carries it: the clause named by that occurrence's name
         // row and progress retained under its ordinal.
-        let chosen = with_ctx(|ctx| back.subject(&node, Some(&claim(ordinal)), ctx))
+        let chosen = back
+            .subject(&node, Some(&claim(ordinal)), &evidence_context)
             .expect("the occurrence reads");
         assert_eq!(chosen.facts.name(), name);
         assert_eq!(chosen.progress.occurrence, ordinal);
@@ -1564,7 +1580,7 @@ fn twins_pair_their_rows_by_key_over_the_read_back_route() {
     let package = EvidencePackage::from_read(
         &read,
         evidence_context.bounds(),
-        evidence_context.storage(),
+        evidence_context.builder(),
     )
     .expect("the read-back package");
     let [clause] = clause_ids(&package).try_into().expect("one clause");
@@ -1580,7 +1596,7 @@ fn twins_pair_their_rows_by_key_over_the_read_back_route() {
 #[trace("FR-515-AC-22", "TC-1310")]
 #[test]
 fn instance_bound_atoms_are_derived_and_equal_over_both_routes() {
-    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
+    let evidence_context = evidence_context();
     let capture = "capture n: Int[0, 1000] = c.versionNumber; ";
     let build = |atoms: &str| {
         event_clauses(
@@ -1597,18 +1613,18 @@ fn instance_bound_atoms_are_derived_and_equal_over_both_routes() {
             &built.emission,
             &read,
             evidence_context.bounds(),
-            evidence_context.storage(),
+            evidence_context.builder(),
         )
         .expect("the emission");
         let back = EvidencePackage::from_read(
             &read,
             evidence_context.bounds(),
-            evidence_context.storage(),
+            evidence_context.builder(),
         )
         .expect("the read-back package");
         let [clause] = clause_ids(&emitted).try_into().expect("one clause");
-        let left = with_ctx(|ctx| emitted.subject(&clause, None, ctx)).expect("reads");
-        let right = with_ctx(|ctx| back.subject(&clause, None, ctx)).expect("reads");
+        let left = emitted.subject(&clause, None, &evidence_context).expect("reads");
+        let right = back.subject(&clause, None, &evidence_context).expect("reads");
         assert_eq!(left.instance_bound, right.instance_bound);
         left.instance_bound.clone()
     };
@@ -1678,19 +1694,12 @@ pub(super) fn same_named_clauses() -> Built {
             )
         })
         .collect();
-    let emission = fsl_package::emit(
-        unit.package(),
-        &fsl_package::EmitRequest {
-            temporal_selections: Some(&selections),
-            ..fsl_package::EmitRequest::new(EmitLimits::fixture())
-        }
-        .through_original_operation(),
-    )
-    .expect("the package emits");
+    let emission = emit_selected(&unit, &selections);
     Built {
         unit,
         emission,
         packages,
+        selections,
     }
 }
 
@@ -1699,7 +1708,7 @@ pub(super) fn same_named_clauses() -> Built {
 #[trace("FR-532-AC-8", "TC-1332")]
 #[test]
 fn twins_pair_their_rows_by_key_over_the_bytes_only_route() {
-    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
+    let evidence_context = evidence_context();
     let built = twins();
     let read = built.read(&built.emission);
     let bare =
@@ -1707,15 +1716,13 @@ fn twins_pair_their_rows_by_key_over_the_bytes_only_route() {
     let back = EvidencePackage::from_package(
         &bare,
         evidence_context.bounds(),
-        evidence_context.storage(),
+        evidence_context.builder(),
     )
     .expect("the bare package");
     let [node] = clause_ids(&back).try_into().expect("one shared node");
 
-    let view = back
-        .temporal_subject(&node, evidence_context.bounds(), evidence_context.storage())
-        .expect("the clause view fits fixture bounds")
-        .expect("the twins read");
+    let view = back.temporal_subject(&node, evidence_context.bounds(), evidence_context.builder())
+            .expect("the bounded view read finishes").expect("the twins read");
     let ordinals: Vec<_> = view
         .occurrences()
         .iter()
@@ -1750,7 +1757,8 @@ fn twins_pair_their_rows_by_key_over_the_bytes_only_route() {
         // The selector picks the clause occurrence once, and the subject the
         // call reads carries it: the clause named by that occurrence's name
         // row and progress retained under its ordinal.
-        let chosen = with_ctx(|ctx| back.subject(&node, Some(&claim(ordinal)), ctx))
+        let chosen = back
+            .subject(&node, Some(&claim(ordinal)), &evidence_context)
             .expect("the occurrence reads");
         assert_eq!(chosen.facts.name(), name);
         assert_eq!(chosen.progress.occurrence, ordinal);
@@ -1791,7 +1799,7 @@ fn twins_pair_their_rows_by_key_over_the_bytes_only_route() {
     let package = EvidencePackage::from_read(
         &read,
         evidence_context.bounds(),
-        evidence_context.storage(),
+        evidence_context.builder(),
     )
     .expect("the read-back package");
     let [clause] = clause_ids(&package).try_into().expect("one clause");
@@ -1805,7 +1813,7 @@ fn twins_pair_their_rows_by_key_over_the_bytes_only_route() {
 #[trace("FR-532-AC-8", "TC-1332")]
 #[test]
 fn each_clause_pairs_with_its_own_clock_row_over_the_bytes_only_route() {
-    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
+    let evidence_context = evidence_context();
     let built = event_clauses(
         "temporal First using t over (c: Config::ConfigVersion) clock \"model-steps\" on origin { eventually[0,1] holds(c.versionNumber <= 1) }\n\
          temporal Second using t over (c: Config::ConfigVersion) clock \"model-steps\" on origin { eventually[0,2] holds(c.versionNumber <= 2) }",
@@ -1816,7 +1824,7 @@ fn each_clause_pairs_with_its_own_clock_row_over_the_bytes_only_route() {
         &built.emission,
         &read,
         evidence_context.bounds(),
-        evidence_context.storage(),
+        evidence_context.builder(),
     )
     .expect("the emission");
     let bare =
@@ -1824,7 +1832,7 @@ fn each_clause_pairs_with_its_own_clock_row_over_the_bytes_only_route() {
     let back = EvidencePackage::from_package(
         &bare,
         evidence_context.bounds(),
-        evidence_context.storage(),
+        evidence_context.builder(),
     )
     .expect("the bare package");
     let ids = clause_ids(&emitted);
