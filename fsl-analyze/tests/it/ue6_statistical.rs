@@ -137,8 +137,9 @@ fn ue6_statistical_model_origin_witness_replays() {
     );
 
     let fixture = FixtureContext::new();
-    let mut evaluation = evaluation.copy_within(fixture.bounds(), fixture.storage())
-        .expect("the undefined evaluation copies within fixture limits");
+    let mut evaluation = evaluation
+        .copy_within(fixture.bounds(), fixture.storage())
+        .unwrap_or_else(|stop| std::panic::panic_any(stop));
     evaluation.cause = UndefinedCause::Family(UndefinedRecord {
         reason: UndefinedReason::PreconditionFalse,
         fields: std::collections::BTreeMap::new(),

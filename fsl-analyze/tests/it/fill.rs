@@ -17,7 +17,7 @@ use std::num::NonZeroUsize;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::temporal::TemporalProfile;
-use filament_exact::Value;
+use filament_exact::{Cancel, Value};
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::model_subject::{ModelInstance, ModelSubject, ProtocolSubject, RoleBinding};
 use fsl_eval::simulation::model::{

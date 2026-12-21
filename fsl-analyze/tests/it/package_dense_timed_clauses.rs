@@ -25,9 +25,7 @@ fn copied_occurrence(
     let origin = filament_exact::Origin::construct(role, occurrence.origin().ordinal(), bounds, storage)
         .expect("fixture occurrence origin copies within bounds");
     filament_semantic_value::provenance::OccurrenceKey::new(
-        occurrence
-            .node()
-            .checked_copy(bounds, storage)
+        fsl_foundation::node_wire::node_key_from_view(occurrence.node().view(), bounds, storage)
             .expect("fixture occurrence node copies within bounds"),
         origin,
     )
@@ -813,9 +811,11 @@ fn package_model_clause_retains_timed_binding_and_classification() {
                 Ok(fsl_replay::ZoneCertificateVerdict::Accepted)
             ));
             let foreign = filament_semantic_value::provenance::OccurrenceKey::new(
-                claim
-                    .node()
-                    .checked_copy(fixture_bounds(), fixture_storage())
+                fsl_foundation::node_wire::node_key_from_view(
+                    claim.node().view(),
+                    fixture_bounds(),
+                    fixture_storage(),
+                )
                     .expect("foreign occurrence node copies within fixture bounds"),
                 fixture_origin("claim", claim.origin().ordinal() + 1),
             );

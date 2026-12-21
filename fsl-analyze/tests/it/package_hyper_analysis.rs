@@ -869,11 +869,11 @@ fn secure_det_package_with_source_owner(
 fn secure_det_emission_keeps_original_consuming_source_regions() {
     let declaration = crate::relation_claims_support::DETERMINISTIC;
     let (package, model, source) = secure_det_package_with_source_owner(declaration);
-    let emission = fsl_package::emit(
-        &package,
-        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
-    )
-    .expect("the secure-det package emits");
+    let emission = fsl_package::original_source_operation(&package)
+        .and_then(|mut operation| {
+            operation.emit(&fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()))
+        })
+        .expect("the secure-det package emits through its original source owner");
     let wire: Value = serde_json::from_slice(emission.package().bytes()).expect("emission JSON");
     let rows = wire["checked_term_data"]["use_locations"]
         .as_array()

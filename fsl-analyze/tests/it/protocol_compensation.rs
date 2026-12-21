@@ -1441,7 +1441,10 @@ fn committed(reached: &[Reached], at: usize) -> usize {
 /// The first cend successors reached by a bounded breadth-first walk.
 fn bounded_cends(
     system: &ProtocolSystem<'_, Sc>,
-) -> Option<Vec<(ProtocolTransition, ProtocolState<Sc>)>> {
+) -> Result<
+    Option<Vec<(ProtocolTransition, ProtocolState<Sc>)>>,
+    fsl_eval::simulation::ExpansionStop,
+> {
     use fsl_eval::simulation::TransitionSystem;
 
     const MAX_STATES: usize = 256;
@@ -1454,14 +1457,14 @@ fn bounded_cends(
         .collect();
     let mut seen = BTreeSet::new();
     while let Some(state) = queue.pop_front() {
-        let (key, _) = SubjectSystem::state_key(system, &state, &exec).ok()?;
+        let (key, _) = SubjectSystem::state_key(system, &state, &exec)?;
         if !seen.insert(key) {
             continue;
         }
         if seen.len() > MAX_STATES {
-            return None;
+            return Ok(None);
         }
-        let expansion = system.successors(&state, &mut exec).ok()?;
+        let expansion = system.successors(&state, &mut exec)?;
         let cends: Vec<_> = expansion
             .successors
             .iter()
@@ -1469,11 +1472,11 @@ fn bounded_cends(
             .cloned()
             .collect();
         if !cends.is_empty() {
-            return Some(cends);
+            return Ok(Some(cends));
         }
         queue.extend(expansion.successors.into_iter().map(|(_, next)| next));
     }
-    None
+    Ok(None)
 }
 
 /// FR-207-AC-5 (TC-652), FSpec FR-730-AC-1: a recovery predicate that
@@ -1566,7 +1569,9 @@ fn a_recovery_predicate_over_the_recovery_view_is_evaluated() {
     );
 
     let system = sc_system(&case.subject("Pay"));
-    let cends = bounded_cends(&system).expect("the bounded walk reaches a recovery step");
+    let cends = bounded_cends(&system)
+        .unwrap_or_else(|stop| panic!("the bounded walk stops: {stop:?}"))
+        .expect("the bounded walk reaches a recovery step");
     assert_eq!(cends.len(), 2, "one cend per recovery record");
     let outcomes: Vec<(String, String)> = cends
         .iter()

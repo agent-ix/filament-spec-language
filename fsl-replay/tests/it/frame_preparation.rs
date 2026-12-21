@@ -267,7 +267,7 @@ fn frame_preparation_keeps_raw_value_limits_and_does_not_admit_proving_grants() 
     let mut wire = fixture();
     wire.value_limits.value_occurrences = u64::MAX;
     wire.stage_limits
-        .insert("accounting.value_occurrences".to_owned(), u64::MAX - 1);
+        .insert("value.value_occurrences".to_owned(), u64::MAX - 1);
     let before = wire.stage_limits.clone();
     let prepared = prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new())
         .unwrap_or_else(|error| {
