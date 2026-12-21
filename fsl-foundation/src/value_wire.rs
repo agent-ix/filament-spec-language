@@ -155,8 +155,10 @@ fn admitted(
 /// Whether every answer is `true`, stopping at the first `false` or failure.
 fn all_fit(
     answers: impl Iterator<Item = Result<bool, ValueWireError>>,
+    mut poll: impl FnMut() -> Result<(), ValueWireError>,
 ) -> Result<bool, ValueWireError> {
     for answer in answers {
+        poll()?;
         if !answer? {
             return Ok(false);
         }
@@ -194,10 +196,13 @@ impl<'a> ValueWireContext<'a> {
             crate::identity_text::node_from_text(text, &self.limits),
             member,
         )?;
-        self.types()
-            .composites()
-            .find(|declaration| declaration.key() == key)
-            .ok_or(ValueWireError::Unresolved(member))
+        for declaration in self.types().composites() {
+            self.limits.bounds.poll()?;
+            if declaration.key() == key {
+                return Ok(declaration);
+            }
+        }
+        Err(ValueWireError::Unresolved(member))
     }
 
     fn types(&self) -> &'a TypeEnvironment {
@@ -215,12 +220,14 @@ impl<'a> ValueWireContext<'a> {
         slots: Box<[FieldValue]>,
     ) -> Result<Value, ValueWireError> {
         let types = self.types();
-        let fits =
-            match declaration.shape() {
-                CompositeShape::Record(fields) => {
-                    fields.len() == slots.len()
-                        && all_fit(fields.iter().zip(slots.iter()).map(
-                            |(field, slot)| match slot {
+        let fits = match declaration.shape() {
+            CompositeShape::Record(fields) => {
+                fields.len() == slots.len()
+                    && all_fit(
+                        fields
+                            .iter()
+                            .zip(slots.iter())
+                            .map(|(field, slot)| match slot {
                                 FieldValue::Present(value) => admitted(
                                     types,
                                     field.value_type(),
@@ -231,24 +238,29 @@ impl<'a> ValueWireContext<'a> {
                                 FieldValue::Absent | FieldValue::Null => {
                                     Ok(field.presence() == Presence::Optional)
                                 }
-                            },
-                        ))?
-                }
-                CompositeShape::Tuple(positions) => {
-                    positions.len() == slots.len()
-                        && all_fit(positions.iter().zip(slots.iter()).map(|(position, slot)| {
-                            match slot {
+                            }),
+                        || self.limits.bounds.poll().map_err(ValueWireError::from),
+                    )?
+            }
+            CompositeShape::Tuple(positions) => {
+                positions.len() == slots.len()
+                    && all_fit(
+                        positions
+                            .iter()
+                            .zip(slots.iter())
+                            .map(|(position, slot)| match slot {
                                 FieldValue::Present(value) => {
                                     admitted(types, position, value, "slots", &self.limits)
                                 }
                                 FieldValue::Absent | FieldValue::Null => Ok(false),
-                            }
-                        }))?
-                }
-                // A union value is no slot list: its payload is a member, not a
-                // record or tuple (QSL-503 adds the union wire form).
-                CompositeShape::Union(_) => false,
-            };
+                            }),
+                        || self.limits.bounds.poll().map_err(ValueWireError::from),
+                    )?
+            }
+            // A union value is no slot list: its payload is a member, not a
+            // record or tuple (QSL-503 adds the union wire form).
+            CompositeShape::Union(_) => false,
+        };
         if !fits {
             return Err(ValueWireError::Value("slots"));
         }
@@ -273,11 +285,13 @@ impl<'a> ValueWireContext<'a> {
             crate::identity_text::effective_from_text(text, &self.limits),
             member,
         )?;
-        self.types
-            .object_types()
-            .map(|declaration| declaration.key())
-            .find(|key| *key == id)
-            .ok_or(ValueWireError::Unresolved(member))
+        for declaration in self.types.object_types() {
+            self.limits.bounds.poll()?;
+            if declaration.key() == id {
+                return Ok(declaration.key());
+            }
+        }
+        Err(ValueWireError::Unresolved(member))
     }
 
     /// A declared unit resolves among the package's units; a compound unit
@@ -289,12 +303,15 @@ impl<'a> ValueWireContext<'a> {
         )?;
         match (unit.domain, parsed) {
             (UnitDomainWire::Compound, UnitSpelling::Compound(id)) => Ok(id),
-            (UnitDomainWire::Declared, UnitSpelling::Declared(key)) => self
-                .types
-                .units()
-                .ids()
-                .find(|id| id.declared_key() == Some(&key))
-                .ok_or(ValueWireError::Unresolved("unit")),
+            (UnitDomainWire::Declared, UnitSpelling::Declared(key)) => {
+                for id in self.types.units().ids() {
+                    self.limits.bounds.poll()?;
+                    if id.declared_key() == Some(&key) {
+                        return Ok(id);
+                    }
+                }
+                Err(ValueWireError::Unresolved("unit"))
+            }
             _ => Err(ValueWireError::Digest("unit")),
         }
     }
@@ -1369,15 +1386,23 @@ struct Fields<'d> {
 impl<'d> Fields<'d> {
     /// `node`'s members, refusing a node that is no object and any member
     /// not in `allowed`.
-    fn of(node: NodeRef<'d>, allowed: &[&str]) -> Result<Self, ValueWireError> {
+    fn of(
+        node: NodeRef<'d>,
+        allowed: &[&str],
+        bounds: &filament_exact::Bounds,
+    ) -> Result<Self, ValueWireError> {
         let Node::Object(members) = node.node() else {
             return Err(malformed("a deciding-element form is not an object"));
         };
-        let members: Vec<_> = members.collect();
-        if members.iter().any(|(name, _)| !allowed.contains(name)) {
-            return Err(malformed("a deciding-element form holds an unknown member"));
+        let mut accepted = Vec::new();
+        for (name, value) in members {
+            bounds.poll()?;
+            if !allowed.contains(&name) {
+                return Err(malformed("a deciding-element form holds an unknown member"));
+            }
+            accepted.push((name, value));
         }
-        Ok(Self { members })
+        Ok(Self { members: accepted })
     }
 
     fn get(&self, name: &str) -> Option<NodeRef<'d>> {
@@ -1428,23 +1453,25 @@ pub fn validate_element_shape(node: NodeRef<'_>, w: &WireLimits<'_>) -> Result<(
     }
     let mut work = vec![Check::Value(node)];
     while let Some(check) = work.pop() {
+        w.bounds.poll()?;
         match check {
             Check::Value(node) => match kind_of(node) {
                 Some("option") => {
-                    let fields = Fields::of(node, &["kind", "payload_type", "payload"])?;
+                    let fields = Fields::of(node, &["kind", "payload_type", "payload"], w.bounds)?;
                     if let Some(payload) = fields.get("payload") {
                         work.push(Check::Value(payload));
                     }
                     work.push(Check::Type(fields.require("payload_type")?));
                 }
                 Some("composite") => {
-                    let fields = Fields::of(node, &["kind", "declaration", "slots"])?;
+                    let fields = Fields::of(node, &["kind", "declaration", "slots"], w.bounds)?;
                     string_of(fields.require("declaration")?)?;
                     let Node::Array(slots) = fields.require("slots")?.node() else {
                         return Err(malformed("a composite's slots are not an array"));
                     };
                     for slot in slots {
-                        let slot = Fields::of(slot, &["slot", "value"])?;
+                        w.bounds.poll()?;
+                        let slot = Fields::of(slot, &["slot", "value"], w.bounds)?;
                         match (string_of(slot.require("slot")?)?, slot.get("value")) {
                             ("present", Some(value)) => work.push(Check::Value(value)),
                             ("absent" | "null", None) => {}
@@ -1453,11 +1480,14 @@ pub fn validate_element_shape(node: NodeRef<'_>, w: &WireLimits<'_>) -> Result<(
                     }
                 }
                 Some("collection") => {
-                    let fields = Fields::of(node, &["kind", "type", "elements"])?;
+                    let fields = Fields::of(node, &["kind", "type", "elements"], w.bounds)?;
                     let Node::Array(elements) = fields.require("elements")?.node() else {
                         return Err(malformed("a collection's elements are not an array"));
                     };
-                    work.extend(elements.map(Check::Value));
+                    for element in elements {
+                        w.bounds.poll()?;
+                        work.push(Check::Value(element));
+                    }
                     work.push(Check::Collection(fields.require("type")?));
                 }
                 _ => {
@@ -1466,11 +1496,11 @@ pub fn validate_element_shape(node: NodeRef<'_>, w: &WireLimits<'_>) -> Result<(
             },
             Check::Type(node) => match kind_of(node) {
                 Some("option") => {
-                    let fields = Fields::of(node, &["kind", "payload"])?;
+                    let fields = Fields::of(node, &["kind", "payload"], w.bounds)?;
                     work.push(Check::Type(fields.require("payload")?));
                 }
                 Some("collection") => {
-                    let fields = Fields::of(node, &["kind", "type"])?;
+                    let fields = Fields::of(node, &["kind", "type"], w.bounds)?;
                     work.push(Check::Collection(fields.require("type")?));
                 }
                 _ => {
@@ -1478,7 +1508,7 @@ pub fn validate_element_shape(node: NodeRef<'_>, w: &WireLimits<'_>) -> Result<(
                 }
             },
             Check::Collection(node) => {
-                let fields = Fields::of(node, &["collection", "element", "bound"])?;
+                let fields = Fields::of(node, &["collection", "element", "bound"], w.bounds)?;
                 let _: KindWire = fixed(fields.require("collection")?)?;
                 if let Some(bound) = fields.get("bound") {
                     fixed::<BoundWire>(bound)?.read()?;
@@ -1494,8 +1524,11 @@ pub fn validate_element_shape(node: NodeRef<'_>, w: &WireLimits<'_>) -> Result<(
 /// record's deciding element.
 #[ix_trace_rs::string_edge]
 /// Validate a Boolean deciding element without reconstructing it.
-pub fn validate_boolean_element_shape(node: NodeRef<'_>) -> Result<(), ValueWireError> {
-    let fields = Fields::of(node, &["kind", "value"])?;
+pub fn validate_boolean_element_shape(
+    node: NodeRef<'_>,
+    w: &WireLimits<'_>,
+) -> Result<(), ValueWireError> {
+    let fields = Fields::of(node, &["kind", "value"], w.bounds)?;
     if string_of(fields.require("kind")?)? != "boolean"
         || !matches!(fields.require("value")?.node(), Node::Bool(_))
     {
@@ -1557,10 +1590,11 @@ pub fn decode_element(
     let mut collections: Vec<CollectionType> = Vec::new();
     let underflow = || malformed("a deciding-element form lacks a part it needs");
     while let Some(step) = pending.pop() {
+        w.bounds.poll()?;
         match step {
             Decode::Value(node) => match kind_of(node) {
                 Some("option") => {
-                    let fields = Fields::of(node, &["kind", "payload_type", "payload"])?;
+                    let fields = Fields::of(node, &["kind", "payload_type", "payload"], w.bounds)?;
                     let payload = fields.get("payload");
                     pending.push(Decode::OptionValue {
                         present: payload.is_some(),
@@ -1571,7 +1605,7 @@ pub fn decode_element(
                     pending.push(Decode::Type(fields.require("payload_type")?));
                 }
                 Some("composite") => {
-                    let fields = Fields::of(node, &["kind", "declaration", "slots"])?;
+                    let fields = Fields::of(node, &["kind", "declaration", "slots"], w.bounds)?;
                     let declaration =
                         keys.composite(string_of(fields.require("declaration")?)?, "declaration")?;
                     let Node::Array(items) = fields.require("slots")?.node() else {
@@ -1580,7 +1614,8 @@ pub fn decode_element(
                     let mut kinds = Vec::new();
                     let mut present = Vec::new();
                     for slot in items {
-                        let slot_fields = Fields::of(slot, &["slot", "value"])?;
+                        w.bounds.poll()?;
+                        let slot_fields = Fields::of(slot, &["slot", "value"], w.bounds)?;
                         let value = slot_fields.get("value");
                         match (string_of(slot_fields.require("slot")?)?, value) {
                             ("present", Some(value)) => {
@@ -1600,37 +1635,47 @@ pub fn decode_element(
                         declaration,
                         slots: kinds,
                     });
-                    pending.extend(present.into_iter().rev().map(Decode::Value));
+                    for value in present.into_iter().rev() {
+                        w.bounds.poll()?;
+                        pending.push(Decode::Value(value));
+                    }
                 }
                 Some("collection") => {
-                    let fields = Fields::of(node, &["kind", "type", "elements"])?;
+                    let fields = Fields::of(node, &["kind", "type", "elements"], w.bounds)?;
                     let Node::Array(elements) = fields.require("elements")?.node() else {
                         return Err(malformed("a collection's elements are not an array"));
                     };
-                    let elements: Vec<_> = elements.collect();
+                    let mut admitted_elements = Vec::new();
+                    for element in elements {
+                        w.bounds.poll()?;
+                        admitted_elements.push(element);
+                    }
                     pending.push(Decode::CollectionValue {
-                        count: elements.len(),
+                        count: admitted_elements.len(),
                     });
-                    pending.extend(elements.into_iter().rev().map(Decode::Value));
+                    for element in admitted_elements.into_iter().rev() {
+                        w.bounds.poll()?;
+                        pending.push(Decode::Value(element));
+                    }
                     pending.push(Decode::Collection(fields.require("type")?));
                 }
                 _ => values.push(fixed::<ScalarWire>(node)?.read(keys)?),
             },
             Decode::Type(node) => match kind_of(node) {
                 Some("option") => {
-                    let fields = Fields::of(node, &["kind", "payload"])?;
+                    let fields = Fields::of(node, &["kind", "payload"], w.bounds)?;
                     pending.push(Decode::OptionType);
                     pending.push(Decode::Type(fields.require("payload")?));
                 }
                 Some("collection") => {
-                    let fields = Fields::of(node, &["kind", "type"])?;
+                    let fields = Fields::of(node, &["kind", "type"], w.bounds)?;
                     pending.push(Decode::WrapCollection);
                     pending.push(Decode::Collection(fields.require("type")?));
                 }
                 _ => types.push(fixed::<TypeLeafWire>(node)?.read(keys)?),
             },
             Decode::Collection(node) => {
-                let fields = Fields::of(node, &["collection", "element", "bound"])?;
+                let fields = Fields::of(node, &["collection", "element", "bound"], w.bounds)?;
                 let kind = fixed::<KindWire>(fields.require("collection")?)?.read();
                 let bound = fields
                     .get("bound")
@@ -1689,22 +1734,28 @@ pub fn decode_element(
                 });
             }
             Decode::CompositeValue { declaration, slots } => {
-                let present = slots
-                    .iter()
-                    .filter(|slot| matches!(slot, SlotKind::Present))
-                    .count();
+                let mut present = 0_usize;
+                for slot in &slots {
+                    w.bounds.poll()?;
+                    if matches!(slot, SlotKind::Present) {
+                        present += 1;
+                    }
+                }
                 let mut decoded = values
                     .split_off(values.len().checked_sub(present).ok_or_else(underflow)?)
                     .into_iter();
-                let slots = slots
-                    .into_iter()
-                    .map(|slot| match slot {
+                let mut fields = Vec::with_capacity(slots.len());
+                for slot in slots {
+                    w.bounds.poll()?;
+                    let field = match slot {
                         SlotKind::Present => decoded.next().map(FieldValue::Present),
                         SlotKind::Absent => Some(FieldValue::Absent),
                         SlotKind::Null => Some(FieldValue::Null),
-                    })
-                    .collect::<Option<Box<[_]>>>()
+                    }
                     .ok_or_else(underflow)?;
+                    fields.push(field);
+                }
+                let slots = fields.into_boxed_slice();
                 values.push(keys.shaped(declaration, slots)?);
             }
             Decode::CollectionValue { count } => {
@@ -1714,15 +1765,18 @@ pub fn decode_element(
                 // Each element is admitted by conformance (FR-359 item 5);
                 // forming checks the bound, and a collapsed duplicate means
                 // the document listed one twice.
-                if !all_fit(elements.iter().map(|element| {
-                    admitted(
-                        keys.types(),
-                        collection_type.element(),
-                        element,
-                        "elements",
-                        w,
-                    )
-                }))? {
+                if !all_fit(
+                    elements.iter().map(|element| {
+                        admitted(
+                            keys.types(),
+                            collection_type.element(),
+                            element,
+                            "elements",
+                            w,
+                        )
+                    }),
+                    || w.bounds.poll().map_err(ValueWireError::from),
+                )? {
                     return Err(ValueWireError::Value("elements"));
                 }
                 match completed(
@@ -1766,18 +1820,18 @@ mod membership_tests {
             })
         };
         assert!(matches!(
-            all_fit([Ok(true), storage()].into_iter()),
+            all_fit([Ok(true), storage()].into_iter(), || Ok(())),
             Err(ValueWireError::Storage {
                 member: "slots",
                 ..
             })
         ));
         assert!(matches!(
-            all_fit([Ok(false), storage()].into_iter()),
+            all_fit([Ok(false), storage()].into_iter(), || Ok(())),
             Ok(false)
         ));
         assert!(matches!(
-            all_fit([Ok(true), Ok(true)].into_iter()),
+            all_fit([Ok(true), Ok(true)].into_iter(), || Ok(())),
             Ok(true)
         ));
     }

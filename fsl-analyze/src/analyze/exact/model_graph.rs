@@ -264,7 +264,6 @@ pub(super) fn build(
     question: Question<'_>,
     reading: &mut dyn Reading,
     scope: &mut Scope<'_, '_>,
-    cancel: &Cancel,
 ) -> Result<Graph, Built> {
     poll_item(scope.item)?;
     let initials = system.try_initial(scope.exec).map_err(|stop| {

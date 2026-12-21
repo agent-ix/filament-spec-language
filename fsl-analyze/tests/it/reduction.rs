@@ -1492,7 +1492,7 @@ fn position_counting_forms_refuse_partial_order_reduction() {
     for (world, atoms) in [(&bounded, zero()), (&interval, both())] {
         let outcome = run(world, Some(0), atoms, symmetry(&[&["a", "b", "c"]]));
         assert!(
-            !matches!(outcome, ModelCheckOutcome::Reduction { .. }),
+            matches!(outcome, ModelCheckOutcome::HoldsReduced { .. }),
             "{outcome:?}"
         );
     }

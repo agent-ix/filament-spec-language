@@ -151,6 +151,7 @@ pub fn package_input_from_sources<'a>(
     let mut documents = Vec::new();
     let parser_context = ParserContext::new();
     for (selected_identity, source) in sources {
+        bounds.poll().map_err(ReadFailure::Stopped)?;
         let parsed = parser_context
             .parse_source_with_defaults(source.clone())
             .map_err(|diagnostic| refusal(format!("{diagnostic}")))?;
@@ -173,6 +174,7 @@ pub fn package_input_from_sources<'a>(
     }
     let mut packages = ModelPackageInput::new();
     for (identity, compiled) in documents {
+        bounds.poll().map_err(ReadFailure::Stopped)?;
         let parsed = super::package_input([compiled.bytes()], bounds, storage)?;
         let document = parsed
             .get(compiled.identity())
@@ -346,6 +348,7 @@ pub fn compile_model_unit_with_causes(
     let mut has_persistence_interface = false;
     let mut index = cursor;
     while index < tokens.len() {
+        bounds.poll().map_err(CompileFailure::Stopped)?;
         let declaration_start = index;
         let is_abstract = tokens[index].text == "abstract";
         if is_abstract {
@@ -975,6 +978,7 @@ pub fn compile_model_unit_with_causes(
         }
     }
     for end in connection_ends {
+        bounds.poll().map_err(CompileFailure::Stopped)?;
         systems::validate_connection_end(
             parsed,
             &identity,
@@ -988,6 +992,7 @@ pub fn compile_model_unit_with_causes(
         )?;
     }
     for (target, span) in references {
+        bounds.poll().map_err(CompileFailure::Stopped)?;
         if !object_names.contains(&target) {
             return Err(vec![diagnostic(
                 parsed,
@@ -1000,6 +1005,7 @@ pub fn compile_model_unit_with_causes(
         }
     }
     for (supertype, span) in supertype_references {
+        bounds.poll().map_err(CompileFailure::Stopped)?;
         if !declaration_names.contains(&supertype) {
             return Err(vec![diagnostic(
                 parsed,
@@ -1013,8 +1019,10 @@ pub fn compile_model_unit_with_causes(
     }
     link_inheritance(&mut types, &object_links, &identity, parsed)?;
     for population in &populations {
+        bounds.poll().map_err(CompileFailure::Stopped)?;
         if let Some(members) = population["members"].as_array() {
             for member in members {
+                bounds.poll().map_err(CompileFailure::Stopped)?;
                 let Some(member_identity) = member.as_str() else {
                     continue;
                 };
@@ -1040,6 +1048,7 @@ pub fn compile_model_unit_with_causes(
     }
     has_value_type |= !inline_integers.is_empty();
     for (name, span) in inline_integers {
+        bounds.poll().map_err(CompileFailure::Stopped)?;
         let node = format!("ix://{identity}/{name}");
         if population_names.contains(&node) || !declaration_names.insert(name.clone()) {
             return Err(vec![diagnostic(
@@ -1207,6 +1216,7 @@ pub fn compile_model_unit_with_causes(
         })
         .collect::<Vec<_>>();
     for wire in &mut types {
+        bounds.poll().map_err(CompileFailure::Stopped)?;
         let empty = wire["identityFields"]
             .as_array()
             .is_some_and(|fields| fields.is_empty());

@@ -646,11 +646,12 @@ fn evaluate_values<I: ValueInvariant>(
 ) -> Result<ValueInvariantEvaluation, ValueInvariantEvaluationFailure> {
     let mut tasks: Vec<(&I, Pending<'_>)> = Vec::new();
     for value in values {
-        for invariant in invariants
-            .iter()
-            .filter(|candidate| candidate.applies_to(&value.slot))
-        {
-            tasks.push((invariant, value.checked_copy(ctx)?));
+        ctx.bounds().poll()?;
+        for invariant in invariants {
+            ctx.bounds().poll()?;
+            if invariant.applies_to(&value.slot) {
+                tasks.push((invariant, value.checked_copy(ctx)?));
+            }
         }
     }
     for index in 1..tasks.len() {
