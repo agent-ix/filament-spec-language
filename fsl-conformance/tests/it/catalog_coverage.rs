@@ -674,30 +674,27 @@ fn replace_package(
 fn inputs_for(
     source: &str,
     declared: &BTreeMap<String, BTreeSet<Vec<u8>>>,
-) -> Vec<ModelPackageInput> {
+) -> Result<Vec<ModelPackageInput>, ReadFailure> {
     let fixture = FixtureContext::new();
-    declared
+    let mut inputs = vec![model_pool().clone()];
+    for (identity, documents) in declared
         .iter()
         .filter(|(identity, _)| source.contains(&format!("\"{identity}\"")))
-        .fold(
-            vec![model_pool().clone()],
-            |inputs, (identity, documents)| {
-                inputs
-                    .iter()
-                    .flat_map(|input| {
-                        documents.iter().map(|document| {
-                            let replacement = fsl_model_intake::package_input(
-                                [document.as_slice()],
-                                fixture.bounds(),
-                                fixture.storage(),
-                            )
-                            .expect("the selected package parses");
-                            replace_package(input, identity, replacement)
-                        })
-                    })
-                    .collect()
-            },
-        )
+    {
+        let mut replacements = Vec::new();
+        for input in &inputs {
+            for document in documents {
+                let replacement = fsl_model_intake::package_input(
+                    [document.as_slice()],
+                    fixture.bounds(),
+                    fixture.storage(),
+                )?;
+                replacements.push(replace_package(input, identity, replacement));
+            }
+        }
+        inputs = replacements;
+    }
+    Ok(inputs)
 }
 
 /// The domain packages a case or probe may select by identity alone: the
@@ -2036,42 +2033,46 @@ fn without_source(universe: &BTreeSet<String>) -> BTreeSet<String> {
 /// or library dependency exists only as Rust values, a source admitted only
 /// when its request supplies clocks, libraries or extension definitions, and a
 /// source the front end or the reader refuses.
-fn corpus_packages() -> &'static [(String, Value)] {
-    static CORPUS: std::sync::OnceLock<Vec<(String, Value)>> = std::sync::OnceLock::new();
-    CORPUS.get_or_init(|| {
-        let root = repository_root();
-        let documents: Vec<Vec<u8>> = checked_in_files(&[""], "json")
-            .iter()
-            .map(|path| std::fs::read(path).expect("a checked-in document reads"))
-            .collect();
-        let declared = declared_packages(documents.iter().map(Vec::as_slice))
-            .expect("domain-package inventory completes within the fixture bounds");
-        let mut admitted = Vec::new();
-        for file in checked_in_files(&[""], "native") {
-            let source = std::fs::read_to_string(&file).expect("a checked-in source reads");
-            let name = file
-                .strip_prefix(&root)
-                .expect("a swept source is under the root")
-                .display()
-                .to_string();
-            for inputs in inputs_for(&source, &declared) {
-                let outcome =
-                    std::panic::catch_unwind(|| try_compile_and_read(&name, &source, &inputs));
-                match outcome {
-                    Ok(Ok(package)) => admitted.push((name.clone(), package)),
-                    Ok(Err(Refusal {
-                        stage,
-                        stop: Some(stop),
-                        ..
-                    })) => {
-                        panic!("catalog source {name} stopped at {stage}: {stop:?}")
+fn corpus_packages() -> Result<&'static [(String, Value)], &'static ReadFailure> {
+    static CORPUS: std::sync::OnceLock<Result<Vec<(String, Value)>, ReadFailure>> =
+        std::sync::OnceLock::new();
+    CORPUS
+        .get_or_init(|| {
+            let root = repository_root();
+            let documents: Vec<Vec<u8>> = checked_in_files(&[""], "json")
+                .iter()
+                .map(|path| std::fs::read(path).expect("a checked-in document reads"))
+                .collect();
+            let declared = declared_packages(documents.iter().map(Vec::as_slice))
+                .expect("domain-package inventory completes within the fixture bounds");
+            let mut admitted = Vec::new();
+            for file in checked_in_files(&[""], "native") {
+                let source = std::fs::read_to_string(&file).expect("a checked-in source reads");
+                let name = file
+                    .strip_prefix(&root)
+                    .expect("a swept source is under the root")
+                    .display()
+                    .to_string();
+                for inputs in inputs_for(&source, &declared)? {
+                    let outcome =
+                        std::panic::catch_unwind(|| try_compile_and_read(&name, &source, &inputs));
+                    match outcome {
+                        Ok(Ok(package)) => admitted.push((name.clone(), package)),
+                        Ok(Err(Refusal {
+                            stage,
+                            stop: Some(stop),
+                            ..
+                        })) => {
+                            panic!("catalog source {name} stopped at {stage}: {stop:?}")
+                        }
+                        Ok(Err(_)) | Err(_) => {}
                     }
-                    Ok(Err(_)) | Err(_) => {}
                 }
             }
-        }
-        admitted
-    })
+            Ok(admitted)
+        })
+        .as_ref()
+        .map(Vec::as_slice)
 }
 
 /// A wrong expected operation is rejected after compiling real source.
@@ -2258,8 +2259,8 @@ fn a_probe_has_a_source_exactly_when_it_is_judged() {
 /// is one of the cases.
 #[test]
 #[trace("FSpec-FR-322")]
-fn no_source_emits_a_listed_id() {
-    let hits: Vec<_> = corpus_packages()
+fn no_source_emits_a_listed_id() -> Result<(), &'static ReadFailure> {
+    let hits: Vec<_> = corpus_packages()?
         .iter()
         .flat_map(|(name, package)| {
             let operations = emitted_operations(package);
@@ -2275,15 +2276,16 @@ fn no_source_emits_a_listed_id() {
         "listed ids that checked-in sources now emit; remove them and add cases: {hits:#?}"
     );
     assert!(
-        corpus_packages().len() > 100,
+        corpus_packages()?.len() > 100,
         "the corpus sweep admitted too few sources to guard anything"
     );
     assert!(
-        corpus_packages()
+        corpus_packages()?
             .iter()
             .any(|(name, _)| name == "fsl-replay/tests/fixtures/ieee_float/to_rational.native"),
         "the corpus sweep reaches sources outside the case, corpus and example directories"
     );
+    Ok(())
 }
 
 /// FR-350-AC-24, FR-350-AC-25: every published catalog operation and node form
