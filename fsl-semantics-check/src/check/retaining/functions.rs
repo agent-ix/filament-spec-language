@@ -281,6 +281,13 @@ pub(in crate::check) fn check(
                 return Err(refusals);
             }
             Err(StageFailure::Cancelled(_)) => return Err(refusals),
+            Err(StageFailure::Stopped(stop)) => {
+                refusals.push(SemanticCheckRefusal {
+                    location: location.clone(),
+                    cause: Box::new(CheckCause::Stopped(stop)),
+                });
+                return Err(refusals);
+            }
             Err(StageFailure::Fault(fault)) => {
                 refusals.push(SemanticCheckRefusal {
                     location: location.clone(),

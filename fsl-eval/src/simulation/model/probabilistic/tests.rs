@@ -6,7 +6,7 @@
 use std::collections::{BTreeSet, VecDeque};
 
 use filament_eval::StorageLimits;
-use filament_exact::{Bounds, Cancel, Integer, Rational, Value};
+use filament_exact::{Bounds, Cancel, CancelCause, Integer, Rational, Stop, Value};
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::trace;
@@ -2199,6 +2199,59 @@ fn a_hand_built_wire_package_with_a_negative_reward_is_refused_naming_its_argume
     assert_eq!(
         fields.get("arguments").map(String::as_str),
         Some("n = 1, m = 0")
+    );
+}
+
+/// FR-277-AC-4: contract-operation key construction returns the exact raw
+/// caller Stop instead of turning it into an internal fault.
+#[trace("FR-277-AC-4")]
+#[test]
+fn contract_operation_preserves_a_raw_cancellation_stop() {
+    let source = world::refund();
+    let world = World::new(&source);
+    let system = world.system();
+    let (declaring, name, _) = system
+        .operations()
+        .into_iter()
+        .next()
+        .expect("the fixture declares an operation");
+    let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Requested);
+    let bounds = test_bounds(cancel);
+    let context = test_context(&bounds);
+
+    let failure = system
+        .input()
+        .contract_operation(&declaring, name, &bounds, context.builder())
+        .expect_err("a cancelled identifier read is stopped");
+    assert_eq!(
+        failure,
+        AdmissionFailure::Stopped(Stop::Cancelled {
+            cause: CancelCause::Requested,
+        })
+    );
+}
+
+/// FR-277-AC-4: reward admission keeps the original evaluator Stop intact.
+#[trace("FR-277-AC-4")]
+#[test]
+fn reward_check_preserves_a_raw_cancellation_stop() {
+    let source = world::refund();
+    let world = World::new(&source);
+    let system = world.system();
+    let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Deadline);
+    let bounds = test_bounds(cancel);
+    let mut context = test_context(&bounds);
+
+    let failure = system
+        .check_rewards(&mut context)
+        .expect_err("a cancelled reward evaluation is stopped");
+    assert_eq!(
+        failure,
+        AdmissionFailure::Stopped(Stop::Cancelled {
+            cause: CancelCause::Deadline,
+        })
     );
 }
 

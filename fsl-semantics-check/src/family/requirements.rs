@@ -1092,9 +1092,9 @@ mod tests {
                     ClassifyFailure::Fault(fault) => {
                         fsl_foundation::diagnostic::StageFailure::Refused(fault)
                     }
-                    ClassifyFailure::Stopped(_) => fsl_foundation::diagnostic::StageFailure::Refused(
-                        InternalFault::new(STAGE, "classification-stopped"),
-                    ),
+                    ClassifyFailure::Stopped(stop) => {
+                        fsl_foundation::diagnostic::StageFailure::Stopped(stop)
+                    }
                 })?;
             Ok(fsl_foundation::diagnostic::Staged::new(CheckedClaim {
                 requirements: Requirements::new(Capability::ValueValidity, extent),

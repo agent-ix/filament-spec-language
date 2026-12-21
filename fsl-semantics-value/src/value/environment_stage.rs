@@ -86,9 +86,7 @@ pub fn stage_failure(error: EnvironmentError) -> StageFailure<EnvironmentStageCa
             StageFailure::Limit(stage_limit(limit))
         }
         EnvironmentError::Stopped(Stop::Cancelled { cause }) => StageFailure::Cancelled(cause),
-        EnvironmentError::Stopped(stop) => {
-            StageFailure::Refused(EnvironmentStageCause::Stopped(stop))
-        }
+        EnvironmentError::Stopped(stop) => StageFailure::Stopped(stop),
     }
 }
 

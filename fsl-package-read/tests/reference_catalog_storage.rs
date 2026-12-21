@@ -125,9 +125,20 @@ fn catalog_admission_is_bounded_by_the_bytes_it_holds() {
     drop(catalog);
 
     let short = StorageBudget::new(StorageClass::Retained, bytes - 1);
+    let failure = match ReferenceCatalog::from_checked_call(&package, &models, &bounds, &short) {
+        Err(failure) => failure,
+        Ok(_) => panic!("a bound one byte below the held bytes denies"),
+    };
     assert!(
-        ReferenceCatalog::from_checked_call(&package, &models, &bounds, &short).is_err(),
-        "a bound one byte below the held bytes denies"
+        matches!(
+            &failure,
+            fsl_package_read::reference_catalog::ReferenceCatalogError::Denied(
+                filament_exact::Stop::Physical(
+                    filament_exact::PhysicalStop::WorkspaceLimit { bound, .. }
+                )
+            ) if *bound == bytes - 1
+        ),
+        "the catalog returns the original storage-bound Stop: {failure:?}"
     );
     assert_eq!(short.live(), 0, "a denied catalog retains nothing");
 }
