@@ -707,6 +707,7 @@ fn check_units_named(
         fsl_replay_base::test_support::fixture_storage(),
     )
     .unwrap();
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
     let selections: Vec<_> = units
         .iter()
         .map(|(_, unit)| unit.selections().models.as_slice())
@@ -715,8 +716,8 @@ fn check_units_named(
         &selections,
         &inputs,
         ModelNormalizationLimits::default(),
-        fsl_replay_base::test_support::fixture_bounds(),
-        fsl_replay_base::test_support::fixture_storage(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("empty selected models admit");
     let mut declarations = PackageDeclarations::assemble_units(
@@ -725,8 +726,8 @@ fn check_units_named(
         selected,
         Vec::new(),
         fsl_semantics::check::AssemblyLimits::default(),
-        fsl_replay_base::test_support::fixture_bounds(),
-        fsl_replay_base::test_support::fixture_storage(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the package assembles");
     let _pending = declarations

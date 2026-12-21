@@ -132,7 +132,7 @@ fn native_clause_catalog(
         Pending::Read(fsl_package_read::BareClauseRefusal::Selection(selection)) => {
             match selection.stop() {
                 Some(stop) => stopped(stop),
-                None => CatalogCode::new("invalid_package", "invalid-value"),
+                None => CatalogCode::new(Code::InvalidPackage.as_str(), "invalid-value"),
             }
         }
         Pending::Build(
