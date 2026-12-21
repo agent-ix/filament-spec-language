@@ -1681,12 +1681,6 @@ impl<'a> AnalyzeReadContext<'a> {
                     fsl_replay::value_check::PackageSelection::Selection(
                         fsl_replay::value_check::ValueCheckSelection::Stopped(stop),
                     ) => AnalyzeReadError::Stopped(stop),
-                    fsl_replay::value_check::PackageSelection::Unread(ref failure) => {
-                        match failure.stop() {
-                            Some(stop) => AnalyzeReadError::Stopped(stop.clone()),
-                            None => AnalyzeReadError::PackageTarget(Box::new(error)),
-                        }
-                    }
                     refusal => AnalyzeReadError::PackageTarget(Box::new(refusal)),
                 })?
             }

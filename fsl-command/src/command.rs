@@ -1886,10 +1886,14 @@ fn recording_read_code(error: &AnalyzeReadError) -> Code {
             fsl_replay::value_check::PackageSelection::Selection(
                 fsl_replay::value_check::ValueCheckSelection::MissingNode,
             )
-            | fsl_replay::value_check::PackageSelection::Unread(_)
             | fsl_replay::value_check::PackageSelection::UnresolvedRequirementHolder => {
                 Code::UnsupportedConstruct
             }
+            fsl_replay::value_check::PackageSelection::Unread(failure) => failure
+                .stop()
+                .map_or(Code::UnsupportedConstruct, |stop| {
+                    fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).0
+                }),
         },
         Read::Json(_) | Read::Context(_) | Read::Item(_) | Read::Identity(_) => Code::InvalidResult,
     }
@@ -2005,6 +2009,13 @@ fn recording_read_cause(error: &AnalyzeReadError) -> Option<&'static str> {
             ) = error.as_ref() =>
         {
             Some(fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).1)
+        }
+        Read::PackageTarget(error)
+            if let fsl_replay::value_check::PackageSelection::Unread(failure) = error.as_ref() =>
+        {
+            failure.stop().map_or(Some("not-yet-implemented"), |stop| {
+                Some(fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).1)
+            })
         }
         Read::SourceTarget(_) | Read::PackageTarget(_) => match recording_read_code(error) {
             Code::RuntimeInvariant => Some("established-invariant-broken"),
