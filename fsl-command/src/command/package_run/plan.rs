@@ -124,6 +124,7 @@ pub(super) fn prepare(
         definition_catalog: core.definition_catalog,
         packages: core.packages,
         model_limits: stage.model,
+        read_limits: stage.imports,
         emit_output_bytes: super::super::overrides::stated_emit(overrides)
             .unwrap_or_else(|| fsl_replay::spine::PackageEmissionLimits::default().output_bytes),
         work: super::Work::Plan(Box::new(Work {

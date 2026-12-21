@@ -9,7 +9,7 @@ use crate::probability_forgery_support::check;
 use base64::Engine as _;
 use filament_exact::{Cancel, Rational};
 use fsl_analyze::analyze::{
-    analyze_items, claim_binding, claim_identity, exact_probabilistic_item, AnalyzeRecord, Engines,
+    analyze_items, claim_identity, exact_probabilistic_item, AnalyzeRecord, Engines,
 };
 use fsl_replay::{
     ExactOrBounds, ExactProbabilityCertificateCheck, IncompleteCause, ModelCheckLimits,
@@ -490,16 +490,13 @@ fn qsl4498_long_run_exact_entries_keep_both_roots_in_both_modes() {
                 let (basis, _) = proved(&record);
                 assert_entries(basis, &values, &aggregate, true);
                 let root = crate::route::TestRoot::new();
-                let exec = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(
-                    root.exec(), fsl_replay::ExactProbLimits::default().max_state_edge_visits,
-                );
+                let mut exec = root.exec();
                 let system = fsl_eval::simulation::model::ModelSystem::new(
                     world.subject().simulation,
-                    &mut exec.ctx_mut(),
+                    &mut exec,
                 )
                 .expect("the initial binding is independently admitted");
-                let binding = claim_binding(&system, world.claim(name), &exec)
-                    .unwrap_or_else(|_| panic!("one binding"))
+                let binding = crate::prob_world::fixture_claim_binding(&system, world.claim(name))
                     .expect("the claim has its authored over binding")
                     .reference;
                 let ProofBasis::ExactValue { entries, .. } = basis else {

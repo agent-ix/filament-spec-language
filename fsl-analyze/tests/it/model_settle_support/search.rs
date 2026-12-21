@@ -99,7 +99,7 @@ pub(crate) fn assert_protocol<'a>(
                 limits: Default::default(),
                 ignore_memory_constraints: false,
             },
-            &filament_exact::Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the derived item checks")
     });

@@ -8,6 +8,7 @@ use super::{
     ProtocolRefinementView, ProtocolStepView, StateIndex, StepKind, StepViewRefusal, CANCELLED,
     LIMIT, PICK,
 };
+use crate::route::TestRoot;
 use filament_contract_model::CheckedNodeId;
 use fsl_analyze::protocol_analysis::{
     ProtocolRefinementGraph, RefinementLabel, RefinementPathError,
@@ -41,6 +42,7 @@ fn graph(fixture: &Fixture, show_pick: bool, limit: usize) -> Box<ProtocolRefine
         &fixture.subject(),
         &visible(fixture, show_pick),
         limit,
+        &mut TestRoot::new().exec(),
     )
     .expect("the complete graph fits");
     let ProtocolRefinementView::Steps(found) = result else {
@@ -126,7 +128,7 @@ fn compare_with_successors(
         &mut crate::route::TestRoot::new().exec(),
     )
     .unwrap();
-    let owner = protocol_new(model, &subject).unwrap();
+    let owner = protocol_new(model, &subject, &mut TestRoot::new().exec()).unwrap();
     assert_eq!(
         graph.assumptions(),
         protocol_assumption_fairness(&owner).unwrap().as_slice()
@@ -144,7 +146,7 @@ fn projected_limits_count_distinct_classes_and_keep_parallel_successors() {
         ));
         assert!(matches!(
             protocol_refinement_view(&fixture.admitted, &clause(&fixture.admitted),
-                &fixture.subject(), &visible(&fixture, false), states - 1),
+                &fixture.subject(), &visible(&fixture, false), states - 1, &mut TestRoot::new().exec()),
             Err(StepViewRefusal::StateLimit { max_states }) if max_states == states - 1
         ));
         for show_pick in [false, true] {
@@ -188,12 +190,12 @@ fn projection_preserves_the_litmus_memory_states_and_steps() {
         let subject = case.subject(&selection);
         let id = clause(&package);
         let ProtocolStepView::Steps(exact) =
-            protocol_step_view(&package, &id, &subject, LIMIT).unwrap()
+            protocol_step_view(&package, &id, &subject, LIMIT, &mut TestRoot::new().exec()).unwrap()
         else {
             panic!("supported litmus");
         };
         let ProtocolRefinementView::Steps(projected) =
-            protocol_refinement_view(&package, &id, &subject, &[], exact.states).unwrap()
+            protocol_refinement_view(&package, &id, &subject, &[], exact.states, &mut TestRoot::new().exec()).unwrap()
         else {
             panic!("supported projection");
         };
@@ -242,7 +244,7 @@ fn a_second_hidden_round_lifts_to_fresh_concrete_occurrences() {
     let graph = graph(&fixture, false, 11);
     let (stem, cycle) = walk(&graph);
     let count = stem.len() + cycle.len();
-    let run = graph.lift(&stem, &cycle, count).unwrap();
+    let run = graph.lift(&stem, &cycle, count, &mut TestRoot::new().exec()).unwrap();
     assert_eq!(run.split, stem.len());
     assert_eq!(run.transitions.len(), count);
     for (at, ordinal) in [(2, 0), (4, 1)] {
@@ -292,7 +294,7 @@ fn a_second_hidden_round_lifts_to_fresh_concrete_occurrences() {
             .loop_state_key(&state, &crate::route::TestRoot::new().exec())
             .unwrap()
     );
-    graph.replay(&stem, &cycle, &run, count).unwrap();
+    graph.replay(&stem, &cycle, &run, count, &mut TestRoot::new().exec()).unwrap();
 }
 
 #[trace("TC-1422", "FR-578-AC-10")]
@@ -302,8 +304,8 @@ fn replay_requires_the_enabled_occurrence_and_its_send_record() {
     let graph = graph(&fixture, false, 11);
     let (stem, cycle) = walk(&graph);
     let count = stem.len() + cycle.len();
-    let run = graph.lift(&stem, &cycle, count).unwrap();
-    graph.replay(&stem, &cycle, &run, count).unwrap();
+    let run = graph.lift(&stem, &cycle, count, &mut TestRoot::new().exec()).unwrap();
+    graph.replay(&stem, &cycle, &run, count, &mut TestRoot::new().exec()).unwrap();
     let send = &run.transitions[run.split];
     assert_eq!(send.message().unwrap().ordinal(), 1);
     assert!(send.send_record().is_some());
@@ -312,7 +314,7 @@ fn replay_requires_the_enabled_occurrence_and_its_send_record() {
     assert_eq!(stripped.transitions[run.split], *send);
     assert!(stripped.transitions[run.split].send_record().is_none());
     assert!(matches!(
-        graph.replay(&stem, &cycle, &stripped, count),
+        graph.replay(&stem, &cycle, &stripped, count, &mut TestRoot::new().exec()),
         Err(RefinementPathError::InvalidPath)
     ));
 
@@ -320,11 +322,11 @@ fn replay_requires_the_enabled_occurrence_and_its_send_record() {
         let mut stale = run.clone();
         stale.transitions[at] = run.transitions[at - cycle.len()].clone();
         assert!(matches!(
-            graph.replay(&stem, &cycle, &stale, count),
+            graph.replay(&stem, &cycle, &stale, count, &mut TestRoot::new().exec()),
             Err(RefinementPathError::InvalidPath)
         ));
     }
-    graph.replay(&stem, &cycle, &run, count).unwrap();
+    graph.replay(&stem, &cycle, &run, count, &mut TestRoot::new().exec()).unwrap();
 }
 
 #[trace("TC-1422", "FR-578-AC-10")]
@@ -334,26 +336,26 @@ fn path_limits_cover_the_whole_walk_and_the_supplied_run() {
     let graph = graph(&fixture, false, 11);
     let (stem, cycle) = walk(&graph);
     let count = stem.len() + cycle.len();
-    let run = graph.lift(&stem, &cycle, count).unwrap();
-    graph.replay(&stem, &cycle, &run, count).unwrap();
-    assert!(matches!(graph.lift(&stem, &cycle, count - 1),
+    let run = graph.lift(&stem, &cycle, count, &mut TestRoot::new().exec()).unwrap();
+    graph.replay(&stem, &cycle, &run, count, &mut TestRoot::new().exec()).unwrap();
+    assert!(matches!(graph.lift(&stem, &cycle, count - 1, &mut TestRoot::new().exec()),
         Err(RefinementPathError::StepLimit { max_steps }) if max_steps == count - 1));
-    assert!(matches!(graph.replay(&stem, &cycle, &run, count - 1),
+    assert!(matches!(graph.replay(&stem, &cycle, &run, count - 1, &mut TestRoot::new().exec()),
         Err(RefinementPathError::StepLimit { max_steps }) if max_steps == count - 1));
     let mut altered = run.clone();
     altered.transitions.push(run.transitions[run.split].clone());
-    assert!(matches!(graph.replay(&stem, &cycle, &altered, count),
+    assert!(matches!(graph.replay(&stem, &cycle, &altered, count, &mut TestRoot::new().exec()),
         Err(RefinementPathError::StepLimit { max_steps }) if max_steps == count));
     altered.transitions.truncate(count - 1);
     assert!(matches!(
-        graph.replay(&stem, &cycle, &altered, count),
+        graph.replay(&stem, &cycle, &altered, count, &mut TestRoot::new().exec()),
         Err(RefinementPathError::InvalidPath)
     ));
     for split in [run.split - 1, count + 1] {
         let mut altered = run.clone();
         altered.split = split;
         assert!(matches!(
-            graph.replay(&stem, &cycle, &altered, count),
+            graph.replay(&stem, &cycle, &altered, count, &mut TestRoot::new().exec()),
             Err(RefinementPathError::InvalidPath)
         ));
     }
@@ -365,14 +367,14 @@ fn lifting_and_replay_refuse_invalid_walks_and_visible_cycles() {
     let fixture = spinning();
     let hidden = graph(&fixture, false, 11);
     let (stem, cycle) = walk(&hidden);
-    let run = hidden.lift(&stem, &cycle, LIMIT).unwrap();
+    let run = hidden.lift(&stem, &cycle, LIMIT, &mut TestRoot::new().exec()).unwrap();
     let invalid = |graph: &ProtocolRefinementGraph<'_>, stem: &[usize], cycle: &[usize]| {
         assert!(matches!(
-            graph.lift(stem, cycle, LIMIT),
+            graph.lift(stem, cycle, LIMIT, &mut TestRoot::new().exec()),
             Err(RefinementPathError::InvalidPath)
         ));
         assert!(matches!(
-            graph.replay(stem, cycle, &run, LIMIT),
+            graph.replay(stem, cycle, &run, LIMIT, &mut TestRoot::new().exec()),
             Err(RefinementPathError::InvalidPath)
         ));
     };
@@ -402,6 +404,7 @@ fn order_only(fixture: &Fixture) -> Box<ProtocolRefinementGraph<'_>> {
         &fixture.subject(),
         &[fixture.named("Order")],
         LIMIT,
+        &mut TestRoot::new().exec(),
     )
     .unwrap() else {
         panic!("the worked protocol is supported")
@@ -460,7 +463,7 @@ fn observing_only_order_preserves_shared_divergence_and_separates_narrow() {
 
     let (stem, cycle) = walk(&graph);
     let count = stem.len() + cycle.len();
-    let run = graph.lift(&stem, &cycle, count).unwrap();
+    let run = graph.lift(&stem, &cycle, count, &mut TestRoot::new().exec()).unwrap();
     assert_eq!(run.split, stem.len());
     assert!(run.transitions[0].node().unwrap().ends_with("/Placed"));
     assert!(run.transitions[1].node().unwrap().ends_with("/Got"));
@@ -487,6 +490,6 @@ fn observing_only_order_preserves_shared_divergence_and_separates_narrow() {
         for &at in stem[2..].iter().chain(&cycle) {
             assert_eq!(edges[at].label, RefinementLabel::Internal);
         }
-        view.replay(&stem, &cycle, &run, count).unwrap();
+        view.replay(&stem, &cycle, &run, count, &mut TestRoot::new().exec()).unwrap();
     }
 }

@@ -41,8 +41,20 @@ pub(super) fn prepare(
             "model_based_test cannot be combined with another run selection",
         ));
     }
-    let selection = super::super::model_based_test::decode(member)?;
     let stage = overrides.spine_limits();
+    let bounds = super::route_bounds(
+        overrides.accounting_over(fsl_replay_base::limits::default_value_limits()),
+        cancel,
+    );
+    let route =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let selection = super::super::model_based_test::decode(member, route.bounds(), route.builder())
+        .map_err(|error| match error {
+            super::super::model_based_test::DecodeError::Request(cause) => cause,
+            super::super::model_based_test::DecodeError::Stop(stop) => {
+                super::route_stop(&route, stop)
+            }
+        })?;
     let (admitted, budget, intake) = admit_core_cached(
         directory,
         request,
@@ -73,8 +85,8 @@ pub(super) fn prepare(
         definition_catalog: admitted.definition_catalog,
         packages: admitted.packages,
         model_limits: stage.model,
-        emit_output_bytes: super::super::overrides::stated_emit(overrides)
-            .unwrap_or_else(|| fsl_replay::spine::PackageEmissionLimits::default().output_bytes),
+        read_limits: stage.imports,
+        emit_output_bytes: stage.emit.output_bytes,
         work: super::Work::ModelTest(Box::new(Work {
             selection,
             directory: directory.to_owned(),
@@ -112,7 +124,9 @@ pub(super) fn execute(
         &mut budget,
     )
     .map_err(|cause| {
-        super::super::analyze::package_input_refusal(cause, bare.package().name(), &route)
+        super::super::analyze::package_input_refusal(cause, bare.package().name(), |stop| {
+            super::route_stop(&route, stop)
+        })
     })?;
     let model = model.with_reference_budget(
         std::sync::Arc::new(std::sync::Mutex::new(budget)),
@@ -294,20 +308,16 @@ pub(super) fn execute(
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     model
         .prepare_model_based_target(&request, ctx.bounds(), ctx.builder())
-        .map_err(|failure| super::super::model_based_test::model_input_error(failure, &ctx))?;
+        .map_err(|error| super::super::model_based_test::model_input_error(error, &ctx))?;
     let record = fsl_eval::simulation::model::run_model_based_test(
         ModelBasedTestInput::Package(&model),
         &request,
         &fsl_eval::simulation::model::NativeAdmission,
         &mut ctx,
     )
-    .map_err(|failure| super::super::model_based_test::model_input_error(failure, &ctx))?;
-    let result = super::super::model_based_test::result_record(
-        &record,
-        bare.package().name(),
-        ctx.bounds(),
-        ctx.builder(),
-    )?;
+    .map_err(|error| super::super::model_based_test::model_input_error(error, &ctx))?;
+    let result =
+        super::super::model_based_test::result_record(&record, bare.package().name(), &ctx)?;
     Ok(RunResult {
         exit_code: record.exit_code(),
         value: super::super::NativeResult::model_based_test_document(

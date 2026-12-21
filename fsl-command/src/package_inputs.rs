@@ -645,10 +645,10 @@ fn compile_inputs_using(
         exec.storage().budget(),
     )
     .map_err(|failure| match failure {
-        fsl_model_intake::ReadFailure::Refused(refused) => {
+        fsl_semantics::model::intake::ReadFailure::Refused(refused) => {
             Error::Producer(Box::new(ReplayRefusal::DomainPackages(Box::new(refused))))
         }
-        fsl_model_intake::ReadFailure::Stopped(stop) => stopped(&exec, stop),
+        fsl_semantics::model::intake::ReadFailure::Stopped(stop) => stopped(&exec, stop),
     })?;
     let parsed = spine::parse_with_context(
         &ParseRequest {

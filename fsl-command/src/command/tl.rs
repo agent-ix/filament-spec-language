@@ -273,6 +273,18 @@ fn tl_cause(error: TlLoweringError) -> RunCause {
     }
 }
 
+fn tl_cause_with_context(
+    error: TlLoweringError,
+    context: &fsl_eval::context::EvalContext<'_>,
+) -> RunCause {
+    match error {
+        TlLoweringError::Atom(fsl_replay::canonical_atom::CanonicalAtomError::Stopped(
+            stop,
+        )) => super::ctx_stop(context, stop),
+        other => tl_cause(other),
+    }
+}
+
 /// The run result document of a lowering.
 pub(super) fn document(record: TlLoweringRecord) -> TlLoweringDocument {
     TlLoweringDocument {
@@ -294,10 +306,10 @@ pub(super) fn lower(
         lowering.correspondence,
         &AtomMapping::default(),
         trace_form(lowering),
-        ctx.bounds(),
-        ctx.builder(),
+        context.bounds(),
+        context.builder(),
     )
-    .map_err(tl_cause)
+    .map_err(|error| tl_cause_with_context(error, context))
 }
 
 /// The record of the clause a selected checked package names (FR-931 "The
@@ -387,7 +399,7 @@ pub(super) fn lower_over_package(
             storage: run.context.builder(),
         },
     )
-    .map_err(tl_cause)
+    .map_err(|error| tl_cause_with_context(error, &context))
     .map(PackageLowered::Record)
 }
 

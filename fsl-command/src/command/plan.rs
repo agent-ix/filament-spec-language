@@ -133,8 +133,8 @@ pub(super) fn run_bytes(
             let package = checked.package();
             let plans = emit_verification_plans(package, intake.bounds(), intake.storage())
                 .map_err(|refusal| {
-                    RunCause::AnalyzeEmission(GraphUnavailable::EmitRefused(Box::new(refusal)))
-                })?;
+                RunCause::AnalyzeEmission(GraphUnavailable::EmitRefused(Box::new(refusal)))
+            })?;
             let non_plan_form = plan_request
                 .plan
                 .as_deref()
@@ -295,10 +295,10 @@ pub(super) fn run_selected(
                     format!("universe snapshot admission: {record:?}"),
                 )
             }
-            fsl_semantics::model::observation::AdmissionFailure::Fault(_) => RunCause::AnalyzeFault,
             fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
                 super::ctx_stop(route_ctx, stop)
             }
+            fsl_semantics::model::observation::AdmissionFailure::Fault(_) => RunCause::AnalyzeFault,
         })?;
     }
     if let Some(file) = &plan_request.initial {

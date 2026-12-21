@@ -225,6 +225,7 @@ fn finish_counterexample_replays_native_summary() {
         &subject.over,
         &mut ctx,
     )
+    .expect("the bounded reference resolves")
     .expect("the checked cell");
     let written = fsl_replay::protocol_temporal_wire(
         &counterexample,
@@ -469,9 +470,16 @@ fn native_prefix_preserves_requested_and_deadline_causes() {
         let original_budget = budget(VISITS, STORAGE);
         let cancel = original_budget.0.lock().expect("original owner").bounds().cancel().clone();
         let system = original(&world, Some(&original_budget));
-        cancel.cancel(cause);
+        let fixture = FixtureContext::new().with_cancel(cancel.clone());
+        let fixture = if cause == CancelCause::Deadline {
+            fixture.with_deadline()
+        } else {
+            cancel.cancel(CancelCause::Requested);
+            fixture
+        };
+        let mut ctx = fsl_replay_spine::route::route_ctx(fixture.bounds(), crate::route::storage());
         assert!(
-            matches!(with_producer_native_protocol_prefix(&system, &original_budget, 0, &[], &mut crate::route::TestRoot::with_cancel(&cancel).exec(), |_| panic!("cancelled prefix unavailable")), Err(NativeProtocolPrefixRefusal::Stopped { stop: filament_exact::Stop::Cancelled { cause: actual }, .. }) if actual == cause)
+            matches!(with_producer_native_protocol_prefix(&system, &original_budget, 0, &[], &mut ctx, |_| panic!("cancelled prefix unavailable")), Err(NativeProtocolPrefixRefusal::Stopped { stop: filament_exact::Stop::Cancelled { cause: actual }, .. }) if actual == cause)
         );
     }
 }
@@ -1454,7 +1462,7 @@ fn native_prefix_reader_node_text_and_plain_output_share_original_controls() {
             locus: Some(actual),
         }) if actual == locus
     ));
-    cancel.cancel(CancelCause::Deadline);
+    let _deadline = FixtureContext::new().with_cancel(cancel.clone()).with_deadline();
     assert!(matches!(
         fsl_replay::read_native_protocol_node_key(&system, &allowance, &ctx, &text, locus),
         Err(NativeProtocolPrefixRefusal::Stopped { stop: filament_exact::Stop::Cancelled { cause: CancelCause::Deadline }, .. })
@@ -1520,9 +1528,9 @@ fn native_prefix_json_payload_ownership_preserves_original_ledger_and_token() {
         admit_native_protocol_json_ownership(&system, &foreign, &ctx, &payload, locus),
         Err(NativeProtocolPrefixRefusal::ForeignBudget)
     );
-    cancel.cancel(CancelCause::Deadline);
+    let deadline = FixtureContext::new().with_cancel(cancel.clone()).with_deadline();
     assert!(matches!(
-        admit_recording_read_work(&allowance, &cancel, locus),
+        admit_recording_read_work(&allowance, deadline.bounds().cancel(), locus),
         Err(NativeProtocolPrefixRefusal::Stopped { stop: filament_exact::Stop::Cancelled { cause: CancelCause::Deadline }, .. })
     ));
     assert!(matches!(
@@ -1587,7 +1595,7 @@ fn native_prefix_recording_read_clone_preserves_owned_numeric_families_and_contr
             locus: Some(actual),
         } if actual == locus
     ));
-    cancel.cancel(CancelCause::Deadline);
+    let _deadline = FixtureContext::new().with_cancel(cancel.clone()).with_deadline();
     assert!(matches!(
         fsl_replay::clone_recording_read_json(&allowance, &ctx, &original, locus),
         Err(NativeProtocolPrefixRefusal::Stopped { stop: filament_exact::Stop::Cancelled { cause: CancelCause::Deadline }, .. })
@@ -2075,14 +2083,14 @@ fn recording_root_witness_codec_preserves_actual_source_package_caller_root() {
                             authority: observed.authority.clone(),
                             identity: observed.identity.clone(),
                         }),
-                        object: Some(reference.clone()),
+                        object: Some(reference.checked_copy(fixture.bounds(), fixture.storage()).expect("fixture reference fits")),
                     };
                     let expected_path = fsl_replay::RuntimeValuePath {
                         observation: draft
                             .observation
                             .clone()
                             .expect("authored caller observation"),
-                        subject: fsl_replay::ValuePathSubject::Object(reference.clone()),
+                        subject: fsl_replay::ValuePathSubject::Object(reference.checked_copy(fixture.bounds(), fixture.storage()).expect("fixture reference fits")),
                         steps: Vec::new(),
                     };
                     let path_json = |path: &fsl_replay::RuntimeValuePath| {

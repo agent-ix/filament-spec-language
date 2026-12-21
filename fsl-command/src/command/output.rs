@@ -42,14 +42,13 @@ impl OriginalAnalyzeDocument {
 impl PreparedAnalyzeDocument {
     pub(in crate::command) fn prepare(
         selection: &fsl_analyze::analyze::document::AnalyzeSelection<'_>,
-        ctx: &fsl_eval::context::EvalContext<'_>,
+        exec: &fsl_eval::context::EvalContext<'_>,
         locus: filament_contract_model::NativeJoinLocus,
     ) -> Result<Self, fsl_replay::NativeProtocolPrefixRefusal> {
-        let lease = selection.reserve_recording_read(
-            ctx,
-            std::mem::size_of::<OriginalAnalyzeDocument>() + 2 * std::mem::size_of::<usize>(),
-            locus,
-        )?;
+        let bytes = std::mem::size_of::<OriginalAnalyzeDocument>()
+            + 2 * std::mem::size_of::<usize>();
+        selection.admit_recording_read_work(exec, locus)?;
+        let lease = selection.reserve_recording_read(exec, bytes, locus)?;
         // No result, terminal or proof is present during preparation.
         Ok(Self {
             document: std::rc::Rc::new(OriginalAnalyzeDocument {
@@ -1472,6 +1471,7 @@ fn spine_locus(locus: fsl_replay::spine::CallLocus) -> types::SpineLocus {
 /// document and FR-301 exit status, from `fsl_replay::spine::run`'s result.
 #[implements("FR-100-AC-27")]
 pub(super) fn spine_run_result(
+    exec: &fsl_foundation::exec::Exec<'_>,
     source: &FormalSource,
     function: &str,
     outcome: fsl_replay::spine::CallOutcome,
@@ -1480,6 +1480,7 @@ pub(super) fn spine_run_result(
     output_admission: Option<fsl_foundation::budget::OutputAdmission>,
 ) -> super::Result<RunResult> {
     spine_run_result_for_source(
+        exec,
         source.source(),
         function,
         outcome,
@@ -1537,6 +1538,7 @@ pub(super) fn cancelled_run_publication(
 
 #[implements("FR-100-AC-27")]
 pub(super) fn spine_run_result_for_source(
+    exec: &fsl_foundation::exec::Exec<'_>,
     source: &fsl_foundation::Source,
     function: &str,
     outcome: fsl_replay::spine::CallOutcome,
@@ -1545,6 +1547,7 @@ pub(super) fn spine_run_result_for_source(
     mut output_admission: Option<fsl_foundation::budget::OutputAdmission>,
 ) -> super::Result<RunResult> {
     let mut result = run_report::spine_run_document(
+        exec,
         RunEcho::Source(types::RunSource {
             identity: source.identity(),
             path: source.path(),
@@ -1564,12 +1567,14 @@ pub(super) fn spine_run_result_for_source(
 /// selection echoed where a source run names its program.
 #[implements("FR-100-AC-27")]
 pub(super) fn spine_run_result_for_package(
+    exec: &fsl_foundation::exec::Exec<'_>,
     package: &serde_json::Value,
     function: &str,
     outcome: fsl_replay::spine::CallOutcome,
     mut output_admission: Option<fsl_foundation::budget::OutputAdmission>,
 ) -> super::Result<RunResult> {
     run_report::spine_run_document(
+        exec,
         RunEcho::Package(package),
         function,
         outcome,
@@ -1581,6 +1586,7 @@ pub(super) fn spine_run_result_for_package(
 
 #[implements("FR-100-AC-27")]
 pub(super) fn spine_run_result_for_package_with_items(
+    exec: &fsl_foundation::exec::Exec<'_>,
     package: &serde_json::Value,
     function: &str,
     outcome: fsl_replay::spine::CallOutcome,
@@ -1588,6 +1594,7 @@ pub(super) fn spine_run_result_for_package_with_items(
     mut output_admission: Option<fsl_foundation::budget::OutputAdmission>,
 ) -> super::Result<RunResult> {
     run_report::spine_run_document(
+        exec,
         RunEcho::Package(package),
         function,
         outcome,

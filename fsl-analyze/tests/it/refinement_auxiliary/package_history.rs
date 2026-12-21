@@ -4,10 +4,9 @@
 mod allocation;
 mod preparation;
 
-use filament_exact::{Cancel, CancelCause, Integer, Value};
-use fsl_replay_base::test_support::fixture_integer_value;
-use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
 use crate::route::TestRoot;
+use filament_exact::{Cancel, CancelCause, Value};
+use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{ModelSimulationRequest, PackageModelInput};
 use fsl_eval::simulation::ExplorationLimits;
@@ -18,6 +17,9 @@ use fsl_replay::{
     ReachedLimit, RefinementFailure, RefinementRead, RefinementReplayRequest,
     RefinementTraceSettlement, RefinementWorld, SafetyOutcome, SafetyUndecided,
     SimulationCertificateRequest, StepRejection, TemporalCertificateCheck, Undetermined,
+};
+use fsl_replay_base::test_support::prelude::{
+    fixture_integer_value, FixtureCheckedCopy, FixtureContext,
 };
 use ix_trace_rs::trace;
 
@@ -41,12 +43,26 @@ fn with_package_history<T>(
         let view = bare
             .refinement_with_fairness(&declaration.node_id)
             .expect("the admitted RegisterHistory view");
-        let input =
-            PackageModelInput::of(bare, simulation.packages, simulation.limits.normalization)
-                .expect("the admitted RegisterHistory model input");
-        let refinement =
-            fsl_analyze::read_package_refinement(view, bare, &input, OpenArgumentRows::Refuse)
-                .expect("the admitted RegisterHistory refinement");
+        let fixture = FixtureContext::new();
+        let mut budget = fsl_package::V2ReadLimits::fixture()
+            .native_join_budget()
+            .with_execution(fixture.bounds(), fixture.storage());
+        let input = PackageModelInput::of(
+            bare,
+            simulation.packages,
+            simulation.limits.normalization,
+            &mut budget,
+        )
+        .expect("the admitted RegisterHistory model input");
+        let refinement = fsl_analyze::read_package_refinement(
+            view,
+            bare,
+            &input,
+            OpenArgumentRows::Refuse,
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the admitted RegisterHistory refinement");
         body(&input, &refinement)
     })
 }
@@ -97,7 +113,6 @@ fn run_over(
             limits,
             retained: None,
         },
-        cancel,
         &mut root.exec(),
     )
     .expect("the package refinement runs")
@@ -320,7 +335,9 @@ fn assert_replayed(
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        counterexample, &mut TestRoot::new().exec())
+        counterexample,
+        &mut TestRoot::new().exec(),
+    )
     .expect("the counterexample replays");
     let RefinementTraceSettlement::Reproduced { failure, mapped } = result else {
         panic!("the wrong history update reproduces: {result:?}");
@@ -329,10 +346,10 @@ fn assert_replayed(
     let fields = |state: &fsl_semantics::model::state::ModelState| {
         let object = &state.populations[&unit.abstract_key("regs")]["r"];
         ["Register/value", "Register/prev"].map(|field| {
-            let Value::Integer(value) = &object.fields[&unit.abstract_key(field)] else {
+            let Value::Integer(value) = object.fields[&unit.abstract_key(field)].as_ref() else {
                 panic!("mapped Register field {field} is an integer");
             };
-            value.clone()
+            value.fixture_copy()
         })
     };
     assert_eq!(
@@ -365,6 +382,7 @@ fn register_history_retains_the_first_limit_and_cancellation_on_both_routes() {
     let live = Cancel::new();
     let cancelled = Cancel::new();
     cancelled.cancel(CancelCause::Requested);
+    let cancelled = FixtureContext::new().with_cancel(cancelled);
     let stopped = |safety| {
         let SafetyOutcome::Stopped {
             cause,
@@ -377,15 +395,11 @@ fn register_history_retains_the_first_limit_and_cancellation_on_both_routes() {
         (cause, limit, stats)
     };
     with_package_history(&world, |input, refinement| {
-        for cancel in [&live, &cancelled] {
+        for cancel in [&live, cancelled.bounds().cancel()] {
             let (source_cause, source_limit, source_stats) =
                 stopped(run_over(&world, None, limits, cancel));
-            let (package_cause, package_limit, package_stats) = stopped(run_over(
-                &world,
-                Some((input, refinement)),
-                limits,
-                cancel,
-            ));
+            let (package_cause, package_limit, package_stats) =
+                stopped(run_over(&world, Some((input, refinement)), limits, cancel));
             if cancel.cause().is_some() {
                 assert!(matches!(
                     source_cause,
@@ -468,7 +482,9 @@ fn register_history_shared_expression_retains_each_operation_identity() {
             refinement,
             &simulation,
             owner,
-            vec![world.abstract_initial()], &mut TestRoot::new().exec())
+            vec![world.abstract_initial()],
+            &mut TestRoot::new().exec(),
+        )
         .expect("the refinement systems open");
         let pre = world.concrete_state(&[("value", int(0))]);
         let history = initial_history(refinement, &systems.concrete, &pre, &TestRoot::new().exec());
@@ -491,7 +507,9 @@ fn register_history_shared_expression_retains_each_operation_identity() {
                 &history,
                 &pre,
                 transition,
-                post, &mut TestRoot::new().exec());
+                post,
+                &mut TestRoot::new().exec(),
+            );
             let Err(MappingFailure::Undefined { row, object, cause }) = result else {
                 panic!("the shared update is undefined for {operation}: {result:?}");
             };
