@@ -151,13 +151,13 @@ fn mixed_elapsed_quantile_keeps_distinct_roots_and_refutes_from_the_nonzero_root
     let mut exec = root.exec();
     let initials = system
         .try_initial(&mut exec)
-        .expect("the initial states construct");
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     let model_keys = initials
         .iter()
         .map(|state| {
             system
                 .state_key(state, Default::default(), &exec)
-                .expect("initial key")
+                .unwrap_or_else(|error| std::panic::panic_any(error))
                 .0
         })
         .collect::<Vec<_>>();
@@ -232,7 +232,7 @@ fn mixed_elapsed_quantile_keeps_distinct_roots_and_refutes_from_the_nonzero_root
         assert_eq!(
             system
                 .state_key(&witness.initial, Default::default(), &exec)
-                .expect("witness initial key")
+                .unwrap_or_else(|error| std::panic::panic_any(error))
                 .0,
             model_keys[1],
             "the refutation retains initial tuple index one"

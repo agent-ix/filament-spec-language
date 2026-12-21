@@ -293,7 +293,7 @@ pub(crate) fn settle(world: &World, claim: &str) -> AnalyzeRecord {
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
-    .expect("the explicit analysis request admits its output")
+    .unwrap_or_else(|error| std::panic::panic_any(error))
     .remove(0)
 }
 
@@ -322,7 +322,7 @@ fn settle_tampered(
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
-    .expect("the explicit analysis request admits its output")
+    .unwrap_or_else(|error| std::panic::panic_any(error))
     .remove(0)
 }
 
@@ -1215,7 +1215,7 @@ fn cap_two_no_operation_oracle_replays_finite_lower_certificate() {
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
-    .expect("the explicit analysis request admits its output")
+    .unwrap_or_else(|error| std::panic::panic_any(error))
     .remove(0);
 
     assert!(is_refuted(&record), "{record:#?}");
@@ -1240,7 +1240,7 @@ fn cap_two_no_operation_oracle_replays_finite_lower_certificate() {
         limits(),
         root.bounds().cancel(),
     )
-            .expect("the witness retains its admitted Lower document");
+            .unwrap_or_else(|error| std::panic::panic_any(error));
     assert_eq!(decoded.side, fsl_replay::SubsystemBoundKind::Lower);
     assert_eq!(
         decoded.document.document().optimization,
@@ -1482,17 +1482,30 @@ fn a_timed_witness_with_another_binding_is_refused() {
         source.replay_witness(&witness.item, witness, &limits, root.bounds().cancel())
     };
     let record = settle_witness_tampered(&world, "Max", |witness| {
-        let replayed = from_source(witness);
-        let Ok(ProbabilityWitnessReplay::Reproduced(token)) = replayed else {
-            panic!("the produced witness reproduces: {replayed:?}");
+        let token = match from_source(witness) {
+            Ok(ProbabilityWitnessReplay::Reproduced(token)) => token,
+            Err(fsl_replay::ProbabilityWitnessError::Stopped(stop)) => {
+                std::panic::panic_any(stop)
+            }
+            Err(fsl_replay::ProbabilityWitnessError::Kernel(stop)) => {
+                std::panic::panic_any(stop)
+            }
+            Err(error) => std::panic::panic_any(error),
+            Ok(other) => panic!("the produced witness reproduces: {other:?}"),
         };
         assert_eq!(token.mass().expect("replayed path-set mass"), &ratio(1, 1));
         let refused = |name, altered: &fsl_replay::ProbabilisticCounterexample| {
-            let replayed = from_source(altered);
-            assert!(
-                matches!(replayed, Err(ProbabilityWitnessError::Refused)),
-                "{name}: {replayed:?}"
-            );
+            match from_source(altered) {
+                Err(ProbabilityWitnessError::Refused) => {}
+                Err(ProbabilityWitnessError::Stopped(stop)) => {
+                    std::panic::panic_any(stop)
+                }
+                Err(ProbabilityWitnessError::Kernel(stop)) => {
+                    std::panic::panic_any(stop)
+                }
+                Err(error) => std::panic::panic_any(error),
+                Ok(other) => panic!("{name}: {other:?}"),
+            }
         };
         let bound = witness.binding.take().expect("the claim binds `c`");
         assert_eq!(bound.object().as_str(), "c");
@@ -1549,7 +1562,7 @@ fn a_timed_digital_key_retains_every_clock_and_the_deadline_fact() {
         &claim.subject().alias,
         &crate::route::TestRoot::new().exec(),
     )
-    .expect("a timed subject");
+    .unwrap_or_else(|error| std::panic::panic_any(error));
     let places: Vec<String> = timed
         .places()
         .iter()
@@ -1645,7 +1658,7 @@ fn settle_witness_tampered(
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
-    .expect("the explicit analysis request admits its output")
+    .unwrap_or_else(|error| std::panic::panic_any(error))
     .remove(0)
 }
 
@@ -2381,7 +2394,7 @@ fn timed_dense_working_bytes_limit_settles_incomplete() {
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
-        .expect("the explicit analysis request admits its output");
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         let terminal = records[0].terminal().unwrap_or_else(|| {
             panic!(
                 "{claim} must settle incomplete: {:?}",
@@ -2539,10 +2552,10 @@ fn elapsed_quantile_checks_every_initial_product_root() {
     assert!(accepted(&world, "AtMostTwo", &doc));
 
     let system = ModelSystem::new(world.request(), &mut crate::route::TestRoot::new().exec())
-        .expect("the timed subject admits");
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     let initial_semantics = system
         .try_initial(&mut crate::route::TestRoot::new().exec())
-        .expect("the initial states construct")
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .into_iter()
         .map(|state| {
             let bytes = system
@@ -2551,7 +2564,7 @@ fn elapsed_quantile_checks_every_initial_product_root() {
                     Default::default(),
                     &crate::route::TestRoot::new().exec(),
                 )
-                .expect("the initial model state has a key")
+                .unwrap_or_else(|error| std::panic::panic_any(error))
                 .0;
             let value: Value = serde_json::from_slice(&bytes).expect("model key JSON");
             value["semantic"].clone()
@@ -3030,7 +3043,7 @@ fn settle_with_rational_bits(world: &World, claim: &str, bits: u64) -> AnalyzeRe
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
-    .expect("the explicit analysis request admits its output")
+    .unwrap_or_else(|error| std::panic::panic_any(error))
     .remove(0)
 }
 
@@ -3192,7 +3205,7 @@ fn a_cancelled_timed_refutation_settles_incomplete_with_the_cancel_source() {
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
-        .expect("the explicit analysis request admits its output")
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .remove(0)
     };
     assert!(
@@ -3246,7 +3259,7 @@ fn a_timed_refutation_settles_refuted_or_incomplete_at_every_storage_budget() {
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
-        .expect("the explicit analysis request admits its output")
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .remove(0);
         let value = record.terminal().expect("a terminal record").value();
         assert!(
@@ -3503,7 +3516,7 @@ fn settle_limited(world: &World, claim: &str, set: impl Fn(&mut ExactProbLimits)
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
-    .expect("the explicit analysis request admits its output")
+    .unwrap_or_else(|error| std::panic::panic_any(error))
     .remove(0)
 }
 
@@ -3621,7 +3634,7 @@ fn at_the_bound(label: &str, bound: &str, set: impl Fn(&mut ExactProbLimits)) {
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
-    .expect("the explicit analysis request admits its output")
+    .unwrap_or_else(|error| std::panic::panic_any(error))
     .remove(0);
     let elapsed = started.elapsed();
     let kind = match record.terminal().map(|terminal| terminal.value()) {
@@ -3795,7 +3808,7 @@ fn an_every_scheduler_race_without_ties_is_one_choice() {
         &ExactProbLimits::default(),
         &high_item,
     )
-    .expect("the race product solves");
+    .unwrap_or_else(|error| std::panic::panic_any(error));
     let fsl_analyze::exact_probabilistic::FhResult::Exact { values, .. } = solved else {
         panic!("an exact value: {solved:?}");
     };
@@ -4493,7 +4506,7 @@ fn limits_and_cancellation_keep_their_own_cause() {
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
-    .expect("the explicit analysis request admits its output")
+    .unwrap_or_else(|error| std::panic::panic_any(error))
     .remove(0);
     assert!(matches!(
         record.terminal().expect("terminal").value(),
@@ -4526,7 +4539,7 @@ fn limits_and_cancellation_keep_their_own_cause() {
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
-    .expect("the explicit analysis request admits its output")
+    .unwrap_or_else(|error| std::panic::panic_any(error))
     .remove(0);
     assert!(
         matches!(

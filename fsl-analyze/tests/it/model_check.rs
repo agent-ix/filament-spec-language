@@ -1473,8 +1473,9 @@ fn raising_the_reached_bound_lets_the_run_continue() {
         )
         .expect("checked")
     };
-    let ModelCheckOutcome::Stopped { limit, .. } = candidates(1) else {
-        panic!("max_candidates 1 stops the run")
+    let limit = match candidates(1) {
+        ModelCheckOutcome::Stopped { limit, .. } => limit,
+        other => panic!("max_candidates 1 stops the run: {other:?}"),
     };
     assert_eq!(
         limit.expect("the candidate bound").limit.setting(),

@@ -55,14 +55,14 @@ fn compile(
     declarations: &str,
 ) -> (String, Result<ComposedUnit, Box<CompileRefusal>>) {
     let (unit, packages) = unit(profiles, declarations);
-    let compiled = crate::composition_fixture::compose(
+    let compiled = compile_result(crate::composition_fixture::compose(
         source(),
         "layers.native",
         unit.as_bytes(),
         &packages,
         &DependencyInput::default(),
         SpineLimits::default(),
-    );
+    ));
     (unit, compiled)
 }
 
