@@ -609,13 +609,13 @@ temporal Projection using inf over (c: M::Call) clock \"model-steps\" on origin 
         match outcome {
             ModelCheckOutcome::Holds { .. } => true,
             ModelCheckOutcome::Violated { counterexample, .. } => {
+                let root = crate::route::TestRoot::new();
                 let replayed = evaluate_model_trace(
                     &system,
                     &counterexample,
                     node.clause(),
                     &letters,
-                    system.meter_limits(),
-                    &Cancel::new(),
+                    &mut root.exec(),
                 )
                 .expect("untimed counterexample re-executes");
                 let ModelTraceEnd::Evaluated(run) = replayed else {

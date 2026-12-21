@@ -614,7 +614,11 @@ pub(crate) fn assert_certificate_fields(
 }
 
 pub(crate) fn system<'w>(world: &'w World, keys: &[&str]) -> ModelSystem<'w> {
-    ModelSystem::new(world.subject(keys).simulation).expect("admits")
+    ModelSystem::new(
+        world.subject(keys).simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("admits")
 }
 
 fn assert_sample_trace_fields(
@@ -709,7 +713,11 @@ fn keyed_model_walks_observe_cancellation() {
         "filament.simulation.sampler/v1",
     )
     .expect("sampler");
-    let system = ModelSystem::new(world.subject(AB).simulation).expect("admits");
+    let system = ModelSystem::new(
+        world.subject(AB).simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("admits");
     let memo = WalkMemo::new();
     let cancel = Cancel::new();
     let settings = || ModelWalkSettings {
@@ -732,13 +740,13 @@ fn keyed_model_walks_observe_cancellation() {
         |_| false,
     )
     .expect("ordinary walk");
-    let keyed = sample_model_walk_keyed(&system, 0, settings(), &memo, |_, _| false)
-        .expect("keyed walk");
+    let keyed =
+        sample_model_walk_keyed(&system, 0, settings(), &memo, |_, _| false).expect("keyed walk");
     assert_sample_trace_fields(&system, &keyed, &ordinary);
     assert_eq!(keyed.steps.len(), 12);
     cancel.cancel(CancelCause::Requested);
-    let stopped = sample_model_walk_keyed(&system, 0, settings(), &memo, |_, _| false)
-        .expect("stopped walk");
+    let stopped =
+        sample_model_walk_keyed(&system, 0, settings(), &memo, |_, _| false).expect("stopped walk");
     assert!(stopped.steps.is_empty());
     assert!(matches!(
         stopped.provenance.expect("provenance").stopped,

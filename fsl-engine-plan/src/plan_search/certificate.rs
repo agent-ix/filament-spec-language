@@ -29,8 +29,9 @@ type PotentialResult<E, T> = Result<Vec<Option<Rational>>, PlanStopCause<E, T>>;
 pub struct CheckedPackagePlanCertificateChecker<'a, E: std::fmt::Debug, T> {
     subject: CheckedSubject<'a>,
     selection: PlanCertificateSelection<'a>,
-    map_stop: fn(
+    map_stop: for<'c> fn(
         fsl_replay_base::certificate::plan::checker::vocabulary::PlanCertificateCheckStop,
+        &EvalContext<'c>,
     ) -> PlanStopCause<E, T>,
     checker: for<'r, 'c> fn(
         fsl_replay_base::certificate::plan::checker::vocabulary::PlanCertificateCheckRequest<'r>,
@@ -47,8 +48,9 @@ impl<'a, E: std::fmt::Debug, T> CheckedPackagePlanCertificateChecker<'a, E, T> {
     pub fn new(
         subject: CheckedSubject<'a>,
         selection: PlanCertificateSelection<'a>,
-        map_stop: fn(
+        map_stop: for<'c> fn(
             fsl_replay_base::certificate::plan::checker::vocabulary::PlanCertificateCheckStop,
+            &EvalContext<'c>,
         ) -> PlanStopCause<E, T>,
         checker: for<'r, 'c> fn(
             fsl_replay_base::certificate::plan::checker::vocabulary::PlanCertificateCheckRequest<'r>,
@@ -89,7 +91,7 @@ impl<E: std::fmt::Debug, T> super::PlanCertificateChecker<E, T>
             exec,
         )
         .map(certificate_outcome)
-        .map_err(self.map_stop)
+        .map_err(|stop| (self.map_stop)(stop, exec))
     }
 }
 
@@ -362,32 +364,33 @@ pub(crate) fn write<R, O: PlanOperations<R>>(
         let monitors = search
             .ops
             .copy_policy_states(search.rules, search.ctx, &search.nodes[index].key.monitors)
-            .map_err(|stop| search.ops.stop_cause(stop))?;
+            .map_err(|stop| search.ops.stop_cause(stop, search.ctx))?;
         let key_monitors = search
             .ops
             .copy_policy_states(search.rules, search.ctx, &monitors)
-            .map_err(|stop| search.ops.stop_cause(stop))?;
+            .map_err(|stop| search.ops.stop_cause(stop, search.ctx))?;
         let node = &mut search.nodes[index];
         let ctx = &*search.ctx;
         let key = node
             .key
             .with_monitors(key_monitors, ctx)
-            .map_err(|error| search.ops.stop_cause(O::Stop::from(error)))?;
+            .map_err(|error| search.ops.stop_cause(O::Stop::from(error), search.ctx))?;
         let state = search
             .system
             .clone_state_with_budget(&node.state, search.system.identity_limits(), ctx)
             .map_err(|error| {
-                search
-                    .ops
-                    .stop_cause(O::Stop::from(PolicyStateError::NativeKey(error)))
+                search.ops.stop_cause(
+                    O::Stop::from(PolicyStateError::NativeKey(error)),
+                    search.ctx,
+                )
             })?;
         let scenarios = copy::scenarios(&node.scenarios, search.system, ctx)
-            .map_err(|error| search.ops.stop_cause(O::Stop::from(error)))?;
+            .map_err(|error| search.ops.stop_cause(O::Stop::from(error), search.ctx))?;
         let value = match &potential {
             Some(pi) => copy::optional_rational(pi[index].as_ref(), ctx),
             None => copy::optional_rational(node.goal.as_ref(), ctx),
         }
-        .map_err(|error| search.ops.stop_cause(O::Stop::from(error)))?;
+        .map_err(|error| search.ops.stop_cause(O::Stop::from(error), search.ctx))?;
         let mut successors = Vec::new();
         crate::route::growth(
             &mut successors,
@@ -400,7 +403,7 @@ pub(crate) fn write<R, O: PlanOperations<R>>(
                 search
                     .ops
                     .copy_step(ctx, step)
-                    .map_err(|stop| search.ops.stop_cause(stop))?,
+                    .map_err(|stop| search.ops.stop_cause(stop, search.ctx))?,
                 position[*target],
             ));
         }
@@ -410,7 +413,7 @@ pub(crate) fn write<R, O: PlanOperations<R>>(
                 search
                     .ops
                     .copy_step(ctx, step)
-                    .map_err(|stop| search.ops.stop_cause(stop))?,
+                    .map_err(|stop| search.ops.stop_cause(stop, search.ctx))?,
             )),
             None => None,
         };
@@ -478,7 +481,7 @@ fn potentials<R, O: PlanOperations<R>>(
                     if let Some(through) = search
                         .ops
                         .add_objective_values(search.rules, search.ctx, cost, rest)
-                        .map_err(|stop| search.ops.stop_cause(stop))?
+                        .map_err(|stop| search.ops.stop_cause(stop, search.ctx))?
                     {
                         let better = match &best {
                             None => true,

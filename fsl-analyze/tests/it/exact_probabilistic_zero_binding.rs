@@ -27,8 +27,11 @@ const CLAIM: &str =
 #[test]
 fn an_empty_over_population_is_no_instance_from_the_binding_and_the_checker() {
     let world = World::with_objects(&prob_world::link(CLAIM), &[]);
-    let system = ModelSystem::new(world.subject().simulation)
-        .expect("the empty bounded population must admit before checking the binding");
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the empty bounded population must admit before checking the binding");
     let subject = world.checker();
     let claim = world.claim("Likely");
     let over = claim.over().expect("the claim has an over parameter");
@@ -73,8 +76,11 @@ fn an_empty_over_population_is_no_instance_from_the_binding_and_the_checker() {
 #[test]
 fn a_subject_with_no_initial_state_is_that_outcome_on_both_sides() {
     let world = World::with_initials(&prob_world::link(CLAIM), &[]);
-    let system = ModelSystem::new(world.subject().simulation)
-        .expect("a bounded subject with no initial state admits before binding");
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("a bounded subject with no initial state admits before binding");
     let claim = world.claim("Likely");
     let over = claim.over().expect("the claim has an over parameter");
     assert!(matches!(

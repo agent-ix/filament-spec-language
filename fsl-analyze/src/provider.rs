@@ -510,6 +510,12 @@ pub struct ProviderRequest<'r> {
     /// The package's dependency closure, each after the dependencies it
     /// imports (FSpec FR-331 `request.dependencies`).
     dependencies: Vec<fsl_replay::HybridProcessDependency>,
+    /// The one native join allowance for this provider request.
+    native: &'r filament_contract_model::NativeJoinBudget,
+    /// The identity text bound used while projecting dependency keys.
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
+    /// The request's shared stop handle.
+    cancel: &'r Cancel,
 }
 
 impl<'r> ProviderRequest<'r> {
@@ -766,7 +772,7 @@ pub enum ScalarQueryInconclusiveCause {
 }
 
 /// The scalar query's first-party terminal and the optional Z3 observation.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum ScalarQuerySettlement {
     /// The primary invocation returned unsat; this remains uncertified.
     Proved {
@@ -790,7 +796,7 @@ pub enum ScalarQuerySettlement {
 }
 
 /// Typed failures from exact bounded model decoding.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ScalarSmtModelFailure {
     /// The sat invocation did not capture a model.
     MissingModel,
@@ -814,6 +820,8 @@ pub enum ScalarSmtModelFailure {
     NonIntegralValue,
     /// Caller cancellation stopped bounded model preparation.
     Cancelled,
+    /// A bounded integer read stopped on the route's value or storage limits.
+    Stopped(Box<fsl_foundation::stop_record::StopRecord>),
 }
 
 /// Authenticate one completed primary invocation and its optional Z3 run
@@ -867,26 +875,34 @@ pub fn settle_scalar_smt_query(
                     z3: z3_status,
                 });
             };
-            let assignment = match decode_scalar_model(selection, model, output_admission, cancel)?
-            {
-                Ok(assignment) => assignment,
-                Err(failure) => {
-                    if failure == ScalarSmtModelFailure::Cancelled {
+            let assignment =
+                match decode_scalar_model(selection, model, output_admission, cancel, exec)? {
+                    Ok(assignment) => assignment,
+                    Err(failure) => {
+                        if matches!(&failure, ScalarSmtModelFailure::Cancelled) {
+                            return Ok(ScalarQuerySettlement::Inconclusive {
+                                cause: ScalarQueryInconclusiveCause::Cancelled(
+                                    cancel
+                                        .cause()
+                                        .unwrap_or(filament_exact::CancelCause::Requested),
+                                ),
+                                z3: z3_status,
+                            });
+                        }
+                        if let ScalarSmtModelFailure::Stopped(stop) = &failure {
+                            return Ok(ScalarQuerySettlement::Inconclusive {
+                                cause: ScalarQueryInconclusiveCause::Stopped(
+                                    fsl_replay_base::outcome::label::Stop::Stopped(stop.clone()),
+                                ),
+                                z3: z3_status,
+                            });
+                        }
                         return Ok(ScalarQuerySettlement::Inconclusive {
-                            cause: ScalarQueryInconclusiveCause::Cancelled(
-                                cancel
-                                    .cause()
-                                    .unwrap_or(filament_exact::CancelCause::Requested),
-                            ),
+                            cause: ScalarQueryInconclusiveCause::Model(failure),
                             z3: z3_status,
                         });
                     }
-                    return Ok(ScalarQuerySettlement::Inconclusive {
-                        cause: ScalarQueryInconclusiveCause::Model(failure),
-                        z3: z3_status,
-                    });
-                }
-            };
+                };
             if let Some(cause) = cancel.cause() {
                 return Ok(ScalarQuerySettlement::Inconclusive {
                     cause: ScalarQueryInconclusiveCause::Cancelled(cause),
@@ -1158,6 +1174,7 @@ fn decode_scalar_model(
     bytes: &[u8],
     owner: &mut fsl_foundation::budget::OutputAdmission,
     cancel: &Cancel,
+    exec: &EvalContext<'_>,
 ) -> Result<Result<Vec<Value>, ScalarSmtModelFailure>, fsl_foundation::budget::OutputAdmissionFailure>
 {
     if bytes.len() > SCALAR_MODEL_MAX_BYTES {
@@ -1239,7 +1256,7 @@ fn decode_scalar_model(
         if seen[index] {
             return Ok(Err(ScalarSmtModelFailure::DuplicateParameter));
         }
-        let value = match parse_scalar_value(value_sexp, SCALAR_MODEL_MAX_DIGITS, owner)? {
+        let value = match parse_scalar_value(value_sexp, SCALAR_MODEL_MAX_DIGITS, owner, exec)? {
             Ok(value) => value,
             Err(failure) => return Ok(Err(failure)),
         };
@@ -1273,18 +1290,19 @@ fn parse_scalar_value(
     sexp: &ScalarSexp<'_>,
     digit_limit: usize,
     owner: &mut fsl_foundation::budget::OutputAdmission,
+    exec: &EvalContext<'_>,
 ) -> Result<Result<Value, ScalarSmtModelFailure>, fsl_foundation::budget::OutputAdmissionFailure> {
     match sexp {
         ScalarSexp::Atom("true") => Ok(Ok(Value::Boolean(true))),
         ScalarSexp::Atom("false") => Ok(Ok(Value::Boolean(false))),
-        ScalarSexp::Atom(number) => parse_scalar_integer(number, false, digit_limit, owner),
+        ScalarSexp::Atom(number) => parse_scalar_integer(number, false, digit_limit, owner, exec),
         ScalarSexp::List(parts)
             if parts.len() == 2 && matches!(&parts[0], ScalarSexp::Atom("-")) =>
         {
             let ScalarSexp::Atom(number) = &parts[1] else {
                 return Ok(Err(ScalarSmtModelFailure::NonIntegralValue));
             };
-            parse_scalar_integer(number, true, digit_limit, owner)
+            parse_scalar_integer(number, true, digit_limit, owner, exec)
         }
         _ => Ok(Err(ScalarSmtModelFailure::NonIntegralValue)),
     }
@@ -1295,6 +1313,7 @@ fn parse_scalar_integer(
     negative: bool,
     digit_limit: usize,
     owner: &mut fsl_foundation::budget::OutputAdmission,
+    exec: &EvalContext<'_>,
 ) -> Result<Result<Value, ScalarSmtModelFailure>, fsl_foundation::budget::OutputAdmissionFailure> {
     if spelling.len() > digit_limit {
         return Ok(Err(ScalarSmtModelFailure::TooManyDigits));
@@ -1314,12 +1333,25 @@ fn parse_scalar_integer(
         .max(1);
     let initialized = limbs.saturating_mul(std::mem::size_of::<u32>());
     owner.admit_work(u64::try_from(digits.len().saturating_mul(limbs)).unwrap_or(u64::MAX))?;
-    owner.admit_output_materialization(initialized)?;
-    let magnitude = match digits.parse::<filament_exact::Integer>() {
-        Ok(value) => value,
-        Err(_) => return Ok(Err(ScalarSmtModelFailure::NonIntegralValue)),
+    owner.admit_output_materialization(initialized.saturating_add(usize::from(negative)))?;
+    let spelling = if negative {
+        format!("-{digits}")
+    } else {
+        digits.to_owned()
     };
-    let value = if negative { magnitude.neg() } else { magnitude };
+    let value =
+        match filament_exact::Integer::parse_canonical(&spelling, exec.bounds(), exec.builder()) {
+            Ok(value) => value,
+            Err(filament_exact::Stop::Cancelled { .. }) => {
+                return Ok(Err(ScalarSmtModelFailure::Cancelled));
+            }
+            Err(stop) => {
+                let Ok(record) = exec.portable_stop(stop, None) else {
+                    return Ok(Err(ScalarSmtModelFailure::TooComplex));
+                };
+                return Ok(Err(ScalarSmtModelFailure::Stopped(record)));
+            }
+        };
     Ok(Ok(Value::Integer(value)))
 }
 
@@ -1485,18 +1517,34 @@ impl serde::Serialize for ProviderRequest<'_> {
         let component_graphs: BTreeMap<String, WireGraph> = self
             .dependencies
             .iter()
-            .filter_map(|dependency| {
-                Some((
+            .map(|dependency| {
+                Ok((
                     dependency.identity.clone(),
-                    WireGraph::read_package_bytes(&dependency.package).ok()?,
+                    WireGraph::read_package_bytes_accounted(
+                        &dependency.package,
+                        self.native,
+                        self.identity,
+                        self.cancel,
+                    )
+                    .map_err(S::Error::custom)?,
                 ))
             })
-            .collect();
+            .collect::<Result<_, S::Error>>()?;
         let items = self
             .items
             .iter()
             .zip(&self.targets)
-            .map(|(item, target)| request_item_wire(&self.graph, &component_graphs, item, target))
+            .map(|(item, target)| {
+                request_item_wire(
+                    &self.graph,
+                    &component_graphs,
+                    item,
+                    target,
+                    self.native,
+                    self.identity,
+                    self.cancel,
+                )
+            })
             .collect::<Result<Vec<_>, _>>()
             .map_err(S::Error::custom)?;
         let mut dependencies: Vec<&fsl_replay::HybridProcessDependency> =
@@ -1627,6 +1675,9 @@ fn request_item_wire(
     components: &BTreeMap<String, WireGraph>,
     item: &RequirementItem,
     target: &ProviderTarget<'_>,
+    native: &filament_contract_model::NativeJoinBudget,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
+    cancel: &Cancel,
 ) -> Result<serde_json::Value, serde_json::Error> {
     use serde::ser::Error as _;
     let origin = item.occurrence().origin();
@@ -1691,6 +1742,9 @@ fn request_item_wire(
                     composition.components(),
                     composition.premises(),
                     composition.assumptions(),
+                    native,
+                    identity,
+                    cancel,
                 )?),
             );
             members.insert(
@@ -2926,7 +2980,14 @@ pub(crate) fn settle_items(
                 )
             }
         };
-        let Ok(graph) = WireGraph::read_package_bytes(bytes.bytes()) else {
+        let mut native = first.read.native_join_budget();
+        let native_storage = native.storage().clone();
+        let native_bounds = filament_exact::Bounds::new(first.read.value_limits(), cancel.clone());
+        let native = native.with_execution(&native_bounds, &native_storage);
+        let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
+        let Ok(graph) =
+            WireGraph::read_package_bytes_accounted(bytes.bytes(), &native, identity, cancel)
+        else {
             for index in indices {
                 settled.insert(index, Err(Refusal::NotEmitted));
             }
@@ -2948,6 +3009,9 @@ pub(crate) fn settle_items(
             manifest: engines.registrations().collect(),
             descriptor: engine.descriptor(),
             limits: engines.options().provider_limits,
+            native: &native,
+            identity,
+            cancel,
         };
         let answers = provider.settle(&request, cancel, output_admission)?;
         // Result admission (FR-968 "Result admission"): one answer per routed
@@ -3301,7 +3365,8 @@ fn scalar_smt_inconclusive_record(
         ScalarQueryInconclusiveCause::Model(
             ScalarSmtModelFailure::TooManyBytes
             | ScalarSmtModelFailure::TooComplex
-            | ScalarSmtModelFailure::TooManyDigits,
+            | ScalarSmtModelFailure::TooManyDigits
+            | ScalarSmtModelFailure::Stopped(_),
         ) => TerminalRecord::incomplete(index, backend, IncompleteCause::ResourceExhausted),
         ScalarQueryInconclusiveCause::ReplayParity => replay_parity_record(index, backend),
         ScalarQueryInconclusiveCause::ReplayFault => TerminalRecord::failed(index, backend),
@@ -3471,14 +3536,10 @@ fn finish_supported(
                                 fsl_replay::settle::mismatch::PackageMismatchRefusal::Stopped(stop),
                             )) = &result
                             {
-                                let locus =
-                                    ledger
-                                        .first_unpaid_locus()
-                                        .unwrap_or(filament_contract_model::NativeJoinLocus {
-                                        source:
-                                            filament_contract_model::NativeJoinLocusSource::Package,
-                                        form: "interface-mismatch",
-                                    });
+                                let locus = filament_contract_model::NativeJoinLocus {
+                                    source: filament_contract_model::NativeJoinLocusSource::Package,
+                                    form: "interface-mismatch",
+                                };
                                 native_denial = Some(fsl_package_base::NativeRowError::stopped(
                                     stop.clone(),
                                     locus,
@@ -3684,6 +3745,9 @@ fn component_premises(
     packages: &fsl_semantics::check::ComponentPackages,
     premises: &[serde_json::Value],
     assumptions: &[Vec<usize>],
+    native: &filament_contract_model::NativeJoinBudget,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
+    cancel: &Cancel,
 ) -> Result<Vec<serde_json::Value>, serde_json::Error> {
     use fsl_package_base::wire_id::{component_key_held, key_subject_package};
     use serde::ser::Error as _;
@@ -3705,8 +3769,8 @@ fn component_premises(
             let expected = assumed.next().ok_or_else(|| {
                 serde_json::Error::custom("a component guarantee has no derived assumption vector")
             })?;
-            premise["key"] =
-                component_key_held(graph, &key, expected).map_err(serde_json::Error::custom)?;
+            premise["key"] = component_key_held(graph, &key, expected, native, identity, cancel)
+                .map_err(serde_json::Error::custom)?;
             Ok(premise)
         })
         .collect()

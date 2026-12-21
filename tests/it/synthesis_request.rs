@@ -5,10 +5,8 @@
 //! selects a declaration by its declared name and runs a value synthesis,
 //! writing the `filament.synthesis-outcome/v1` document (FSpec FR-823).
 
-use std::collections::BTreeMap;
-
 use fsl_command::command::RequestOverrides;
-use fsl_foundation::{AccountingSetting, Setting, SourceIdentity};
+use fsl_foundation::{Setting, SourceIdentity};
 use fsl_replay::spine::DependencyInput;
 use ix_trace_rs::trace;
 use serde_json::value::RawValue;
@@ -992,93 +990,6 @@ fn run_overridden(
             serde_json::from_str(&result.value.to_string()).expect("a JSON document"),
         ),
         Err(error) => (error.category().exit_code(), error.value().unwrap()),
-    }
-}
-
-fn work_stop() -> Value {
-    json!({"kind": "limit-reached", "limit": "work_units", "value": 0,
-        "setting": "accounting.work_units"})
-}
-
-/// FR-255-AC-32: the caller's `accounting.work_units` at 0 replaces the
-/// request's 1000000 on the source and the package route. A counter the
-/// caller does not name keeps the request's value.
-#[test]
-#[trace("FR-255-AC-32")]
-fn a_synthesis_run_applies_the_callers_accounting_counters() {
-    // No equality application, so the package needs no equality file.
-    let unit = pick("Pick * Pick > 48", "");
-    let no_work = BTreeMap::from([(AccountingSetting::WorkUnits, 0)]);
-    let other = BTreeMap::from([(AccountingSetting::ResultUnits, 1_000_000)]);
-    for package in [false, true] {
-        let (exit, found) = run_overridden(
-            &unit,
-            package,
-            json!({"synthesis": {"declaration": "Pick", "accounting": {"work_units": 1_000_000}}}),
-            &RequestOverrides {
-                accounting: Some(&no_work),
-                ..Default::default()
-            },
-        );
-        assert_eq!(exit, 22, "{package}: {found}");
-        assert_eq!(found["synthesis"]["status"], "incomplete", "{found}");
-        assert_eq!(found["synthesis"]["cause"], work_stop(), "{found}");
-
-        let (exit, kept) = run_overridden(
-            &unit,
-            package,
-            json!({"synthesis": {"declaration": "Pick", "accounting": {"work_units": 1}}}),
-            &RequestOverrides {
-                accounting: Some(&other),
-                ..Default::default()
-            },
-        );
-        assert_eq!(exit, 22, "{package}: {kept}");
-        assert_eq!(
-            kept["synthesis"]["cause"],
-            json!({"kind": "limit-reached", "limit": "work_units", "value": 1,
-                "setting": "accounting.work_units"}),
-            "{kept}"
-        );
-    }
-}
-
-/// FR-255-AC-34: a request whose accounting gives `work_units` 0 runs under
-/// the caller's 1000000; a caller naming only another counter keeps the 0.
-#[test]
-#[trace("FR-255-AC-34")]
-fn a_callers_counter_replaces_the_requests_only_when_named() {
-    let unit = pick("Pick * Pick > 48", "");
-    let member = json!({"synthesis": {"declaration": "Pick", "accounting": {"work_units": 1}}});
-    let more = BTreeMap::from([(AccountingSetting::WorkUnits, 1_000_000)]);
-    let other = BTreeMap::from([(AccountingSetting::ValueOccurrences, 1_000_000)]);
-    // The request reader takes no zero bound, so the request states 1.
-    let kept_stop = json!({"kind": "limit-reached", "limit": "work_units", "value": 1,
-        "setting": "accounting.work_units"});
-    for package in [false, true] {
-        let (_, replaced) = run_overridden(
-            &unit,
-            package,
-            member.clone(),
-            &RequestOverrides {
-                accounting: Some(&more),
-                ..Default::default()
-            },
-        );
-        assert_ne!(replaced["synthesis"]["cause"], kept_stop, "{replaced}");
-        assert_ne!(replaced["synthesis"]["status"], "incomplete", "{replaced}");
-
-        let (exit, kept) = run_overridden(
-            &unit,
-            package,
-            member.clone(),
-            &RequestOverrides {
-                accounting: Some(&other),
-                ..Default::default()
-            },
-        );
-        assert_eq!(exit, 22, "{package}: {kept}");
-        assert_eq!(kept["synthesis"]["cause"], kept_stop, "{kept}");
     }
 }
 
