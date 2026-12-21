@@ -8,6 +8,7 @@
 
 #![forbid(unsafe_code)]
 
+pub(crate) mod bounded;
 pub mod checked_handoff;
 pub mod command;
 pub mod evidence_attachment;
