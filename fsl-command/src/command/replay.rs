@@ -363,9 +363,10 @@ pub(super) fn run_bytes(
                 requirements: None,
                 sources: crate::Sources::default(),
             };
-            deadline
-                .commit_at(DeadlineCheckpoint::RunPublication)
-                .map_or(Ok(published), |cause| Err(cancelled(cause)))
+            if let Some(cause) = deadline.commit_at(DeadlineCheckpoint::RunPublication) {
+                return Err(cancelled(cause)?);
+            }
+            Ok(published)
         }
         Err(refusal) => {
             let outcome =
