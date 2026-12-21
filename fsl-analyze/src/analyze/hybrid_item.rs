@@ -742,7 +742,8 @@ mod tests {
         ] {
             let context = format!("{refusal:?}");
             let (code, detail) = failed(
-                fault_of(refusal, &exec).expect("the ordinary refusal keeps its original settlement"),
+                fault_of(refusal, &exec)
+                    .expect("the ordinary refusal keeps its original settlement"),
             );
             assert_eq!(code, broken, "{context}");
             assert_eq!(detail["invariant"], invariant, "{context}");
@@ -781,7 +782,7 @@ mod tests {
                 },
                 &exec,
             )
-            .expect("a stop keeps its original settlement");
+                .expect("a stop keeps its original settlement");
             let EngineReport::Refused(Refusal::Incomplete(found)) = stopped else {
                 panic!("a stopped replay is incomplete, never a verdict");
             };
