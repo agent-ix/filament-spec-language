@@ -43,7 +43,6 @@ pub(super) struct PlanInput {
     pub authority_limits: [usize; 13],
     pub read_limits: [u64; 6],
     pub order_bytes: u64,
-    pub budget: [u64; 3],
     pub locus: (usize, String),
     pub program: String,
     pub models: Vec<String>,
@@ -179,7 +178,7 @@ mod tests {
         json!({
             "fixture":"plan-authority", "authority_limits":[1048576,1048576,128,1048576,10000,10000,10000,10000,10000,10000,10000,10000,1000000],
             "read_limits":[67108864,1000000,10000000,10000000,10000,1000000000],
-            "order_bytes":1048576, "budget":[100000000,100000000,100000000], "locus":[37,"fsl_authority_selection"],
+            "order_bytes":1048576, "locus":[37,"fsl_authority_selection"],
             "program":"monitor.native", "models":["model.json"],
             "progress":"progress.json", "events":null,
             "source":["original-authority","original-source"],

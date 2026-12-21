@@ -849,66 +849,68 @@ fn witness_operand_names(
             let role = filament_exact::Role::construct(role.to_owned(), wire.bounds, wire.storage)?;
             let origin =
                 filament_exact::Origin::construct(role, ordinal, wire.bounds, wire.storage)?;
-            source_map.regions(&OccurrenceKey::new(comparison.clone(), origin))
+            let occurrence_node = fsl_foundation::node_wire::node_key_from_view(
+                comparison.view(),
+                wire.bounds,
+                wire.storage,
+            )?;
+            source_map.regions(&OccurrenceKey::new(occurrence_node, origin))
         }
         _ => None,
     };
-    // The source map indexes owned keys. Project the admitted comparison
-    // once, then decode only the operands we will look up in that map.
-    let comparison =
-        fsl_foundation::node_wire::node_key_to_json(&comparison, wire.bounds, wire.storage)?;
-    let names = operand_spellings(&comparison, wire, source_map, bound, &sources.sources);
-    fsl_foundation::node_wire::discard_node_json(comparison);
-    names
+    operand_spellings(&comparison, wire, source_map, bound, &sources.sources)
 }
 
 fn operand_spellings(
-    comparison: &serde_json::Value,
+    comparison: &filament_exact::NodeKey,
     wire: &WireLimits<'_>,
     source_map: &PackageSourceMap,
     bound: Option<&[SourceRegion]>,
     sources: &[Source],
 ) -> Result<Vec<Option<String>>, Stop> {
-    let Some(path) = comparison["path"].as_array() else {
+    let mut path = comparison.view().path();
+    let (
+        Some(filament_exact::PathSegmentView::Text("expression")),
+        Some(filament_exact::PathSegmentView::Text("binary")),
+    ) = (path.next(), path.next()) else {
         return Ok(Vec::new());
     };
-    let [family, kind, rest @ ..] = path.as_slice() else {
-        return Ok(Vec::new());
-    };
-    if family.as_str() != Some("expression") || kind.as_str() != Some("binary") {
-        return Ok(Vec::new());
-    }
     let mut child_count = 0;
-    let mut expressions = [None; 2];
+    let mut expressions: [Option<filament_exact::NodeKeyView<'_>>; 2] = [None, None];
     let mut expression_count = 0;
-    for segment in rest {
+    for segment in path {
         wire.bounds.poll()?;
-        if segment
-            .as_str()
-            .is_some_and(|text| text.starts_with("filament.op."))
-        {
-            break;
-        }
-        if segment.is_object() {
-            if segment["path"][0].as_str() == Some("expression") {
-                let Some(slot) = expressions.get_mut(expression_count) else {
-                    return Ok(Vec::new());
-                };
-                *slot = Some((child_count, segment));
-                expression_count += 1;
+        match segment {
+            filament_exact::PathSegmentView::Text(text)
+                if text.starts_with("filament.op.") => break,
+            filament_exact::PathSegmentView::Text(_) => {}
+            filament_exact::PathSegmentView::Node(node) => {
+                if matches!(
+                    node.path().next(),
+                    Some(filament_exact::PathSegmentView::Text("expression"))
+                ) {
+                    let Some(slot) = expressions.get_mut(expression_count) else {
+                        return Ok(Vec::new());
+                    };
+                    *slot = Some(node);
+                    expression_count += 1;
+                }
+                child_count += 1;
             }
-            child_count += 1;
         }
     }
-    let spelling = |operand: &serde_json::Value| -> Result<Option<String>, Stop> {
-        let key =
-            fsl_foundation::node_wire::node_key_from_json(operand, wire.bounds, wire.storage)?;
+    let spelling = |operand: filament_exact::NodeKeyView<'_>| -> Result<Option<String>, Stop> {
+        let key = fsl_foundation::node_wire::node_key_from_view(
+            operand,
+            wire.bounds,
+            wire.storage,
+        )?;
         Ok(source_spelling(source_map, &key, bound, sources))
     };
     match expressions {
-        [Some((_, left)), Some((_, right))] => Ok(alloc::vec![spelling(left)?, spelling(right)?]),
-        [Some((0, left)), None] if child_count == 2 => Ok(alloc::vec![spelling(left)?, None]),
-        [Some((1, right)), None] if child_count == 2 => Ok(alloc::vec![None, spelling(right)?]),
+        [Some(left), Some(right)] => Ok(alloc::vec![spelling(left)?, spelling(right)?]),
+        [Some(left), None] if child_count == 2 => Ok(alloc::vec![spelling(left)?, None]),
+        [None, Some(right)] if child_count == 2 => Ok(alloc::vec![None, spelling(right)?]),
         _ => Ok(Vec::new()),
     }
 }

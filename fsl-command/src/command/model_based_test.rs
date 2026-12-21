@@ -328,6 +328,9 @@ pub(super) fn model_input_error(
                     node.package(),
                 )
             }
+            PendingClauseForm::Read(fsl_package::BareClauseRefusal::Stopped(stop)) => {
+                RunCause::AnalyzeOutcomeRead(super::analyze::AnalyzeReadError::Stopped(stop))
+            }
             PendingClauseForm::Read(fsl_package::BareClauseRefusal::Pending {
                 fact,
                 node: selected,
@@ -891,10 +894,9 @@ pub(super) fn prepare(
     )
     .map_err(failure)?
     .into_value();
-    let admitted =
-        fsl_replay::spine::select(&parsed, &packages, limits.model, &bounds, &storage)
-            .map_err(failure)?
-            .into_value();
+    let admitted = fsl_replay::spine::select(&parsed, &packages, limits.model, &bounds, &storage)
+        .map_err(failure)?
+        .into_value();
     let checked = match &integer_division {
         Some(law) => fsl_replay::spine::check(
             &parsed,
@@ -1150,7 +1152,7 @@ mod tests {
                 expansion: ExpansionLimits {
                     max_candidates: 1_000_000,
                 },
-                accounting: fsl_replay::spine::default_accounting(),
+                accounting: filament_exact::ValueLimits::default(),
                 normalization: Default::default(),
                 observation: Default::default(),
                 emit: fsl_package_base::EmitLimits::fixture(),

@@ -2,12 +2,14 @@
 //! Shared comparison rules for generated-model route differentials.
 
 /// A route's result, grouped by whether it made a complete decision.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum RouteResult<T, E> {
     /// The route completed with a semantic result.
     Decided(T),
     /// The route did not make a decision; the typed disposition is retained.
     NonDecision(E),
+    /// The route stopped in the kernel and did not make a decision.
+    Stopped(filament_exact::Stop),
 }
 
 /// One generated model with enough source information to reproduce a finding.
@@ -70,7 +72,7 @@ pub struct DifferentialFinding<T> {
 }
 
 /// A generated pair for which at least one route did not decide.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct DifferentialExclusion<E> {
     /// Reproducible model input.
     pub model: GeneratedModel,
@@ -78,10 +80,14 @@ pub struct DifferentialExclusion<E> {
     pub left: Option<E>,
     /// Right route's typed non-decision, when it did not decide.
     pub right: Option<E>,
+    /// Left route's kernel Stop, when it stopped.
+    pub left_stop: Option<filament_exact::Stop>,
+    /// Right route's kernel Stop, when it stopped.
+    pub right_stop: Option<filament_exact::Stop>,
 }
 
 /// Counts and bounded details from a generated route comparison.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct DifferentialReport<T, E> {
     /// Number of generated models compared.
     pub generated: u64,
@@ -148,16 +154,22 @@ where
             (left_result, right_result) => {
                 report.excluded = report.excluded.saturating_add(1);
                 if report.exclusions.len() < limits.max_retained {
+                    let (left, left_stop) = match left_result {
+                        RouteResult::NonDecision(reason) => (Some(reason), None),
+                        RouteResult::Stopped(stop) => (None, Some(stop)),
+                        RouteResult::Decided(_) => (None, None),
+                    };
+                    let (right, right_stop) = match right_result {
+                        RouteResult::NonDecision(reason) => (Some(reason), None),
+                        RouteResult::Stopped(stop) => (None, Some(stop)),
+                        RouteResult::Decided(_) => (None, None),
+                    };
                     report.exclusions.push(DifferentialExclusion {
                         model: model.clone(),
-                        left: match left_result {
-                            RouteResult::NonDecision(reason) => Some(reason),
-                            RouteResult::Decided(_) => None,
-                        },
-                        right: match right_result {
-                            RouteResult::NonDecision(reason) => Some(reason),
-                            RouteResult::Decided(_) => None,
-                        },
+                        left,
+                        right,
+                        left_stop,
+                        right_stop,
                     });
                 }
             }

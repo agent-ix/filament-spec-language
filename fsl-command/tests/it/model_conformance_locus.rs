@@ -31,9 +31,13 @@ fn model_document(text: &str) -> Value {
         fsl_cst::SyntaxLimits::default().source_bytes,
     )
     .unwrap();
-    let packages =
-        fsl_model_intake::package_input_from_sources([("conformance/inheritance", &source)])
-            .unwrap();
+    let context = fsl_replay_base::test_support::FixtureContext::new();
+    let packages = fsl_model_intake::package_input_from_sources(
+        [("conformance/inheritance", &source)],
+        context.bounds(),
+        context.storage(),
+    )
+    .expect("the conformance model source compiles");
     packages
         .get("conformance/inheritance")
         .expect("the compiled package is present")

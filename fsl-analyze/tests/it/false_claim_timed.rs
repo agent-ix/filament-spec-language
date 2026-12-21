@@ -57,11 +57,12 @@ pub(crate) fn settle(world: &World, claim: &str) -> AnalyzeRecord {
     {
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let root = crate::route::TestRoot::new();
         analyze_items(
             &engines,
             vec![item],
-            &Cancel::new(),
-            &crate::route::TestRoot::new().exec(),
+            root.bounds().cancel(),
+            &root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -159,11 +160,12 @@ fn inspect_refuting_witness(
     let record = {
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let root = crate::route::TestRoot::new();
         analyze_items(
             &engines,
             vec![item],
-            &Cancel::new(),
-            &crate::route::TestRoot::new().exec(),
+            root.bounds().cancel(),
+            &root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -297,11 +299,12 @@ fn settle_tampered(
     {
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let root = crate::route::TestRoot::new();
         analyze_items(
             &engines,
             vec![item],
-            &Cancel::new(),
-            &crate::route::TestRoot::new().exec(),
+            root.bounds().cancel(),
+            &root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -687,7 +690,10 @@ fn seed_qsl_3445_the_digital_route_declines_with_the_adr_038_reason() {
     let world = seed_3445_world();
     let system = world.system();
     let root = crate::route::TestRoot::new();
-    let item = ItemExec::new(root.exec(), ExactProbLimits::default().max_state_edge_visits);
+    let item = ItemExec::new(
+        root.exec(),
+        ExactProbLimits::default().max_state_edge_visits,
+    );
     let timed = TimedSystem::new(&system, "M", &root.exec()).expect("a timed subject");
     let claim = crate::claims::claim_ref(world.package.checker_record(), "Quantile");
     let conditions = route_conditions(&system, &timed, claim, &item)

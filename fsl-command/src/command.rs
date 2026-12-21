@@ -124,8 +124,7 @@ fn request_integer_division(
 fn request_call_site(
     value: Option<&serde_json::Value>,
     program_sources: usize,
-    bounds: &filament_exact::Bounds,
-    storage: &filament_exact::StorageBudget,
+    ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<Option<fsl_replay::ImportedFunctionName>> {
     let Some(value) = value else {
         return Ok(None);
@@ -158,12 +157,8 @@ fn request_call_site(
         .then(|| fsl_semantics::library::LibraryName::new(library).ok())
         .flatten()
         .ok_or_else(|| refuse("library must be a library identity"))?;
-    let function = filament_exact::Identifier::construct(
-        function.to_owned(),
-        bounds,
-        storage,
-    )
-    .map_err(RunCause::NativeStop)?;
+    let function = crate::bounded::identifier(function.to_owned(), ctx.bounds(), ctx.builder())
+        .map_err(|stop| ctx_stop(ctx, stop))?;
     if program_sources > 1 {
         return Err(refuse("is not supported for an array of program units"));
     }
@@ -1809,8 +1804,10 @@ impl From<ir::Diagnostic> for RunCause {
 /// The run cause of a result whose node ids could not be held: the typed
 /// emission cause when its package has no graph, an internal failure when an
 /// id has no held form.
-pub(crate) fn identity_cause(error: fsl_analyze::analyze::document::HeldIdentityError) -> RunCause {
-    match error {
+pub(crate) fn identity_cause(
+    error: fsl_analyze::analyze::document::HeldIdentityError,
+) -> std::result::Result<RunCause, filament_exact::Stop> {
+    Ok(match error {
         fsl_analyze::analyze::document::HeldIdentityError::NoGraph(cause) => {
             RunCause::AnalyzeEmission(cause)
         }
@@ -1839,6 +1836,8 @@ fn recording_read_code(error: &AnalyzeReadError) -> Code {
             })
             .unwrap_or(Code::RuntimeInvariant),
         Read::Cancelled(_) => Code::Cancelled,
+        Read::Stopped(stop) => fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).0,
+        Read::ReplayStopped(stop) => replay_read_stop_catalog(stop).0,
         Read::Limit { .. } | Read::ReplayLimit => Code::StageLimitExceeded,
         Read::Unsupported(_) | Read::Meaning(AnalyzeMeaningError::Unavailable) => {
             Code::UnsupportedConstruct
@@ -1886,12 +1885,29 @@ fn recording_read_code(error: &AnalyzeReadError) -> Code {
             fsl_replay::value_check::PackageSelection::Selection(
                 fsl_replay::value_check::ValueCheckSelection::MissingNode,
             )
-            | fsl_replay::value_check::PackageSelection::Unread(_)
             | fsl_replay::value_check::PackageSelection::UnresolvedRequirementHolder => {
                 Code::UnsupportedConstruct
             }
+            fsl_replay::value_check::PackageSelection::Unread(failure) => failure
+                .stop()
+                .map_or(Code::UnsupportedConstruct, |stop| {
+                    fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).0
+                }),
         },
         Read::Json(_) | Read::Context(_) | Read::Item(_) | Read::Identity(_) => Code::InvalidResult,
+    }
+}
+
+fn replay_read_stop_catalog(stop: &fsl_replay_base::outcome::Stop) -> (Code, &'static str) {
+    use filament_semantic_value::catalog::CatalogCoded;
+    use fsl_replay_base::outcome::Stop;
+
+    match stop {
+        Stop::Cancelled(cause) => (Code::Cancelled, cancel_cause_name(*cause)),
+        Stop::Stopped(record) => {
+            fsl_replay_base::shared_wire::diagnostic::stop_record_catalog(record)
+        }
+        Stop::Limit(limit) => (Code::StageLimitExceeded, limit.catalog_code().cause()),
     }
 }
 
@@ -1925,6 +1941,8 @@ fn recording_read_cause(error: &AnalyzeReadError) -> Option<&'static str> {
     use analyze::AnalyzeMeaningError;
     use AnalyzeReadError as Read;
     match error {
+        Read::Stopped(stop) => Some(fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).1),
+        Read::ReplayStopped(stop) => Some(replay_read_stop_catalog(stop).1),
         Read::RecordingPreparation(failure) => Some(
             failure
                 .native_prefix()
@@ -1979,6 +1997,25 @@ fn recording_read_cause(error: &AnalyzeReadError) -> Option<&'static str> {
         | Read::Context(_)
         | Read::Item(_)
         | Read::Identity(_) => Some("invalid-value"),
+        Read::SourceTarget(error)
+            if let fsl_replay::value_check::ValueCheckSelection::Stopped(stop) = error.as_ref() =>
+        {
+            Some(fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).1)
+        }
+        Read::PackageTarget(error)
+            if let fsl_replay::value_check::PackageSelection::Selection(
+                fsl_replay::value_check::ValueCheckSelection::Stopped(stop),
+            ) = error.as_ref() =>
+        {
+            Some(fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).1)
+        }
+        Read::PackageTarget(error)
+            if let fsl_replay::value_check::PackageSelection::Unread(failure) = error.as_ref() =>
+        {
+            failure.stop().map_or(Some("not-yet-implemented"), |stop| {
+                Some(fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).1)
+            })
+        }
         Read::SourceTarget(_) | Read::PackageTarget(_) => match recording_read_code(error) {
             Code::RuntimeInvariant => Some("established-invariant-broken"),
             Code::UnsupportedConstruct => Some("not-yet-implemented"),
@@ -2040,12 +2077,10 @@ fn recording_native_prefix_details(
     use fsl_foundation::diagnostic::EncodingRefusal;
     use fsl_replay::NativeProtocolPrefixRefusal as Prefix;
     use serde_json::{json, Map, Value};
-    if let Some((setting, amount, locus)) =
-        RecordingRefusal::native_prefix_limit(error)
-    {
+    if let Some((setting, visits, locus)) = RecordingRefusal::native_prefix_limit(error) {
         let mut fields = Map::from_iter([
             ("kind".to_owned(), json!(setting.kind().catalog_cause())),
-            ("actual".to_owned(), json!(amount.to_string())),
+            ("actual".to_owned(), json!(visits.to_string())),
             ("setting".to_owned(), json!(setting.name())),
         ]);
         if let Some(locus) = locus {
@@ -2061,16 +2096,10 @@ fn recording_native_prefix_details(
         Prefix::NumberHintMismatch { pointer } => {
             Map::from_iter([("pointer".to_owned(), json!(pointer))])
         }
-        Prefix::Stopped { stop, locus } => {
-            let mut fields = Map::from_iter([("stop".to_owned(), json!(format!("{stop:?}")))]);
-            if let Some(locus) = locus {
-                fields.insert("native_form".to_owned(), json!(locus.form));
-            }
-            fields
-        }
-        Prefix::Key(Key::Stopped(stop))
+        Prefix::Stopped { stop, .. }
+        | Prefix::Key(Key::Stopped(stop))
         | Prefix::Expansion(Expansion::Key(Key::Stopped(stop))) => {
-            Map::from_iter([("stop".to_owned(), json!(format!("{stop:?}")))])
+            kernel_stop_details(stop)
         }
         Prefix::Key(Key::Encoding(EncodingRefusal::Allocation { requested }))
         | Prefix::Expansion(Expansion::Key(Key::Encoding(EncodingRefusal::Allocation {
@@ -2091,6 +2120,53 @@ fn recording_native_prefix_details(
             Value::String((*invariant).to_owned()),
         )]),
         _ => Map::new(),
+    }
+}
+
+fn kernel_stop_details(stop: &filament_exact::Stop) -> serde_json::Map<String, serde_json::Value> {
+    use filament_exact::{Needed, PhysicalStop, Stop};
+    use serde_json::{json, Map};
+
+    let needed = |needed| match needed {
+        Needed::Exact(amount) => json!({"kind": "exact", "amount": amount.to_string()}),
+        Needed::AtLeast(amount) => json!({"kind": "at-least", "amount": amount.to_string()}),
+        Needed::Unrepresentable => json!({"kind": "unrepresentable"}),
+    };
+    match stop {
+        Stop::Cancelled { cause } => {
+            Map::from_iter([("source".to_owned(), json!(cancel_cause_name(*cause)))])
+        }
+        Stop::ValueLimit {
+            limit,
+            bound,
+            needed: size,
+        } => Map::from_iter([
+            (
+                "setting".to_owned(),
+                json!(fsl_foundation::stop_record::limit_setting(*limit)),
+            ),
+            ("bound".to_owned(), json!(bound.to_string())),
+            ("needed".to_owned(), needed(*size)),
+        ]),
+        Stop::Physical(PhysicalStop::WorkspaceLimit {
+            class,
+            bound,
+            requested,
+        }) => Map::from_iter([
+            (
+                "setting".to_owned(),
+                json!(fsl_eval::simulation::ExpansionLimit::Storage(*class).limit_name()),
+            ),
+            ("bound".to_owned(), json!(bound.to_string())),
+            ("needed".to_owned(), needed(*requested)),
+        ]),
+        Stop::Physical(PhysicalStop::Allocation { requested_bytes }) => {
+            Map::from_iter([("requested".to_owned(), json!(requested_bytes))])
+        }
+        Stop::Physical(PhysicalStop::Capacity { requested }) => {
+            Map::from_iter([("needed".to_owned(), needed(*requested))])
+        }
+        Stop::Semantic(_) => Map::new(),
     }
 }
 
@@ -2333,11 +2409,15 @@ impl RunError {
             RunCause::MonitorRefused(refusal) => refusal.document(),
             RunCause::MonitorPreparation(refusal) => {
                 let limit = refusal.exceeded();
+                let locus = match limit.locus().map(outcome_locus).transpose() {
+                    Ok(locus) => locus,
+                    Err(cause) => return RunError::unlocated(operation, cause).refusal_document(),
+                };
                 OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
                     OutcomeDiagnostic::new(
                         Some(limit.kind().catalog_cause()),
                         Code::StageLimitExceeded.as_str(),
-                        None,
+                        locus,
                         refusal.to_string(),
                     )
                     .with_details(Some(package_read_limit_details(limit, None))),
@@ -2630,20 +2710,9 @@ impl RunError {
                         None,
                         self.outcome_message(),
                     )
-                    .with_details(
-                        refusal.cancelled().map(|source| {
-                            serde_json::Map::from_iter([(
-                                "source".to_owned(),
-                                serde_json::Value::String(
-                                    match source {
-                                        filament_exact::CancelCause::Requested => "requested",
-                                        filament_exact::CancelCause::Deadline => "deadline",
-                                    }
-                                    .to_owned(),
-                                ),
-                            )])
-                        }),
-                    ),
+                    .with_details(refusal.cancelled().map(|source| {
+                        kernel_stop_details(&filament_exact::Stop::Cancelled { cause: source })
+                    })),
                 ])
             }
             RunCause::Io { .. }
@@ -2903,6 +2972,17 @@ pub(super) fn stop_cause(
 /// needed, with no location or position.
 pub(super) fn bare_stop(stop: filament_exact::Stop) -> RunCause {
     RunCause::NativeStop(stop)
+}
+
+/// Spell a retained diagnostic locus at the outcome publication boundary.
+fn outcome_locus(locus: &fsl_foundation::diagnostic::Locus) -> Result<fsl_replay::OutcomeLocus> {
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        &filament_exact::Cancel::new(),
+    );
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    fsl_replay::OutcomeLocus::of(locus, exec.bounds(), exec.storage().budget())
+        .map_err(|stop| stop_cause(stop, |stop| exec.stop_record(stop)))
 }
 
 /// The run's stop for the portable `record` a lower layer already built.
@@ -3729,11 +3809,12 @@ fn run_extracted_clause_bytes(
         )
         .0,
     );
-    let (report, selection) = fsl_replay::spine::run_clause_with_cancel_and_selection(request, cancel).map_err(|error| {
-        RunCause::ClauseRequest {
-            member: "clause".to_owned(),
-            reason: error.to_string(),
-        }
+    let (report, selection) = fsl_replay_clause::spine::clause::run_clause_retaining_selection(
+        request, cancel,
+    )
+    .map_err(|error| RunCause::ClauseRequest {
+        member: "clause".to_owned(),
+        reason: error.to_string(),
     })?;
     output::clause_report_with_extraction(
         report,
@@ -4094,7 +4175,8 @@ fn fence_check(
         fsl_replay_base::limits::default_value_limits(),
         cancel,
     );
-    let mut ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let admitted = fsl_model_intake::package_input_from_inventory(
         &root,
         &intake_artifacts,
@@ -4397,7 +4479,22 @@ fn inspect_handoff_result(
                 member,
                 pointer,
             });
-            let category = inspect_handoff_category(&error);
+            if let crate::checked_handoff::Error::Stopped(stop) = &error {
+                let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop);
+                return OutcomeDocument::new(Operation::Inspect, None, code.category())
+                    .with_diagnostics(vec![OutcomeDiagnostic::new(
+                        Some(cause),
+                        code.as_str(),
+                        locus,
+                        error.to_string(),
+                    )
+                    .with_details(Some(kernel_stop_details(stop)))]);
+            }
+            let category = if matches!(error, crate::checked_handoff::Error::Cancelled(_)) {
+                Category::Incomplete
+            } else {
+                Category::Refusal
+            };
             OutcomeDocument::new(Operation::Inspect, None, category).with_diagnostics(vec![
                 OutcomeDiagnostic::new(None, error.code_name(), locus, error.to_string()),
             ])
@@ -4411,11 +4508,11 @@ fn inspect_handoff_category(
     use filament_semantic_value::catalog::Category;
 
     match error {
-        crate::checked_handoff::Error::ReaderIncomplete(_) => Category::Incomplete,
+        crate::checked_handoff::Error::ReaderIncomplete(_)
+        | crate::checked_handoff::Error::Stopped(_) => Category::Incomplete,
         _ => Category::Refusal,
     }
 }
-
 #[implements("FR-665-AC-5", "FR-665-AC-7")]
 fn inspect_handoff_position(
     directory: &Path,
@@ -4432,7 +4529,7 @@ fn inspect_handoff_position(
                 .and_then(|locus| locus.path.as_ref())
                 .map(ToString::to_string),
         ),
-        Error::ReaderIncomplete(_) | Error::ReaderCatalogUnavailable(_) => {
+        Error::ReaderIncomplete(_) | Error::ReaderCatalogUnavailable(_) | Error::Stopped(_) => {
             (Some("checked-package.json".to_owned()), None)
         }
         Error::Read { path, .. } => {
@@ -4934,14 +5031,12 @@ fn compile_outcome_inner(
 ) -> std::result::Result<CompileOutcome, Box<RunError>> {
     let operation = fsl_replay::Operation::Package;
     let maximum = run_limits.request_bytes;
-    let call_site_bounds = fsl_replay_spine::route::route_bounds(
+    let bounds = fsl_replay_spine::route::route_bounds(
         fsl_replay_base::limits::default_value_limits(),
         cancel,
     );
-    let call_site_context = fsl_replay_spine::route::route_ctx(
-        &call_site_bounds,
-        filament_eval::StorageLimits::default(),
-    );
+    let route_ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let result = with_request_limits(operation, path, maximum, cancel, move |directory, bytes| {
         request_shape::admit(request_shape::Family::Compile, bytes)?;
         overrides::admit(overrides::RunRoute::Compile, overrides)?;
@@ -4953,8 +5048,7 @@ fn compile_outcome_inner(
             && request_call_site(
                 request.call_site.as_ref(),
                 request.program.sources.len(),
-                call_site_context.bounds(),
-                call_site_context.builder(),
+                &route_ctx,
             )?
                 .is_some()
             && fsl_semantics::library::LibraryName::new(
@@ -5023,6 +5117,22 @@ fn compile_outcome_inner(
             intake_with_fixed_bytes(directory, counts, run_limits.dependent_bytes)?
         }
         .with_cancel(cancel);
+        if request_call_site(
+            request.call_site.as_ref(),
+            request.program.sources.len(),
+            &intake,
+        )?
+        .is_some()
+            && fsl_semantics::library::LibraryName::new(
+                request.program.sources[0].identity.identity.as_str(),
+            )
+            .is_err()
+        {
+            return Err(RunCause::ClauseRequest {
+                member: "call_site".to_owned(),
+                reason: "program identity must be a library identity".to_owned(),
+            });
+        }
         // Every unit's edition is decided before any model is read: a
         // `1-draft` program takes domain packages only, and a request
         // selecting a native rule model for it refuses whatever state the
@@ -5101,6 +5211,7 @@ fn compile_outcome_inner(
             &request,
             &request_operand,
             &mut intake,
+            &route_ctx,
             &sources,
             overrides.limits.map(|_| overrides.spine_limits()).as_ref(),
             integer_division,
@@ -5128,6 +5239,7 @@ fn compile_outcome_inner(
                     compiled,
                     std::mem::take(&mut outcome.handoff_temporal_selections),
                     cancel,
+                    &route_ctx,
                 )?,
             ))
         } else {
@@ -5153,7 +5265,7 @@ fn compile_outcome_inner(
                 if let Some(package) = &staged_package {
                     package.rollback();
                 }
-                return Err(handoff_write_cause(error));
+                return Err(handoff_write_cause(error, &route_ctx));
             }
         }
         let handoff = request.handoff.as_ref().map(|handoff| {
@@ -5284,6 +5396,7 @@ fn stage_compile_handoff(
     compiled: crate::package_inputs::EmittedPackageInputs,
     temporal_selections: Vec<crate::package_inputs::ClockSelection>,
     cancel: &filament_exact::Cancel,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<crate::checked_handoff::StagedTree> {
     let Some(native_join) = handoff.native_join.as_ref() else {
         return Err(RunCause::ClauseRequest {
@@ -5340,15 +5453,18 @@ fn stage_compile_handoff(
         &request.program.sources[0].file,
         cancel,
     )
-    .map_err(handoff_write_cause)
+    .map_err(|error| handoff_write_cause(error, &route_ctx))
 }
 
-fn handoff_write_cause(error: crate::checked_handoff::Error) -> RunCause {
+fn handoff_write_cause(
+    error: crate::checked_handoff::Error,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
+) -> RunCause {
     match error {
         crate::checked_handoff::Error::Cancelled(cause) => {
             RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Cancelled(cause)))
         }
-        crate::checked_handoff::Error::Stopped(stop) => bare_stop(stop),
+        crate::checked_handoff::Error::Stopped(stop) => ctx_stop(route_ctx, stop),
         error => RunCause::ClauseRequest {
             member: "handoff".to_owned(),
             reason: error.to_string(),
@@ -5621,6 +5737,7 @@ fn complete(
     request: &wire::CompileRequest,
     request_operand: &str,
     intake: &mut Intake<'_>,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
     sources: &[FormalSource],
     supplied_limits: Option<&fsl_replay::spine::SpineLimits>,
     integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
@@ -5632,6 +5749,7 @@ fn complete(
             request,
             request_operand,
             intake,
+            route_ctx,
             &sources[0],
             limits,
             integer_division,
@@ -5643,6 +5761,7 @@ fn complete(
         request,
         request_operand,
         intake,
+        route_ctx,
         sources,
         limits,
         integer_division,
@@ -5655,6 +5774,7 @@ fn complete_single(
     request: &wire::CompileRequest,
     request_operand: &str,
     intake: &mut Intake<'_>,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
     source: &FormalSource,
     limits: fsl_replay::spine::SpineLimits,
     integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
@@ -5664,6 +5784,7 @@ fn complete_single(
         request,
         request_operand,
         intake,
+        route_ctx,
         Units::One(source),
         limits,
         integer_division,
@@ -5677,6 +5798,7 @@ fn complete_units(
     request: &wire::CompileRequest,
     request_operand: &str,
     intake: &mut Intake<'_>,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
     sources: &[FormalSource],
     limits: fsl_replay::spine::SpineLimits,
     integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
@@ -5686,6 +5808,7 @@ fn complete_units(
         request,
         request_operand,
         intake,
+        route_ctx,
         Units::List(sources),
         limits,
         integer_division,
@@ -5707,6 +5830,7 @@ fn complete_sources(
     request: &wire::CompileRequest,
     request_operand: &str,
     intake: &mut Intake<'_>,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
     units: Units<'_>,
     limits: fsl_replay::spine::SpineLimits,
     integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
@@ -5766,12 +5890,9 @@ fn complete_sources(
             );
             let document = fsl_replay::OutcomeDocument::from_package(&result);
             let emitted = result.map_err(failure)?.into_value();
-            if let Some(selection) = request_call_site(
-                request.call_site.as_ref(),
-                sources.len(),
-                intake.bounds(),
-                intake.storage(),
-            )? {
+            if let Some(selection) =
+                request_call_site(request.call_site.as_ref(), sources.len(), route_ctx)?
+            {
                 let program_identity = package_name(sources[0].source().identity());
                 fsl_replay::locate_in_checked(
                     &checked,
@@ -7473,7 +7594,13 @@ fn execute_lowering(
                 }
             }
             let mut output_owner = package_run::output_owner(emit_output_bytes);
-            return output::clause_report(report, &selection, &mut output_owner, accounting, cancel);
+            return output::clause_report(
+                report,
+                &selection,
+                &mut output_owner,
+                accounting,
+                cancel,
+            );
         }
     };
     let record = tl::lower(valuation, &source, &lowering)?;

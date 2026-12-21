@@ -24,13 +24,16 @@ fn refuted(world: &World, claim: &str) -> fsl_analyze::analyze::AnalyzeRecord {
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let root = crate::route::TestRoot::new();
         analyze_items(
             &Engines::fsl().expect("the analyzer engines are available"),
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
                 world.request(claim, ModelCheckLimits::default()),
+                crate::route::value_limits(),
             )],
-            &Cancel::new(),
+            root.bounds().cancel(),
+            &root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -52,11 +55,10 @@ fn refuted(world: &World, claim: &str) -> fsl_analyze::analyze::AnalyzeRecord {
 }
 
 fn witness_of(world: &World, claim: &str) -> ProbabilisticCounterexample {
-    refuted(world, claim)
+    let evidence = refuted(world, claim)
         .probabilistic_counterexample
-        .expect("a refutation carries its witness")
-        .evidence()
-        .clone()
+        .expect("a refutation carries its witness");
+    crate::state_probabilistic_replay::copy_witness(world, evidence.evidence())
 }
 
 /// R-19, the probability witness: on the `Link` a send is lost with 1/10
@@ -98,13 +100,7 @@ fn r19_a_witness_forged_for_a_true_probability_claim_is_not_reproduced() {
 
 /// The undefined witness analysis writes for claim `claim` of `world`.
 fn undefined_witness(world: &World, claim: &str) -> ProbabilityUndefinedWitness {
-    refuted(world, claim)
-        .probabilistic_counterexample
-        .expect("a refutation carries its witness")
-        .found
-        .undefined()
-        .expect("an undefined witness")
-        .clone()
+    crate::exact_probabilistic_item::undefined_evidence(world, claim)
 }
 
 /// R-20, the undefined witness: the `Coin` has `v` 0 and `drop`, which
@@ -129,30 +125,30 @@ fn r20_an_undefined_witness_forged_at_a_defined_read_is_not_reproduced() {
     let replay = |witness: &ProbabilityUndefinedWitness| {
         subject.replay_undefined(&witness.path.item, witness, &limits, &Cancel::new())
     };
-    let witness = undefined_witness(&world, "Open");
+    let mut witness = undefined_witness(&world, "Open");
     assert!(matches!(
         replay(&witness),
         Ok(ProbabilityWitnessReplay::Reproduced(_))
     ));
     assert_eq!(witness.evaluation.site.position, 1);
-    let mut at_the_initial_read = witness.clone();
-    at_the_initial_read.evaluation.site.position = 0;
-    let mut wrong_cause = witness.clone();
-    wrong_cause.evaluation.cause =
-        fsl_eval::temporal::UndefinedCause::Kernel(filament_exact::Undefined::DivisionByZero);
-    let mut at_the_initial_state = witness.clone();
-    at_the_initial_state.product_state = at_the_initial_state.path.initial_key.clone();
-    for (name, forged) in [
-        ("position 0", at_the_initial_read),
-        ("division by zero", wrong_cause),
-        ("the initial state", at_the_initial_state),
-    ] {
-        let replayed = replay(&forged);
+    let assert_parity = |name: &str, forged: &ProbabilityUndefinedWitness| {
+        let replayed = replay(forged);
         assert!(
             matches!(replayed, Ok(ProbabilityWitnessReplay::Parity)),
             "{name}: {replayed:?}"
         );
-    }
+    };
+    let original_position = std::mem::replace(&mut witness.evaluation.site.position, 0);
+    assert_parity("position 0", &witness);
+    witness.evaluation.site.position = original_position;
+    let original_cause = std::mem::replace(
+        &mut witness.evaluation.cause,
+        fsl_eval::temporal::UndefinedCause::Kernel(filament_exact::Undefined::DivisionByZero),
+    );
+    assert_parity("division by zero", &witness);
+    witness.evaluation.cause = original_cause;
+    witness.product_state = witness.path.initial_key.clone();
+    assert_parity("the initial state", &witness);
     assert!(never_proved(&world, "Open"));
 }
 
@@ -243,6 +239,7 @@ pub(crate) fn tampered<'a>(
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let root = crate::route::TestRoot::new();
     analyze_items(
         &Engines::fsl().expect("the analyzer engines are available"),
         vec![
@@ -250,9 +247,11 @@ pub(crate) fn tampered<'a>(
                 RequestIndex::new(0),
                 world.request(claim, ModelCheckLimits::default()),
                 tamper,
+                crate::route::value_limits(),
             ),
         ],
-        &Cancel::new(),
+        root.bounds().cancel(),
+        &root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )

@@ -38,6 +38,30 @@ pub(crate) fn derived_model_item<'a>(
     derived_model_item_with_exec(derived, obligation, item, &exec)
 }
 
+/// Own an obligation when the test passes it to the engine adapter.
+pub(crate) fn owned_obligation<S: Clone>(obligation: &ItemObligation<&S>) -> ItemObligation<S> {
+    ItemObligation {
+        subject: (*obligation.subject).clone(),
+        kind: obligation.kind.clone(),
+        reductions: obligation.reductions.clone(),
+    }
+}
+
+/// Reconstruct a model identity from the original subject under fixture bounds.
+pub(crate) fn model_obligation(
+    obligation: &ItemObligation<&SubjectIdentity>,
+    original: &ModelSubject<'_>,
+) -> ItemObligation<SubjectIdentity> {
+    let subject = SubjectIdentity::of(original, fixture_bounds(), fixture_storage())
+        .expect("bounded subject identity");
+    assert_eq!(&subject, obligation.subject);
+    ItemObligation {
+        subject,
+        kind: obligation.kind.clone(),
+        reductions: obligation.reductions.clone(),
+    }
+}
+
 /// The derived items, each with its obligation, that
 /// `ModelRequest::derived` writes, with EN-1 and EN-6 registered, after
 /// `temporal`, `refinements` and `state_graph` in that caller order. Each
@@ -51,6 +75,19 @@ pub(crate) fn derived_items<S: Clone + Eq>(
     state_graph: &[ModelStateGraphItem<'_, '_, S>],
     selections: &[&str],
 ) -> Vec<(RequestItem, ItemObligation<S>)> {
+    derived_items_borrowed(temporal, refinements, state_graph, selections)
+        .into_iter()
+        .map(|(item, obligation)| (item, owned_obligation(&obligation)))
+        .collect()
+}
+
+/// Retain the request's borrowed subject identity for a non-clonable model subject.
+pub(crate) fn derived_items_borrowed<'s, S: Eq>(
+    temporal: &[ModelTemporalItem<'s, '_, S>],
+    refinements: &[ModelRefinementItem<'s, '_, S>],
+    state_graph: &[ModelStateGraphItem<'s, '_, S>],
+    selections: &[&str],
+) -> Vec<(RequestItem, ItemObligation<&'s S>)> {
     let selections: BTreeSet<&str> = selections.iter().copied().collect();
     let record = Requirements::new(Capability::TemporalSatisfaction, ClaimExtent::Bounded);
     let mut request = ModelRequest::new();
@@ -91,7 +128,7 @@ pub(crate) fn derived_items<S: Clone + Eq>(
             (
                 item.clone(),
                 ItemObligation {
-                    subject: (*obligation.subject).clone(),
+                    subject: obligation.subject,
                     kind: obligation.kind.clone(),
                     reductions: obligation.reductions.clone(),
                 },
@@ -140,14 +177,7 @@ pub(crate) fn items_of_kind<S: Clone + Eq>(
         .filter(|item| item.item_kind() == Some(kind))
         .map(|item| {
             let obligation = written.obligation(item.index()).expect("its obligation");
-            (
-                item.clone(),
-                ItemObligation {
-                    subject: (*obligation.subject).clone(),
-                    kind: obligation.kind.clone(),
-                    reductions: obligation.reductions.clone(),
-                },
-            )
+            (item.clone(), owned_obligation(obligation))
         })
         .collect()
 }
@@ -192,13 +222,19 @@ pub(crate) fn settled_owned(record: AnalyzeRecord) -> (String, TerminalValue) {
     (backend, (*terminal).into_value())
 }
 
+/// The subject's bounded context owns the identity that a request borrows.
+pub(crate) fn subject_context<'s, 'p>(subject: &'s ModelSubject<'p>) -> SubjectContext<'s, 'p> {
+    SubjectContext::new(subject, &crate::route::TestRoot::new().exec())
+        .expect("bounded subject identity")
+}
+
 /// The request over `subject` holding the item of its package's first
 /// temporal clause, finished with its derived items under `limits`.
-pub(crate) fn written(
+pub(crate) fn written<'context>(
     subject: &ModelSubject<'_>,
+    context: &'context SubjectContext<'_, '_>,
     limits: &DerivedLimits,
-) -> WrittenRequest<SubjectIdentity> {
-    let context = SubjectContext::new(subject).expect("the package emits");
+) -> WrittenRequest<'context, SubjectIdentity> {
     let mut request = ModelRequest::new();
     let clause = &subject
         .simulation
@@ -210,7 +246,14 @@ pub(crate) fn written(
         .author_clause(&mut request, clause)
         .expect("the clause has a record");
     assert_eq!(authored.get(), 0, "the caller's item comes first");
-    request.derived(&registry(), None, limits)
+    request
+        .derived(
+            &registry(),
+            None,
+            limits,
+            (fixture_bounds(), fixture_storage()),
+        )
+        .expect("bounded request derivation")
 }
 
 /// The Counter unit with `terminal Done` at 3 and one clause over it.
@@ -226,8 +269,15 @@ pub(crate) fn counter_body(terminal: &str) -> String {
 /// its subject, at request index 1: the one public path for a derived item
 /// (FR-411).
 pub(crate) fn derived_deadlock(item: ModelItem<'_>) -> AnalyzeItem<'_> {
-    let written = written(&item.request.subject, &DerivedLimits::default());
-    let derived = &written.items()[1];
-    let obligation = written.obligation(derived.index()).expect("its obligation");
-    derived_model_item(derived, obligation, item).expect("the deadlock-freedom run")
+    let (derived, obligation) = {
+        let context = subject_context(&item.request.subject);
+        let written = written(&item.request.subject, &context, &DerivedLimits::default());
+        let derived = written.items()[1].clone();
+        let obligation = model_obligation(
+            written.obligation(derived.index()).expect("its obligation"),
+            &item.request.subject,
+        );
+        (derived, obligation)
+    };
+    derived_model_item(&derived, &obligation, item).expect("the deadlock-freedom run")
 }

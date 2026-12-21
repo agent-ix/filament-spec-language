@@ -636,7 +636,18 @@ fn compile_inputs_using(
     )
     .map_err(refusal)?
     .into_value();
-    let admitted = spine::select(&parsed, &packages, limits.model, &cancel)
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        cancel,
+    );
+    let exec = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let admitted = spine::select(
+        &parsed,
+        &packages,
+        limits.model,
+        exec.bounds(),
+        exec.builder(),
+    )
         .map_err(refusal)?
         .into_value();
     let outcome: Result<_, spine::FrontEndFailure> = spine::check(
@@ -651,7 +662,8 @@ fn compile_inputs_using(
                 &admitted,
                 &dependencies,
                 limits,
-                &cancel,
+                exec.bounds(),
+                exec.builder(),
             )
         },
     );

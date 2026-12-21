@@ -18,9 +18,10 @@ use fsl_analyze::monitor::{
     DEFAULT_RETAINED_POSITIONS,
 };
 use fsl_foundation::diagnostic::{LimitExceeded, Locus};
-use fsl_foundation::{Setting, SettingLimits};
+use fsl_foundation::{Setting, SettingLimits, VALUE_SETTINGS};
 use fsl_replay::spine::SpineLimits;
 use fsl_replay::CallerLimits;
+use fsl_replay_base::limits::ValueLimitsExt as _;
 use ix_trace_rs::implements;
 
 /// The command entry point a [`CommandLimits`] configures.
@@ -300,6 +301,7 @@ pub struct CommandLimits {
     #[cfg(feature = "test-support")]
     pub protocol_selection_bound: Option<u64>,
     stage: BTreeMap<Setting, u64>,
+    value: BTreeMap<Setting, u64>,
     preparation: MonitorPreparationLimits,
 }
 
@@ -310,6 +312,7 @@ impl CommandLimits {
             #[cfg(feature = "test-support")]
             protocol_selection_bound: None,
             stage: BTreeMap::new(),
+            value: BTreeMap::new(),
             preparation,
         }
     }
@@ -436,14 +439,19 @@ impl CommandLimits {
         self.stage.contains_key(&setting)
     }
 
-    /// Set a stage bound.
+    /// Set the bound `name` names. Every value limit is exposed by every
+    /// operation; `work_units`, `result_units` and `projection_bytes` bound
+    /// no value and are exposed by none.
     ///
     /// # Errors
     ///
     /// [`SettingUnavailable`] when the operation does not expose the
     /// setting; nothing changes.
     pub fn set(&mut self, setting: Setting, bound: u64) -> Result<(), SettingUnavailable> {
-        if self.set_bound(setting, bound) {
+        if VALUE_SETTINGS.contains(&setting) {
+            self.value.insert(setting, bound);
+            Ok(())
+        } else if self.set_bound(setting, bound) {
             Ok(())
         } else {
             Err(SettingUnavailable {
@@ -581,6 +589,7 @@ impl CommandLimits {
             clause: fsl_replay::spine::CarriedClauseLimits {
                 observation: caller.observation,
                 model: caller.spine.model,
+                accounting: caller.value,
                 max_window_values: bound(
                     Setting::MonitorMaxWindowValues,
                     DEFAULT_MAX_WINDOW_VALUES,
@@ -600,7 +609,11 @@ impl CommandLimits {
 
     /// The replay request's `stage_limits` and value limits with each set
     /// setting replacing the request's entry for it.
-    pub(super) fn apply_to_replay(&self, stage_limits: &mut BTreeMap<String, u64>) {
+    pub(super) fn apply_to_replay(
+        &self,
+        stage_limits: &mut BTreeMap<String, u64>,
+        value: &mut filament_exact::ValueLimits,
+    ) {
         for (setting, bound) in &self.stage {
             // The reader bound is an argument, not a request member.
             if !matches!(
@@ -610,12 +623,20 @@ impl CommandLimits {
                 stage_limits.insert(setting.name().to_owned(), *bound);
             }
         }
+        *value = filament_exact::ValueLimits::with_entries(*value, self.value_entries());
+    }
+
+    /// The value limits the caller set, as `(setting, bound)`.
+    pub(super) fn value_entries(&self) -> impl Iterator<Item = (Setting, u64)> + '_ {
+        self.value.iter().map(|(setting, bound)| (*setting, *bound))
     }
 
     fn apply(&self, caller: &mut CallerLimits) {
         for (setting, bound) in &self.stage {
             caller.set_bound(*setting, *bound);
         }
+        caller.value =
+            filament_exact::ValueLimits::with_entries(caller.value, self.value_entries());
     }
 
     fn resolved(&self) -> CallerLimits {
@@ -898,7 +919,7 @@ mod tests {
         assert_eq!(limits.engines.get(Setting::ExpansionMaxCandidates), Some(7));
         assert_eq!(limits.simulation, published.simulation);
         assert_eq!(limits.position_limit, published.position_limit);
-        assert_eq!(limits.subject.meter, published.subject.meter);
+        assert_eq!(limits.subject.observation, published.subject.observation);
     }
 
     #[trace("FR-255-AC-49")]
@@ -1151,7 +1172,8 @@ mod tests {
             ("model_check.max_states".to_owned(), 1),
             ("s1.tokens".to_owned(), 2),
         ]);
-        limits.apply_to_replay(&mut stage);
+        let mut value = fsl_replay_base::limits::default_value_limits();
+        limits.apply_to_replay(&mut stage, &mut value);
         assert_eq!(
             stage,
             BTreeMap::from([

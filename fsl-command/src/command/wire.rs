@@ -463,9 +463,8 @@ pub(super) struct ClauseRun {
 }
 
 /// The `call` member of a `1-draft` native-run/1 request (FR-100): which
-/// function to call, its arguments, and an optional closed `accounting`
-/// object. A top-level `work_units` is no member: `deny_unknown_fields`
-/// refuses it.
+/// function to call, its arguments and evaluation settings. A top-level
+/// `work_units` is no member: `deny_unknown_fields` refuses it.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Call {

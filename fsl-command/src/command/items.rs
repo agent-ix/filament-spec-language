@@ -97,6 +97,12 @@ pub(super) fn run_bytes(
     if selections.is_empty() {
         return Err(refused("selections", "must not be empty"));
     }
+    let bounds = fsl_replay_spine::route::route_bounds(
+        overrides.value_limits_over(fsl_replay_base::limits::default_value_limits()),
+        settle.cancel,
+    );
+    let route_ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let observation_keys = items
         .get("observations")
         .and_then(Value::as_object)
@@ -396,8 +402,8 @@ pub(super) fn run_bytes(
                 super::request_with_overrides(&single_bytes, overrides)?;
             if let Some(package) = &parsed.package {
                 // FR-940: the package route runs from the admitted package's
-                // own facts through the same selection, admission and
-                // accounting; no source is read or compiled.
+                // own facts through the same selection and admission; no
+                // source is read or compiled.
                 let prepared = super::package_run::prepare_value_invariants(
                     directory,
                     &parsed,
@@ -412,6 +418,7 @@ pub(super) fn run_bytes(
                     result,
                     Some(&package_id),
                     Some(value_invariant_output_owner(overrides)?),
+                    &route_ctx,
                 ))
             } else {
                 let prepared = prepare_value_invariants(
@@ -645,8 +652,10 @@ pub(super) fn run_bytes(
         if batch.items.len() != batch_slots.len() {
             return Err(RunCause::ItemsFault);
         }
-        for ((slot, call_output, clause_selection, clause_output_owner), outcome) in
-            batch_slots.into_iter().zip(batch.items)
+        for (
+            (slot, call_output, clause_selection, clause_output_owner),
+            outcome,
+        ) in batch_slots.into_iter().zip(batch.items)
         {
             let execution = match (outcome, call_output, clause_selection) {
                 (
@@ -658,6 +667,7 @@ pub(super) fn run_bytes(
                         *report,
                         &selection,
                         &mut owner,
+                        fsl_replay_base::limits::default_value_limits(),
                         settle.cancel,
                     ))),
                     None => return Err(RunCause::ItemsFault),
@@ -710,7 +720,7 @@ pub(super) fn run_bytes(
                     None,
                     None,
                 ) => {
-                    use filament_contract_model::CheckedTraversalBudgetError as Budget;
+                    use filament_exact::Stop;
                     use fsl_replay::spine::ValueInvariantsBatchFailure::Funding;
                     let result = result.map_err(|failure| *failure);
                     // The table read is item work. A refusal of the program's
@@ -718,16 +728,16 @@ pub(super) fn run_bytes(
                     let item_limit = matches!(
                         &result,
                         Err(Funding(fsl_package::BareFundingFailure::Budget(
-                            Budget::Exhausted { .. } | Budget::ReadStorageExhausted { .. }
+                            Stop::ValueLimit { .. }
                         )))
                     );
                     let item = value_invariant_items(
                         result,
                         batch.package_id.as_ref(),
                         Some(value_invariant_output_owner(
-                            accounting.as_ref(),
                             overrides,
                         )?),
+                        &route_ctx,
                     );
                     match item {
                         Err(cause) if !item_limit => return Err(cause),
@@ -925,6 +935,9 @@ fn prepare_value_invariants(
         compilation: fsl_replay::spine::ProgramCompilationRequest {
             source: source.source().identity().clone(),
             path: source.source().path().to_owned(),
+            value_limits: overrides.value_limits_over(
+                fsl_replay_base::limits::default_value_limits(),
+            ),
             bytes: source.source().text().as_bytes().to_vec(),
             package_name: super::package_name(source.source().identity()),
             packages: inputs.packages,
@@ -938,6 +951,9 @@ fn prepare_value_invariants(
             snapshot,
             invocation,
             observation_limits: inputs.observation_limits,
+            accounting: overrides.value_limits_over(
+                fsl_replay_base::limits::default_value_limits(),
+            ),
             cancel: cancel.clone(),
         },
     })
@@ -957,6 +973,7 @@ fn compilation_from_clause(
     Ok(fsl_replay::spine::ProgramCompilationRequest {
         source: identity.clone(),
         path: path.clone(),
+        value_limits: fsl_replay_base::limits::default_value_limits(),
         bytes: bytes.clone(),
         package_name: request.package_name.clone(),
         packages: request.packages.clone(),
@@ -973,6 +990,7 @@ fn compilation_from_function(
     fsl_replay::spine::ProgramCompilationRequest {
         source: input.source.identity().clone(),
         path: input.source.path().to_owned(),
+        value_limits: fsl_replay_base::limits::default_value_limits(),
         bytes: input.source.text().as_bytes().to_vec(),
         package_name: input.package_name.clone(),
         packages: input.packages.clone(),
@@ -1007,6 +1025,7 @@ fn value_invariant_items(
     >,
     package_id: Option<&filament_contract_model::ContractSourceV1>,
     mut output_owner: Option<fsl_foundation::budget::OutputAdmission>,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<(Vec<Value>, u8)> {
     use fsl_semantics::model::observation::AdmissionFailure;
     match result {
@@ -1032,7 +1051,9 @@ fn value_invariant_items(
             let exit = match outcome.evaluation.outcome {
                 fsl_eval::value::ValueInvariantOutcome::True => 0,
                 fsl_eval::value::ValueInvariantOutcome::False => 10,
-                fsl_eval::value::ValueInvariantOutcome::Incomplete(_) => 22,
+                fsl_eval::value::ValueInvariantOutcome::Stopped { stop, .. } => {
+                    return Err(super::ctx_stop(route_ctx, stop));
+                }
             };
             Ok((values, exit))
         }
@@ -1041,6 +1062,7 @@ fn value_invariant_items(
                 AdmissionFailure::Refused(record) => (20, record),
                 AdmissionFailure::Incomplete(record) => (22, record),
                 AdmissionFailure::Fault(_) => return Err(RunCause::ItemsFault),
+                AdmissionFailure::Stopped(stop) => return Err(super::ctx_stop(route_ctx, stop)),
             };
             let result = item_document(
                 &fsl_replay::spine::ItemRunOutcome::Unadmitted {
@@ -1054,7 +1076,7 @@ fn value_invariant_items(
             Ok((vec![json!({"result": result})], exit))
         }
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Stopped(stop)) => {
-            Err(super::bare_stop(stop))
+            Err(super::ctx_stop(route_ctx, stop))
         }
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Evaluation(
             filament_eval::CallFailure::Fault(_),
@@ -1073,7 +1095,7 @@ fn value_invariant_items(
         }),
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Evaluation(
             filament_eval::CallFailure::Storage { stop, .. },
-        )) => Err(super::bare_stop(stop)),
+        )) => Err(super::ctx_stop(route_ctx, stop)),
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Evaluation(
             filament_eval::CallFailure::Cancelled(cause),
         )) => Err(cancelled_cause(cause)),
@@ -1091,7 +1113,7 @@ fn value_invariant_items(
             ))
         }
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Funding(failure)) => {
-            Err(funding_cause(&failure))
+            Err(funding_cause(&failure, route_ctx))
         }
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Supply(refusal)) => {
             Err(super::settle::supply_cause(refusal))
@@ -1105,16 +1127,19 @@ fn value_invariant_items(
             )),
         ),
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Preparation(original)) => {
-            use filament_contract_model::CheckedTraversalBudgetError;
             use fsl_package::input_preparation::InputPreparationStop;
             match original.stop() {
-                Some(InputPreparationStop::Cancelled(cause)
-                    | InputPreparationStop::Native(CheckedTraversalBudgetError::Cancelled { cause, .. })) =>
-                    Err(cancelled_cause(cause)),
+                Some(stop) => Err(super::ctx_stop(route_ctx, stop.clone())),
                 _ => Err(super::analyze::preparation_cause(original)),
             }
         }
-        Err(fsl_replay::spine::ValueInvariantsBatchFailure::TimedProjection(original)) => Err(super::analyze::package_input_refusal(fsl_eval::simulation::model::PendingPackageForm::TimedProjection(original), package_id.map(|package| package.name.as_ref()).unwrap_or_default())),
+        Err(fsl_replay::spine::ValueInvariantsBatchFailure::TimedProjection(original)) => Err(
+            super::analyze::package_input_refusal(
+                fsl_eval::simulation::model::PendingPackageForm::TimedProjection(original),
+                package_id.map(|package| package.name.as_ref()).unwrap_or_default(),
+                route_ctx,
+            ),
+        ),
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::ModelInput(refusal)) => Err(
             super::settle::pending_form_cause(&refusal, "/items/selections"),
         ),
@@ -1145,51 +1170,16 @@ fn cancelled_cause(cause: filament_exact::CancelCause) -> RunCause {
 /// table (FR-940-AC-65): a denied native charge is its `i2.*` stage limit
 /// with the first unpaid charge, a cancel is the request's cancellation.
 #[implements("FR-255-AC-66")]
-fn funding_cause(failure: &fsl_package::BareFundingFailure) -> RunCause {
-    use filament_contract_model::{
-        CheckedReferenceTraversalError as Traversal, CheckedTraversalBudgetError as Budget,
-        NativeJoinChargeKind,
-    };
-    let stage_limit = |setting: fsl_foundation::Setting| RunCause::AnalyzePackage {
-        code: fsl_foundation::Code::StageLimitExceeded,
-        cause: None,
-        pointer: None,
-        message: format!("stage_limit_exceeded: {setting}: type invariant table read: {failure}"),
-    };
-    let native_join_limit = |setting, bound, actual| RunCause::NativeJoinLimit {
-        limit: Box::new(fsl_foundation::diagnostic::LimitExceeded::new(
-            setting, bound, actual,
-        )),
-        message: format!("stage_limit_exceeded: {setting}: type invariant table read: {failure}"),
-    };
+fn funding_cause(
+    failure: &fsl_package::BareFundingFailure,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
+) -> RunCause {
+    use filament_contract_model::CheckedReferenceTraversalError as Traversal;
     match failure {
-        Traversal::Budget(Budget::Cancelled { cause, .. }) => cancelled_cause(*cause),
-        Traversal::Budget(Budget::Exhausted {
-            denied,
-            bound,
-            paid,
-            ..
-        }) => {
-            let (setting, attempted_total) = match denied.kind {
-                NativeJoinChargeKind::Work => (
-                    fsl_foundation::Setting::I2WorkUnits,
-                    u128::from(paid.work).saturating_add(denied.amount),
-                ),
-                NativeJoinChargeKind::Storage => (
-                    fsl_foundation::Setting::I2NativeJoinStorage,
-                    u128::from(paid.storage).saturating_add(denied.amount),
-                ),
-            };
-            native_join_limit(setting, *bound, attempted_total)
-        }
-        Traversal::Budget(Budget::ReadStorageExhausted { .. }) => {
-            stage_limit(fsl_foundation::Setting::I2ReadStorageBytes)
-        }
-        Traversal::Allocation { .. } => RunCause::AnalyzePackage {
-            code: fsl_foundation::Code::ResourceExhausted,
-            cause: None,
-            pointer: None,
-            message: format!("resource_exhausted: type invariant table read: {failure}"),
+        Traversal::Budget(stop) => super::ctx_stop(route_ctx, stop.clone()),
+        Traversal::Allocation { requested } => RunCause::NativeConstruction {
+            requested: *requested,
+            location: None,
         },
     }
 }

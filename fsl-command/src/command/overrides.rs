@@ -7,9 +7,10 @@
 use std::fmt;
 
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply};
-use fsl_foundation::{Setting, SettingLimits};
+use fsl_foundation::{Setting, SettingLimits, VALUE_SETTINGS};
 use fsl_replay::spine::{RequestClocks, SpineLimits};
 use fsl_replay::CallerLimits;
+use fsl_replay_base::limits::default_value_limits;
 use fsl_semantics::model::observation::ObservationLimits;
 use fsl_semantics::model::population::PopulationAdmissionLimits;
 use ix_trace_rs::implements;
@@ -189,6 +190,7 @@ fn family(setting: Setting) -> Option<Family> {
 /// The override members a route applies.
 #[derive(Clone, Copy, Debug)]
 struct Reads {
+    value_limits: bool,
     clocks: bool,
     output: bool,
     settings: StageSettings,
@@ -203,7 +205,10 @@ enum StageSettings {
 
 impl Reads {
     #[implements("FR-255-AC-24", "FR-255-AC-37", "FR-255-AC-59")]
-    fn accepts(self, setting: Setting) -> bool {
+    fn accepts(self, setting: Setting, is_value: bool) -> bool {
+        if is_value {
+            return self.value_limits;
+        }
         if setting == Setting::EvaluationDeadlineMs {
             return true;
         }
@@ -217,7 +222,7 @@ impl Reads {
     }
 }
 
-/// The stage settings a caller can supply for this route.
+/// The stage and value settings a caller can supply for this route.
 ///
 /// This is the route's allowlist before reading the request. The command
 /// still checks request-specific constraints, including JIT-only preparation
@@ -232,11 +237,13 @@ pub fn accepted_settings(route: RunRoute) -> Vec<Setting> {
     Setting::ALL
         .iter()
         .copied()
-        .filter(|name| reads.accepts(*name))
+        .chain(VALUE_SETTINGS)
+        .filter(|setting| reads.accepts(*setting, VALUE_SETTINGS.contains(setting)))
         .collect()
 }
 
 const NOTHING: Reads = Reads {
+    value_limits: false,
     clocks: false,
     output: false,
     settings: StageSettings::Families(&[]),
@@ -259,6 +266,7 @@ impl RunRoute {
     #[implements("FR-255-AC-59", "FR-296-AC-10")]
     fn reads(self) -> Reads {
         let evaluates = |settings| Reads {
+            value_limits: true,
             settings,
             ..NOTHING
         };
@@ -342,6 +350,9 @@ impl RunRoute {
 /// The limits a request states for itself.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct RequestLimits {
+    /// The request's value limits, with the defaults of the counters it
+    /// does not name.
+    pub(super) value_limits: filament_exact::ValueLimits,
     /// The request's `observation_limits` member, when it states one.
     pub(super) observation: Option<ObservationLimits>,
 }
@@ -349,6 +360,7 @@ pub(super) struct RequestLimits {
 impl Default for RequestLimits {
     fn default() -> Self {
         Self {
+            value_limits: default_value_limits(),
             observation: None,
         }
     }
@@ -396,6 +408,7 @@ pub(super) fn refuse_request_clocks(route: RunRoute, clocks: &RequestClocks) -> 
 pub(super) fn admit(route: RunRoute, overrides: &RequestOverrides<'_>) -> Result<()> {
     // Every override member is named, so a new one is decided here.
     let RequestOverrides {
+        value_limits,
         clocks,
         output,
         limits,
@@ -407,9 +420,14 @@ pub(super) fn admit(route: RunRoute, overrides: &RequestOverrides<'_>) -> Result
     if clocks.is_some() && !reads.clocks {
         return Err(unapplied(route, "clocks"));
     }
-    for setting in limits.into_iter().flatten().map(|(setting, _)| *setting) {
-        if !reads.accepts(setting) {
-            return Err(unapplied(route, setting.name()));
+    let named = value_limits
+        .into_iter()
+        .flatten()
+        .map(|(name, _)| (*name, true))
+        .chain(limits.into_iter().flatten().map(|(name, _)| (*name, false)));
+    for (name, is_value) in named {
+        if !reads.accepts(name, is_value) {
+            return Err(unapplied(route, name.name()));
         }
     }
     Ok(())
@@ -441,12 +459,14 @@ pub(super) fn item_limits(overrides: &RequestOverrides<'_>) -> AnalyzeLimits {
     )
 }
 
-/// `base`, the limits requirement items and plan steps settle under.
+/// `base`, the limits requirement items and plan steps settle under, with each
+/// value the caller names.
 #[implements("FR-255-AC-32")]
 pub(super) fn analyze_limits(
     mut base: AnalyzeLimits,
     overrides: &RequestOverrides<'_>,
 ) -> AnalyzeLimits {
+    base.value = overrides.value_limits_over(base.value);
     for (setting, bound) in overrides.limits.into_iter().flatten() {
         base.subject.observation.set_bound(*setting, *bound);
         base.subject.normalization.set_bound(*setting, *bound);
@@ -463,7 +483,8 @@ pub(super) fn analyze_limits(
     base
 }
 
-/// The stage and observation limits `route` runs under.
+/// The limits `route` runs under: each value limit the caller names
+/// replaces the request's, and every other counter keeps the request's.
 ///
 /// # Errors
 ///
@@ -487,6 +508,7 @@ pub(super) fn effective_limits(
     Ok(CallerLimits {
         spine: overrides.spine_limits(),
         observation: observation.or(request.observation).unwrap_or_default(),
+        value: overrides.value_limits_over(request.value_limits),
         ..CallerLimits::default()
     })
 }
@@ -577,10 +599,14 @@ mod tests {
         let overrides = RequestOverrides::default();
         let effective = effective_limits(
             RunRoute::ModelBasedTest,
-            RequestLimits { observation: None },
+            RequestLimits {
+                value_limits: published.value,
+                observation: None,
+            },
             &overrides,
         )
         .unwrap();
+        assert_eq!(effective.value, published.value);
         assert_eq!(
             analyze_limits(published, &overrides)
                 .subject

@@ -4,7 +4,6 @@
 //! checked package, never from a refinement the producer built, and settles a
 //! claim only by a certificate of that claim's own refinement.
 
-use filament_exact::Cancel;
 use crate::route::TestRoot;
 use fsl_analyze::model_check::{
     check_refinement, FingerprintBits, FingerprintOptions, FingerprintSeed, RefinementCheckRequest,
@@ -17,6 +16,7 @@ use fsl_replay::{
     SafetyOutcome, SimulationCertificate, SimulationCertificateRequest, SimulationRefusal,
     TemporalCertificateCheck,
 };
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::ModelPackageInput;
@@ -80,9 +80,16 @@ fn over_package<T>(
     body: impl FnOnce(&RingWorld, &PackageModelInput<'_>, &PackageRefinement<'_>) -> T,
 ) -> T {
     with_admitted_package(world.package(), world.packages(), |bare| {
-        let input =
-            PackageModelInput::of(bare, world.packages(), ModelNormalizationLimits::default())
-                .expect("the admitted package model input");
+        let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
+        let input = PackageModelInput::of(
+            bare,
+            world.packages(),
+            ModelNormalizationLimits::default(),
+            &mut budget,
+        )
+        .expect("the admitted package model input");
+        let fixture = FixtureContext::new();
+        let exec = fixture.exec();
         let refinement = bare
             .package()
             .resolved_graph()
@@ -96,6 +103,7 @@ fn over_package<T>(
                     bare,
                     &input,
                     fsl_replay::OpenArgumentRows::Refuse,
+                    &exec,
                 )
                 .ok()
                 .filter(|read| read.name() == name)
@@ -195,7 +203,6 @@ fn certificate(
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
         &mut root.exec(),
     )
     .expect("the package refinement is checked");
@@ -247,7 +254,6 @@ fn a_clean_fingerprinted_package_refinement_is_inconclusive() {
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
         &mut root.exec(),
     )
     .expect("the package refinement is checked");
@@ -422,7 +428,6 @@ fn a_certificate_of_the_package_s_other_refinement_does_not_settle_the_claim_on_
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
         &mut root.exec(),
     )
     .expect("the twin refinement is checked");
@@ -432,11 +437,8 @@ fn a_certificate_of_the_package_s_other_refinement_does_not_settle_the_claim_on_
     let claim = |claimed: &str| SimulationCertificateRequest {
         concrete_protocol_binding: None,
         abstract_protocol_binding: None,
-        concrete: fsl_analyze::analyze::checked_subject(
-            &world.concrete_request(),
-            Vec::new(),
-        )
-        .expect("the concrete input names its package"),
+        concrete: fsl_analyze::analyze::checked_subject(&world.concrete_request(), Vec::new())
+            .expect("the concrete input names its package"),
         refinement: claimed.to_owned(),
         abstract_initial: vec![world.abstract_initial()].into(),
     };

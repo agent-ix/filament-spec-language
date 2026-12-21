@@ -236,7 +236,6 @@ pub(crate) struct Clause<'c> {
 /// What this file holds next to the shared world.
 pub(crate) struct ModelExtra {
     pub(crate) domain: Domain,
-    pub(crate) clauses: Vec<CheckedTemporalClause>,
     /// The native unit the package was checked from.
     pub(crate) unit: Vec<u8>,
     pub(crate) provision: fsl_analyze::analyze::SourceProvision,
@@ -390,17 +389,15 @@ impl World {
             )
             .unwrap_or_else(|refusals| panic!("{unit}: the unit checks: {refusals:?}"));
         edit(&mut graph);
-        let checked: Vec<CheckedTemporalClause> = graph
-            .checked()
-            .temporal_clauses()
-            .iter()
-            .map(|node| node.clause().clone())
-            .collect();
-        assert_eq!(checked.len(), clauses.len(), "{declared}");
+        assert_eq!(
+            graph.checked().temporal_clauses().len(),
+            clauses.len(),
+            "{declared}"
+        );
         let provision =
             fsl_analyze::analyze::SourceProvision::single(graph.source(), unit.as_bytes());
         let mut world = Self {
-            package: CheckedPackage::link(graph),
+            package: std::sync::Arc::new(CheckedPackage::link(graph)),
             documents: ModelDocuments {
                 document: domain.document.clone(),
                 packages,
@@ -410,13 +407,17 @@ impl World {
             extra: ModelExtra {
                 provision,
                 domain,
-                clauses: checked,
                 unit: unit.into_bytes(),
             },
         };
         let start = world.snapshot(start);
         world.initial.push(start);
         world
+    }
+
+    /// The checked clause at `index` in the world's original package.
+    pub(crate) fn clause(&self, index: usize) -> &CheckedTemporalClause {
+        self.package.checked().temporal_clauses()[index].clause()
     }
 
     /// The binding `analyze` takes over this world's subject, with the
@@ -637,6 +638,7 @@ impl ModelLetters for Letters {
     fn reads(
         &self,
         _atom: filament_checked::model::temporal::FormulaNodeId,
+        _ctx: &EvalContext<'_>,
     ) -> crate::units::Reads {
         crate::units::unread()
     }
@@ -669,7 +671,7 @@ impl ModelLetters for Letters {
         Ok(reading(guard(state, &instance.key)))
     }
 
-    fn activation_reads(&self) -> crate::units::Reads {
+    fn activation_reads(&self, _ctx: &EvalContext<'_>) -> crate::units::Reads {
         self.guard_reads.clone()
     }
 }

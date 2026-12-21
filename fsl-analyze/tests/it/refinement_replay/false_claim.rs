@@ -28,7 +28,7 @@ use crate::refinement_fixture::{cas_refines_counter, key, World, CAS, SPEC};
 fn r58_a_stutter_failure_forged_for_a_true_refinement_is_not_reproduced() {
     let world = World::new(&cas_refines_counter());
     let subject = cas(&world);
-    let system = world.concrete_system();
+    let system = world.concrete_system(&mut crate::route::TestRoot::new().exec());
     let steps = walk(
         &system,
         &[operation_identity_text(&key(CAS, "Counter/beginA")).expect("a text")],

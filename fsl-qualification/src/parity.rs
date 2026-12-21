@@ -369,7 +369,7 @@ impl ParityReport {
 }
 
 /// Why parity stopped without a verdict.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum ParityRefusal {
     /// The caller supplied no non-interpreter backend.
     #[error("empty-scope: no non-interpreter backend was supplied")]
@@ -383,6 +383,10 @@ pub enum ParityRefusal {
     /// The caller cancelled the run before it finished.
     #[error("cancelled")]
     Cancelled,
+    /// Bounded equality stopped without caller cancellation, so the parity
+    /// result has no equality verdict.
+    #[error("bounded completed-value comparison stopped: {0:?}")]
+    Stopped(Stop),
 }
 
 impl ParityRefusal {
@@ -1448,12 +1452,9 @@ fn completed_values_equal(
         fsl_replay_spine::route::DEFAULT_BUILDER_BYTES,
     );
     let outcome = planned_equality(left, right, &bounds, &storage);
-    check_cancel(cancel)?;
     match outcome {
         Outcome::Completed(equal) => Ok(equal),
-        // The run is not cancelled, so a comparison that does not complete
-        // has not shown the values equal.
-        Outcome::Stopped(_) => Ok(false),
+        Outcome::Stopped(stop) => Err(ParityRefusal::Stopped(stop)),
     }
 }
 

@@ -207,40 +207,32 @@ fn run_document(
             Ok(observer) => observer,
             Err(refused) => return Ok(Some(*refused)),
         };
-        let admitted = super::package_run::admit(
+        let (admitted, intake) = super::package_run::admit_files_retaining_intake(
             directory,
             &package_request,
             package,
             limits.dependent_bytes,
-            request.initial.as_deref(),
+            request.initial.as_deref().as_slice(),
             &overrides.spine_limits(),
+            None,
             cancel,
         )?;
         super::poll_cancel(cancel)?;
-        let bounds = fsl_replay_spine::route::route_bounds(
-            fsl_replay_base::limits::default_value_limits(),
-            cancel,
+        let exec = intake.exec();
+        let exporter = fsl_replay_spine::route::route_ctx(
+            intake.bounds(),
+            filament_eval::StorageLimits::default(),
         );
-        let exec = fsl_replay_spine::route::route_exec(&bounds);
-        let clauses = fsl_export::package_clauses(
-            &admitted.package,
-            exec.bounds(),
-            exec.builder(),
-        )
-        .map_err(|failure| match failure {
-            fsl_export::MapFailure::Export(error) => producer_error(error, &exec),
-            fsl_export::MapFailure::Stopped(stop) => {
-                super::stop_cause(stop, |stop| exec.stop_record(stop))
-            }
-        })?;
+        let clauses = fsl_export::package_clauses(&admitted.package, &exporter)
+            .map_err(|error| producer_error(error, &exporter))?;
         let models = admitted
             .models
             .iter()
             .map(|model| model.text().as_bytes().to_vec())
             .collect::<Vec<_>>();
         let initial = admitted
-            .snapshot
-            .as_deref()
+            .observations
+            .first()
             .map(|bytes| {
                 let document: Value =
                     serde_json::from_slice(bytes).map_err(|error| RunCause::ClauseRequest {
@@ -260,6 +252,7 @@ fn run_document(
             .transpose()?;
         let mapped = fsl_export::map_package(
             &admitted.package,
+            &exporter,
             &program.identity,
             &clauses,
             &models,
@@ -271,22 +264,15 @@ fn run_document(
                 !request.universes.is_empty(),
             ),
             &request.limits.effective(),
-            exec.bounds(),
-            exec.builder(),
         )
-        .map_err(|failure| match failure {
-            fsl_export::MapFailure::Export(error) => producer_error(error, &exec),
-            fsl_export::MapFailure::Stopped(stop) => {
-                super::stop_cause(stop, |stop| exec.stop_record(stop))
-            }
-        })?;
+        .map_err(|error| producer_error(error, &exporter))?;
         return finish(
             &request,
             &mapped,
             &program,
             observer.as_ref(),
             output.as_deref(),
-            cancel,
+            &exec,
             Some(deadline),
         );
     }
@@ -302,14 +288,14 @@ fn run_document(
         Ok(observer) => observer,
         Err(refused) => return Ok(Some(*refused)),
     };
-    let mapped = compile_and_map(directory, &compile, &request, limits, overrides, cancel)?;
+    let compiled = compile_and_map(directory, &compile, &request, limits, overrides, cancel)?;
     finish(
         &request,
-        &mapped.0,
-        &mapped.1,
+        &compiled.mapped,
+        &compiled.program,
         observer.as_ref(),
         output.as_deref(),
-        cancel,
+        &compiled.intake.exec(),
         Some(deadline),
     )
 }
@@ -528,14 +514,14 @@ fn admit_compile(compile: &wire::CompileRequest) -> Result<()> {
 #[implements("FR-660-AC-10")]
 /// Compile the export's program and map it; the caller has run
 /// [`admit_compile`].
-fn compile_and_map(
-    directory: &Path,
+fn compile_and_map<'a>(
+    directory: &'a Path,
     compile: &wire::CompileRequest,
     request: &Request,
     limits: RunLimits,
     overrides: &RequestOverrides<'_>,
     cancel: &filament_exact::Cancel,
-) -> Result<(Mapped, Program, ReplayDerivation)> {
+) -> Result<CompiledExport<'a>> {
     let counts = FileCounts {
         programs: compile
             .libraries
@@ -608,7 +594,7 @@ fn compile_and_map(
         None,
         None,
         super::SourceClockSelections::Complete,
-        |_intake,
+        |intake,
          checked,
          selections,
          _points,
@@ -649,7 +635,12 @@ fn compile_and_map(
                 !request.universes.is_empty(),
             );
             fsl_export::produce_compiled_source_export(
-                cancel.clone(),
+                intake.bounds().cancel().clone(),
+                *intake.bounds().limits(),
+                &fsl_replay_spine::route::route_ctx(
+                    intake.bounds(),
+                    filament_eval::StorageLimits::default(),
+                ),
                 checked,
                 packages,
                 initial,
@@ -661,19 +652,31 @@ fn compile_and_map(
                 &models,
                 &selection,
                 &effective,
-                _intake.bounds(),
-                _intake.storage(),
             )
-            .map_err(|error| match error {
-                fsl_export::MapFailure::Export(error) => producer_error(error, &_intake.exec()),
-                fsl_export::MapFailure::Stopped(stop) => {
-                    super::stop_cause(stop, |stop| _intake.exec().stop_record(stop))
-                }
+            .map_err(|error| {
+                let exporter = fsl_replay_spine::route::route_ctx(
+                    intake.bounds(),
+                    filament_eval::StorageLimits::default(),
+                );
+                producer_error(error, &exporter)
             })
         },
     )?;
     let (mapped, derivation) = mapped;
-    Ok((mapped, program, derivation))
+    Ok(CompiledExport {
+        mapped,
+        program,
+        replay: derivation,
+        intake,
+    })
+}
+
+/// The source mapping and its route context, retained through publication.
+struct CompiledExport<'a> {
+    mapped: Mapped,
+    program: Program,
+    replay: ReplayDerivation,
+    intake: super::Intake<'a>,
 }
 
 /// What re-deriving the export of an evidence request made of it.
@@ -712,15 +715,19 @@ fn assemble_for_evidence(
         Ok(observer) => observer,
         Err(refused) => return Ok(Rederived::Outcome(refused)),
     };
-    let (mapped, program, replay) =
-        compile_and_map(directory, &compile, request, limits, overrides, cancel)?;
+    let CompiledExport {
+        mapped,
+        program,
+        replay,
+        intake,
+    } = compile_and_map(directory, &compile, request, limits, overrides, cancel)?;
     let Some(result) = finish(
         request,
         &mapped,
         &program,
         observer.as_ref(),
         None,
-        cancel,
+        &intake.exec(),
         None,
     )?
     else {
@@ -747,7 +754,7 @@ fn finish(
     program: &Program,
     observer: Option<&AdmittedObserver>,
     output: Option<&Path>,
-    cancel: &filament_exact::Cancel,
+    exec: &fsl_foundation::exec::Exec<'_>,
     deadline: Option<&RouteDeadline<'_>>,
 ) -> Result<Option<RunResult>> {
     let application = fsl_replay::Application::BUILD;
@@ -765,8 +772,16 @@ fn finish(
         observer,
         &request.obligations,
     )
-    .map_err(producer_error)?;
-    written(request, Some(mapped), composed, output, cancel, deadline).map(Some)
+    .map_err(|error| producer_error(error, exec))?;
+    written(
+        request,
+        Some(mapped),
+        composed,
+        output,
+        exec.bounds().cancel(),
+        deadline,
+    )
+    .map(Some)
 }
 
 /// Admit the export's observer before anything is compiled, mapped or
@@ -1026,9 +1041,10 @@ mod tests {
                     Value::Null,
                     false,
                 )),
-                work: 0,
+                projected_nodes: 0,
                 regions_written: 0,
             };
+            let context = fsl_replay::test_support::FixtureContext::new();
             let result = finish(
                 &request,
                 &mapped,
@@ -1038,8 +1054,8 @@ mod tests {
                 },
                 None,
                 None,
-                &filament_exact::Cancel::new(),
-                &|| {},
+                &context.exec(),
+                None,
             )
             .unwrap()
             .unwrap();

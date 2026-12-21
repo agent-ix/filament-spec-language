@@ -38,6 +38,7 @@ use fsl_eval::simulation::{
     independent, ExpansionLimit, Location, SubjectSystem, TransitionSystem,
 };
 use fsl_eval::temporal::AtomReading;
+use fsl_replay_base::test_support::prelude::{FixtureCheckedCopy, FixtureNumberExt};
 use fsl_replay::{
     IncompleteCause, InconclusiveCause, MemoryBound, MemoryBoundMember, MemoryCause,
     ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ModelTraceObservation,
@@ -162,7 +163,8 @@ fn sb_protocol_obligation(
         panic!("SB has one temporal claim");
     };
     let subject = case.subject(selection);
-    let context = SubjectContext::new(&subject.model).expect("the subject has an identity");
+    let context = SubjectContext::new(&subject.model, &TestRoot::new().exec())
+        .expect("the subject has an identity");
     let occurrence = fsl_replay::node_occurrence(clause);
     let models: Vec<_> = subject
         .memory
@@ -170,7 +172,7 @@ fn sb_protocol_obligation(
         .iter()
         .map(|resolved| (resolved.parallel.clone(), resolved.model))
         .collect();
-    ProtocolTemporalItem {
+    let obligation = ProtocolTemporalItem {
         occurrence: &occurrence,
         subject: context.identity(),
         protocol: protocol_of(case.checked().checker_record(), "SB").0,
@@ -178,7 +180,8 @@ fn sb_protocol_obligation(
         models: &models,
         non_atomic_access: !case.accesses(selection).non_atomic().is_empty(),
     }
-    .obligation()
+    .obligation();
+    crate::derived_request_support::model_obligation(&obligation, &subject.model)
 }
 
 /// TC-664 step 3: the full protocol obligations retain each effective
@@ -231,7 +234,6 @@ fn the_resolved_model_is_the_identity_and_not_the_source_clause() {
                 limits: ModelCheckLimits::default(),
                 ignore_memory_constraints: false,
             },
-            &Cancel::new(),
             &mut TestRoot::new().exec(),
         )
         .expect("the SB claim admits within its explicit I2 work budget")
@@ -400,12 +402,16 @@ fn unset_bounds_default_to_four_and_stay_out_of_the_obligation() {
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         };
-        let context = SubjectContext::new(&request.subject.model).expect("the package emits");
+        let context = SubjectContext::new(&request.subject.model, &TestRoot::new().exec())
+            .expect("the package emits");
         let mut written = ModelRequest::new();
         let index = context
             .author_clause(&mut written, clause)
             .expect("the clause has a record");
-        written.obligation(index).cloned().expect("an obligation")
+        crate::derived_request_support::model_obligation(
+            written.obligation(index).expect("an obligation"),
+            &request.subject.model,
+        )
     };
     let default = obligation(&case, None);
     assert_eq!(obligation(&case, Some(1)), default);
@@ -1124,9 +1130,9 @@ fn buffers(state: &ProtocolState<Tso>) -> BTreeMap<String, Vec<(String, i64)>> {
                 .unwrap_or_default()
                 .iter()
                 .map(|entry| {
-                    let value = match &entry.value {
+                    let value = match entry.value.as_deref() {
                         Some(filament_exact::Value::Integer(value)) => {
-                            value.to_string().parse().expect("small")
+                            value.fixture_to_string().parse().expect("small")
                         }
                         other => panic!("{other:?}"),
                     };
@@ -1320,7 +1326,9 @@ fn a_seq_cst_fence_waits_for_its_store_buffer_under_tso() {
                 }
                 None => {
                     assert!(buffered, "an unbuffered seq_cst fence is enabled");
-                    let blocked = system.blocked(&state.state, &[]).expect("blocked");
+                    let blocked = system
+                        .blocked(&state.state, &[], &mut TestRoot::new().exec())
+                        .expect("blocked");
                     assert!(blocked
                         .iter()
                         .filter(|thread| thread.path == left)
@@ -1918,7 +1926,7 @@ fn a_tso_counterexample_replays_only_under_tso() {
         ]))
     );
     // A carried component that is not the recomputed one is refused.
-    let mut forged = counterexample.as_ref().clone();
+    let mut forged = counterexample.as_ref().fixture_copy();
     let first = forged.prefix[0].transition.memory_component().cloned();
     forged.prefix[2].transition = forged.prefix[2].transition.clone().carrying_memory(first);
     let Err(ReplayRefusal::ModelTrace(refusal)) = case.replay(&tso, forged) else {
@@ -1932,7 +1940,7 @@ fn a_tso_counterexample_replays_only_under_tso() {
         (refusal.code().as_str(), refusal.cause()),
         ("stale_dependency", "content-mismatch")
     );
-    let mut missing = counterexample.as_ref().clone();
+    let mut missing = counterexample.as_ref().fixture_copy();
     missing.prefix[1].transition = missing.prefix[1].transition.clone().carrying_memory(None);
     let Err(ReplayRefusal::ModelTrace(refusal)) = case.replay(&tso, missing) else {
         panic!("a missing memory component refuses");
@@ -1963,7 +1971,7 @@ fn a_tso_counterexample_replays_only_under_tso() {
         .all(|step| step.transition.memory_component().is_none()));
     // An `sc` step that carries a component, its post-state key right,
     // is refused on the component alone.
-    let mut forged_sc = under_sc.as_ref().clone();
+    let mut forged_sc = under_sc.as_ref().fixture_copy();
     forged_sc.prefix[1].transition =
         forged_sc.prefix[1]
             .transition
@@ -1985,11 +1993,11 @@ fn a_tso_counterexample_replays_only_under_tso() {
         ),
         "{refusal:?}"
     );
-    assert!(sc.replay(&[], under_sc.as_ref().clone()).is_ok());
+    assert!(sc.replay(&[], under_sc.as_ref().fixture_copy()).is_ok());
     let record = case.settle(
         &tso,
         ModelCheckOutcome::Violated {
-            counterexample: counterexample.clone(),
+            counterexample: Box::new(counterexample.as_ref().fixture_copy()),
             stats: Default::default(),
         },
         false,
@@ -1998,7 +2006,7 @@ fn a_tso_counterexample_replays_only_under_tso() {
     );
     assert_eq!(record.label(), ResultLabel::Refuted, "{record:?}");
     let replayed = case
-        .replay(&tso, counterexample.as_ref().clone())
+        .replay(&tso, counterexample.as_ref().fixture_copy())
         .expect("replays");
     assert!(
         matches!(
@@ -2007,7 +2015,7 @@ fn a_tso_counterexample_replays_only_under_tso() {
         ),
         "{replayed:?}"
     );
-    let Err(ReplayRefusal::ModelTrace(refusal)) = case.replay(&[], counterexample.as_ref().clone())
+    let Err(ReplayRefusal::ModelTrace(refusal)) = case.replay(&[], counterexample.as_ref().fixture_copy())
     else {
         panic!("replaying under sc refuses");
     };
@@ -2174,7 +2182,7 @@ fn third_store_at_the_tso_bound_is_not_a_deadlock_or_stutter() {
         limits: ModelCheckLimits::default(),
         ignore_memory_constraints: false,
     };
-    let outcome = check_protocol(request, &Cancel::new(), &mut TestRoot::new().exec())
+    let outcome = check_protocol(request, &mut TestRoot::new().exec())
         .expect("the protocol admits");
     let ModelCheckOutcome::Reduction {
         cause: fsl_replay::ReductionCause::ConstraintReached { boundary_states },
@@ -3040,7 +3048,6 @@ fn the_memory_bound_settles_before_the_instance_bound() {
                 limits: ModelCheckLimits::default(),
                 ignore_memory_constraints: false,
             },
-            &Cancel::new(),
             &mut TestRoot::new().exec(),
         )
         .expect("the depth-bounded protocol checks")
@@ -3192,11 +3199,13 @@ fn reachable_refuses_with_the_expansion_stop_on_any_worker_count() {
         .system_within(&ra, Ra::default(), 6, 0)
         .expect("the bound fits construction");
     let max_states = fsl_eval::simulation::ExplorationLimits::default().max_states;
+    let root = TestRoot::new();
+    let route = || root.exec();
     let refusals = [
-        tso_system.reachable(one, max_states).err(),
-        tso_system.reachable(four, max_states).err(),
-        ra_system.reachable(one, max_states).err(),
-        ra_system.reachable(four, max_states).err(),
+        tso_system.reachable(one, max_states, &route).err(),
+        tso_system.reachable(four, max_states, &route).err(),
+        ra_system.reachable(one, max_states, &route).err(),
+        ra_system.reachable(four, max_states, &route).err(),
     ];
     for refusal in refusals {
         let Some(ReachRefusal::Expansion(stop)) = refusal else {
@@ -3211,7 +3220,7 @@ fn reachable_refuses_with_the_expansion_stop_on_any_worker_count() {
     assert!(case
         .system(&tso, Tso::default())
         .expect("builds")
-        .reachable(four, max_states)
+        .reachable(four, max_states, &route)
         .is_ok());
 }
 

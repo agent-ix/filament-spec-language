@@ -454,12 +454,16 @@ fn the_strong_whole_mutex_refutation_carries_the_same_hint() {
     let request: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     let (_, package) = crate::analyze_cli_support::package_selection(&ws, &request["request"]);
+    let context = fsl_replay_base::test_support::FixtureContext::new();
     let graph = fsl_package::wire_id::WireGraph::of_package_value(
         &serde_json::from_slice(&package).expect("the actual emitted package"),
+        context.bounds(),
+        context.storage(),
     )
     .expect("its own native graph");
     decoded
-        .validate_accounting_references(&graph, &std::collections::BTreeMap::new())
+        .validate_accounting_references(&graph, &std::collections::BTreeMap::new(), context.bounds(), context.storage())
+        .expect("the bounded reference validation runs")
         .expect("warning identities stay in the actual item graph scope");
     let filament_exact::ValueType::Reference(over_type) = &fixture.clauses[0].over().1 else {
         panic!("the Counter clause binds an object reference");

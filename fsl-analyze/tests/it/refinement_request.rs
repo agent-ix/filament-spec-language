@@ -3,15 +3,14 @@
 //! deadlock-freedom item its request carries and its obligation identity.
 
 use filament_checked::model::capability::Capability;
-use filament_exact::Cancel;
 use filament_semantic_value::fairness::PropertyForm;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::manifest as en1;
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest, SubjectContext};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_replay::{
-    settle_refinement_safety, ModelCheckLimits, RefinementFailure,
-    SafetyOutcome, SimulationCertificateRequest, SubjectIdentity, TerminalValue,
+    settle_refinement_safety, ModelCheckLimits, RefinementFailure, SafetyOutcome,
+    SimulationCertificateRequest, SubjectIdentity, TerminalValue,
 };
 use fsl_route::deadlock::{ModelRefinementItem, ObligationKind};
 use fsl_route::model_request::ModelRequest;
@@ -21,8 +20,9 @@ use fsl_semantics::check::RequirementRecord;
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 
-use crate::derived_request_support::derived_items;
+use crate::derived_request_support::{derived_items_borrowed, model_obligation};
 use crate::refinement_fixture::{cas_refines_counter, mutated, World};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 
 const ENSURE: &str = "ensure fair weak each Spec::Counter::inc;\n";
 
@@ -128,7 +128,8 @@ fn a_refinement_writes_one_temporal_record_routed_to_the_explicit_state_provider
 fn derived(terminal: &str) -> (SubjectIdentity, Vec<SubjectIdentity>) {
     let world = World::new(&format!("{terminal}{}", cas_refines_counter()));
     let subject = subject(&world);
-    let identity = SubjectIdentity::of(&subject);
+    let identity = SubjectIdentity::of(&subject, fixture_bounds(), fixture_storage())
+        .expect("the fixture identity fits");
     let initial = [world.abstract_initial()];
     let item = ModelRefinementItem {
         refinement: world.refinement().refinement(),
@@ -137,10 +138,10 @@ fn derived(terminal: &str) -> (SubjectIdentity, Vec<SubjectIdentity>) {
         abstract_initial: &initial,
         package: world.package().checker_record(),
     };
-    let derived = derived_items(&[], &[item], &[], &[])
+    let derived = derived_items_borrowed(&[], &[item], &[], &[])
         .into_iter()
         .filter(|(item, _)| item.item_kind() == Some(ItemKind::DeadlockFreedom))
-        .map(|(_, obligation)| obligation.subject)
+        .map(|(_, obligation)| model_obligation(&obligation, &subject).subject)
         .collect();
     (identity, derived)
 }
@@ -174,7 +175,8 @@ fn a_temporal_and_a_refinement_item_share_the_concrete_deadlock_item() {
     ] {
         let world = World::new(&format!("{terminal}{}", cas_refines_counter()));
         let subject = subject(&world);
-        let identity = SubjectIdentity::of(&subject);
+        let identity = SubjectIdentity::of(&subject, fixture_bounds(), fixture_storage())
+            .expect("the fixture identity fits");
         let clause = OccurrenceKey::new(
             crate::fixture_ids::node_key([3]),
             filament_exact::Origin::new(filament_exact::Role::new("temporal"), 0),
@@ -201,20 +203,23 @@ fn a_temporal_and_a_refinement_item_share_the_concrete_deadlock_item() {
             .identity
             .as_str()];
         for (name, derived) in [
-            ("temporal", derived_items(&temporal, &[], &[], &over_impl)),
+            (
+                "temporal",
+                derived_items_borrowed(&temporal, &[], &[], &over_impl),
+            ),
             (
                 "refinement",
-                derived_items(&[], &refinement, &[], &over_impl),
+                derived_items_borrowed(&[], &refinement, &[], &over_impl),
             ),
             (
                 "both",
-                derived_items(&temporal, &refinement, &[], &over_impl),
+                derived_items_borrowed(&temporal, &refinement, &[], &over_impl),
             ),
         ] {
             assert_eq!(derived.len(), expected, "{terminal:?} {name}");
             assert!(
                 derived.iter().all(|(item, obligation)| {
-                    obligation.subject == identity
+                    obligation.subject == &identity
                         && item.item_kind() == Some(ItemKind::DeadlockFreedom)
                 }),
                 "{terminal:?} {name}"
@@ -234,7 +239,8 @@ fn a_temporal_and_a_refinement_item_share_the_concrete_deadlock_item() {
 fn the_abstract_initial_states_are_part_of_the_obligation() {
     let world = World::new(&cas_refines_counter());
     let subject = subject(&world);
-    let context = SubjectContext::new(&subject).expect("the package emits");
+    let context = SubjectContext::new(&subject, &crate::route::TestRoot::new().exec())
+        .expect("the package emits");
     let (zero, one) = (world.abstract_initial(), world.abstract_initial_one());
     assert_ne!(zero, one);
 
@@ -303,7 +309,6 @@ fn settle(world: &World, initial: &DocumentRef) -> TerminalValue {
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
         &mut exec,
     )
     .expect("the refinement is checked");
@@ -337,10 +342,14 @@ fn settle(world: &World, initial: &DocumentRef) -> TerminalValue {
         &mut output_admission,
         &mut exec,
     )
-        .expect("the fixture native construction succeeds");
-    fsl_replay::model_terminal(record, fsl_replay::RequestIndex::new(0), fsl_replay::BackendId::new("en-1"))
-        .expect("the actual original model record retains its terminal value")
-        .into_value()
+    .expect("the fixture native construction succeeds");
+    fsl_replay::model_terminal(
+        record,
+        fsl_replay::RequestIndex::new(0),
+        fsl_replay::BackendId::new("en-1"),
+    )
+    .expect("the actual original model record retains its terminal value")
+    .into_value()
 }
 
 /// A stand-in for CG's SMT backend (ADR-018 EN-2, EN-3), registered from a

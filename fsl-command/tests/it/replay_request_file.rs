@@ -14,6 +14,7 @@ use fsl_replay::{
     call_site, DependencyEntryWire, DependencyInput, QualifiedName, ReplayLimits, ReplayPackage,
     ReplayRequestWire, ReplaySource, RequestTargetWire, StateEnvironment, SuppliedLibrary,
 };
+use fsl_replay_base::test_support::{fixture_identifier, FixtureContext};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -190,6 +191,7 @@ impl Fixture {
             bytes: LIBRARY_HEAD.as_bytes().to_vec(),
         }])
         .unwrap();
+        let context = FixtureContext::new();
         let site = call_site(
             &fsl_cst::ParserContext::new(),
             SourceIdentity::new(AUTHORITY, PROGRAM_ID),
@@ -198,10 +200,13 @@ impl Fixture {
                 "unit.native",
                 self.program.as_bytes(),
             ),
-            &fsl_semantics::model::intake::ModelPackageInput::new(),
-            &dependencies,
-            &fsl_replay::RequestClocks::default(),
+            fsl_replay::CallSiteInputs {
+                packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+                dependencies: &dependencies,
+                clocks: &fsl_replay::RequestClocks::default(),
+            },
             &entry(),
+            &context.exec(),
         )
         .expect("the program's call site resolves");
         let package: Value =
@@ -216,8 +221,9 @@ impl Fixture {
     /// mapping, with the sources in `byte_provision` files.
     fn request_file(&self, package: &Value) -> PathBuf {
         let site = self.site();
-        let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
-        let graph = fsl_replay::WireGraph::of_package_value(package, bounds, storage).unwrap();
+        let context = FixtureContext::new();
+        let graph = fsl_replay::WireGraph::of_package_value(package, context.bounds(), context.storage())
+            .expect("the checked package wire graph admits");
         let occurrence = &site.site.declaration;
         let obligation = site.site.obligation_identity();
         let invocation = filament_semantic_value::value_path::InvocationDocumentRef {
@@ -358,8 +364,12 @@ impl Fixture {
             work_units: 10_000_000,
             output_bytes: 16_777_216,
         });
+        let context = FixtureContext::new();
+        let wire_limits =
+            fsl_foundation::identity_text::WireLimits::new(context.bounds(), context.storage());
         let expected: Value = serde_json::from_str(
-            &replay_result_function_json(&expected, Some(&mut output_owner)).unwrap(),
+            &replay_result_function_json(&expected, Some(&mut output_owner), &wire_limits)
+                .expect("the in-process replay result serializes"),
         )
         .unwrap();
         assert_eq!(document, json!({"results": [expected]}));
@@ -368,7 +378,7 @@ impl Fixture {
 }
 
 fn entry() -> QualifiedName {
-    QualifiedName::new(vec![filament_exact::Identifier::new("entry").unwrap()]).unwrap()
+    QualifiedName::new(vec![fixture_identifier("entry")]).expect("entry is a qualified name")
 }
 
 fn canonical(package: &Value) -> ReplayPackage {
@@ -402,6 +412,7 @@ fn counterexample_request(directory: &Path) -> PathBuf {
         function entry using v(): Boolean pure { false }\n";
     let limits = fsl_replay::CallerLimits::default();
     let cancel = filament_exact::Cancel::new();
+    let context = FixtureContext::new().with_cancel(cancel.clone());
     let parsed = spine::parse(
         &spine::ParseRequest {
             source: &SourceIdentity::new(AUTHORITY, PROGRAM_ID),
@@ -413,9 +424,15 @@ fn counterexample_request(directory: &Path) -> PathBuf {
     )
     .expect("entry parses")
     .into_value();
-    let models = spine::select(&parsed, &Default::default(), limits.spine.model, &cancel)
-        .expect("no model imports")
-        .into_value();
+    let models = spine::select(
+        &parsed,
+        &Default::default(),
+        limits.spine.model,
+        context.bounds(),
+        context.storage(),
+    )
+    .expect("no model imports")
+    .into_value();
     let checked = spine::check(
         &parsed,
         spine::UnitCheckOptions::new(
@@ -423,7 +440,8 @@ fn counterexample_request(directory: &Path) -> PathBuf {
             &models,
             &DependencyInput::default(),
             limits.spine,
-            &cancel,
+            context.bounds(),
+            context.storage(),
         ),
     )
     .expect("entry checks")
@@ -431,7 +449,9 @@ fn counterexample_request(directory: &Path) -> PathBuf {
     let emitted = spine::package(&checked, limits.spine.package, &cancel)
         .expect("entry packages")
         .into_value();
-    let site = fsl_replay::locate_in_checked(&checked, PROGRAM_ID, &entry()).expect("entry site");
+    let exec = context.exec();
+    let site =
+        fsl_replay::locate_in_checked(&checked, PROGRAM_ID, &entry(), &exec).expect("entry site");
     let invocation = fsl_replay::InvocationDocumentRef {
         authority: "test".into(),
         identity: "ix://test/invocation".into(),
@@ -462,12 +482,15 @@ fn counterexample_request(directory: &Path) -> PathBuf {
             observation.clone(),
             documents,
         ),
+        &exec,
     )
+    .expect("the replay context admits")
     .request(
         &site.declaration,
         &[],
         &fsl_replay::BackendId::new("fixture"),
         vec![],
+        &exec,
     )
     .expect("entry's declaration is replayable");
     let occurrence = wire
@@ -724,7 +747,7 @@ fn a_source_checked_frame_request_requires_the_separate_frame_replay_entry() {
     let identity = SourceIdentity::new("agent-ix", "test:frame-command-boundary");
     let models =
         crate::fixture_package_input([config_version::DOMAIN_PACKAGE.as_bytes()]).unwrap();
-    let name = |text| filament_exact::Identifier::new(text).unwrap();
+    let context = FixtureContext::new();
     let site = call_site(
         &fsl_cst::ParserContext::new(),
         identity.clone(),
@@ -733,18 +756,21 @@ fn a_source_checked_frame_request_requires_the_separate_frame_replay_entry() {
             "unit.native",
             unit.as_bytes(),
         ),
-        &models,
-        &DependencyInput::default(),
-        &fsl_replay::RequestClocks::default(),
-        &fsl_replay::OperationName {
-            model: name("Config"),
-            object: name("ConfigVersion"),
-            operation: name("attemptUpdate"),
+        fsl_replay::CallSiteInputs {
+            packages: &models,
+            dependencies: &DependencyInput::default(),
+            clocks: &fsl_replay::RequestClocks::default(),
         },
+        &fsl_replay::OperationName {
+            model: fixture_identifier("Config"),
+            object: fixture_identifier("ConfigVersion"),
+            operation: fixture_identifier("attemptUpdate"),
+        },
+        &context.exec(),
     )
     .expect("the real source and domain independently admit the selected operation frame");
     let package: Value = serde_json::from_slice(&site.package).unwrap();
-    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    let (bounds, storage) = (context.bounds(), context.storage());
     let graph = fsl_replay::WireGraph::of_package_value(&package, bounds, storage).unwrap();
     let obligation = site.site.obligation_identity();
     std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
@@ -1082,8 +1108,12 @@ fn replay_with_limits_applies_the_callers_settings() {
         work_units: 10_000_000,
         output_bytes: 16_777_216,
     });
+    let context = FixtureContext::new();
+    let wire_limits =
+        fsl_foundation::identity_text::WireLimits::new(context.bounds(), context.storage());
     let expected: Value = serde_json::from_str(
-        &replay_result_function_json(&expected, Some(&mut output_owner)).unwrap(),
+        &replay_result_function_json(&expected, Some(&mut output_owner), &wire_limits)
+            .expect("the in-process replay result serializes"),
     )
     .unwrap();
     assert_eq!(settled.value.as_value(), &json!({"results": [expected]}));

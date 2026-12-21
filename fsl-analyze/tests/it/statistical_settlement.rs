@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use filament_exact::{Integer, Rational, StorageBox};
+use filament_exact::{Rational, StorageBox};
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_analyze::statistical::{
     check_sampled, reduce_quantile, BehaviourSampler, ClaimBound, Comparison, Drawn,
@@ -23,7 +23,7 @@ use fsl_replay::statistical::{
 };
 use fsl_replay::{UndefinedEvaluation, UndefinedLocus, UndefinedSite};
 use fsl_replay_base::test_support::prelude::{
-    fixture_add as add, fixture_rational, FixtureCheckedCopy, FixtureContext,
+    fixture_add as add, fixture_integer_value, fixture_rational, FixtureCheckedCopy, FixtureContext,
 };
 use ix_trace_rs::trace;
 
@@ -457,7 +457,7 @@ fn fixed_n_workers_preserve_results_and_merge_in_trace_order() {
     else {
         panic!("expected the serial Okamoto preflight limit, got {serial_limited:?}");
     };
-    assert_eq!(*required, Integer::from(9_210_341_u64));
+    assert_eq!(*required, fixture_integer_value(9_210_341));
     assert_eq!((partial.samples, partial.draws), (0, 0));
     let mut serial_limited = fsl_replay::settle::statistical_terminal_record(
         settle(serial_limited),

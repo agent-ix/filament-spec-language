@@ -183,12 +183,19 @@ fn invalid_target(reason: impl Into<String>) -> RunCause {
     }
 }
 
-fn exact_rational(value: fsl_package_base::number::ExactRational) -> filament_exact::Rational {
-    filament_exact::Rational::new(
-        filament_exact::Integer::from(value.numerator()),
-        filament_exact::Integer::from(value.denominator()),
+fn exact_rational(
+    value: fsl_package_base::number::ExactRational,
+    exec: &fsl_foundation::exec::Exec<'_>,
+) -> Result<filament_exact::Rational> {
+    let numerator = filament_exact::Integer::from(value.numerator());
+    let denominator = filament_exact::Integer::from(value.denominator());
+    filament_exact::Rational::from_parts(
+        &numerator,
+        &denominator,
+        exec.bounds(),
+        exec.storage().budget(),
     )
-    .expect("the wire target admits a reduced rational with positive denominator")
+    .map_err(|stop| super::stop_cause(stop, |stop| exec.stop_record(stop)))
 }
 
 /// The request-stage cause a session refusal stands for.
@@ -735,6 +742,7 @@ fn read_inputs(
     caller: &CommandLimits,
     package: &fsl_package::CheckedPackage,
     target_preparer: &mut Option<&mut TargetPreparer<'_>>,
+    exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<Inputs> {
     let trace = request
         .trace
@@ -758,7 +766,7 @@ fn read_inputs(
             "step" | "event" | "sample" | "position"
         ) && package
             .checker_record()
-            .time_unit_scale(&target.unit)
+            .time_unit_scale(&target.unit, exec.bounds(), exec.storage().budget())
             .is_err()
     }) {
         return Err(invalid_target("invalid MonitorTarget"));
@@ -781,15 +789,24 @@ fn read_inputs(
     };
     let has_target = target.is_some();
     let routed = read_routed(intake, &mut request, caller, has_target)?;
-    let target = target.map(|(target, max_activations)| fsl_replay::MonitorTarget {
-        counter: target.counter,
-        unit: target.unit,
-        width_bits: target.width_bits,
-        uncertainty: exact_rational(target.uncertainty),
-        max_event_rate: target.max_event_rate.map(exact_rational),
-        max_reading_gap: target.max_reading_gap,
-        max_activations,
-    });
+    let target = target
+        .map(
+            |(target, max_activations)| -> Result<fsl_replay::MonitorTarget> {
+                Ok(fsl_replay::MonitorTarget {
+                    counter: target.counter,
+                    unit: target.unit,
+                    width_bits: target.width_bits,
+                    uncertainty: exact_rational(target.uncertainty, exec)?,
+                    max_event_rate: target
+                        .max_event_rate
+                        .map(|value| exact_rational(value, exec))
+                        .transpose()?,
+                    max_reading_gap: target.max_reading_gap,
+                    max_activations,
+                })
+            },
+        )
+        .transpose()?;
     if let Some(target) = target.as_ref() {
         let Some(prepare) = target_preparer.as_mut() else {
             return Err(invalid_target(
@@ -818,7 +835,9 @@ fn read_inputs(
         .as_deref()
         .map(|path| {
             let bytes = intake.file(path, intake.remaining)?;
-            read_ledger(&bytes).map_err(|error| invalid(&error.at, error.reason))
+            read_ledger(&bytes, exec.bounds(), exec.storage().budget())
+                .map_err(|stop| super::stop_cause(stop, |stop| exec.stop_record(stop)))?
+                .map_err(|error| invalid(&error.at, error.reason))
         })
         .transpose()?;
     let state = request
@@ -925,6 +944,11 @@ fn drive(
         dependent_bytes,
     )?
     .with_cancel(cancel);
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        cancel,
+    );
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let program = intake.source(&request.program.source, "program.source")?;
     require_native_header(program.source())?;
     let compile = wire::CompileRequest {
@@ -994,6 +1018,7 @@ fn drive(
                 caller,
                 checked.package(),
                 &mut target_preparer,
+                &exec,
             )?;
             let records: Box<dyn Iterator<Item = Result<Vec<u8>>> + '_> = match source {
                 Records::Batch => {
@@ -1064,6 +1089,7 @@ fn drive(
                 sink,
                 cancel,
                 deadline,
+                &exec,
             )
             .map(|summary| match &items {
                 Some(settled) => summary.with_items(settled),
@@ -1086,6 +1112,7 @@ fn stream(
     sink: &mut dyn FnMut(&MonitorEvent),
     cancel: &Cancel,
     root: &RouteDeadline<'_>,
+    exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<MonitorSummary> {
     let mut observed = session.observations_seen();
     let mut read = 0_u64;
@@ -1272,7 +1299,9 @@ fn stream(
         }));
     }
     let ledger = match &outcome.ledger {
-        Some(ledger) => write_ledger(ledger).map_err(|error| invalid(&error.at, error.reason))?,
+        Some(ledger) => write_ledger(ledger, exec.bounds(), exec.storage().budget())
+            .map_err(|stop| super::stop_cause(stop, |stop| exec.stop_record(stop)))?
+            .map_err(|error| invalid(&error.at, error.reason))?,
         None => Value::Null,
     };
     let lifecycle = outcome.document().unwrap_or_else(|_| {

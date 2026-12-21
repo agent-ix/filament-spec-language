@@ -867,7 +867,13 @@ mod differential_route_tests {
         case.parameters.statistical_seed = model.seed.wrapping_add(model.index);
         let outcome = match run_case(&case) {
             Ok(outcome) => outcome,
-            Err(error) => return RouteResult::NonDecision(format!("case-error:{error}")),
+            Err(error) => {
+                let message = format!("case-error:{error}");
+                if let Some(stop) = error.stop {
+                    return RouteResult::Stopped(stop);
+                }
+                return RouteResult::NonDecision(message);
+            }
         };
         let category = format!("{:?}", outcome.category());
         let exit_code = outcome.exit_code();
