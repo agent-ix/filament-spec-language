@@ -111,8 +111,13 @@ impl From<MappingFailure> for MapError {
 }
 
 impl From<ExpansionStop> for MapError {
+    #[implements("FR-140-AC-14")]
     fn from(stop: ExpansionStop) -> Self {
-        Self::Stopped(stop)
+        if stop.is_internal_failure() {
+            MappingFailure::Fault(stop.cause).into()
+        } else {
+            Self::Stopped(stop)
+        }
     }
 }
 
