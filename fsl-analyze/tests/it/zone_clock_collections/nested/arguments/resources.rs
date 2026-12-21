@@ -33,8 +33,10 @@ pub(super) fn check(
             system.identity_limits(),
             &ctx,
         )
-        .unwrap();
-    let observation = system.observe(state.state(), &ctx).unwrap();
+        .unwrap_or_else(|stop| std::panic::panic_any(stop));
+    let observation = system
+        .observe(state.state(), &ctx)
+        .unwrap_or_else(|stop| std::panic::panic_any(stop));
     let codec = fsl_replay::ReferenceCodec::new(&catalog, system)
         .unwrap()
         .with_observation(&observation)

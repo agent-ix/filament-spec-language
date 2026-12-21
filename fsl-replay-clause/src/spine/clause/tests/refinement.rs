@@ -34,14 +34,14 @@ const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
     profile v = \"filament.value.complete/v1\";\n";
 
 fn compile(unit: &str, limits: SpineLimits) -> Result<ComposedUnit, Box<CompileRefusal>> {
-    compose(
+    compile_result(compose(
         source(),
         "refinement.native",
         unit.as_bytes(),
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         limits,
-    )
+    ))
 }
 
 fn cause(code: Code, cause: Option<&'static str>) -> RefusalCause {
@@ -99,14 +99,14 @@ fn class_of(refusal: &CompileRefusal) -> RefinementClass {
 #[test]
 fn a_unit_that_compiles_is_admitted() {
     let (unit, packages) = config_version_unit_and_packages();
-    let compiled = compose(
+    let compiled = compile_result(compose(
         source(),
         "clause-run-config-version.native",
         unit.as_bytes(),
         &packages,
         &DependencyInput::default(),
         SpineLimits::default(),
-    );
+    ));
     let classified = classify_compile(&compiled);
     assert_eq!(classified.class, RefinementClass::Admitted);
     assert!(classified.causes.is_empty());
@@ -133,14 +133,14 @@ fn a_broken_setup_is_a_tool_failure() {
 
     // `Intake`: the unit's `model` package is not supplied.
     let (unit, _) = config_version_unit_and_packages();
-    let unsupplied = compose(
+    let unsupplied = compile_result(compose(
         source(),
         "clause-run-config-version.native",
         unit.as_bytes(),
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         SpineLimits::default(),
-    );
+    ));
     let refusal = unsupplied.as_ref().expect_err("no package is supplied");
     assert!(matches!(**refusal, CompileRefusal::Intake { .. }));
     assert_eq!(
@@ -156,14 +156,14 @@ fn a_broken_setup_is_a_tool_failure() {
         bytes: format!("{HEADER}function g using v(): Boolean pure {{ true }}\n").into_bytes(),
     };
     let dependencies = DependencyInput::new([library]).expect("an admissible input");
-    let owner_clash = compose(
+    let owner_clash = compile_result(compose(
         source(),
         "refinement.native",
         format!("{HEADER}function f using v(): Boolean pure {{ true }}\n").as_bytes(),
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         &dependencies,
         SpineLimits::default(),
-    );
+    ));
     let refusal = owner_clash.as_ref().expect_err("the owner is shared");
     assert!(matches!(**refusal, CompileRefusal::DependencyInput(_)));
     assert_eq!(

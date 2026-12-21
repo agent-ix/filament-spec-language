@@ -120,7 +120,8 @@ temporal Stable using inf over (c: M::Call) clock "model-steps" on origin {{ alw
         let system: ModelSystem<'_> = world.system();
         let root = TestRoot::new();
         let mut exec = root.exec();
-        let timed = TimedSystem::new(&system, "M", &exec).expect("a timed subject");
+        let timed = TimedSystem::new(&system, "M", &exec)
+            .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
         assert!(timed.carries_clocks(), "{kind}");
 
         // The evaluator applies the same element match: slot 1's clock moves
@@ -128,11 +129,11 @@ temporal Stable using inf over (c: M::Call) clock "model-steps" on origin {{ alw
         let mut behaviour = TimedBehaviour::new(
             timed
                 .initial(&exec)
-                .expect("the fixture native initial domain constructs")
+                .unwrap_or_else(|stop| std::panic::panic_any(stop))
                 .remove(0),
             &exec,
         )
-        .expect("the behaviour starts");
+        .unwrap_or_else(|stop| std::panic::panic_any(stop));
         behaviour
             .advance_where(
                 &timed,
@@ -140,7 +141,7 @@ temporal Stable using inf over (c: M::Call) clock "model-steps" on origin {{ alw
                 |step, _| step.operation().contains("Call/drop\""),
                 &mut exec,
             )
-            .expect("the filtering step is admitted");
+            .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
         let after = behaviour.last().state();
         let carried: Vec<_> = timed
             .places()
@@ -150,7 +151,7 @@ temporal Stable using inf over (c: M::Call) clock "model-steps" on origin {{ alw
                 timed.model().clock(place.clock()).map(|clock| clock.name()) == Some("ts.[slot].x")
                     && timed
                         .live(place, after.discrete(), &exec)
-                        .expect("the place is readable")
+                        .unwrap_or_else(|stop| std::panic::panic_any(stop))
             })
             .map(|(index, place)| {
                 (place.slots()[0], after.clocks().values()[index].fixture_copy())
@@ -164,7 +165,7 @@ temporal Stable using inf over (c: M::Call) clock "model-steps" on origin {{ alw
         let node = &world.package.checked().temporal_clauses()[0];
         let BehaviourReading::Untimed(trace) = behaviour
             .clause_reading(&timed, node.clause().profile(), &mut exec)
-            .expect("the behavior's reading")
+            .unwrap_or_else(|refusal| std::panic::panic_any(refusal))
         else {
             panic!("the infinite-trace profile reads positions");
         };
@@ -186,7 +187,7 @@ temporal Stable using inf over (c: M::Call) clock "model-steps" on origin {{ alw
                     &mut letters,
                     &mut exec,
                 )
-                .expect("the evaluator reads the behavior"),
+                .unwrap_or_else(|refusal| std::panic::panic_any(refusal)),
                 TemporalOutcome::Holds,
             ),
             "{kind}"
@@ -269,7 +270,7 @@ fn en6_settles_the_bare_clock_counts() {
         std::num::NonZeroU64::new(2).expect("2"),
         &crate::route::TestRoot::new().exec(),
     )
-    .expect("a timed subject");
+    .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
     let outcome = check_timed_model(
         ZoneCheckRequest {
             subject: &timed,
