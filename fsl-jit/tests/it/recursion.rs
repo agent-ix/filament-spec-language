@@ -325,7 +325,7 @@ fn recursive_sum_stops_at_a_step_with_its_frames_and_cleans_up_after_cancellatio
                 cause: CancelCause::Requested
             }))
         ),
-        Err(_) => false,
+        Err(error) => panic!("unexpected refusal while checking cancellation: {error:?}"),
     };
     assert!(cancelled, "{stopped:?}");
     assert!(
