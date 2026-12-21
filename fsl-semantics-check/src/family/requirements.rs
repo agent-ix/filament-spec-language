@@ -641,6 +641,7 @@ pub fn classify_domains(
                     }
                     CompositeShape::Union(union_members) => {
                         for member in union_members {
+                            bounds.poll().map_err(ClassifyFailure::Stopped)?;
                             for value_type in member.positions() {
                                 bounds.poll().map_err(ClassifyFailure::Stopped)?;
                                 members.push(value_type);
