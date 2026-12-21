@@ -935,7 +935,7 @@ fn tc_759_the_emitted_provision_recompiles_to_the_same_package() {
     let emitted = fsl_replay_spine::spine::package::<fsl_package::UseEmissionBudget>(
         &checked,
         fsl_replay_spine::spine::PackageEmissionLimits::default(),
-        &Cancel::new(),
+        &cancel,
     )
     .expect("the unit emits")
     .into_value();
