@@ -207,7 +207,7 @@ mod tests {
             context.bounds(),
             context.builder(),
         )
-        .expect("the Link model admits");
+        .unwrap_or_else(std::panic::panic_any);
         let text = format!(
             "{}\nprobabilistic Likely using ev on M over (m: M::Msg) under Even on origin \
              {{ probability >= 0.9 [ eventually[0,2] holds(m.delivered) ] }}",
@@ -230,7 +230,7 @@ mod tests {
             spine.source,
             &cancel,
         )
-        .expect("the Link claim parses")
+        .unwrap_or_else(std::panic::panic_any)
         .into_value();
         let models = select(
             &parsed,
@@ -239,7 +239,7 @@ mod tests {
             context.bounds(),
             context.builder(),
         )
-        .expect("the Link model is selected")
+        .unwrap_or_else(std::panic::panic_any)
         .into_value();
         check(
             &parsed,
@@ -252,7 +252,7 @@ mod tests {
                 context.builder(),
             ),
         )
-        .expect("the Link claim checks")
+        .unwrap_or_else(std::panic::panic_any)
         .into_value()
     }
 
@@ -264,7 +264,7 @@ mod tests {
             context.bounds(),
             context.builder(),
         )
-        .expect("an object key");
+        .unwrap_or_else(std::panic::panic_any);
         ObjectReference::construct(
             crate::test_ids::universe_id([1]),
             crate::test_ids::effective_id([2]),
@@ -272,7 +272,7 @@ mod tests {
             context.bounds(),
             context.builder(),
         )
-        .expect("a bounded reference")
+        .unwrap_or_else(std::panic::panic_any)
     }
 
     #[test]

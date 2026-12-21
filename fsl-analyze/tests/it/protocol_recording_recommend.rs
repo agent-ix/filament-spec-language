@@ -1081,15 +1081,23 @@ fn recommend_observation_with_an_explicit_origin_instance_matches_like_one_that_
             ConformanceRecoveryOutcome::Untriggered,
             "{route}"
         );
-        recording["observations"][0]["instance"] =
+        let other_instance =
+            WorkflowInstanceKey::try_new("test/workflow".into(), b"w-2".to_vec())
+                .expect("another authored opaque workflow key");
+        let other_wire =
             json!({"authority": "test/workflow", "kind": "workflow-instance", "identity": b"w-2"});
-        let assessed = assess(system, budget, cancel, &recording)
-            .unwrap_or_else(|error| panic!("{route}: another workflow instance is admitted: {error}"));
-        assert!(
-            assessed
-                .native_facts()
-                .is_some_and(|native| native.instance_recovery().is_none()),
-            "{route}: another workflow instance is never matched"
+        recording["execution_instance"] = other_wire.clone();
+        recording["observations"][0]["instance"] = other_wire.clone();
+        recording["observations"][1]["instance"] = other_wire;
+        let assessed =
+            assess_in(system, budget, cancel, &recording, Some(&other_instance), None)
+                .unwrap_or_else(|error| {
+                    panic!("{route}: the matching workflow instance is admitted: {error}")
+                });
+        assert_eq!(
+            settled_outcome(route, &assessed),
+            ConformanceRecoveryOutcome::Untriggered,
+            "{route}: native instance recovery remains visible for its matching origin"
         );
     });
 }

@@ -601,7 +601,7 @@ mod tests {
                 ),
             },
         )
-        .unwrap();
+        .unwrap_or_else(std::panic::panic_any);
         assert_eq!(
             written,
             format!(
@@ -618,7 +618,7 @@ mod tests {
                 amount: Amount::Censored,
             },
         )
-        .unwrap();
+        .unwrap_or_else(std::panic::panic_any);
         assert!(
             censored.ends_with(r#"["measure","0","censored"],["steps",true,["censored"]],null]"#),
             "{censored}"
@@ -640,26 +640,28 @@ mod tests {
             ),
         };
         let spaced = br#"{ "bounds":[]}"#;
-        assert!(matches!(
-            measure_product_key(
-                None,
-                spaced,
-                MonitorState::Measure {
-                    remaining: 1,
-                    phase: MeasurePhase::Inactive
-                },
-                &steps,
-                None,
-                None,
-                limits(),
-                &exec,
-            ),
-            Err(ProbabilityDocumentError::Unsupported)
-        ));
-        assert!(matches!(
-            key(MonitorState::Fraction { remaining: 1 }, &steps),
-            Err(ProbabilityDocumentError::Unsupported)
-        ));
+        match measure_product_key(
+            None,
+            spaced,
+            MonitorState::Measure {
+                remaining: 1,
+                phase: MeasurePhase::Inactive,
+            },
+            &steps,
+            None,
+            None,
+            limits(),
+            &exec,
+        ) {
+            Err(ProbabilityDocumentError::Unsupported) => {}
+            Err(other) => std::panic::panic_any(other),
+            Ok(_) => panic!("the noncanonical body is unsupported"),
+        }
+        match key(MonitorState::Fraction { remaining: 1 }, &steps) {
+            Err(ProbabilityDocumentError::Unsupported) => {}
+            Err(other) => std::panic::panic_any(other),
+            Ok(_) => panic!("the fraction control is unsupported for steps sums"),
+        }
     }
 
     /// FR-1043 "Product and payoff": an undecided control ranks by its

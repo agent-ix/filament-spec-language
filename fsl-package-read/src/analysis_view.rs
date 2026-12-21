@@ -369,7 +369,15 @@ pub trait AnalysisView: sealed::Sealed {
     ) -> Result<Option<Vec<(NodeKey, NodeKey)>>, Stop> {
         let package = self.package();
         let graph = &package.resolved_graph().nodes;
-        let Some(node) = graph.iter().find(|node| node.node_id == function.node) else {
+        let mut node = None;
+        for candidate in graph {
+            bounds.poll()?;
+            if candidate.node_id == function.node {
+                node = Some(candidate);
+                break;
+            }
+        }
+        let Some(node) = node else {
             return Ok(None);
         };
         let Some((parameters, _)) = crate::reader_protocol_projection::function_parts(&node.body)
@@ -381,10 +389,19 @@ pub trait AnalysisView: sealed::Sealed {
         };
         let mut nodes = Vec::with_capacity(parameters.len());
         for term in parameters {
+            bounds.poll()?;
             let filament_contract_model::CheckedTerm::Reference { target } = term else {
                 return Ok(None);
             };
-            let Some(parameter) = graph.iter().find(|node| node.node_id == *target) else {
+            let mut parameter = None;
+            for candidate in graph {
+                bounds.poll()?;
+                if candidate.node_id == *target {
+                    parameter = Some(candidate);
+                    break;
+                }
+            }
+            let Some(parameter) = parameter else {
                 return Ok(None);
             };
             let (Some(declaration), Some(domain)) = (
@@ -460,7 +477,15 @@ pub trait AnalysisView: sealed::Sealed {
         use filament_contract_model::CheckedOccurrenceRole::{Claim, Declaration};
         let package = self.package();
         let graph = &package.resolved_graph().nodes;
-        let Some(node) = graph.iter().find(|node| node.node_id == function.node) else {
+        let mut node = None;
+        for candidate in graph {
+            bounds.poll()?;
+            if candidate.node_id == function.node {
+                node = Some(candidate);
+                break;
+            }
+        }
+        let Some(node) = node else {
             return Ok(None);
         };
         let Some((_, body)) = crate::reader_protocol_projection::function_parts(&node.body) else {
@@ -469,7 +494,15 @@ pub trait AnalysisView: sealed::Sealed {
         let filament_contract_model::CheckedTerm::Reference { target } = body else {
             return Ok(None);
         };
-        let Some(body_node) = graph.iter().find(|node| node.node_id == *target) else {
+        let mut body_node = None;
+        for candidate in graph {
+            bounds.poll()?;
+            if candidate.node_id == *target {
+                body_node = Some(candidate);
+                break;
+            }
+        }
+        let Some(body_node) = body_node else {
             return Ok(None);
         };
         let Some(wire) = keyed_graph(package, bounds, storage)? else {
@@ -487,46 +520,66 @@ pub trait AnalysisView: sealed::Sealed {
             };
             Some(semantic_type)
         };
-        let shared = body_node
-            .occurrences
-            .iter()
-            .filter(|occurrence| occurrence.role == Declaration)
-            .nth(1)
-            .is_some();
-        let owned = if shared
-            && graph
-                .iter()
-                .any(|node| node.semantic_form.as_ref() == "induction")
-        {
-            let Some(declaration) = package.source_map().iter().find(|row| {
-                row.node_id == function.node
+        let mut declaration_count = 0;
+        for occurrence in &body_node.occurrences {
+            bounds.poll()?;
+            if occurrence.role == Declaration {
+                declaration_count += 1;
+                if declaration_count > 1 {
+                    break;
+                }
+            }
+        }
+        let mut has_induction = false;
+        if declaration_count > 1 {
+            for candidate in graph {
+                bounds.poll()?;
+                if candidate.semantic_form.as_ref() == "induction" {
+                    has_induction = true;
+                    break;
+                }
+            }
+        }
+        let owned = if declaration_count > 1 && has_induction {
+            let mut declaration = None;
+            for row in package.source_map() {
+                bounds.poll()?;
+                if row.node_id == function.node
                     && row.role == Declaration
                     && row.ordinal == function.declaration.ordinal
-            }) else {
+                {
+                    declaration = Some(row);
+                    break;
+                }
+            }
+            let Some(declaration) = declaration else {
                 return Ok(None);
             };
-            let roles: BTreeSet<_> = package
-                .source_map()
-                .iter()
-                .filter(|row| {
-                    row.node_id == *target
-                        && matches!(row.role, Claim | Declaration)
-                        && !row.regions.is_empty()
-                        && row.regions == declaration.regions
-                })
-                .map(|row| (row.role.as_wire(), row.ordinal))
-                .collect();
+            let mut roles = BTreeSet::new();
+            for row in package.source_map() {
+                bounds.poll()?;
+                if row.node_id == *target
+                    && matches!(row.role, Claim | Declaration)
+                    && !row.regions.is_empty()
+                    && row.regions == declaration.regions
+                {
+                    roles.insert((row.role.as_wire(), row.ordinal));
+                }
+            }
             Some(roles)
         } else {
             None
         };
         let mut occurrences = Vec::new();
-        for occurrence in body_node.occurrences.iter().filter(|occurrence| {
-            !matches!(occurrence.role, Claim | Declaration)
-                || owned.as_ref().is_none_or(|roles| {
-                    roles.contains(&(occurrence.role.as_wire(), occurrence.ordinal))
+        for occurrence in &body_node.occurrences {
+            bounds.poll()?;
+            if matches!(occurrence.role, Claim | Declaration)
+                && owned.as_ref().is_some_and(|roles| {
+                    !roles.contains(&(occurrence.role.as_wire(), occurrence.ordinal))
                 })
-        }) {
+            {
+                continue;
+            }
             let origin = crate::exact::origin(
                 occurrence.role.as_wire(),
                 occurrence.ordinal,

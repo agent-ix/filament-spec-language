@@ -23,7 +23,7 @@ fn general_workload_initial_lock_preparation_preserves_activation_and_zero_value
             let mut exec = root.exec();
             let system = base
                 .probability_worker(&mut exec)
-                .expect("one original model worker scope");
+                .unwrap_or_else(std::panic::panic_any);
             let timed = TimedSystem::for_subject(&system, &original.subject(), &exec).unwrap();
             let mut item = crate::exact_probabilistic::ItemExec::new(root.exec(), u64::MAX);
             let limits = ExactProbLimits::default();
@@ -36,7 +36,7 @@ fn general_workload_initial_lock_preparation_preserves_activation_and_zero_value
                 );
             let grid =
                 kernel::derive_grid(&timed, original, &limits, candidate.admission())
-                    .unwrap();
+                    .unwrap_or_else(std::panic::panic_any);
             let (parts, document) = prepare(
                 (&system, &timed),
                 original,
@@ -45,10 +45,9 @@ fn general_workload_initial_lock_preparation_preserves_activation_and_zero_value
                 &cancel,
                 document_limits,
                 &mut candidate,
-                candidate.item(),
                 &mut accounting,
             )
-            .expect("retain the typed original preparation cause before terminal conversion");
+            .unwrap_or_else(std::panic::panic_any);
             assert_eq!(parts.len(), 1);
             let part = &parts[0];
             assert_eq!(part.roots.len(), 1);
@@ -97,17 +96,23 @@ fn general_source_lock_cover_mask_keeps_exact_prefix_and_document_first_stops() 
         let cancel = Cancel::new();
         let root = TestRoot::with_cancel(&cancel);
         let mut exec = root.exec();
-        let system = base.probability_worker(&mut exec).unwrap();
+        let system = base
+            .probability_worker(&mut exec)
+            .unwrap_or_else(std::panic::panic_any);
         let timed = TimedSystem::for_subject(&system, &claim.subject(), &exec).unwrap();
         let mut item = ItemExec::new(exec, u64::MAX);
         let limits = ExactProbLimits::default();
         let document_limits = ProbabilityDocumentLimits::for_exact(&limits);
         let mut candidate = CandidateBudget::new(document_limits, &mut item);
-        let grid =
-            kernel::derive_grid(&timed, claim, &limits, candidate.admission()).unwrap();
+        let grid = kernel::derive_grid(&timed, claim, &limits, candidate.admission())
+            .unwrap_or_else(std::panic::panic_any);
         let instance = system
-            .claim_bindings(&claim.over().unwrap().1, candidate.item().bounds(), candidate.item().storage())
-            .unwrap()
+            .claim_bindings(
+                &claim.over().unwrap().1,
+                candidate.item().bounds(),
+                candidate.item().storage(),
+            )
+            .unwrap_or_else(std::panic::panic_any)
             .into_instances()
             .pop()
             .unwrap();
@@ -125,7 +130,7 @@ fn general_source_lock_cover_mask_keeps_exact_prefix_and_document_first_stops() 
             &cancel,
             candidate.admission(),
         )
-        .unwrap();
+        .unwrap_or_else(std::panic::panic_any);
         let count = source.product.states.len();
         assert!(count > 0);
         let mask_bytes = u64::try_from(count).unwrap();
@@ -138,7 +143,7 @@ fn general_source_lock_cover_mask_keeps_exact_prefix_and_document_first_stops() 
             .item()
             .storage()
             .reserve(storage_bound - storage_live - available)
-            .unwrap();
+            .unwrap_or_else(std::panic::panic_any);
         let before = candidate.item().storage().live();
         if case == 2 {
             cancel.cancel(CancelCause::Deadline);
