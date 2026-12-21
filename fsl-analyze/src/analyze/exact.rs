@@ -5840,7 +5840,6 @@ fn refute<'item, 'exec>(
             cancel,
             subject,
             budget,
-            cx.item(),
             tamper_witness,
             accounting,
         )
@@ -7747,7 +7746,6 @@ fn replay_fair_refutation(
                 cancel,
                 subject,
                 &mut budget,
-                exec,
                 tamper,
                 accounting,
             );
