@@ -80,7 +80,6 @@ pub fn protocol_certificate_request<'a>(
 ) -> Result<Option<fsl_replay::ProtocolCertificateRequest<'a>>, filament_exact::Stop> {
     fsl_engine_kernel::model_check::protocol_certificate::protocol_certificate_request(
         crate::analyze::checked_model_subject,
-        exec,
         subject,
         exec,
         temporal_clock_selections,
