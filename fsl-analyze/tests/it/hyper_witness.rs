@@ -350,10 +350,10 @@ impl StepMatch for ExhaustedExistential<'_> {
 }
 
 /// FR-177-AC-6: a `match` conjunct whose evaluation is stopped at the
-/// first joint step (incomplete) returns `Undecided(MatchUndetermined)` and
-/// never `Holds`. The members it leaves out would empty the set at the same
-/// joint position, and the refused `match` ranks before that. The seam is a
-/// stub whose `existential` returns a stop: no S3
+/// first joint step propagates its cancellation and never becomes a verdict.
+/// The members it leaves out would empty the set at the same joint position,
+/// and the refused `match` ranks before that. The seam is a stub whose
+/// `existential` returns a stop: no S3
 /// lowering of a hyper `match` conjunct exists to call a function yet, so this
 /// is the engine half of the criterion.
 #[trace("TC-602", "FR-177-AC-6")]
@@ -369,10 +369,17 @@ fn an_incomplete_existential_match_leaves_the_item_undecided() {
             &Cancel::new(),
         )
         .expect("the run is not refused");
-    let HyperOutcome::Undecided { cause, .. } = outcome else {
-        panic!("expected no decision, got {outcome:?}");
-    };
-    assert_eq!(cause, UndecidedCause::MatchUndetermined);
+    assert!(matches!(
+        outcome,
+        HyperOutcome::Stopped {
+            cause: IncompleteCause::Cancelled {
+                source: CancelCause::Requested
+            },
+            limit: None,
+            count: None,
+            ..
+        }
+    ), "the matcher cancellation propagates: {outcome:?}");
 }
 
 /// an unproved universal-match divisor is refused at its divisor
@@ -1381,10 +1388,17 @@ fn a_late_undefined_universal_match_and_a_refused_existential_one_rank_against_t
             &Cancel::new(),
         )
         .expect("the run is not refused");
-    let HyperOutcome::Undecided { cause, .. } = outcome else {
-        panic!("expected no decision, got {outcome:?}");
-    };
-    assert_eq!(cause, UndecidedCause::MatchUndetermined);
+    assert!(matches!(
+        outcome,
+        HyperOutcome::Stopped {
+            cause: IncompleteCause::Cancelled {
+                source: CancelCause::Requested
+            },
+            limit: None,
+            count: None,
+            ..
+        }
+    ), "the matcher cancellation propagates: {outcome:?}");
 }
 
 /// FR-177-AC-9: AC-1's lasso is the canonical one: the stem is `step(0)` into
