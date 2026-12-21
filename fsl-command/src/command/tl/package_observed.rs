@@ -127,6 +127,7 @@ pub(in crate::command) fn initial(
 fn clause_selection(
     lowering: &TlLowering,
     initial: Option<&Initial>,
+    run: &PackageRun<'_>,
 ) -> Result<ClauseRunSelection> {
     let selection: wire::ClauseRun = serde_json::from_value(super::selection(lowering))?;
     let parts = selection
@@ -138,8 +139,16 @@ fn clause_selection(
             BTreeMap::from([(super::INITIAL_KEY.to_owned(), initial.observation.clone())])
         })
         .unwrap_or_default();
-    read_clause_selection(parts, &observations, None)
-        .map_err(|error| invalid(&error.at, error.reason))
+    let bounds = fsl_replay_spine::route::route_bounds(run.accounting, run.cancel);
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    read_clause_selection(parts, &observations, None, &exec).map_err(|error| match error {
+        fsl_replay_spine::spine::ClauseReadError::Invalid(error) => {
+            invalid(&error.at, error.reason)
+        }
+        fsl_replay_spine::spine::ClauseReadError::Stopped(record) => {
+            RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Stopped(record)))
+        }
+    })
 }
 
 /// The native valuation `lowering`'s `cross_evaluate` asks of the clause
@@ -163,7 +172,7 @@ pub(super) fn observe(
             filament_semantic_value::checking::CheckingLimits::default().nodes(),
         )
         .map_err(|refusal| clause_not_read(&refusal))?;
-    let selection = clause_selection(lowering, initial)?;
+    let selection = clause_selection(lowering, initial, run)?;
     match cross {
         CrossEvaluate::Trace { .. } => trace(bare, &model, (&source_clause, key), run, selection),
         CrossEvaluate::Initial { .. } => {

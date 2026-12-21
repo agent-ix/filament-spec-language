@@ -266,9 +266,15 @@ fn trace_form(lowering: &TlLowering) -> fsl_analyze::tl_adapter::TraceForm {
     }
 }
 
-fn tl_cause(error: TlLoweringError) -> RunCause {
+fn tl_cause(
+    error: TlLoweringError,
+    ctx: &fsl_eval::context::EvalContext<'_>,
+) -> RunCause {
     match error {
         TlLoweringError::Form { member, reason } => invalid(member, reason),
+        TlLoweringError::Atom(fsl_replay::canonical_atom::CanonicalAtomError::Stopped(stop)) => {
+            super::ctx_stop(ctx, stop)
+        }
         other => RunCause::TlFault(other.to_string()),
     }
 }
@@ -287,14 +293,17 @@ pub(super) fn lower(
     valuation: &TemporalValuation,
     _source: &str,
     lowering: &TlLowering,
+    ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<TlRecord> {
     fsl_analyze::tl_adapter::lower_valuation(
         valuation,
         lowering.correspondence,
         &AtomMapping::default(),
         trace_form(lowering),
+        ctx.bounds(),
+        ctx.builder(),
     )
-    .map_err(tl_cause)
+    .map_err(|error| tl_cause(error, ctx))
 }
 
 /// The record of the clause a selected checked package names (FR-931 "The
@@ -310,6 +319,8 @@ pub(super) fn lower_over_package(
     use fsl_package::checked_views::temporal_subject;
 
     let fault = |message: &str| RunCause::TlFault(message.to_owned());
+    let bounds = fsl_replay_spine::route::route_bounds(run.accounting, run.cancel);
+    let exec = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     // The snapshot is read and its universes checked before the clause is
     // resolved, as the source route's request preparation orders them.
     let initial = package_observed::initial(lowering, run)?;
@@ -322,7 +333,8 @@ pub(super) fn lower_over_package(
         .ok_or_else(|| RunCause::TlClause {
             name: lowering.clause.clone(),
         })?;
-    let view = temporal_subject(package, &row.declaration)
+    let view = temporal_subject(package, &row.declaration, exec.bounds(), exec.builder())
+        .map_err(|stop| super::ctx_stop(&exec, stop))?
         .map_err(|_| fault("a named clause reads as a temporal clause"))?;
     // Preserve source-route refusal order: classify the checked profile before
     // doing package observation, which may read snapshots and build a world.
@@ -357,9 +369,11 @@ pub(super) fn lower_over_package(
             named: lowering.correspondence,
             mapping: &AtomMapping::default(),
             form: trace_form(lowering),
+            bounds: exec.bounds(),
+            storage: exec.builder(),
         },
     )
-    .map_err(tl_cause)
+    .map_err(|error| tl_cause(error, &exec))
     .map(PackageLowered::Record)
 }
 
