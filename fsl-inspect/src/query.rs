@@ -390,12 +390,12 @@ where
     }
     let mut budget = EntryBudget::bounded(limits, options.bound.get());
     let mut regions = BTreeMap::new();
-    let inspect = |failure| crate::InspectFailure::Stage(lift(failure, QueryCause::Inspect));
+    let inspect = |failure| QueryFailure::Stage(lift(failure, QueryCause::Inspect));
     let inspect_failure = |failure: crate::InspectFailure<crate::InspectCause>| match failure {
         crate::InspectFailure::Stage(failure) => {
-            crate::InspectFailure::Stage(lift(failure, QueryCause::Inspect))
+            QueryFailure::Stage(lift(failure, QueryCause::Inspect))
         }
-        crate::InspectFailure::Stop(stop) => crate::InspectFailure::Stop(stop),
+        crate::InspectFailure::Stop(stop) => QueryFailure::Stop(stop),
     };
     let view: View<'a, S, T, F> = match subject {
         QuerySubject::Package { package, emission } => {
@@ -477,10 +477,10 @@ where
     let rendered = match render_view(&view, options.form, sources, render_limits, bounds, storage) {
         Ok(rendered) => rendered.into_value(),
         Err(crate::InspectFailure::Stage(failure)) => {
-            return Err(crate::InspectFailure::Stage(lift(failure, QueryCause::Render)));
+            return Err(QueryFailure::Stage(lift(failure, QueryCause::Render)));
         }
         Err(crate::InspectFailure::Stop(stop)) => {
-            return Err(crate::InspectFailure::Stop(stop));
+            return Err(QueryFailure::Stop(stop));
         }
     };
     Ok(Staged::new(ViewResult {
