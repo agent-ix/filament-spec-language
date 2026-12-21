@@ -1793,7 +1793,7 @@ fn execute_inner(
         sources,
     } = prepared;
     let bounds = route_bounds(execution_cancel);
-    let route_ctx =
+    let mut route_ctx =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let identities = selected_identities(
         &package,
@@ -1937,18 +1937,20 @@ fn execute_inner(
                 observation_limits,
             } = *work;
             let accounting = fsl_replay_base::limits::default_value_limits();
+            let mut package_run = super::tl::PackageRun {
+                context: &mut route_ctx,
+                sources: &sources,
+                packages: &packages,
+                model_limits,
+                snapshot: snapshot.as_deref(),
+                value_limits: accounting,
+                observation_limits,
+                cancel: execution_cancel,
+            };
             let lowered = super::tl::lower_over_package(
                 &bare,
                 &lowering,
-                &super::tl::PackageRun {
-                    sources: &sources,
-                    packages: &packages,
-                    model_limits,
-                    snapshot: snapshot.as_deref(),
-                    accounting,
-                    observation_limits,
-                    cancel: execution_cancel,
-                },
+                &mut package_run,
             )?;
             let mut result = match lowered {
                 super::tl::PackageLowered::Record(record) => RunResult {
