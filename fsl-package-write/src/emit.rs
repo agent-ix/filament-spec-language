@@ -14559,8 +14559,7 @@ pub fn read_evaluation_package<'package>(
     emit_limits: EmitLimits,
 ) -> Result<AdmittedPackageRead<'package>, ImportViewRefusal> {
     let emitted = if has_original_source_operation(package) {
-        let mut owner = UseEmissionBudget::new(emit_limits, &Cancel::new());
-        source_emission_operation(package, &mut owner)
+        original_source_operation(package)
             .and_then(|mut operation| operation.emit(&EmitRequest::new(emit_limits)))
     } else {
         emit(package, &EmitRequest::new(emit_limits))
