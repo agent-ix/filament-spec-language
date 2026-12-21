@@ -85,13 +85,14 @@ pub(super) fn run<'item: 'exec, 'exec>(
     };
     let binding = match claim_binding(&system, claim, exec) {
         Ok(binding) => binding,
-        Err(crate::analyze::exact::claim_subject::ClaimSubjectError::Graph(error)) => {
-            return graph_failure_at_claim(error, &limits, subject, Some(claim), exec)
+        Err(error) => {
+            return document_failure_at_claim(
+                super::reward_admission::claim_subject_error(error),
+                subject,
+                claim,
+                exec,
+            )
         }
-        Err(crate::analyze::exact::claim_subject::ClaimSubjectError::Stopped(record)) => {
-            return stopped(&record)
-        }
-        Err(crate::analyze::exact::claim_subject::ClaimSubjectError::Kernel(_)) => return broken(),
     };
     let io = ProbabilityDocumentIoLimits {
         bytes: limits.document.bytes,
@@ -241,13 +242,7 @@ pub(super) fn run<'item: 'exec, 'exec>(
     }
     if let Some(weight) = weight {
         let rewards = product.edges.iter().map(|edge| edge.rewards.as_slice());
-        if let Err(error) = admit_weights(
-            rewards,
-            weight,
-            document_limits,
-            &mut candidate,
-            &exec.ctx(),
-        ) {
+        if let Err(error) = admit_weights(rewards, weight, document_limits, &mut candidate) {
             return document_failure(error, subject, exec);
         }
     }
@@ -345,20 +340,26 @@ pub(super) fn run<'item: 'exec, 'exec>(
     let (initial, value) = match worst_initial_value(&product, &solution.values, bound, exec) {
         Ok(Some((initial, ExtRational::Finite(value)))) => (initial, value),
         Ok(_) => return broken(),
-        Err(crate::exact_probabilistic::Fail::Stopped(record)) => return stopped(&record),
+        Err(crate::exact_probabilistic::Fail::Stopped(record)) => return super::stopped(&record),
         Err(crate::exact_probabilistic::Fail::Kernel(_)) => return broken(),
     };
-    let threshold = match bound {
-        Bound::AtLeast(value) | Bound::AtMost(value) => value,
-    };
-    let comparison = match super::arithmetic::compare(exec, value, threshold) {
-        Ok(comparison) => comparison,
-        Err(crate::exact_probabilistic::Fail::Stopped(record)) => return stopped(&record),
-        Err(crate::exact_probabilistic::Fail::Kernel(_)) => return broken(),
+    let ordering = match bound {
+        Bound::AtLeast(threshold) | Bound::AtMost(threshold) => {
+            match super::arithmetic::compare(exec, value, threshold) {
+                Ok(ordering) => ordering,
+                Err(error) => {
+                    return document_failure(
+                        super::candidate::arithmetic_error(error),
+                        subject,
+                        exec,
+                    )
+                }
+            }
+        }
     };
     let holds = match bound {
-        Bound::AtLeast(_) => comparison != std::cmp::Ordering::Less,
-        Bound::AtMost(_) => comparison != std::cmp::Ordering::Greater,
+        Bound::AtLeast(_) => ordering != std::cmp::Ordering::Less,
+        Bound::AtMost(_) => ordering != std::cmp::Ordering::Greater,
     };
     let reference = binding.as_ref().map(|b| &b.reference);
     let mut certificate = match super::candidate::values_for_reference(
@@ -840,9 +841,7 @@ fn every_scheduler(
     };
     let comparison = match super::arithmetic::compare(exec, induced, threshold) {
         Ok(comparison) => comparison,
-        Err(crate::exact_probabilistic::Fail::Stopped(record)) => {
-            return stopped(UnboundedError::Stopped(record.into()))
-        }
+        Err(crate::exact_probabilistic::Fail::Stopped(record)) => return super::stopped(&record),
         Err(crate::exact_probabilistic::Fail::Kernel(_)) => return broken(),
     };
     let refutes = match bound {
@@ -1209,10 +1208,10 @@ fn fair_randomized_refutation(
             }
         }
     }
-    let key =
-        |state: crate::exact_probabilistic::ProbStateId,
-         budget: &mut CandidateBudget<'_, '_>,
-         exec: &ItemExec<'_>| { budget.key(binding, &product.states[state.index()].model) };
+    let key = |state: crate::exact_probabilistic::ProbStateId,
+               budget: &mut CandidateBudget<'_, '_>| {
+        budget.key(binding, &product.states[state.index()].model)
+    };
     let mut scheduler = Vec::new();
     let mut spelled = Vec::new();
     for state in product.ids() {
@@ -1284,7 +1283,7 @@ fn fair_randomized_refutation(
             }
         };
         let mut distribution = Vec::with_capacity(alternatives.len());
-        let state_key = match key(state, budget, exec) {
+        let state_key = match key(state, budget) {
             Ok(key) => key,
             Err(error) => return document_failure(error, subject, exec),
         };
@@ -1338,7 +1337,7 @@ fn fair_randomized_refutation(
     let Some(first) = single_initial(initial_model.as_slice()) else {
         return not_yet(NOT_YET);
     };
-    let initial_key = match key(*initial, budget, exec) {
+    let initial_key = match key(*initial, budget) {
         Ok(key) => key,
         Err(error) => return document_failure(error, subject, exec),
     };
@@ -1383,12 +1382,11 @@ fn admit_weights<'e>(
     name: &filament_exact::Identifier,
     limits: ProbabilityDocumentLimits,
     budget: &mut CandidateBudget<'_, '_>,
-    exec: &EvalContext<'_>,
 ) -> Result<(), ProbabilityDocumentError> {
     use filament_exact::Value;
     for rewards in edges {
         budget.poll()?;
-        let mut admission = budget.admission();
+        let admission = budget.admission();
         for (reward, value) in rewards {
             if reward != name {
                 continue;

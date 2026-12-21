@@ -1984,6 +1984,7 @@ pub(crate) fn package_global_behavior_item<'a>(
                     .map_or(limits.subject.expansion.max_candidates, |_| {
                         temporal.max_candidates
                     });
+                let mut remaining_limits = temporal.limits;
                 let simulation = fsl_eval::simulation::model::ModelSimulationRequest {
                     input: input.clone(),
                     packages: binding.packages,
@@ -2085,14 +2086,14 @@ pub(crate) fn package_global_behavior_item<'a>(
                         claim,
                         kind,
                         &metadata,
-                        &remaining,
+                        &temporal,
                         subject,
                         replay_subject,
                         certificate_subject,
                         scan_subject,
                         limits.replay,
                         limits.effective_model_check_search(),
-                        temporal.limits,
+                        remaining_limits,
                         &mut accounting,
                         output_owner,
                         exec,
@@ -2100,7 +2101,7 @@ pub(crate) fn package_global_behavior_item<'a>(
                     let crate::analyze::EngineReport::GlobalConformance(report) = report else {
                         return Ok(report);
                     };
-                    consume_run_stats(&mut remaining.limits, report.stats);
+                    consume_run_stats(&mut remaining_limits, report.stats);
                     if report.terminal.value().incomplete_cause().is_some()
                         || matches!(report.terminal.value(), fsl_replay::TerminalValue::Failed)
                     {

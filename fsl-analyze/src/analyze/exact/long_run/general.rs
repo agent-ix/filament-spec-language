@@ -34,13 +34,6 @@ struct Part {
     reference: Option<ObjectReference>,
 }
 
-/// Bridge the existing candidate owners after its temporary admission borrow
-/// has ended. The candidate's execution context is the same, and retained
-/// storage remains the candidate's original counter.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "Pass existing source and caller owners without a second budget context."
-)]
 #[implements("FR-204-AC-44", "FR-204-AC-45")]
 fn refine_source_locks<'item: 'exec, 'exec>(
     source: &mut kernel::Source,
@@ -83,9 +76,7 @@ fn complete_source_locks<'item: 'exec, 'exec>(
 ) -> Result<(), Failure> {
     let count = source.product.states.len();
     let mut observed = Vec::new();
-    {
-        kernel::reserve_source_capacity(candidate.admission(), &mut observed, count)?;
-    }
+    kernel::reserve_source_capacity(candidate.admission(), &mut observed, count)?;
     observed.resize(count, false);
     for component in accepting {
         for state in component {
@@ -250,7 +241,6 @@ pub(in crate::analyze::exact) fn run<'item: 'exec, 'exec>(
             claim,
             &grid,
             &limits,
-            document_limits,
             &mut candidate,
             route,
             objective,
@@ -322,34 +312,19 @@ pub(in crate::analyze::exact) fn run<'item: 'exec, 'exec>(
         Ok(document) => document,
         Err(error) => return document_failure(error, subject, route),
     };
-    let threshold = match bound {
-        Bound::AtLeast(threshold) | Bound::AtMost(threshold) => threshold,
-    };
     let mut failing = None;
     'parts: for (part, data) in parts.iter().enumerate() {
         for (_, _, state) in &data.source.product.initial {
             let Some(ExtRational::Finite(value)) = data.solution.values.get(state.index()) else {
                 continue;
             };
-            let comparison = match super::arithmetic::compare(route, value, threshold) {
-                Ok(comparison) => comparison,
-                Err(crate::exact_probabilistic::Fail::Stopped(record)) => {
-                    return unbounded_failure(
-                        UnboundedError::Stopped(record.into()),
-                        &limits,
-                        subject,
-                        route,
-                    )
+            match holds(bound, value, route) {
+                Ok(true) => {}
+                Ok(false) => {
+                    failing = Some((part, *state));
+                    break 'parts;
                 }
-                Err(crate::exact_probabilistic::Fail::Kernel(_)) => return broken(),
-            };
-            let holds = match bound {
-                Bound::AtLeast(_) => comparison != std::cmp::Ordering::Less,
-                Bound::AtMost(_) => comparison != std::cmp::Ordering::Greater,
-            };
-            if !holds {
-                failing = Some((part, *state));
-                break 'parts;
+                Err(error) => return document_failure(error, subject, route),
             }
         }
     }
@@ -418,43 +393,13 @@ pub(in crate::analyze::exact) fn run<'item: 'exec, 'exec>(
             route,
         );
     }
-    let certificate_values = match document
-        .certificate
-        .values
-        .iter()
-        .map(|row| {
-            Ok(ExactProbabilityValue {
-                state: row.state.clone(),
-                value: super::arithmetic::owned_copy(route, &row.value)
-                    .map_err(super::candidate::arithmetic_error)?,
-            })
-        })
-        .collect::<Result<Vec<_>, ProbabilityDocumentError>>()
-    {
-        Ok(values) => values,
-        Err(error) => return document_failure(error, subject, route),
-    };
     let mut certificate = ExactProbabilityCertificate {
-        values: certificate_values,
+        values: std::mem::take(&mut document.certificate.values),
     };
     if let Some(tamper) = tamper {
         tamper(&mut certificate);
-        document.certificate.values = match certificate
-            .values
-            .iter()
-            .map(|row| {
-                Ok(ExactProbabilityValue {
-                    state: row.state.clone(),
-                    value: super::arithmetic::owned_copy(route, &row.value)
-                        .map_err(super::candidate::arithmetic_error)?,
-                })
-            })
-            .collect::<Result<Vec<_>, ProbabilityDocumentError>>()
-        {
-            Ok(values) => values,
-            Err(error) => return document_failure(error, subject, route),
-        };
     }
+    std::mem::swap(&mut document.certificate.values, &mut certificate.values);
     let bytes = match write_general_long_run_probability_certificate(
         &document,
         accounting::document(accounting, document_limits),
@@ -463,6 +408,7 @@ pub(in crate::analyze::exact) fn run<'item: 'exec, 'exec>(
         Ok(bytes) => bytes,
         Err(error) => return document_failure(error, subject, route),
     };
+    std::mem::swap(&mut document.certificate.values, &mut certificate.values);
     let claims = match simulation.input.source_probabilistic {
         Some(probabilistic) => probabilistic.claims(),
         None => return broken(),
@@ -478,6 +424,38 @@ pub(in crate::analyze::exact) fn run<'item: 'exec, 'exec>(
     checked_report(checked, certificate, None, None, subject, route)
 }
 
+fn holds(
+    bound: &Bound,
+    value: &Rational,
+    exec: &ItemExec<'_>,
+) -> Result<bool, ProbabilityDocumentError> {
+    match bound {
+        Bound::AtLeast(threshold) => {
+            crate::analyze::exact::arithmetic::compare(exec, value, threshold)
+                .map(|ordering| ordering != std::cmp::Ordering::Less)
+                .map_err(|failure| match failure {
+                    crate::exact_probabilistic::Fail::Stopped(record) => {
+                        ProbabilityDocumentError::Stopped(record)
+                    }
+                    crate::exact_probabilistic::Fail::Kernel(stop) => {
+                        ProbabilityDocumentError::Kernel(stop)
+                    }
+                })
+        }
+        Bound::AtMost(threshold) => {
+            crate::analyze::exact::arithmetic::compare(exec, value, threshold)
+                .map(|ordering| ordering != std::cmp::Ordering::Greater)
+                .map_err(|failure| match failure {
+                    crate::exact_probabilistic::Fail::Stopped(record) => {
+                        ProbabilityDocumentError::Stopped(record)
+                    }
+                    crate::exact_probabilistic::Fail::Kernel(stop) => {
+                        ProbabilityDocumentError::Kernel(stop)
+                    }
+                })
+        }
+    }
+}
 #[implements("FR-196-AC-31", "FR-920-AC-11")]
 fn action(
     system: &ModelSystem<'_>,

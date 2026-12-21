@@ -14,7 +14,6 @@ pub(super) fn original<'item: 'exec, 'exec>(
     claim: fsl_replay::ClaimRef<'_>,
     grid: &kernel::Grid,
     limits: &ExactProbLimits,
-    document_limits: ProbabilityDocumentLimits,
     candidate: &mut CandidateBudget<'item, 'exec>,
     exec: &'item ItemExec<'exec>,
     objective: UnboundedObjective,
