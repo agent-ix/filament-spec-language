@@ -579,7 +579,6 @@ impl CommandLimits {
             clause: fsl_replay::spine::CarriedClauseLimits {
                 observation: caller.observation,
                 model: caller.spine.model,
-                accounting: caller.value,
                 max_window_values: bound(
                     Setting::MonitorMaxWindowValues,
                     DEFAULT_MAX_WINDOW_VALUES,

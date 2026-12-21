@@ -509,7 +509,6 @@ fn accepted_target_and_activation_bound_reach_driver_preparer() {
         *prepared.borrow_mut() = Some((
             target.counter.clone(),
             target.max_activations,
-            bounds.work,
             bounds.storage,
         ));
         Ok(())
@@ -534,8 +533,8 @@ fn accepted_target_and_activation_bound_reach_driver_preparer() {
     assert!(!events.is_empty());
     assert_eq!(
         *prepared.borrow(),
-        Some(("tick".to_owned(), 8, 17, 29)),
-        "the driver receives target and caller preparation bounds"
+        Some(("tick".to_owned(), 8, 29)),
+        "the driver receives the target, activation capacity and preparation storage"
     );
 }
 
@@ -568,7 +567,7 @@ fn timed_target_reaches_driver_preparer_before_clause_trace_kind_refusal() {
                         caller: &fsl_command::command::CommandLimits| {
         assert_eq!(target.counter, "tick");
         assert_eq!(target.max_activations, 8);
-        assert_eq!(caller.preparation().work, 17);
+        assert_eq!(caller.preparation().storage, 29);
         prepared.set(true);
         Ok(())
     };

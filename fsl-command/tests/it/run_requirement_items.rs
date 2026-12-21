@@ -431,7 +431,7 @@ impl fsl_analyze::provider::ExternalProvider for Recording {
     fn settle(
         &self,
         request: &fsl_analyze::provider::ProviderRequest<'_>,
-        _cancel: &filament_exact::Cancel,
+        cancel: &filament_exact::Cancel,
         _output_admission: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<
         Vec<fsl_analyze::provider::ProviderAnswer>,
@@ -458,14 +458,31 @@ impl fsl_analyze::provider::ExternalProvider for Recording {
                     .flatten()
                     .map(|item| item.get("options").cloned().unwrap_or(Value::Null)),
             );
+            use fsl_analyze::provider::ProviderVerdict;
+            let fixture = fsl_replay_base::test_support::FixtureContext::new()
+                .with_cancel(cancel.clone());
             request
                 .items()
                 .iter()
                 .map(|item| {
+                    let verdict = match &self.verdict {
+                        ProviderVerdict::Proved => ProviderVerdict::Proved,
+                        ProviderVerdict::Refuted { counterexample } => ProviderVerdict::Refuted {
+                            counterexample: counterexample.iter().map(|value| {
+                                value.checked_copy(fixture.bounds(), fixture.storage())
+                                    .expect("the fixture provider's assignment fits")
+                            }).collect(),
+                        },
+                        ProviderVerdict::Failed { limit, cause } => ProviderVerdict::Failed {
+                            limit: *limit,
+                            cause: *cause,
+                        },
+                        _ => panic!("the recording provider fixture has no such verdict"),
+                    };
                     fsl_analyze::provider::ProviderAnswer::new(
                         item.index(),
                         item.kind(),
-                        self.verdict.clone(),
+                        verdict,
                     )
                     .expect("the actual routed item index")
                 })
