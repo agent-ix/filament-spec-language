@@ -13,6 +13,7 @@ use fsl_package::checked_views::{
     checked_predicate, temporal_subject, ActivationArgument as Activation, PredicateKind,
     PredicateSelection, TemporalSubjectView,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use ix_trace_rs::trace;
 use serde_json::Value;
 
@@ -79,7 +80,10 @@ fn bounds(view: &TemporalSubjectView<'_>) -> Vec<(String, Bounds)> {
         .map(|used| {
             let interval = used.interval.as_ref().map(|interval| match interval {
                 CheckedOperationInterval::Integer { lower, upper } => {
-                    (lower.to_string(), upper.as_ref().map(ToString::to_string))
+                    (
+                        lower.as_str().to_owned(),
+                        upper.as_ref().map(|value| value.as_str().to_owned()),
+                    )
                 }
                 timed => panic!("an integer interval: {timed:?}"),
             });
@@ -100,7 +104,9 @@ fn every_clause_of_each_recipe_package_reads_its_node_facts() {
         for row in sidecar["clauses"].as_array().unwrap() {
             let name = row["name"].as_str().unwrap();
             let id = id_of(&row["node"]);
-            let view = temporal_subject(&package, &id).expect("the clause reads");
+            let view = temporal_subject(&package, &id, fixture_bounds(), fixture_storage())
+                .expect("the bounded clause read finishes")
+                .expect("the clause reads");
             seen.push(name.to_owned());
 
             assert_eq!(*view.declaration(), id, "{name}");
@@ -204,7 +210,8 @@ fn parameter_named(package: &CheckedPackageV2, name: &str) -> CheckedNodeId {
             Some(CheckedTerm::Aggregate { members, .. }) => members.iter().any(|member| {
                 matches!(member, CheckedTerm::Binding { name: bound, value, .. }
                     if CheckedBindingNameKind::Other("name") == bound.kind()
-                        && value.literal_read().is_some_and(|literal|
+                        && value.literal_read(fixture_bounds(), fixture_storage())
+                            .expect("the bounded literal read finishes").is_some_and(|literal|
                             literal.value == CheckedLiteralValue::Text(name)))
             }),
             _ => false,
@@ -228,7 +235,9 @@ fn the_recipe_due_leaf_reads_the_view_binder() {
         .find(|row| row["name"] == "Due")
         .expect("the clause Due");
     let id = id_of(&row["node"]);
-    let subject = temporal_subject(&package, &id).unwrap();
+    let subject = temporal_subject(&package, &id, fixture_bounds(), fixture_storage())
+        .expect("the bounded subject read finishes")
+        .expect("the subject reads");
     let [leaf] = subject.predicate_leaves() else {
         panic!("one holds leaf");
     };
@@ -238,7 +247,10 @@ fn the_recipe_due_leaf_reads_the_view_binder() {
             clause: id.clone(),
             leaf: leaf.clone(),
         },
+        fixture_bounds(),
+        fixture_storage(),
     )
+    .expect("the bounded predicate read finishes")
     .expect("the leaf reads");
     assert_eq!(view.kind(), PredicateKind::HoldsLeaf);
     assert_eq!(view.leaf(), leaf);
@@ -256,11 +268,19 @@ fn a_view_names_its_clause_as_the_sidecar_does() {
         let (package, sidecar) = recipe_package(kind);
         for row in sidecar["clauses"].as_array().unwrap() {
             let id = id_of(&row["node"]);
-            let view = temporal_subject(&package, &id).unwrap();
+            let view = temporal_subject(&package, &id, fixture_bounds(), fixture_storage())
+                .expect("the bounded subject read finishes")
+                .expect("the subject reads");
             assert_eq!(view.name(), row["name"].as_str());
             let leaf = view.predicate_leaves()[0].clone();
-            let predicate =
-                checked_predicate(&package, &PredicateSelection { clause: id, leaf }).unwrap();
+            let predicate = checked_predicate(
+                &package,
+                &PredicateSelection { clause: id, leaf },
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .expect("the bounded predicate read finishes")
+            .expect("the predicate reads");
             assert_eq!(predicate.name(), row["name"].as_str());
         }
     }

@@ -1030,7 +1030,11 @@ impl Run<'_, '_, '_, '_> {
         let idles = !vertex.tail
             && match self.timed.tick_period() {
                 Some(_) => self.steps_for(&state)?.is_empty(),
-                None => self.timed(self.timed.is_quiescent(&state, &mut self.ctx()))? && self.elapses(&state)?,
+                None => {
+                    let timed = self.timed;
+                    let read = timed.is_quiescent(&state, self.ctx_mut());
+                    self.timed(read)? && self.elapses(&state)?
+                }
             };
         if idles {
             created.extend(self.stutter(live, at)?);
@@ -1058,7 +1062,9 @@ impl Run<'_, '_, '_, '_> {
             self.steps_for(&state)?
         };
         for (index, step) in steps.iter().enumerate() {
-            let target = self.timed(self.timed.invariants(step.post(), &mut self.ctx()))?;
+            let timed = self.timed;
+            let read = timed.invariants(step.post(), self.ctx_mut());
+            let target = self.timed(read)?;
             let tick = self
                 .timed
                 .tick_of(step.operation())
@@ -1131,7 +1137,9 @@ impl Run<'_, '_, '_, '_> {
         }
         if dense && self.elapses(&state)? {
             // A delay into each next cell.
-            let invariants = self.timed(self.timed.invariants(&state, &mut self.ctx()))?;
+            let timed = self.timed;
+            let read = timed.invariants(&state, self.ctx_mut());
+            let invariants = self.timed(read)?;
             let mut later = zone.clone();
             later.up();
             self.constrain(&mut later, &invariants)?;
@@ -1365,21 +1373,32 @@ impl Run<'_, '_, '_, '_> {
     ) -> Result<Option<Dbm>, Halt> {
         let mut atoms = self.atoms_of(cells, state)?;
         atoms.extend_from_slice(extra);
-        let invariants = self.timed(self.timed.invariants(state, &mut self.ctx()))?;
-        let hold = |zone: &mut Dbm| -> Result<(), Halt> {
-            self.constrain(zone, &invariants)?;
-            for (atom, sign) in atoms.iter().zip(cell) {
-                within(zone, atom, *sign)?;
-            }
-            Ok(())
-        };
-        hold(&mut piece)?;
+        let timed = self.timed;
+        let read = timed.invariants(state, self.ctx_mut());
+        let invariants = self.timed(read)?;
+        self.hold_cell(&mut piece, &invariants, &atoms, cell)?;
         if !piece.is_empty() && self.elapses(state)? {
             piece.up();
-            hold(&mut piece)?;
+            self.hold_cell(&mut piece, &invariants, &atoms, cell)?;
         }
         self.free_inactive_banks(state, &mut piece)?;
         Ok((!piece.is_empty()).then_some(piece))
+    }
+
+    /// Hold `zone` to the same invariant and cell constraints at one point in
+    /// the delay search. The borrow ends before the caller checks for elapse.
+    fn hold_cell(
+        &self,
+        zone: &mut Dbm,
+        invariants: &[PlaceConstraint],
+        atoms: &[CellAtom],
+        cell: &[Sign],
+    ) -> Result<(), Halt> {
+        self.constrain(zone, invariants)?;
+        for (atom, sign) in atoms.iter().zip(cell) {
+            within(zone, atom, *sign)?;
+        }
+        Ok(())
     }
 
     /// An atom stop as the run's halt: a kernel stop stays a stop.
@@ -1412,10 +1431,8 @@ impl Run<'_, '_, '_, '_> {
         let mut reading = None;
         let when = live.when();
         if let Some(when) = when {
-            match letters
-                .activation(live.instance, state, &mut self.ctx())
-                .map_err(|stop| self.atom_halt(stop))?
-            {
+            let read = letters.activation(live.instance, state, self.ctx_mut());
+            match read.map_err(|stop| self.atom_halt(stop))? {
                 AtomReading::True => letter = letter.with(when),
                 AtomReading::False => {}
                 AtomReading::Undefined(cause) => {
@@ -1429,9 +1446,9 @@ impl Run<'_, '_, '_, '_> {
             CaptureSite::Activations => when.is_none_or(|when| letter.holds(when)),
         };
         if capturing && reading.is_none() {
-            if let CaptureReading::Undefined { capture, cause } = letters
-                .captures(live.instance, state, &mut self.ctx())
-                .map_err(|stop| self.atom_halt(stop))?
+            let read = letters.captures(live.instance, state, self.ctx_mut());
+            if let CaptureReading::Undefined { capture, cause } =
+                read.map_err(|stop| self.atom_halt(stop))?
             {
                 reading = Some(Reading::Undefined(UndefinedLocus::Capture(capture), cause));
             }
@@ -1441,10 +1458,8 @@ impl Run<'_, '_, '_, '_> {
                 break;
             }
             self.poll()?;
-            match letters
-                .atom(atom, live.instance, state, &mut self.ctx())
-                .map_err(|stop| self.atom_halt(stop))?
-            {
+            let read = letters.atom(atom, live.instance, state, self.ctx_mut());
+            match read.map_err(|stop| self.atom_halt(stop))? {
                 AtomReading::True => {
                     let atom =
                         Atom::new(index).map_err(|_| ZoneCheckRefusal::Fault("atom-in-range"))?;
@@ -1583,7 +1598,9 @@ impl Run<'_, '_, '_, '_> {
     ) -> Result<Stage, Halt> {
         let source = live.product.vertices[edge.from].clone();
         let target = live.product.vertices[edge.to].clone();
-        let invariants = self.timed(self.timed.invariants(&source.state, &mut self.ctx()))?;
+        let timed = self.timed;
+        let read = timed.invariants(&source.state, self.ctx_mut());
+        let invariants = self.timed(read)?;
         let elapses = self.elapses(&source.state)?;
         Ok(match edge.via {
             Via::Step { step, part } => {
@@ -1594,7 +1611,9 @@ impl Run<'_, '_, '_, '_> {
                     .ok_or(ZoneCheckRefusal::Fault("edge-step"))?;
                 let post = step.post().clone();
                 let (position, position_resets) = self.position_read(live, edge.read)?;
-                let post_invariants = self.timed(self.timed.invariants(&post, &mut self.ctx()))?;
+                let timed = self.timed;
+                let read = timed.invariants(&post, self.ctx_mut());
+                let post_invariants = self.timed(read)?;
                 Stage {
                     invariants,
                     elapses,

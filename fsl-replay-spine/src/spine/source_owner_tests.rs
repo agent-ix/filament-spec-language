@@ -2,7 +2,7 @@
 //! A genuine graph from another check cannot discharge this source request.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use super::SourceWriter;
 use filament_contract_model::ClockConfiguration;
@@ -10,9 +10,11 @@ use filament_exact::{Bounds, Cancel, StorageBudget};
 use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::{SourceIdentity, Span};
 use fsl_package::UseEmissionBudget;
+use fsl_package_base::internal::checked_package::{set_source_use_owner, source_use_owner};
 use fsl_package_base::internal::source::ProtocolProvision;
 use fsl_package_base::{
     CheckedPackage, Emission, EmitLimits, EmitRefusal, Import, LinkRefusal, TemporalClockSelection,
+    UseEmissionBudgetState,
 };
 use fsl_package_read::{AdmittedPackages, ImportViewRefusal};
 use fsl_semantics::check::{
@@ -74,12 +76,15 @@ fn other_package() -> CheckedPackage {
     Arc::try_unwrap(package).expect("the fixture releases its single checked unit")
 }
 
-struct Substitute<const AT_LINK: bool, const STRIP_OWNER: bool = false, const SWAP: bool = false>(
-    UseEmissionBudget,
-);
+struct Substitute<
+    const AT_LINK: bool,
+    const STRIP_OWNER: bool = false,
+    const SWAP: bool = false,
+    const FOREIGN_OWNER: bool = false,
+>(UseEmissionBudget);
 
-impl<const A: bool, const B: bool, const C: bool> super::writer::private::WriterBinding
-    for Substitute<A, B, C>
+impl<const A: bool, const B: bool, const C: bool, const D: bool>
+    super::writer::private::WriterBinding for Substitute<A, B, C, D>
 {
     fn checked_occurrence(
         origin: &filament_exact::Origin,
@@ -96,8 +101,8 @@ impl<const A: bool, const B: bool, const C: bool> super::writer::private::Writer
     }
 }
 
-impl<const AT_LINK: bool, const STRIP_OWNER: bool, const SWAP: bool> SourceWriter
-    for Substitute<AT_LINK, STRIP_OWNER, SWAP>
+impl<const AT_LINK: bool, const STRIP_OWNER: bool, const SWAP: bool, const FOREIGN_OWNER: bool>
+    SourceWriter for Substitute<AT_LINK, STRIP_OWNER, SWAP, FOREIGN_OWNER>
 {
     fn begin(limits: EmitLimits, bounds: &Bounds, storage: &StorageBudget) -> Self {
         Self(UseEmissionBudget::for_execution(limits, bounds, storage))
@@ -128,7 +133,22 @@ impl<const AT_LINK: bool, const STRIP_OWNER: bool, const SWAP: bool> SourceWrite
         if STRIP_OWNER {
             return Ok(CheckedPackage::link(graph));
         }
-        self.0.link(graph, imports, limits)?;
+        let mut package = self.0.link(graph, imports, limits)?;
+        if FOREIGN_OWNER {
+            let foreign = {
+                let owner = source_use_owner(&package).expect("original source-use owner");
+                let state = owner.lock().expect("unpoisoned source-use owner");
+                Arc::new(Mutex::new(UseEmissionBudgetState {
+                    bounds: state.bounds.clone(),
+                    storage: state.storage.clone(),
+                    use_location_storage: state.use_location_storage,
+                    prepared_graph: state.prepared_graph.clone(),
+                    retention_grant: None,
+                }))
+            };
+            set_source_use_owner(&mut package, foreign);
+            return Ok(package);
+        }
         Ok(other_package())
     }
 
@@ -245,6 +265,17 @@ fn a_linked_package_from_a_second_check_of_identical_bytes_is_refused() {
 #[trace("FSpec-FR-322-AC-666")]
 fn the_original_checked_graph_without_its_prepared_owner_is_refused() {
     let error = compile::<Substitute<true, true>>().expect_err("the link discarded its owner");
+    assert!(matches!(
+        *refusal_or_fault(error).expect("typed refusal"),
+        CompileRefusal::Link(LinkRefusal::SourceUseOwnerRequired)
+    ));
+}
+
+#[test]
+#[trace("FSpec-FR-322-AC-666")]
+fn the_original_checked_graph_with_a_foreign_owner_is_refused() {
+    let error = compile::<Substitute<true, false, false, true>>()
+        .expect_err("the link replaced its original source-use owner");
     assert!(matches!(
         *refusal_or_fault(error).expect("typed refusal"),
         CompileRefusal::Link(LinkRefusal::SourceUseOwnerRequired)

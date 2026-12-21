@@ -185,14 +185,18 @@ fn timestamped_role_readback_identity_and_selection_refusals_are_exact() {
     let library = fsl_semantics::library::LibraryName::new(emitted.package().name())
         .expect("the emitted package identity is a library name");
     let mut admitted = AdmittedPackages::default();
+    let read_limits = V2ReadLimits::bounded(0);
+    let (bounds, storage) = read_limits.execution_resources(&Cancel::new());
     let readback = read_import_view(
         checked.package(),
         emitted.emission(),
         library.clone(),
         &packages,
         &mut admitted,
-        V2ReadLimits::bounded(0),
+        read_limits,
         EmitLimits::new(1 << 32),
+        &bounds,
+        &storage,
     );
     assert!(readback.is_ok(), "whole-package I2 readback: {readback:?}");
     let read = admitted

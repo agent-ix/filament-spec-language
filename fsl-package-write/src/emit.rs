@@ -14461,6 +14461,7 @@ fn provide_closure_emissions(
 
 /// Read an emitted package with the closure selected at link time.
 #[implements("FR-640-AC-17")]
+#[allow(clippy::too_many_arguments, reason = "The package binding, evidence and route resources are explicit.")]
 pub fn read_import_view(
     package: &CheckedPackage,
     emission: &Emission,
@@ -14469,6 +14470,8 @@ pub fn read_import_view(
     admitted: &mut AdmittedPackages,
     limits: V2ReadLimits,
     emit: EmitLimits,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<ImportView, ImportViewRefusal> {
     if !emission.omitted().is_empty() {
         return Err(ImportViewRefusal::Emission {
@@ -14486,6 +14489,8 @@ pub fn read_import_view(
         admitted,
         limits,
         &closure,
+        bounds,
+        storage,
     )
 }
 
@@ -14559,8 +14564,7 @@ pub fn read_evaluation_package<'package>(
     emit_limits: EmitLimits,
 ) -> Result<AdmittedPackageRead<'package>, ImportViewRefusal> {
     let emitted = if has_original_source_operation(package) {
-        let mut owner = UseEmissionBudget::new(emit_limits, &Cancel::new());
-        source_emission_operation(package, &mut owner)
+        original_source_operation(package)
             .and_then(|mut operation| operation.emit(&EmitRequest::new(emit_limits)))
     } else {
         emit(package, &EmitRequest::new(emit_limits))

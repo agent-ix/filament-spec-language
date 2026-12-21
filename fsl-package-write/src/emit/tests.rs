@@ -85,12 +85,6 @@ pub(crate) fn execution() -> (filament_exact::Bounds, filament_exact::StorageBud
         filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 1 << 32),
     )
 }
-/// A join context that admits every visit and no byte of storage.
-pub(crate) fn no_storage() -> filament_contract_model::NativeJoinBudget {
-    filament_contract_model::NativeJoinBudget::new(u64::MAX, 0)
-}
-
-
 /// The model input of `documents`, read under [`execution`].
 pub(crate) fn model_input<'a>(
     documents: impl IntoIterator<Item = &'a [u8]>,
@@ -491,13 +485,10 @@ fn emit_under(package: &CheckedPackage, source: &RawSourceRef) -> Emission {
 /// the index segment of the node its row names, so a node's ids name graph
 /// positions. [`raw_wire`] is the bytes' own JSON.
 pub(super) fn wire(emission: &Emission) -> Value {
+    let (bounds, storage) = execution();
     let mut wire = raw_wire(emission);
-    crate::wire_id::resolve_operand_slots(
-        &mut wire,
-        &filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX),
-        filament_semantic_value::identity_limits::IdentityLimits::default(),
-        &filament_exact::Cancel::new(),
-    ).expect("every operand slot names a row entry");
+    crate::wire_id::resolve_operand_slots_bounded(&mut wire, &bounds, &storage)
+        .expect("every operand slot names a row entry");
     wire
 }
 
@@ -668,12 +659,7 @@ fn operand_slot_numbering_visits_only_identity_paths_in_canonical_order() {
         .as_array()
         .unwrap()
         .contains(&json!(99)));
-    crate::wire_id::resolve_operand_slots(
-        &mut authored,
-        &filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX),
-        filament_semantic_value::identity_limits::IdentityLimits::default(),
-        &filament_exact::Cancel::new(),
-    ).unwrap();
+    crate::wire_id::resolve_operand_slots_bounded(&mut authored, &bounds, &storage).unwrap();
     assert_eq!(authored, original);
 }
 
@@ -937,7 +923,8 @@ fn assert_equality_reader_outcomes(emission: &Emission, read: Read) {
         })
         .collect::<Vec<_>>();
 
-    let mut equality_budget = filament_contract_model::NativeJoinBudget::new(1_000_000, 1_000_000);
+    let (bounds, _) = execution();
+    let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 1_000_000);
     for (index, decision) in decisions.iter().enumerate() {
         let row = emission
             .equality_producer_identity_rows()
@@ -947,13 +934,14 @@ fn assert_equality_reader_outcomes(emission: &Emission, read: Read) {
                     && serde_json::to_value(row.occurrence()).unwrap() == decision["occurrence"]
             })
             .expect("each serialized equality joins to its exact producer occurrence");
-        match admitted.admitted_equality(
+        match admitted.admitted_equality_bounded(
             row.checked_node(),
             row.occurrence(),
             &selected_rows,
             &selected_fact_rows,
             emission.selected_source_unit_rows(),
-            &mut equality_budget,
+            &bounds,
+            &storage,
         ) {
             Ok(equality) => {
                 let expected_schedule = match decision["schedule"].as_str() {
@@ -973,7 +961,7 @@ fn assert_equality_reader_outcomes(emission: &Emission, read: Read) {
                     assert!(decision["enum_members"].as_array().unwrap().is_empty());
                 }
             }
-            Err(error) => {
+            Err(filament_contract_model::AdmittedEqualityBoundedReadError::Refused(error)) => {
                 assert_eq!(
                     error.code,
                     filament_contract_model::AdmittedEqualityReadErrorCode::UnavailableEqualityWitness,
@@ -1122,6 +1110,9 @@ fn assert_equality_reader_outcomes(emission: &Emission, read: Read) {
                     expected_at,
                     "decision {index}: exact missing structural witness"
                 );
+            }
+            Err(filament_contract_model::AdmittedEqualityBoundedReadError::Stopped(stop)) => {
+                panic!("decision {index} stopped under the fixture's bounds: {stop:?}")
             }
         }
     }

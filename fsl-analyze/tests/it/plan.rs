@@ -169,7 +169,7 @@ fn native_plan_reader_and_executor_keep_deep_blocked_identity_and_preflight_orde
             document.nodes[1].claim.node = identity;
             let bytes =
                 write_verification_plan(&document).expect("native writer traverses the identity");
-            let mut document = read_verification_plan(&world.package, &bytes)
+            let mut document = read_verification_plan(world.package.as_ref(), &bytes)
                 .expect("native reader admits the same plan");
             let negotiate = Recording {
                 refuse: true,

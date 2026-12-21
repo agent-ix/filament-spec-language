@@ -130,7 +130,7 @@ fn run_q(source: &str) -> RunWithReplayContext {
 /// The oracle: a `PluginReplayContext` from a separate compile.
 fn oracle(source: &str, limits: CallerLimits) -> PluginReplayContext {
     let identity = identity();
-    let cancel = Cancel::new();
+    let cancel = fixture_bounds().cancel();
     let parsed = spine::parse(
         &ParseRequest {
             source: &identity,
@@ -138,7 +138,7 @@ fn oracle(source: &str, limits: CallerLimits) -> PluginReplayContext {
             bytes: source.as_bytes(),
         },
         limits.spine.source,
-        &cancel,
+        cancel,
     )
     .expect("parses")
     .into_value();
@@ -164,7 +164,7 @@ fn oracle(source: &str, limits: CallerLimits) -> PluginReplayContext {
     )
     .expect("checks")
     .into_value();
-    let emitted = spine::package(&checked, spine::PackageEmissionLimits::default(), &cancel)
+    let emitted = spine::package(&checked, spine::PackageEmissionLimits::default(), cancel)
         .expect("packages")
         .into_value();
     let source_invocation = invocation_ref("source");
@@ -873,7 +873,7 @@ fn only_the_spine_limits_bound_the_run() {
     let roomy = CallerLimits::from_operands([
         "s1.tokens=200000",
         "library.definitions=9000",
-        "accounting.integer_bits=5000",
+        "value.integer_bits=5000",
     ])
     .unwrap();
     let result = run(&source, &call, roomy, &Cancel::new()).expect("completes");

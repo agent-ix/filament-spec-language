@@ -145,15 +145,16 @@ fn observed_temporal_replay_retains_short_incomplete_and_mismatched_values() {
     assert!(replayed.undefined_locus().is_some());
 
     let mut limited = observed_replay_request(
-        "Bounded",
-        Unit::Bounded,
-        &[0, 1, 2],
+        "Undefined",
+        Unit::Undefined,
+        &[-3, 1, 2],
         None,
         0,
         ObservedReplayExpectation::Formula,
     );
-    // The trace's value 2 needs two integer bits; the replay allows one.
-    limited.value_limits.integer_bits = 1;
+    // Both the literals and every observed value fit. At the first position,
+    // temporal_mod_undefined computes 2 - (-3), which needs three bits.
+    limited.value_limits.integer_bits = 2;
     let replayed = replay_observed(limited, crate::ReplayLimits::default())
         .expect("the limited temporal packet is admissible");
     let crate::ReplayResult::ObservedTemporal(replayed) = replayed else {

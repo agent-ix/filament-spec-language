@@ -146,8 +146,12 @@ impl Run<'_, '_, '_, '_> {
             self.poll()?;
             let node_state = nodes[at].state.clone();
             let node_zone = nodes[at].zone.clone();
-            if dense && self.timed(self.timed.is_quiescent(&node_state, &mut self.ctx()))? {
-                quiescent.push(at);
+            if dense {
+                let timed = self.timed;
+                let read = timed.is_quiescent(&node_state, self.ctx_mut());
+                if self.timed(read)? {
+                    quiescent.push(at);
+                }
             }
             let mut targets = Vec::new();
             for successor in self.successors(&node_state, &node_zone, factor)? {

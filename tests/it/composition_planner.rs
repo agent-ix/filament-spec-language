@@ -129,6 +129,8 @@ fn dependency(identity: &str, clauses: &str) -> Dependency {
         &mut AdmittedPackages::default(),
         V2ReadLimits::fixture(),
         EmitLimits::fixture(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the dependency import view is admitted");
     Dependency {

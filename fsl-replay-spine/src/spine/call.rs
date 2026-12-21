@@ -1280,38 +1280,41 @@ fn run_compiled_with_emission(
         objects,
         ctx,
         |forms, arguments, objects, supplied_run, ctx| {
-            let cancel = ctx.bounds().cancel();
-            let executed: fsl_eval::execution::Executed = execute(
-                package,
-                &ExecuteRequest {
-                    selection: ExecuteSelection::Function {
-                        name: selected.name.clone(),
-                        arguments,
-                        environment: objects.clone(),
+            let cancel = ctx.borrow().bounds().cancel();
+            let executed: fsl_eval::execution::Executed = {
+                let mut execution_ctx = ctx.borrow_mut();
+                execute(
+                    package,
+                    &ExecuteRequest {
+                        selection: ExecuteSelection::Function {
+                            name: selected.name.clone(),
+                            arguments,
+                            environment: objects.clone(),
+                        },
+                        backend: call.backend,
                     },
-                    backend: call.backend,
-                },
-                backends,
-                &ExecuteLimits {
-                    prepare: *prepare,
-                    session: SessionLimits {
-                        live_occurrences: call.live_occurrences,
-                        held: 0,
-                        held_frames: 0,
+                    backends,
+                    &ExecuteLimits {
+                        prepare: *prepare,
+                        session: SessionLimits {
+                            live_occurrences: call.live_occurrences,
+                            held: 0,
+                            held_frames: 0,
+                        },
                     },
-                },
-                ctx,
-                &mut supplied_run
-                    .lock()
-                    .expect("conversion and execution do not unwind"),
-                cancel,
-            )
-            .map_err(|failure| match failure {
-                filament_eval::CallFailure::Cancelled(cause) => {
-                    Box::new(RunRefusal::Cancelled(cause))
-                }
-                other => convert_call_failure(other, ctx.route()),
-            })?;
+                    &mut execution_ctx,
+                    &mut supplied_run
+                        .lock()
+                        .expect("conversion and execution do not unwind"),
+                    cancel,
+                )
+                .map_err(|failure| match failure {
+                    filament_eval::CallFailure::Cancelled(cause) => {
+                        Box::new(RunRefusal::Cancelled(cause))
+                    }
+                    other => convert_call_failure(other, execution_ctx.route()),
+                })?
+            };
             let backend = executed.backend;
             let evaluation = executed.evaluation;
             // FND-016: the unit's and every resolved library's source, reused
@@ -1350,7 +1353,12 @@ fn run_compiled_with_emission(
                         Err(super::run_value::WriteStop::Refusal(refusal)) => return Err(refusal),
                     }
                 }
-                _ => convert_outcome(evaluation, package.checker_record(), &sources, ctx.route())?,
+                _ => convert_outcome(
+                    evaluation,
+                    package.checker_record(),
+                    &sources,
+                    ctx.borrow().route(),
+                )?,
             };
             Ok(CallExecution {
                 backend: Some(backend),
@@ -1389,10 +1397,18 @@ pub fn evaluate_snapshot_call(
                     "supplied-run-poisoned",
                 )))
             })?;
-            let evaluation = package
-                .call_supplied(&selected.name, bound, objects, ctx, &mut supplied)
-                .map_err(|failure| convert_call_failure(failure, ctx.route()))?;
-            convert_outcome(evaluation, package.checker_record(), sources, ctx.route())
+            let evaluation = {
+                let mut execution_ctx = ctx.borrow_mut();
+                package
+                    .call_supplied(&selected.name, bound, objects, &mut execution_ctx, &mut supplied)
+                    .map_err(|failure| convert_call_failure(failure, execution_ctx.route()))?
+            };
+            convert_outcome(
+                evaluation,
+                package.checker_record(),
+                sources,
+                ctx.borrow().route(),
+            )
         },
     )
 }
@@ -1424,7 +1440,7 @@ fn with_admitted_call<'b, T>(
         Vec<Value>,
         &ObjectEnvironment,
         &std::sync::Mutex<filament_semantic_value::supplied_stop::SuppliedRun>,
-        &mut fsl_eval::context::EvalContext<'b>,
+        &CallContext<'_, 'b>,
     ) -> Result<T, Box<RunRefusal>>,
 ) -> Result<T, Box<RunRefusal>> {
     let bounds = ctx.bounds();
@@ -1596,8 +1612,10 @@ fn with_admitted_call<'b, T>(
         &route,
     )?;
 
-    let mut ctx = ctx.borrow_mut();
-    complete(&forms, arguments, objects, &supplied_run, &mut ctx)
+    // Completion can write a canonical result through `encode_value`, which
+    // reads this same context. Let the callback borrow it only around the
+    // execution call, before that writer runs.
+    complete(&forms, arguments, objects, &supplied_run, &ctx)
 }
 
 fn relationship_package_selection(

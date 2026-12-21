@@ -1164,6 +1164,19 @@ impl Typer<'_> {
         Ok(self.literal_value(domain, location)?.map(ValueType::Rational))
     }
 
+    /// The singleton type after a rational conversion under the stage cap.
+    fn converted_rational_type(
+        &self,
+        value: Result<Rational, filament_exact::Stop>,
+        location: &Location,
+    ) -> Result<Option<ValueType>, SemanticCheckRefusal> {
+        match value {
+            Ok(value) => self.rational_singleton(&value, location),
+            Err(filament_exact::Stop::Semantic(_)) => Ok(None),
+            Err(stop) => Err(self.exec.rational_stop_refusal(location, &stop)),
+        }
+    }
+
     /// A decimal literal used as a quantity scale factor has no peer decimal
     /// type to supply its contextual domain. Give it the exact singleton
     /// domain of its written coefficient and scale; FR-142 scaling consumes
@@ -1219,10 +1232,7 @@ impl Typer<'_> {
                 storage,
             )
         });
-        match self.literal_value(value, location)? {
-            Some(value) => self.rational_singleton(&value, location),
-            None => Ok(None),
-        }
+        self.converted_rational_type(value, location)
     }
 
     /// The value of an exact integer literal under any number of negations.
@@ -1282,10 +1292,7 @@ impl Typer<'_> {
         };
         let rational = self.exec.rational_bounds();
         let value = Rational::from_parts(&dividend, &divisor, &rational, self.storage());
-        match self.literal_value(value, location)? {
-            Some(value) => self.rational_singleton(&value, location),
-            None => Ok(None),
-        }
+        self.converted_rational_type(value, location)
     }
 }
 

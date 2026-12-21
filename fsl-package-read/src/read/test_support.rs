@@ -121,12 +121,16 @@ pub fn admitted_fixture_bytes(
     .map_err(FixtureSupportError::LibraryName)?;
     let source = RawSourceRef::new("fixture", "guard-families")
         .map_err(FixtureSupportError::SourceIdentity)?;
+    let limits = super::V2ReadLimits::fixture();
+    let (bounds, storage) = limits.execution_resources(&filament_exact::Cancel::new());
     Ok(super::read_checked_package_v2_at(
         bytes,
         name,
         source,
-        super::V2ReadLimits::fixture(),
+        limits,
         &evidence,
+        &bounds,
+        &storage,
     )
     .map_err(FixtureSupportError::Read)?
     .into_value()
@@ -189,13 +193,17 @@ fn read_wire(
     let mut wire = envelope.clone();
     fsl_package_base::wire_id::write_operand_rows(&mut wire);
     let bytes = serde_json::to_vec(&wire).map_err(FixtureSupportError::Json)?;
+    let limits = fsl_package_base::V2ReadLimits::fixture();
+    let (bounds, storage) = limits.execution_resources(&filament_exact::Cancel::new());
     crate::internal::read::read_checked_package_v2_at(
         &bytes,
         LibraryName::new(name).map_err(FixtureSupportError::LibraryName)?,
         RawSourceRef::new("fsl-package-test", "fixture")
             .map_err(FixtureSupportError::SourceIdentity)?,
-        fsl_package_base::V2ReadLimits::fixture(),
+        limits,
         evidence,
+        &bounds,
+        &storage,
     )
     .map(fsl_foundation::diagnostic::Staged::into_value)
     .map_err(FixtureSupportError::Read)
