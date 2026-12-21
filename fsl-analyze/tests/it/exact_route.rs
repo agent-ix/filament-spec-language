@@ -498,11 +498,15 @@ fn cancellation_preserves_the_cause_for_exact_members() {
         &cancel,
     );
     assert_eq!(records.len(), 1);
-    assert!(matches!(
-        records[0].value(),
-        TerminalValue::Incomplete(IncompleteCause::Cancelled {
-            source: CancelCause::Requested
-        })
-    ));
+    assert!(
+        matches!(
+            records[0].value(),
+            TerminalValue::Incomplete(IncompleteCause::Cancelled {
+                source: CancelCause::Requested
+            })
+        ),
+        "cancelled exact item terminal: {:#?}",
+        records[0].value()
+    );
     assert_eq!(records[0].backend().map(BackendId::as_str), Some("en-5"));
 }
