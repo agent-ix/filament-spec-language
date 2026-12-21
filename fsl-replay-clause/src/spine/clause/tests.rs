@@ -66,6 +66,19 @@ use fsl_replay_spine::spine::{
     CompileRefusal, DependencyInput, SpineLimits, SuppliedLibrary,
 };
 
+/// Convert a composition result for a test that expects a compile refusal.
+/// Unexpected cancellation, kernel stops and faults remain visible as test
+/// failures instead of being mistaken for compile refusals.
+#[track_caller]
+fn compile_result<T>(result: Result<T, ComposeFailure>) -> Result<T, Box<CompileRefusal>> {
+    match result {
+        Ok(value) => Ok(value),
+        Err(ComposeFailure::Compile(refusal)) => Err(refusal),
+        Err(ComposeFailure::Stopped(stop)) => std::panic::panic_any(stop),
+        Err(other) => panic!("expected a compile refusal, got {other:?}"),
+    }
+}
+
 fn fixture_output_owner() -> fsl_foundation::budget::OutputAdmission {
     super::output_owner(&SpineLimits::default().package.emit())
 }
@@ -4040,20 +4053,15 @@ fn a_refused_dependency_protocol_precedes_the_importing_units_s3_check() {
          model Spec = {PACKAGE_IDENTITY:?};\n\
          refinement CasTwice using inf abstract Spec::Twice concrete Spec {{}}\n"
     );
-    let failure = compose(
+    let refusal = compile_result(compose(
         fsl_foundation::SourceIdentity::new("agent-ix", "test:importer"),
         "importer.native",
         unit.as_bytes(),
         &packages,
         &dependencies,
         SpineLimits::default(),
-    )
+    ))
     .expect_err("dependency compilation refuses before the importer is checked");
-    let refusal = match failure {
-        ComposeFailure::Compile(refusal) => refusal,
-        ComposeFailure::Stopped(stop) => std::panic::panic_any(stop),
-        other => panic!("expected a compile refusal: {other:?}"),
-    };
     let CompileRefusal::Dependency { path, refusal } = *refusal else {
         panic!("the library refusal is wrapped as a dependency: {refusal:?}");
     };

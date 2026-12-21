@@ -8,7 +8,6 @@
 use std::collections::BTreeSet;
 
 use super::*;
-use crate::composition_fixture::ComposeFailure;
 use filament_checked::model::operation::OperationKey;
 use fsl_replay_spine::spine::{CompileRefusal, SuppliedLibrary};
 use fsl_semantics::check::{
@@ -91,27 +90,18 @@ fn header(
 fn compile(
     profiles: &[(&str, &str)],
     declarations: &str,
-) -> (String, Result<ComposedUnit, ComposeFailure>) {
+) -> (String, Result<ComposedUnit, Box<CompileRefusal>>) {
     let (header, packages) = header(profiles, "");
     let unit = format!("{header}{declarations}\n");
-    let compiled = crate::composition_fixture::compose(
+    let compiled = compile_result(crate::composition_fixture::compose(
         source(),
         "gate.native",
         unit.as_bytes(),
         &packages,
         &DependencyInput::default(),
         SpineLimits::default(),
-    );
+    ));
     (unit, compiled)
-}
-
-#[track_caller]
-fn compile_refusal(failure: ComposeFailure) -> Box<CompileRefusal> {
-    match failure {
-        ComposeFailure::Compile(refusal) => refusal,
-        ComposeFailure::Stopped(stop) => std::panic::panic_any(stop),
-        other => panic!("expected a compile refusal: {other:?}"),
-    }
 }
 
 /// The assembler errors of an assembly refusal.
@@ -125,7 +115,7 @@ fn errors(refusal: CompileRefusal) -> Vec<AssemblyError> {
 /// The unit's refusals under `profiles`, with the text each is located at.
 fn refusals(profiles: &[(&str, &str)], declarations: &str) -> Vec<(AssemblyError, String)> {
     let (unit, compiled) = compile(profiles, declarations);
-    errors(*compile_refusal(compiled.expect_err("the unit refuses")))
+    errors(*compiled.expect_err("the unit refuses"))
         .into_iter()
         .map(|error| {
             let located = unit[error.span.start..error.span.end].to_owned();
@@ -308,17 +298,17 @@ fn compile_importing(
     unit_profiles: &[(&str, &str)],
     unit_declarations: &str,
     library: SuppliedLibrary,
-) -> (String, Result<ComposedUnit, ComposeFailure>) {
+) -> (String, Result<ComposedUnit, Box<CompileRefusal>>) {
     let (header, packages) = header(unit_profiles, "import \"test/lib\" as l;\n");
     let unit = format!("{header}{unit_declarations}\n");
-    let compiled = crate::composition_fixture::compose(
+    let compiled = compile_result(crate::composition_fixture::compose(
         source(),
         "gate.native",
         unit.as_bytes(),
         &packages,
         &DependencyInput::new(vec![library]).expect("an admissible dependency input"),
         SpineLimits::default(),
-    );
+    ));
     (unit, compiled)
 }
 
@@ -334,9 +324,7 @@ fn the_selection_belongs_to_the_unit() {
         BODY,
         library(&[("v", MODEL)], &format!("{NOOP}\n{BODY}")),
     );
-    let found = errors(*compile_refusal(
-        compiled.expect_err("the importer lacks the selection"),
-    ));
+    let found = errors(*compiled.expect_err("the importer lacks the selection"));
     let [error] = found.as_slice() else {
         panic!("one refusal, not {found:?}");
     };
@@ -351,7 +339,7 @@ fn the_selection_belongs_to_the_unit() {
         BODY,
         library(&[("v", VALUE)], &format!("{NOOP}\n{BODY}")),
     );
-    match *compile_refusal(compiled.expect_err("the library lacks the selection")) {
+    match *compiled.expect_err("the library lacks the selection") {
         CompileRefusal::Dependency { refusal, .. } => match *refusal.into_boxed() {
             CompileRefusal::Assembly { refusal, .. } => {
                 assert!(matches!(
@@ -461,7 +449,7 @@ fn an_e3_refusal_is_the_only_one_reported() {
         ("test:unknown-profile", ProfileCause::UnsupportedSelection),
     ] {
         let (_, compiled) = compile(&[("v", VALUE), ("p", identity)], BODY);
-        match *compile_refusal(compiled.expect_err("E3 refuses")) {
+        match *compiled.expect_err("E3 refuses") {
             CompileRefusal::Profile { refusals, .. } => {
                 let [refusal] = refusals.as_slice() else {
                     panic!("one E3 refusal, not {refusals:?}");
@@ -482,7 +470,7 @@ fn the_refusals_are_s3s_not_s2s() {
     let declarations = format!("{LOOKUP}\n{BODY}\n{CALL}");
     let (_, compiled) = compile(&[("v", VALUE)], &declarations);
     assert!(matches!(
-        *compile_refusal(compiled.expect_err("S3 refuses")),
+        *compiled.expect_err("S3 refuses"),
         CompileRefusal::Assembly { .. }
     ));
 }
@@ -676,7 +664,7 @@ fn an_abstraction_declaration_needs_the_model_profile() {
 /// the first is located at.
 fn abstraction_refusals(declarations: &str) -> (Vec<AbstractionRefusal>, String) {
     let (unit, compiled) = compile(&[("v", MODEL)], declarations);
-    let refusal = compile_refusal(compiled.expect_err("the unit refuses"));
+    let refusal = compiled.expect_err("the unit refuses");
     let CompileRefusal::Check { refusals } = *refusal else {
         panic!("a check refusal: {refusal:?}")
     };
@@ -744,9 +732,7 @@ fn two_abstraction_declarations_make_one_relation() {
 fn an_abstraction_binding_naming_nothing_refuses_at_the_name() {
     let declaration = "abstraction A using v { type Config::Absent to \"store::Version\"; }";
     let (unit, compiled) = compile(&[("v", MODEL)], declaration);
-    let CompileRefusal::Check { refusals } =
-        *compile_refusal(compiled.expect_err("the name is absent"))
-    else {
+    let CompileRefusal::Check { refusals } = *compiled.expect_err("the name is absent") else {
         panic!("a check refusal");
     };
     let region = refusals.first_region();
@@ -921,8 +907,7 @@ fn a_malformed_abstraction_declaration_refuses_invalid_syntax_at_the_token() {
     ] {
         for profile in [VALUE, MODEL] {
             let (unit, compiled) = compile(&[("v", profile)], declaration);
-            let CompileRefusal::Source(diagnostic) =
-                *compile_refusal(compiled.expect_err("the unit refuses"))
+            let CompileRefusal::Source(diagnostic) = *compiled.expect_err("the unit refuses")
             else {
                 panic!("{declaration}: a source refusal");
             };

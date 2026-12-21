@@ -8,7 +8,6 @@
 use std::collections::BTreeSet;
 
 use super::*;
-use crate::composition_fixture::ComposeFailure;
 use fsl_replay_spine::spine::{classify_refusal, CompileRefusal, RefinementClass};
 use fsl_foundation::Code;
 use fsl_semantics::check::{AssemblyCause, AssemblyError};
@@ -54,26 +53,17 @@ fn unit(
 fn compile(
     profiles: &[(&str, &str)],
     declarations: &str,
-) -> (String, Result<ComposedUnit, ComposeFailure>) {
+) -> (String, Result<ComposedUnit, Box<CompileRefusal>>) {
     let (unit, packages) = unit(profiles, declarations);
-    let compiled = crate::composition_fixture::compose(
+    let compiled = compile_result(crate::composition_fixture::compose(
         source(),
         "layers.native",
         unit.as_bytes(),
         &packages,
         &DependencyInput::default(),
         SpineLimits::default(),
-    );
+    ));
     (unit, compiled)
-}
-
-#[track_caller]
-fn compile_refusal(failure: ComposeFailure) -> Box<CompileRefusal> {
-    match failure {
-        ComposeFailure::Compile(refusal) => refusal,
-        ComposeFailure::Stopped(stop) => std::panic::panic_any(stop),
-        other => panic!("expected a compile refusal: {other:?}"),
-    }
 }
 
 /// The identities the compiled lock's `definition_selections` hold.
@@ -93,7 +83,7 @@ fn layer_refusal(
     declarations: &str,
 ) -> (CompileRefusal, AssemblyError, String) {
     let (unit, compiled) = compile(profiles, declarations);
-    let refusal = *compile_refusal(compiled.expect_err("the layer refuses the form"));
+    let refusal = *compiled.expect_err("the layer refuses the form");
     let CompileRefusal::Assembly { refusal: found, .. } = &refusal else {
         panic!("an assembly refusal, not {refusal:?}");
     };
@@ -474,7 +464,7 @@ fn every_form_under(identity: &str) {
             };
         let (unit, compiled) = compile(&[("v", identity), ("w", VALUE)], &declarations);
         let found: Vec<AssemblyError> = match compiled {
-            Err(failure) => match *compile_refusal(failure) {
+            Err(refusal) => match *refusal {
                 CompileRefusal::Assembly { refusal } => refusal
                     .errors()
                     .filter(|&error| {

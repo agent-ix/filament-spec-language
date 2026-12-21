@@ -434,29 +434,28 @@ fn assert_expected_outcome(exit: u8, value: &Value, expected: ExpectedExportOutc
     );
 }
 
-fn budget_refusal_parts(setting: &str) -> (&'static str, &'static str) {
-    match setting {
-        READ => ("input-bytes-exceeded", "input-bytes-exceeded"),
-        _ => panic!("unexpected I2 setting {setting}"),
-    }
-}
-
 /// Matches only the typed `package_read` refusal for this exact setting and
-/// attempted bound, with an actual counter that exceeds the bound.
+/// attempted bound, with an exact byte request that exceeds the bound.
 fn is_budget_refusal_at_bound(exit: u8, value: &Value, setting: &str, bound: u64) -> bool {
-    let (cause, kind) = budget_refusal_parts(setting);
     let details = &value["details"];
+    let stop = &details["stop"];
+    let needed = &stop["needed"];
     exit == 22
         && value["code"] == "stage_limit_exceeded"
         && value["stage"] == "package_read"
-        && value["cause"] == cause
-        && details["kind"] == kind
-        && details["setting"] == setting
-        && details["bound"] == bound.to_string()
-        && details["actual"]
+        && value["cause"] == "storage-limit"
+        && stop["cause"] == "storage-limit"
+        && stop["setting"] == setting
+        && stop["bound"] == bound.to_string()
+        && needed["kind"] == "exact"
+        && needed["unit"] == "bytes"
+        && needed["amount"]
             .as_str()
-            .and_then(|actual| actual.parse::<u64>().ok())
-            .is_some_and(|actual| actual > bound)
+            .and_then(|amount| amount.parse::<u64>().ok())
+            .is_some_and(|amount| amount > bound)
+        && ["kind", "setting", "bound", "actual"]
+            .iter()
+            .all(|field| details.get(*field).is_none())
 }
 
 /// N−1 must report the exact denied counter found by the independent measure.
@@ -468,7 +467,7 @@ fn is_exact_one_short_refusal(
     measured_need: u64,
 ) -> bool {
     is_budget_refusal_at_bound(exit, value, setting, attempted_bound)
-        && value["details"]["actual"] == measured_need.to_string()
+        && value["details"]["stop"]["needed"]["amount"] == measured_need.to_string()
 }
 
 /// The measured read-storage bound yields the expected export outcome and
@@ -615,7 +614,7 @@ macro_rules! read_control {
     ($name:ident, $limits:ident, $tail:ident, $obligation:literal, $profile:ident, $expected:expr, $doc:literal) => {
         #[doc = $doc]
         #[test]
-        #[trace("FR-255-AC-51")]
+        #[trace("FR-255-AC-51", "FR-286-AC-42")]
         fn $name() {
             on_a_small_stack($limits, || {
                 assert_exact_read_bound($limits, &$tail(), $obligation, $profile, $expected);

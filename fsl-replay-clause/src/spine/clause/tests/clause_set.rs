@@ -12,7 +12,6 @@
 
 use super::frame_replay::{unit_for, Unit};
 use super::*;
-use crate::composition_fixture::ComposeFailure;
 use fsl_eval::value::{ClauseSetEvaluation, ClauseSetOutcome};
 
 const CLAUSES: &str = "\
@@ -356,20 +355,15 @@ fn an_integer_division_clause_is_refused_at_compile_as_ill_typed() {
     let (base, packages) = config_version_unit_and_packages();
     let clause = "invariant Ratio using v on Config::ConfigVersion at current \
         { 6 / (self.versionNumber - self.versionNumber) >= 0 }\n";
-    let failure = compose(
+    let refusal = compile_result(compose(
         source(),
         super::frame_replay::IDENTITY,
         format!("{base}{clause}").as_bytes(),
         &packages,
         &DependencyInput::default(),
         SpineLimits::default(),
-    )
+    ))
     .expect_err("integer division has no Rational expected type");
-    let refusal = match failure {
-        ComposeFailure::Compile(refusal) => refusal,
-        ComposeFailure::Stopped(stop) => std::panic::panic_any(stop),
-        other => panic!("expected a compile refusal: {other:?}"),
-    };
     assert_eq!(refusal.code().as_str(), "ill_typed");
     assert_eq!(refusal.code().category().exit_code(), 20);
 }

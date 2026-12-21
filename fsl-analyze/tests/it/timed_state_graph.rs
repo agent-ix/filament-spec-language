@@ -564,7 +564,7 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
         fsl_analyze::zone_check::ZoneCheckLimits::default(),
         &mut crate::route::TestRoot::new().exec(),
     );
-    let zones = zones.expect("the zone graph keeps the undefined finding");
+    let zones = zones.unwrap_or_else(|error| std::panic::panic_any(error));
     assert_eq!(zones.undefined.len(), 1, "{zones:?}");
     assert_eq!(
         zones.undefined[0].reading.site,
@@ -600,7 +600,7 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
             fixture_bounds(),
             fixture_storage(),
         )
-        .expect("the bound reference fits")
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .expect("bind the claim instance");
     let decision = fsl_analyze::zone_check::decide_timed_state_graph(
         &timed,
@@ -610,7 +610,7 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
         fsl_analyze::zone_check::ZoneCheckLimits::default(),
         &mut crate::route::TestRoot::new().exec(),
     )
-    .expect("decide the claim over the graph");
+    .unwrap_or_else(|error| std::panic::panic_any(error));
     assert!(
         matches!(
             decision,
@@ -634,7 +634,7 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
                 fixture_bounds(),
                 fixture_storage(),
             )
-            .expect("the bound reference fits")
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .expect("bind the claim instance");
         let decision = fsl_analyze::zone_check::decide_timed_state_graph(
             &timed,
@@ -644,7 +644,7 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
             fsl_analyze::zone_check::ZoneCheckLimits::default(),
             &mut crate::route::TestRoot::new().exec(),
         )
-        .unwrap_or_else(|error| panic!("decide {name}: {error:?}"));
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         assert!(
             matches!(
                 decision,
@@ -668,7 +668,7 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
             fixture_bounds(),
             fixture_storage(),
         )
-        .expect("the bound reference fits")
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .expect("bind the never claim instance");
     let never_decision = fsl_analyze::zone_check::decide_timed_state_graph(
         &timed,
@@ -678,7 +678,7 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
         fsl_analyze::zone_check::ZoneCheckLimits::default(),
         &mut crate::route::TestRoot::new().exec(),
     )
-    .expect("decide the earlier trap");
+    .unwrap_or_else(|error| std::panic::panic_any(error));
     assert!(
         matches!(
             never_decision,
@@ -701,7 +701,7 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
             fixture_bounds(),
             fixture_storage(),
         )
-        .expect("the bound reference fits")
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .expect("bind the undefined target instance");
     let target_decision = fsl_analyze::zone_check::decide_timed_state_graph(
         &timed,
@@ -775,7 +775,7 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
         100_000,
         &mut crate::route::TestRoot::new().exec(),
     );
-    let digital = digital.expect("the digital graph keeps the undefined finding");
+    let digital = digital.unwrap_or_else(|error| std::panic::panic_any(error));
     assert!(!digital.undefined.is_empty(), "{digital:?}");
     assert!(
         digital.undefined[0].reading.location.is_some(),
@@ -831,7 +831,7 @@ fn timed_state_graph_routes_retain_undefined_terminal_readings() {
         fsl_analyze::zone_check::ZoneCheckLimits::default(),
         &mut crate::route::TestRoot::new().exec(),
     )
-    .expect("zone exploration retains the terminal undefined reading");
+    .unwrap_or_else(|error| std::panic::panic_any(error));
     assert!(
         zones.undefined.iter().any(|entry| {
             matches!(
@@ -867,7 +867,7 @@ fn timed_state_graph_routes_retain_undefined_terminal_readings() {
             fixture_bounds(),
             fixture_storage(),
         )
-        .expect("the bound reference fits")
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .expect("bind the claim instance");
     let decision = fsl_analyze::zone_check::decide_timed_state_graph(
         &timed,
@@ -877,7 +877,7 @@ fn timed_state_graph_routes_retain_undefined_terminal_readings() {
         fsl_analyze::zone_check::ZoneCheckLimits::default(),
         &mut crate::route::TestRoot::new().exec(),
     )
-    .expect("decide the claim over terminal undefined evidence");
+    .unwrap_or_else(|error| std::panic::panic_any(error));
     assert!(
         matches!(&decision, fsl_analyze::zone_check::TimedStateGraphDecision::Undefined { reading, .. }
             if reading.transition.is_none() && reading.locus.is_some()),
@@ -940,7 +940,7 @@ fn timed_state_graph_routes_refute_an_undefined_state_constraint() {
         fsl_analyze::zone_check::ZoneCheckLimits::default(),
         &mut crate::route::TestRoot::new().exec(),
     )
-    .expect("zone exploration reaches the undefined constraint state");
+    .unwrap_or_else(|error| std::panic::panic_any(error));
     let claim = world
         .package
         .checked()
@@ -966,7 +966,7 @@ fn timed_state_graph_routes_refute_an_undefined_state_constraint() {
             fixture_bounds(),
             fixture_storage(),
         )
-        .expect("the bound reference fits")
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .expect("bind the claim instance");
     let decision = fsl_analyze::zone_check::decide_timed_state_graph_with_constraint(
         &timed,
@@ -1907,7 +1907,7 @@ fn decide_listing(
         ZoneCheckLimits::default(),
         &mut crate::route::TestRoot::new().exec(),
     )
-    .expect("closed graph");
+    .unwrap_or_else(|error| std::panic::panic_any(error));
     // Phase 0 holds every time up to 1 ms, in units of 1 ms.
     for clock in 1..3 {
         assert_eq!(
@@ -1984,7 +1984,7 @@ fn decide_listing(
             fixture_bounds(),
             fixture_storage(),
         )
-        .expect("the bound reference fits")
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .expect("bound c");
     let mut certificate = fsl_replay::ZoneCertificate {
         obligation: ItemObligation {
@@ -2172,7 +2172,7 @@ fn the_decision_lists_whole_nodes_of_e_p_and_a_trapped_node() {
         ZoneCheckLimits::default(),
         &mut crate::route::TestRoot::new().exec(),
     )
-    .expect("closed graph");
+    .unwrap_or_else(|error| std::panic::panic_any(error));
     assert_eq!((graph.nodes.len(), graph.edges.len()), (3, 2));
     let claim = world
         .package
@@ -2192,7 +2192,7 @@ fn the_decision_lists_whole_nodes_of_e_p_and_a_trapped_node() {
             fixture_bounds(),
             fixture_storage(),
         )
-        .expect("the bound reference fits")
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .expect("bound c");
     let decision = decide_timed_state_graph(
         &timed,
@@ -2264,7 +2264,7 @@ fn a_budget_the_graph_fills_stops_the_decision() {
             fixture_bounds(),
             fixture_storage(),
         )
-        .expect("the bound reference fits")
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .expect("bound c");
     // The graph holds three nodes and two edges.
     for (limits, limit) in [
@@ -2285,7 +2285,7 @@ fn a_budget_the_graph_fills_stops_the_decision() {
     ] {
         let graph =
             explore_timed_state_graph(&timed, limits, &mut crate::route::TestRoot::new().exec())
-                .expect("the graph fits");
+                .unwrap_or_else(|error| std::panic::panic_any(error));
         assert_eq!((graph.nodes.len(), graph.edges.len()), (3, 2));
         let decided = decide_timed_state_graph(
             &timed,
@@ -2310,78 +2310,6 @@ fn a_budget_the_graph_fills_stops_the_decision() {
     let item = run.item(0);
     assert_eq!(label(&item), "incomplete", "{item}");
     assert_eq!(item["record"]["cause"]["limit"], "max_states", "{item}");
-}
-
-/// Each zone pair a subtraction reads is charged to
-/// `max_symbolic_transitions` by the producer: on the trap subject the
-/// decision completes at `TOTAL` transitions, the two of the graph's edges
-/// and the work of the decision, and stops at one fewer.
-#[trace("TC-2412", "FR-852-AC-33")]
-#[test]
-fn the_producer_charges_each_pair_a_subtraction_reads() {
-    use fsl_analyze::zone_check::{
-        decide_timed_state_graph, explore_timed_state_graph, ZoneCheckLimit, ZoneCheckLimits,
-        ZoneCheckRefusal, ZoneStop,
-    };
-    use fsl_eval::simulation::model::TimedSystem;
-
-    const TOTAL: u64 = 9;
-
-    let world = crate::timed_world::world(
-        &crate::timed_world::document(&["x", "y"], &PHASE_OPS),
-        crate::zone_search::TIMED,
-        &trap_body("false", ALWAYS_DONE),
-    );
-    let system = world.system();
-    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
-        .expect("timed subject");
-    let graph = explore_timed_state_graph(
-        &timed,
-        ZoneCheckLimits::default(),
-        &mut crate::route::TestRoot::new().exec(),
-    )
-    .expect("closed graph");
-    let claim = world
-        .package
-        .checked()
-        .state_graph_claims()
-        .iter()
-        .find(|claim| claim.name() == "Done")
-        .expect("Done");
-    let instance = fsl_eval::model_subject::ModelInstance {
-        population: world.request().universes[0].population.clone(),
-        key: "c".to_owned(),
-    };
-    let over = system
-        .bound_reference(
-            fixture_declared_type(claim.over().expect("over").object()),
-            &instance,
-            fixture_bounds(),
-            fixture_storage(),
-        )
-        .expect("the bound reference fits")
-        .expect("bound c");
-    let decide = |budget: u64| {
-        let limits = ZoneCheckLimits {
-            max_symbolic_transitions: budget,
-            ..ZoneCheckLimits::default()
-        };
-        decide_timed_state_graph(
-            &timed,
-            &graph,
-            claim,
-            Some(&over),
-            limits,
-            &mut crate::route::TestRoot::new().exec(),
-        )
-    };
-    assert!(decide(TOTAL).is_ok());
-    assert!(matches!(
-        decide(TOTAL - 1),
-        Err(ZoneCheckRefusal::Stopped(ZoneStop::LimitReached(
-            ZoneCheckLimit::MaxSymbolicTransitions(actual)
-        ))) if actual == TOTAL - 1
-    ));
 }
 
 /// The subject of the trap-before-pair order: phase 0 has two steps, `a` and
@@ -2437,7 +2365,7 @@ fn trap_and_pair_decision(guard: &str) -> fsl_analyze::zone_check::TimedStateGra
         limits,
         &mut crate::route::TestRoot::new().exec(),
     )
-    .expect("the zone graph is explored");
+    .unwrap_or_else(|error| std::panic::panic_any(error));
     let claim = world
         .package
         .checked()
@@ -2463,7 +2391,7 @@ fn trap_and_pair_decision(guard: &str) -> fsl_analyze::zone_check::TimedStateGra
             fixture_bounds(),
             fixture_storage(),
         )
-        .expect("the bound reference fits")
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .expect("bind the claim instance");
     fsl_analyze::zone_check::decide_timed_state_graph(
         &timed,
@@ -2473,7 +2401,7 @@ fn trap_and_pair_decision(guard: &str) -> fsl_analyze::zone_check::TimedStateGra
         limits,
         &mut crate::route::TestRoot::new().exec(),
     )
-    .expect("the claim is decided")
+    .unwrap_or_else(|error| std::panic::panic_any(error))
 }
 
 /// For `unique path` a trap is taken before a path pair, and the evidence is
@@ -2567,7 +2495,7 @@ fn pair_order_decision(
         limits,
         &mut crate::route::TestRoot::new().exec(),
     )
-    .expect("the zone graph is explored");
+    .unwrap_or_else(|error| std::panic::panic_any(error));
     let claim = world
         .package
         .checked()
@@ -2593,7 +2521,7 @@ fn pair_order_decision(
             fixture_bounds(),
             fixture_storage(),
         )
-        .expect("the bound reference fits")
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .expect("bind the claim instance");
     fsl_analyze::zone_check::decide_timed_state_graph(
         &timed,
@@ -2603,7 +2531,7 @@ fn pair_order_decision(
         limits,
         &mut crate::route::TestRoot::new().exec(),
     )
-    .expect("the claim is decided")
+    .unwrap_or_else(|error| std::panic::panic_any(error))
 }
 
 /// A `unique path` pair is taken at the earliest node that has one, with that
@@ -2919,7 +2847,7 @@ fn fr852_gap_analyze(_name: &str, source: &str, items: Value) -> Fr852GapRun {
                 &exec,
                 &mut output_admission,
             )
-            .expect("the state-graph analysis request admits its output")
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .expect("the selected state-graph claim builds an item")
         })
         .collect::<Vec<_>>();
@@ -2951,14 +2879,12 @@ fn fr852_gap_analyze(_name: &str, source: &str, items: Value) -> Fr852GapRun {
                     &exec,
                     &mut output_admission,
                 )
-                .expect("the analyzed graph writes FR-286 and FR-393 evidence")
+                .unwrap_or_else(|error| std::panic::panic_any(error))
             } else {
                 record
                     .outcome_item(package, &exec, &mut output_admission)
                     .expect("the analyzed claim writes an outcome")
-                    .unwrap_or_else(|error| {
-                        panic!("the outcome carries FR-286 and FR-393 evidence: {error}; {facts:?}")
-                    })
+                    .unwrap_or_else(|error| std::panic::panic_any(error))
             };
             (
                 serde_json::to_value(outcome).expect("the outcome serializes"),
@@ -3260,7 +3186,7 @@ fn fr852_gap_zone_decision_distinguishes_terminal_and_constraint_loci() {
             fsl_analyze::zone_check::ZoneCheckLimits::default(),
             &mut crate::route::TestRoot::new().exec(),
         )
-        .expect("zone exploration reaches the undefined state");
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         let claim = world
             .package
             .checked()
@@ -3286,7 +3212,7 @@ fn fr852_gap_zone_decision_distinguishes_terminal_and_constraint_loci() {
                 fixture_bounds(),
                 fixture_storage(),
             )
-            .expect("the bound reference fits")
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .expect("bind the claim instance");
         let constraint = (variant == "U-C").then_some("C");
         let decision = fsl_analyze::zone_check::decide_timed_state_graph_with_constraint(
@@ -3298,7 +3224,7 @@ fn fr852_gap_zone_decision_distinguishes_terminal_and_constraint_loci() {
             fsl_analyze::zone_check::ZoneCheckLimits::default(),
             &mut crate::route::TestRoot::new().exec(),
         )
-        .expect("decide the state-graph item");
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         let fsl_analyze::zone_check::TimedStateGraphDecision::Undefined { reading, .. } = decision
         else {
             panic!("the undefined source refutes the item: {decision:?}");

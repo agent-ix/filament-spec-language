@@ -113,13 +113,14 @@ fn general_collection_carry_distinguishes_bounded_source_from_divergence() {
         let root = crate::route::TestRoot::new();
         let mut exec = root.exec();
         let system = world.system();
-        let timed = TimedSystem::new(&system, "M", &exec).expect("the carry source admits");
+        let timed = TimedSystem::new(&system, "M", &exec)
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         assert!(timed.carries_clocks());
         let origin = initial(&timed, &mut exec);
         let before = wait(&timed, &origin, &ratio(1, 2), &mut exec);
         let steps = timed
             .steps(&before, &mut exec)
-            .expect("defined filter steps");
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         assert!(
             steps.iter().any(|(step, _)| {
                 step.operation().contains("Call/setup\"")
@@ -152,12 +153,21 @@ fn general_new_live_clock_distinguishes_bounded_source_from_divergence() {
         let root = crate::route::TestRoot::new();
         let mut exec = root.exec();
         let system = world.system();
-        let timed = TimedSystem::new(&system, "M", &exec).expect("the changing-live source admits");
+        let timed = TimedSystem::new(&system, "M", &exec)
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         let origin = initial(&timed, &mut exec);
-        assert_eq!(timed.live_clocks(origin.discrete(), &exec).unwrap(), 1);
+        assert_eq!(
+            timed.live_clocks(origin.discrete(), &exec)
+                .unwrap_or_else(|error| std::panic::panic_any(error)),
+            1
+        );
         let before = wait(&timed, &origin, &ratio(1, 4), &mut exec);
         let after = take(&timed, &before, "setup", &mut exec);
-        assert_eq!(timed.live_clocks(after.discrete(), &exec).unwrap(), 2);
+        assert_eq!(
+            timed.live_clocks(after.discrete(), &exec)
+                .unwrap_or_else(|error| std::panic::panic_any(error)),
+            2
+        );
         assert!(live_clocks(&timed, &after, &exec).contains(&(
             "ts.[slot].x".to_owned(),
             vec![0],
@@ -222,10 +232,11 @@ fn general_timed_context_distinguishes_bounded_source_from_divergence() {
         let root = crate::route::TestRoot::new();
         let mut exec = root.exec();
         let system = world.system();
-        let timed = TimedSystem::new(&system, "M", &exec).expect("the timed-context source admits");
+        let timed = TimedSystem::new(&system, "M", &exec)
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         let initial = timed
             .initial(&mut exec)
-            .expect("the fixture initial domain constructs");
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         assert_eq!(
             initial.len(),
             2,
@@ -244,13 +255,17 @@ fn general_timed_context_distinguishes_bounded_source_from_divergence() {
             );
             let actions = timed
                 .actions(origin.discrete(), &mut exec)
-                .expect("the timed action kernel is defined")
+                .unwrap_or_else(|error| std::panic::panic_any(error))
                 .expect("the complete timed action kernel is decided");
             assert_eq!(actions.len(), 1);
             assert!(!actions[0].draws[0].successors.is_empty());
             let before = wait(&timed, &origin, &ratio(1, 2), &mut exec);
             let after = take(&timed, &before, "setup", &mut exec);
-            assert_eq!(timed.live_clocks(after.discrete(), &exec).unwrap(), 2);
+            assert_eq!(
+                timed.live_clocks(after.discrete(), &exec)
+                    .unwrap_or_else(|error| std::panic::panic_any(error)),
+                2
+            );
             assert_concrete_continuation(&timed, &after, divergent, &mut exec);
         }
         assert_source_value(&world, divergent);
@@ -298,7 +313,7 @@ fn assert_concrete_continuation(
         assert!(
             timed
                 .delay(start, &ratio(1, 1), exec)
-                .expect("the global bound is defined")
+                .unwrap_or_else(|error| std::panic::panic_any(error))
                 .is_none(),
             "the unreset source clock bounds every future delay and operation history"
         );
