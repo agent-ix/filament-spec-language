@@ -296,8 +296,8 @@ fn proved_result(input: PlanResultInput<'_>) -> super::Result<super::RunResult> 
     let objective_value = schedule
         .map(|steps| {
             let mut elapsed = crate::bounded::rational(
-                &Integer::zero(),
-                &Integer::one(),
+                &filament_exact::Integer::zero(),
+                &filament_exact::Integer::one(),
                 ctx.bounds(),
                 ctx.builder(),
             )
