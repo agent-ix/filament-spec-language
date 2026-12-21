@@ -250,7 +250,12 @@ fn dimension_equivalence_ratio_changes_body_not_identity_and_absence_refuses_con
     assert_eq!(
         converted.value(),
         &ConvertedValue::Exact(
-            Rational::new(Integer::from(3_i64), Integer::from(2_i64))
+            Rational::from_parts(
+                &Integer::from(3_i64),
+                &Integer::from(2_i64),
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
                 .expect("2 is a nonzero denominator")
         )
     );

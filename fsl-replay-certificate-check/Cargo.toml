@@ -46,6 +46,7 @@ fsl-eval = { path = "../fsl-eval", features = ["test-support"] }
 fsl-replay-base = { workspace = true, features = ["test-support"] }
 fsl-replay-spine = { workspace = true, features = ["test-support"] }
 fsl-model-intake = { path = "../fsl-model-intake" }
+fsl-package = { path = "../fsl-package" }
 filament-checked = { workspace = true, features = ["test-support"] }
 fsl-semantics = { path = "../fsl-semantics", features = ["test-support"] }
 filament-exact = { workspace = true }
