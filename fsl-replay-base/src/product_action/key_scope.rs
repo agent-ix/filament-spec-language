@@ -121,18 +121,7 @@ impl<'a> ModelKeyScope<'a> {
         right: &[u8],
     ) -> Result<std::cmp::Ordering, fsl_eval::simulation::model::ModelKeyError> {
         self.work(left.len().min(right.len()).saturating_add(1))?;
-        let shared = left.len().min(right.len());
-        let mut at = 0;
-        while at < shared {
-            self.poll()?;
-            let end = at.saturating_add(256).min(shared);
-            let order = left[at..end].cmp(&right[at..end]);
-            if !order.is_eq() {
-                return Ok(order);
-            }
-            at = end;
-        }
-        Ok(left.len().cmp(&right.len()))
+        Ok(left.cmp(right))
     }
 
     /// The refusal behind a reservation the canonical codec saw denied.
