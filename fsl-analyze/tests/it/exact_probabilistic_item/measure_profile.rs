@@ -686,7 +686,20 @@ fn the_independent_measure_checker_preserves_caller_limits_and_cancellation() {
         ),
     ] {
         let actual = run(offered, &Cancel::new());
-        if expected == fsl_replay::ProbabilityDocumentLimit::RationalBits {
+        if expected == fsl_replay::ProbabilityDocumentLimit::StorageBytes {
+            assert!(
+                matches!(
+                    actual,
+                    Err(fsl_replay::ProbabilityDocumentError::Stopped(ref stop))
+                        if stop.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                            && stop.setting.as_deref() == Some("exact_prob.storage_bytes")
+                            && stop.bound == Some(0)
+                            && stop.needed.is_some_and(|needed|
+                                needed.unit == fsl_foundation::stop_record::StopUnit::Bytes)
+                ),
+                "{expected:?}: {actual:?}"
+            );
+        } else if expected == fsl_replay::ProbabilityDocumentLimit::RationalBits {
             assert!(
                 matches!(
                     actual,
