@@ -162,10 +162,16 @@ fn assert_fixed_outcome(
                 actual.unwrap_or_else(|error| panic!("{name}: expected bytes, got {error:?}"));
             assert_eq!(key.as_bytes(), bytes.as_bytes(), "{name}");
         }
-        Value::Null => assert!(
-            actual.is_err(),
-            "{name}: expected rejection, got {actual:?}"
-        ),
+        Value::Null => match actual {
+            Err(ExactProbabilityGraphError::NativeConstruction(stop)) => {
+                panic!("{name}: expected a canonical-input rejection, construction stopped: {stop:?}")
+            }
+            Err(ExactProbabilityGraphError::Cancelled(cause)) => {
+                panic!("{name}: expected a canonical-input rejection, check cancelled: {cause:?}")
+            }
+            Err(_) => {}
+            Ok(key) => panic!("{name}: expected rejection, got {key:?}"),
+        },
         _ => panic!("{name}: expected outcome must be bytes or rejection"),
     }
 }

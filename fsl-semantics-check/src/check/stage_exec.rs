@@ -69,6 +69,19 @@ impl StageExec {
         }
     }
 
+    /// A check whose value and construction bounds belong to its route.
+    pub(crate) fn checking_in_context(
+        limits: &CheckingLimits,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Self {
+        Self {
+            rational_bits: limits.rational_bits(),
+            bounds: bounds.clone(),
+            storage: storage.clone(),
+        }
+    }
+
     /// The bounds of a rational conversion site of this check: integers
     /// capped at its `s3.rational_bits`.
     pub(crate) fn rational_bounds(&self) -> Bounds {

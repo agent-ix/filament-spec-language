@@ -17,7 +17,8 @@ const CLAIM: &str = "MeanTime";
 fn offer_infinity(world: &World) -> Value {
     let cancel = Cancel::new();
     let input = request(world, CLAIM);
-    let item = super::bounded_monitor_profile::fixture_item(&input.limits);
+    let root = crate::route::TestRoot::new();
+    let item = super::bounded_monitor_profile::fixture_item(&root, &input.limits);
     let ProbBuild::Built(product) = build_product(
         input,
         &item,

@@ -798,17 +798,24 @@ mod tests {
     #[trace("FR-922-AC-1")]
     #[test]
     fn a_delay_to_the_next_region_lands_in_it() {
+        let root = crate::test_context::TestRoot::new();
+        let exec = crate::exact_probabilistic::ItemExec::new(root.exec(), u64::MAX);
         let values = [rational(3, 10), rational(8, 10)];
         let caps = [3, 3];
         assert_eq!(
-            places_of(&values, &caps),
+            places_of(&exec, &values, &caps).expect("the region calculation is bounded"),
             Some(vec![open(0, 1), open(0, 2)])
         );
         let target = [open(0, 1), ClockPlace::Integer(1)];
-        let delay = realise_delay(&values, &caps, &target).expect("a delay");
+        let delay = realise_delay(&exec, &values, &caps, &target)
+            .expect("delay realisation stays within item bounds")
+            .expect("a delay");
         assert_eq!(delay, rational(1, 5));
         let moved: Vec<Rational> = values.iter().map(|value| value.add(&delay)).collect();
-        assert_eq!(places_of(&moved, &caps), Some(target.to_vec()));
+        assert_eq!(
+            places_of(&exec, &moved, &caps).expect("the moved region calculation is bounded"),
+            Some(target.to_vec())
+        );
     }
 
     /// The midpoint of the interval is taken, so a clock off the integer
@@ -816,12 +823,16 @@ mod tests {
     #[trace("FR-922-AC-1")]
     #[test]
     fn a_delay_into_an_open_region_takes_the_midpoint() {
+        let root = crate::test_context::TestRoot::new();
+        let exec = crate::exact_probabilistic::ItemExec::new(root.exec(), u64::MAX);
         let values = [rational(0, 1), rational(1, 5)];
         let caps = [3, 3];
         let target = [open(0, 1), open(0, 2)];
         // Breakpoints are 4/5 (y reaches 1) and 1 (x reaches 1); the interval
         // before 4/5 has midpoint 2/5.
-        let delay = realise_delay(&values, &caps, &target).expect("a delay");
+        let delay = realise_delay(&exec, &values, &caps, &target)
+            .expect("delay realisation stays within item bounds")
+            .expect("a delay");
         assert_eq!(delay, rational(2, 5));
     }
 
@@ -829,9 +840,13 @@ mod tests {
     #[trace("FR-922-AC-1")]
     #[test]
     fn an_unbounded_region_waits_one_tick() {
+        let root = crate::test_context::TestRoot::new();
+        let exec = crate::exact_probabilistic::ItemExec::new(root.exec(), u64::MAX);
         let values = [rational(5, 1)];
         let caps = [3];
-        let delay = realise_delay(&values, &caps, &[ClockPlace::Saturated]).expect("a delay");
+        let delay = realise_delay(&exec, &values, &caps, &[ClockPlace::Saturated])
+            .expect("delay realisation stays within item bounds")
+            .expect("a delay");
         assert_eq!(delay, rational(1, 1));
     }
 }

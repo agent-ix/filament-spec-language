@@ -60,8 +60,7 @@ fn copy_path(path: &ModelPath) -> ModelPath {
 
 fn fixture_output_admission() -> fsl_foundation::budget::OutputAdmission {
     fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: 10_000_000,
-        output_bytes: 16_777_216,
+        projected_nodes: 10_000_000,
     })
 }
 
@@ -106,8 +105,7 @@ fn settle_at_depth(
     };
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 10_000_000,
         },
     );
     fsl_replay::settle_existential(
@@ -1411,7 +1409,7 @@ fn assert_shared_limit(end: &RunEnd, expected: ModelCheckLimit, value: u64) {
         panic!("expected the shared run stop, got {end:?}");
     };
     assert!(
-        matches!(cause.as_ref(), IncompleteCause::ResourceExhausted),
+        matches!(&**cause.as_ref(), IncompleteCause::ResourceExhausted),
         "{cause:?}"
     );
     assert_eq!(
@@ -1704,7 +1702,7 @@ fn the_limits_and_cancellation_stop_the_run() {
         else {
             panic!("expected a retained limit, got {end:?}");
         };
-        assert!(matches!(cause.as_ref(), IncompleteCause::ResourceExhausted));
+        assert!(matches!(&**cause.as_ref(), IncompleteCause::ResourceExhausted));
         assert_eq!(reached.limit, expected);
         assert_eq!(reached.value, value);
     }
@@ -1743,7 +1741,7 @@ fn the_limits_and_cancellation_stop_the_run() {
         panic!("expected shared cancellation, got {:?}", run.instances);
     };
     assert!(matches!(
-        cause.as_ref(),
+        &**cause.as_ref(),
         IncompleteCause::Cancelled {
             source: CancelCause::Requested
         }

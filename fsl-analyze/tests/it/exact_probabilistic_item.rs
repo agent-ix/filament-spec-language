@@ -532,7 +532,11 @@ fn a_rejected_certificate_never_settles_proved() {
     let terminal = record.terminal().expect("a terminal record");
     assert!(record.probabilistic_counterexample.is_none());
     let outcome =
-        fsl_replay::OutcomeItem::wire_from_terminal_using(terminal, &mut output_admission)
+        fsl_replay::OutcomeItem::wire_from_terminal_using(
+            terminal,
+            &mut output_admission,
+            &fsl_foundation::identity_text::WireLimits::new(fixture_bounds(), fixture_storage()),
+        )
             .expect("the inconclusive outcome serializes");
     assert_eq!(outcome["result"], "inconclusive");
     assert!(outcome.get("measured").is_none(), "{outcome}");
@@ -568,7 +572,11 @@ fn a_rejected_certificate_never_settles_proved() {
         base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(expected.as_bytes());
     assert_eq!(wire, serde_json::json!({"product_key": expected_wire}));
     let outcome =
-        fsl_replay::OutcomeItem::wire_from_terminal_using(terminal, &mut output_admission).unwrap();
+        fsl_replay::OutcomeItem::wire_from_terminal_using(
+            terminal,
+            &mut output_admission,
+            &fsl_foundation::identity_text::WireLimits::new(fixture_bounds(), fixture_storage()),
+        ).unwrap();
     assert_eq!(outcome["result"], "inconclusive");
     assert_eq!(
         outcome["cause"],
@@ -628,7 +636,11 @@ fn a_malformed_probability_certificate_settles_a_typed_rejection() {
     let terminal = record.terminal().unwrap();
     assert!(terminal.exact_certificate_document().is_none());
     let outcome =
-        fsl_replay::OutcomeItem::wire_from_terminal_using(terminal, &mut output_admission).unwrap();
+        fsl_replay::OutcomeItem::wire_from_terminal_using(
+            terminal,
+            &mut output_admission,
+            &fsl_foundation::identity_text::WireLimits::new(fixture_bounds(), fixture_storage()),
+        ).unwrap();
     assert_eq!(outcome["result"], "inconclusive");
     assert_eq!(
         outcome["cause"],

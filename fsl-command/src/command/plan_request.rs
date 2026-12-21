@@ -674,20 +674,12 @@ fn family_incomplete_member(
 
 #[cfg(test)]
 mod tests {
-    use super::{cause_member, PlanRequest, PlanRequestCause, PlanRequestError};
+    use super::{cause_member, PlanRequest, PlanRequestCause, PlanRequestReadError};
     use filament_exact::{IeeeValue, IeeeWidth, LimitKind, PhysicalStop, Rational, Stop};
     use fsl_analyze::plan_adapter::ValueForm;
-    use fsl_eval::context::EvalContext;
     use fsl_replay_base::test_support::{fixture_rational, scalar_limits, FixtureContext};
     use ix_trace_rs::trace;
     use serde_json::{json, Value};
-
-    fn route(fixture: &FixtureContext) -> EvalContext<'_> {
-        fsl_replay_spine::route::route_ctx(
-            fixture.bounds(),
-            filament_eval::StorageLimits::default(),
-        )
-    }
 
     /// The carrier boundary does not encode a native constructor failure as a plan limit.
     #[test]
@@ -697,7 +689,6 @@ mod tests {
         use fsl_eval::simulation::ExpansionStop;
         use fsl_replay::plan_certificate::RuleStop;
         let fixture = FixtureContext::new();
-        let ctx = route(&fixture);
         let allocation = || {
             Stop::Physical(PhysicalStop::Allocation {
                 requested_bytes: usize::MAX,
@@ -733,15 +724,14 @@ mod tests {
 
     fn refusal(member: Value) -> (String, &'static str) {
         let fixture = FixtureContext::new();
-        let ctx = route(&fixture);
         let failure = PlanRequest::read(
             &member,
             "/request/synthesis",
-            ctx.bounds(),
-            ctx.builder(),
+            fixture.bounds(),
+            fixture.storage(),
         )
         .unwrap_err();
-        let PlanRequestError::Refusal(refusal) = failure else {
+        let PlanRequestReadError::Refused(refusal) = failure else {
             panic!("expected request refusal, got {failure:?}");
         };
         (refusal.pointer, refusal.cause.name())
@@ -871,7 +861,6 @@ mod tests {
             }
         }
         let fixture = FixtureContext::new();
-        let ctx = route(&fixture);
         let mut owner = super::super::package_run::output_owner();
         let value = cause_member(
             fsl_analyze::plan_search::PlanStopCause::FamilySemanticIncomplete(Box::new(
@@ -933,7 +922,6 @@ mod tests {
             IncompleteFields, IncompleteProjectionState, SemanticIncomplete,
         };
         let fixture = FixtureContext::new();
-        let ctx = route(&fixture);
         let mut owner = super::super::package_run::output_owner();
         let cause = SemanticIncomplete {
             code: "unavailable_observation".to_owned(),
@@ -962,12 +950,11 @@ mod tests {
     #[test]
     fn a_limit_override_replaces_only_its_member() {
         let fixture = FixtureContext::new();
-        let ctx = route(&fixture);
         let request = PlanRequest::read(
             &json!({"declaration": "Reach", "initial": "s.json", "limits": {"max_states": 500}}),
             "/request/synthesis",
-            ctx.bounds(),
-            ctx.builder(),
+            fixture.bounds(),
+            fixture.storage(),
         )
         .unwrap();
         let limits = request.limits.by_setting();
@@ -983,14 +970,13 @@ mod tests {
     #[test]
     fn the_dwell_grid_is_exact_and_the_grammar_selects_its_members() {
         let fixture = FixtureContext::new();
-        let ctx = route(&fixture);
         let member = json!({"declaration": "Reach",
             "dwell_grid": {"type": "rational", "numerator": "1", "denominator": "2"}});
         let hybrid = PlanRequest::read(
             &member,
             "/request/synthesis",
-            ctx.bounds(),
-            ctx.builder(),
+            fixture.bounds(),
+            fixture.storage(),
         )
         .unwrap();
         assert_eq!(hybrid.dwell_grid, Some(fixture_rational(1, 2)));
@@ -1006,8 +992,8 @@ mod tests {
             &json!({"declaration": "Reach", "initial": "s.json",
                 "dwell_grid": {"type": "decimal", "coefficient": "5", "scale": "1"}}),
             "/request/synthesis",
-            ctx.bounds(),
-            ctx.builder(),
+            fixture.bounds(),
+            fixture.storage(),
         )
         .unwrap();
         let refusal = with_initial
@@ -1020,18 +1006,17 @@ mod tests {
             integer_bits: 1,
             ..scalar_limits()
         });
-        let tight_ctx = route(&tight);
         let failure = PlanRequest::read(
             &member,
             "/request/synthesis",
-            tight_ctx.bounds(),
-            tight_ctx.builder(),
+            tight.bounds(),
+            tight.storage(),
         )
         .expect_err("the denominator requires more than one integer bit");
         assert!(
             matches!(
                 failure,
-                PlanRequestError::Stopped(Stop::ValueLimit {
+                PlanRequestReadError::Stopped(Stop::ValueLimit {
                     limit: LimitKind::IntegerBits,
                     bound: 1,
                     ..

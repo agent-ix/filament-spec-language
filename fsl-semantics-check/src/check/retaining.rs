@@ -47,13 +47,17 @@ pub(super) struct CheckRun<'a> {
     pub(super) cancel: Cancel,
     pub(super) reward_evaluator: &'a dyn RewardEvaluator,
     pub(super) policy: ProtocolRefusals,
+    pub(super) execution: Option<(&'a filament_exact::Bounds, &'a filament_exact::StorageBudget)>,
 }
 
 impl CheckRun<'_> {
     /// The context of the checking stage: its value limits, cancellation and
     /// discrete work count.
     pub(super) fn stage_exec(&self) -> StageExec {
-        StageExec::checking(&self.limits, self.cancel.clone())
+        match self.execution {
+            Some((bounds, storage)) => StageExec::checking_in_context(&self.limits, bounds, storage),
+            None => StageExec::checking(&self.limits, self.cancel.clone()),
+        }
     }
 }
 

@@ -1580,7 +1580,7 @@ fn native_prefix_reader_node_text_and_plain_output_share_original_controls() {
     );
     assert!(matches!(
         fsl_replay::read_native_protocol_node_key(&system, &allowance, &ctx, "{}", locus),
-        Err(NativeProtocolPrefixRefusal::NodeWire(_))
+        Err(NativeProtocolPrefixRefusal::Fault(_))
     ));
     let output = fsl_replay::project_native_protocol_output(
         &system,
