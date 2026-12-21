@@ -1585,12 +1585,12 @@ impl ModelLetters for DifferentBindingAtoms<'_> {
         self.inner.captures(instance, state, exec)
     }
 
-    fn reads(&self, atom: FormulaNodeId) -> crate::units::Reads {
-        self.inner.reads(atom)
+    fn reads(&self, atom: FormulaNodeId, ctx: &EvalContext<'_>) -> crate::units::Reads {
+        self.inner.reads(atom, ctx)
     }
 
-    fn activation_reads(&self) -> crate::units::Reads {
-        self.inner.activation_reads()
+    fn activation_reads(&self, ctx: &EvalContext<'_>) -> crate::units::Reads {
+        self.inner.activation_reads(ctx)
     }
 }
 
@@ -1638,12 +1638,12 @@ impl ModelLetters for UndefinedOnIdleActivation<'_> {
         self.inner.captures(instance, state, exec)
     }
 
-    fn reads(&self, atom: FormulaNodeId) -> crate::units::Reads {
-        self.inner.reads(atom)
+    fn reads(&self, atom: FormulaNodeId, ctx: &EvalContext<'_>) -> crate::units::Reads {
+        self.inner.reads(atom, ctx)
     }
 
-    fn activation_reads(&self) -> crate::units::Reads {
-        self.inner.activation_reads()
+    fn activation_reads(&self, ctx: &EvalContext<'_>) -> crate::units::Reads {
+        self.inner.activation_reads(ctx)
     }
 }
 
@@ -2514,12 +2514,12 @@ impl ModelLetters for CountedLetters<'_> {
         self.inner.captures(instance, state, exec)
     }
 
-    fn reads(&self, atom: FormulaNodeId) -> crate::units::Reads {
-        self.inner.reads(atom)
+    fn reads(&self, atom: FormulaNodeId, ctx: &EvalContext<'_>) -> crate::units::Reads {
+        self.inner.reads(atom, ctx)
     }
 
-    fn activation_reads(&self) -> crate::units::Reads {
-        self.inner.activation_reads()
+    fn activation_reads(&self, ctx: &EvalContext<'_>) -> crate::units::Reads {
+        self.inner.activation_reads(ctx)
     }
 }
 

@@ -1093,7 +1093,7 @@ fn invariant_in_mode(
         &[("C", "", formula)],
         mode,
     );
-    let [clause] = clauses.as_slice() else {
+    let Some(clause) = clauses.iter().next() else {
         panic!("one declared clause");
     };
     let letters = Letters { atom };
@@ -1150,7 +1150,7 @@ fn a_horizon_at_a_terminal_state_whose_stutter_coalesces_still_holds() {
         &world.extra.body,
         &[("C", "", "always holds(c.value <= 3)")],
     );
-    let [clause] = clauses.as_slice() else {
+    let Some(clause) = clauses.iter().next() else {
         panic!("one declared clause");
     };
     let letters = Letters {
@@ -1506,7 +1506,7 @@ fn a_cancelled_handle_stops_a_tp1_clause_run_rather_than_refusing() {
         &world.extra.body,
         &[("C", "", "always holds(c.value <= 3)")],
     );
-    let [clause] = clauses.as_slice() else {
+    let Some(clause) = clauses.iter().next() else {
         panic!("one declared clause");
     };
     let letters = Letters {
@@ -1639,7 +1639,7 @@ fn zero_instances_report_no_instance_after_the_requires_bound_pre_check() {
         &world.extra.body,
         &[("C", "", "always holds(c.value <= 3)")],
     );
-    let [clause] = clauses.as_slice() else {
+    let Some(clause) = clauses.iter().next() else {
         panic!("one declared clause");
     };
     let letters = Letters {
@@ -1694,9 +1694,8 @@ fn zero_instances_report_no_instance_after_the_requires_bound_pre_check() {
         .into_iter()
         .filter(|(_, value_type)| matches!(value_type, ValueType::Population(_)))
         .collect();
-    let [(population, _)] = held.as_slice() else {
-        panic!("one population root: {held:?}");
-    };
+    assert_eq!(held.len(), 1, "one population root: {held:?}");
+    let (population, _) = held.first().expect("one population root");
     assert_eq!(
         roots[0].0,
         DomainKey::Node {
@@ -1722,12 +1721,20 @@ fn a_clause_over_a_subject_with_no_initial_state_explores_nothing() {
     );
     let over = &clauses[0].over().1;
     assert_eq!(
-        system(&pair, &["b", "a"]).instances(over),
+        system(&pair, &["b", "a"]).instances(
+            over,
+            crate::route::TestRoot::new().exec().bounds(),
+            crate::route::TestRoot::new().exec().builder(),
+        ),
         Ok(vec![instance("b"), instance("a")])
     );
     let one = self::world("", &[&[("a", 0)]]);
     assert_eq!(
-        system(&one, &["a"]).instances(over),
+        system(&one, &["a"]).instances(
+            over,
+            crate::route::TestRoot::new().exec().bounds(),
+            crate::route::TestRoot::new().exec().builder(),
+        ),
         Ok(vec![instance("a")])
     );
 
@@ -1737,7 +1744,7 @@ fn a_clause_over_a_subject_with_no_initial_state_explores_nothing() {
         &world.extra.body,
         &[("C", "", "always holds(c.value <= 3)")],
     );
-    let [clause] = clauses.as_slice() else {
+    let Some(clause) = clauses.iter().next() else {
         panic!("one declared clause");
     };
     let bound = Letters {
@@ -1900,9 +1907,8 @@ fn a_population_with_no_universe_is_refused_before_exploring() {
         .into_iter()
         .filter(|(_, value_type)| matches!(value_type, ValueType::Population(_)))
         .collect();
-    let [(population, _)] = held.as_slice() else {
-        panic!("one population root: {held:?}");
-    };
+    assert_eq!(held.len(), 1, "one population root: {held:?}");
+    let (population, _) = held.first().expect("one population root");
     assert_eq!(
         roots[0].0,
         DomainKey::Node {
