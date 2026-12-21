@@ -51,7 +51,8 @@ fn admit(
 #[trace("TC-1088", "FR-394-AC-5")]
 #[test]
 fn a_consumer_looks_keys_up_through_the_crate_root() {
-    let admitted = admit(SOURCE.as_bytes(), limits(1 << 20)).expect("the unit compiles");    let (package, context) = admitted.into_parts();
+    let admitted = admit(SOURCE.as_bytes(), limits(1 << 20)).expect("the unit compiles");
+    let (package, context) = admitted.into_parts();
     assert!(!package.package().bytes().is_empty());
 
     let color = context.enums().next().expect("an enum");

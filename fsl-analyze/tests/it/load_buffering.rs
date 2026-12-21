@@ -636,7 +636,7 @@ fn with_strict_package_input<Output>(
         V2ReadLimits::fixture(),
     )
     .expect("strict package admission");
-    let mut budget = V2ReadLimits::fixture().native_join_budget();
+    let mut budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identities = fsl_package::identity_rows(
         &emission,
         &admitted,

@@ -59,7 +59,7 @@ fn routes(
         fsl_package::SourceWitnessSupplier::new(&emission),
     )
     .expect("strict package read");
-    let mut budget = limits.native_join_budget();
+    let mut budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let supply = fsl_package::source_supply(&read, &mut budget).expect("original source witnesses");
     let bare = supply.bare(&read, &mut budget).expect("witnesses join");
     let owner = PackageModelInput::of_bounded(

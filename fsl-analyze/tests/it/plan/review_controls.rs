@@ -14,7 +14,7 @@ fn with_package<T>(
     let emission =
         fsl_package::emit(&world.package, &fsl_package::EmitRequest::original(emit)).unwrap();
     let fixture = FixtureContext::new();
-    let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget()
+    let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds())
         .with_execution(fixture.bounds(), fixture.storage());
     let admitted = fsl_package::admit_checked_package_with_budget(
         emission.package().bytes(),

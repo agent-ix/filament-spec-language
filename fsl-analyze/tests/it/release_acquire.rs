@@ -1684,7 +1684,7 @@ fn native_protocol_construction_retains_its_model_on_both_routes() {
         V2ReadLimits::fixture(),
     )
     .expect("strict byte admission");
-    let mut admission = V2ReadLimits::fixture().native_join_budget();
+    let mut admission = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identities = fsl_package::identity_rows(
         &emission,
         &admitted,

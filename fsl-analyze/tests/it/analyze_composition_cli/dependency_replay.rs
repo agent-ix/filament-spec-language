@@ -35,7 +35,7 @@ fn dependency(
     let file = |name| std::fs::read(path.join(name)).expect("dependency file");
     let limits = V2ReadLimits::fixture();
     let fixture = FixtureContext::new();
-    let mut budget = limits.native_join_budget()
+    let mut budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds())
         .with_execution(fixture.bounds(), fixture.storage());
     let package = AdmittedDependencyPackage::read(
         file("checked-package.json"),
@@ -165,7 +165,7 @@ fn package_item(
     let equality_bytes = read("equality");
     let limits = V2ReadLimits::fixture();
     let fixture = FixtureContext::new();
-    let mut budget = limits.native_join_budget()
+    let mut budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds())
         .with_execution(fixture.bounds(), fixture.storage());
     let dependencies = owners
         .iter()

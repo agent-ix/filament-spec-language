@@ -88,20 +88,22 @@ impl Body for ActionBody {
                 types,
                 expected,
                 value,
-            } => match types.admits(expected, value, exec.bounds(), exec.builder()) {
-                Ok(false) => Ok(Transition::Done(Evaluation {
-                    outcome: FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(
-                        Integer::from(7_u64),
-                    ))),
-                    location: None,
-                    losses: vec![],
-                    stop: None,
-                    peak_live_occurrences: 0,
-                })),
-                Ok(true) => panic!("the mismatched value was admitted"),
-                Err(error) => Err(settle_environment(error)
-                    .expect_err("an environment failure is not a stop")),
-            },
+            } => {
+                match types.admits(expected, value, exec.bounds(), exec.builder()) {
+                    Ok(false) => Ok(Transition::Done(Evaluation {
+                        outcome: FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(
+                            Integer::from(7_u64),
+                        ))),
+                        location: None,
+                        losses: vec![],
+                        stop: None,
+                        peak_live_occurrences: 0,
+                    })),
+                    Ok(true) => panic!("the mismatched value was admitted"),
+                    Err(error) => Err(settle_environment(error)
+                        .expect_err("an environment failure is not a stop")),
+                }
+            }
             Action::SealRefused {
                 types,
                 handle,
@@ -125,8 +127,7 @@ impl Body for ActionBody {
                     {
                         capture.lock().expect("capture mutex").failure = Some(failure.clone());
                     }
-                    Err(settle_environment(error)
-                        .expect_err("a refusal is not a stop"))
+                    Err(settle_environment(error).expect_err("a refusal is not a stop"))
                 }
                 Ok(()) => panic!("mismatched checked union bindings unexpectedly sealed"),
             },
@@ -503,10 +504,17 @@ fn fsv_body_failures_cross_checked_application_without_losing_shape() {
     let result = run(
         &fixture,
         Action::Physical {
-            stop: Stop::Physical(PhysicalStop::Allocation { requested_bytes: 64 }),
+            stop: Stop::Physical(PhysicalStop::Allocation {
+                requested_bytes: 64,
+            }),
         },
     );
-    assert_body_failure(result, BodyFailure::Allocation { requested_bytes: 64 });
+    assert_body_failure(
+        result,
+        BodyFailure::Allocation {
+            requested_bytes: 64,
+        },
+    );
     let result = run(
         &fixture,
         Action::Physical {

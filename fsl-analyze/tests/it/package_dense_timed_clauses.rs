@@ -58,7 +58,7 @@ fn named_time_lock_certificate_is_equal_and_checked_under_each_owner() {
         fixture_storage(),
     )
     .expect("equality");
-    let mut budget = V2ReadLimits::fixture().native_join_budget();
+    let mut budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {
@@ -272,7 +272,7 @@ fn named_time_lock_certificate_is_equal_and_checked_under_each_owner() {
         )
     };
 
-    run(V2ReadLimits::fixture().native_join_budget()).expect("funded package admission");
+    run(V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds())).expect("funded package admission");
     assert_eq!(visits.replace(0), 1);
     let refusal = run(NativeJoinBudget::new(1_000_000_000, 0));
     assert_eq!(
@@ -414,7 +414,7 @@ fn package_model_clause_retains_timed_binding_and_classification() {
             fixture_storage(),
         )
         .expect("equality");
-        let mut budget = V2ReadLimits::fixture().native_join_budget();
+        let mut budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
         let bare = BarePackage::new(&admitted)
             .with_supply(
                 BareSupply {
