@@ -269,22 +269,22 @@ mod tests {
             exec.bounds(),
             exec.builder(),
         )
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         let emission = fsl_package::emit(
             &checked,
             &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
         )
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         let read_limits = fsl_package::V2ReadLimits::bounded(1 << 24);
         let admitted =
             fsl_package::admit_checked_package(emission.package().bytes(), &packages, read_limits)
-                .unwrap_or_else(std::panic::panic_any);
+                .unwrap_or_else(|error| std::panic::panic_any(error));
         let identities =
             fsl_package::identity_rows(&emission, &admitted, exec.bounds(), exec.builder())
-                .unwrap_or_else(std::panic::panic_any);
+                .unwrap_or_else(|error| std::panic::panic_any(error));
         let equality =
             fsl_package::equality_witness(&emission, &admitted, exec.bounds(), exec.builder())
-                .unwrap_or_else(std::panic::panic_any);
+                .unwrap_or_else(|error| std::panic::panic_any(error));
         let bare = fsl_package::BarePackage::new(&admitted)
             .with_supply(
                 fsl_package::BareSupply {
@@ -294,7 +294,7 @@ mod tests {
                 exec.bounds(),
                 exec.builder(),
             )
-            .unwrap_or_else(std::panic::panic_any);
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         let input = fsl_eval::simulation::model::PackageModelInput::of_bounded(
             &bare,
             &packages,
@@ -302,7 +302,7 @@ mod tests {
             exec.bounds(),
             exec.builder(),
         )
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         let declaration = admitted
             .structural_key_at(0)
             .expect("the fixture has a checked node")
@@ -310,7 +310,7 @@ mod tests {
         let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         assert!(bare
             .node_key(&declaration, exec.bounds(), exec.builder())
-            .unwrap_or_else(std::panic::panic_any)
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .is_some());
         let snapshots = DocumentProvision::new();
         let binding = SubjectBinding {

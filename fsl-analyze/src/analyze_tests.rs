@@ -157,7 +157,7 @@ mod tests {
                 Some(&protocol),
                 &exec,
             )
-            .unwrap_or_else(std::panic::panic_any);
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         assert_eq!(replay_route, Some(None));
         assert!(!claim_requires_function_invocation(
             &model,
@@ -209,7 +209,7 @@ mod tests {
             },
         );
         let (copied, lease) = copy_replay_documents(documents[..2].iter().copied(), &exec)
-            .unwrap_or_else(std::panic::panic_any);
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         assert_eq!(copied.len(), 2);
         for (actual, original) in copied.iter().zip(&documents[..2]) {
             assert_eq!(actual.as_slice(), *original);

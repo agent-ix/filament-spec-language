@@ -440,7 +440,7 @@ mod tests {
         let exec = route(&bounds, ROOMY);
         let object =
             filament_exact::ObjectId::construct(object.to_owned(), &bounds, exec.builder())
-                .unwrap_or_else(std::panic::panic_any);
+                .unwrap_or_else(|error| std::panic::panic_any(error));
         ObjectReference::construct(
             crate::test_ids::universe_id([1]),
             crate::test_ids::effective_id([2]),
@@ -448,7 +448,7 @@ mod tests {
             &bounds,
             exec.builder(),
         )
-        .unwrap_or_else(std::panic::panic_any)
+        .unwrap_or_else(|error| std::panic::panic_any(error))
     }
 
     fn binding() -> ObjectReference {
@@ -460,7 +460,7 @@ mod tests {
     fn bound_vector(reference: &ObjectReference, monitor: Option<&str>) -> String {
         let triple =
             fsl_eval::simulation::model::reference_canonical_text(reference)
-                .unwrap_or_else(std::panic::panic_any);
+                .unwrap_or_else(|error| std::panic::panic_any(error));
         let monitor = monitor.map_or("null".to_owned(), |key| format!(r#"["formula",{key}]"#));
         format!(
             r#"["filament.probability-product-key/v1",{triple},null,null,["filament.simulation.state-key/v1",{MODEL}],{monitor},null,null]"#
@@ -503,11 +503,11 @@ mod tests {
         let exec = route(&bounds, ROOMY);
         let expected = unbound_model_vector();
         let limited = model_state_key(None, MODEL.as_bytes(), limits(), &cancel)
-            .unwrap_or_else(std::panic::panic_any);
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         assert_eq!(limited.as_bytes(), expected.as_bytes());
         let budgeted =
             model_state_key_with_budget(None, MODEL.as_bytes(), IdentityLimits::default(), &exec)
-                .unwrap_or_else(std::panic::panic_any);
+                .unwrap_or_else(|error| std::panic::panic_any(error));
         assert_eq!(budgeted.as_bytes(), expected.as_bytes());
     }
 
@@ -524,7 +524,7 @@ mod tests {
         expected.extend_from_slice(b"],null,null,null]");
         let cancel = Cancel::new();
         let key = model_state_key(None, model, limits(), &cancel)
-            .unwrap_or_else(std::panic::panic_any);
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         assert_eq!(key.as_bytes(), expected.as_slice());
     }
 
@@ -536,7 +536,7 @@ mod tests {
         let exec = route(&bounds, ROOMY);
         let expected = unbound_formula_vector();
         let limited = formula_state_key(None, MODEL.as_bytes(), &monitor(), limits(), &cancel)
-            .unwrap_or_else(std::panic::panic_any);
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         assert_eq!(limited.as_bytes(), expected.as_bytes());
         let budgeted = formula_state_key_with_budget(
             None,
@@ -545,7 +545,7 @@ mod tests {
             IdentityLimits::default(),
             &exec,
         )
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         assert_eq!(budgeted.as_bytes(), expected.as_bytes());
     }
 
@@ -558,11 +558,11 @@ mod tests {
         let bound_reference = binding();
         let bound =
             model_state_key(Some(&bound_reference), MODEL.as_bytes(), limits(), &cancel)
-                .unwrap_or_else(std::panic::panic_any);
+                .unwrap_or_else(|error| std::panic::panic_any(error));
         assert_eq!(bound.as_bytes(), bound_vector(&bound_reference, None).as_bytes());
         let other = reference("d");
         let rebound = model_state_key(Some(&other), MODEL.as_bytes(), limits(), &cancel)
-            .unwrap_or_else(std::panic::panic_any);
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         assert_ne!(bound, rebound);
         let formula = formula_state_key_with_budget(
             Some(&bound_reference),
@@ -571,7 +571,7 @@ mod tests {
             IdentityLimits::default(),
             &exec,
         )
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         assert_eq!(
             formula.as_bytes(),
             bound_vector(&bound_reference, Some(MONITOR)).as_bytes()
@@ -650,7 +650,7 @@ mod tests {
                 },
                 &cancel,
             )
-            .unwrap_or_else(std::panic::panic_any)
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .as_bytes(),
             unbound_model_vector().as_bytes()
         );
@@ -703,13 +703,13 @@ mod tests {
         for binding in [None, Some(&reference)] {
             assert_eq!(
                 model_state_key(binding, MODEL.as_bytes(), limits(), &cancel)
-                    .unwrap_or_else(std::panic::panic_any),
+                    .unwrap_or_else(|error| std::panic::panic_any(error)),
                 fsl_replay::model_product_key(binding, MODEL.as_bytes(), None, limits(), &cancel,)
-                    .unwrap_or_else(std::panic::panic_any)
+                    .unwrap_or_else(|error| std::panic::panic_any(error))
             );
             assert_eq!(
                 formula_state_key(binding, MODEL.as_bytes(), &monitor(), limits(), &cancel)
-                    .unwrap_or_else(std::panic::panic_any),
+                    .unwrap_or_else(|error| std::panic::panic_any(error)),
                 fsl_replay::model_product_key(
                     binding,
                     MODEL.as_bytes(),
@@ -717,7 +717,7 @@ mod tests {
                     limits(),
                     &cancel,
                 )
-                .unwrap_or_else(std::panic::panic_any)
+                .unwrap_or_else(|error| std::panic::panic_any(error))
             );
             assert_eq!(
                 model_state_key_with_budget(
@@ -726,14 +726,14 @@ mod tests {
                     IdentityLimits::default(),
                     &exec,
                 )
-                .unwrap_or_else(std::panic::panic_any),
+                .unwrap_or_else(|error| std::panic::panic_any(error)),
                 fsl_replay::model_product_key_with_budget(
                     binding,
                     MODEL.as_bytes(),
                     IdentityLimits::default(),
                     &exec,
                 )
-                .unwrap_or_else(std::panic::panic_any)
+                .unwrap_or_else(|error| std::panic::panic_any(error))
             );
             assert_eq!(
                 formula_state_key_with_budget(
@@ -743,7 +743,7 @@ mod tests {
                     IdentityLimits::default(),
                     &exec,
                 )
-                .unwrap_or_else(std::panic::panic_any),
+                .unwrap_or_else(|error| std::panic::panic_any(error)),
                 fsl_replay::formula_product_key_with_budget(
                     binding,
                     MODEL.as_bytes(),
@@ -751,7 +751,7 @@ mod tests {
                     IdentityLimits::default(),
                     &exec,
                 )
-                .unwrap_or_else(std::panic::panic_any)
+                .unwrap_or_else(|error| std::panic::panic_any(error))
             );
         }
     }

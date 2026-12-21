@@ -2631,16 +2631,16 @@ mod tests {
         let mut exec = root.exec();
         let defaults = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let baseline = owned_model(subject.simulation.clone(), None, &defaults, &mut exec)
-            .unwrap_or_else(std::panic::panic_any);
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         let state = baseline
             .try_initial(&mut exec)
-            .unwrap_or_else(std::panic::panic_any)
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .into_iter()
             .next()
             .expect("one root");
         let expected = baseline
             .encoded_state_key(&state, baseline.identity_limits(), &exec)
-            .unwrap_or_else(std::panic::panic_any);
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         let exact = u64::try_from(expected.as_bytes().len()).expect("small counter key");
         let large = IdentityLimits::default().input_bytes + 1;
         for (item_bound, caller_bound, selected) in [
@@ -2671,11 +2671,11 @@ mod tests {
                 &limits,
                 &mut exec,
             )
-            .unwrap_or_else(std::panic::panic_any);
+            .unwrap_or_else(|error| std::panic::panic_any(error));
             assert_eq!(system.identity_limits().input_bytes, selected);
             let result = system.encoded_state_key(&state, system.identity_limits(), &exec);
             if selected >= exact {
-                assert_eq!(result.unwrap_or_else(std::panic::panic_any), expected);
+                assert_eq!(result.unwrap_or_else(|error| std::panic::panic_any(error)), expected);
             } else {
                 let Err(fsl_eval::simulation::StateKeyError::Encoding(EncodingRefusal::Limit(
                     limit,
@@ -2713,7 +2713,7 @@ mod tests {
             context.bounds(),
             context.builder(),
         )
-            .unwrap_or_else(std::panic::panic_any);
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         let text = r#"language "ix:native" edition "1-draft";
 profile v = "filament.model.complete/v1";
 profile p = "filament.protocol.finite-global/v1";
@@ -2737,10 +2737,10 @@ protocol Flow using p over (input: M::Widget) on origin {
             spine.source,
             &cancel,
         )
-        .unwrap_or_else(std::panic::panic_any)
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .into_value();
         let models = select(&parsed, &packages, spine.model, context.bounds(), context.builder())
-            .unwrap_or_else(std::panic::panic_any)
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .into_value();
         let checked = check(
             &parsed,
@@ -2753,7 +2753,7 @@ protocol Flow using p over (input: M::Widget) on origin {
                 context.builder(),
             ),
         )
-        .unwrap_or_else(std::panic::panic_any)
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .into_value();
         let package = checked.package();
         let provision = super::super::SourceProvision::single(
@@ -2787,7 +2787,7 @@ protocol Flow using p over (input: M::Widget) on origin {
         let unavailable = UnavailableEmission::default();
         let clock_selections =
             acquire_clock_selections(inputs.package, inputs.provision)
-                .unwrap_or_else(std::panic::panic_any);
+                .unwrap_or_else(|error| std::panic::panic_any(error));
         let fault = match complete_provision(
             crate::provider::package_provision_for_analysis(
                 inputs.package,

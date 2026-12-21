@@ -475,7 +475,7 @@ mod tests {
             {"node_id": {"package": package, "path": ["leaf"], "ordinal": 0}},
             {"node_id": {"package": package, "path": ["wrap"], "ordinal": 0}}
         ]}}), exec.bounds(), exec.builder())
-        .unwrap_or_else(std::panic::panic_any)
+        .unwrap_or_else(|error| std::panic::panic_any(error))
     }
 
     fn id(package: &str, operand_package: &str, leaf: &str) -> Value {
@@ -529,7 +529,7 @@ mod tests {
             context.bounds(),
             context.storage(),
         )
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         assert_eq!(
             held["request"]["premises"][0]["key"]["claim"]["node"]["path"][1],
             json!({"node": 1})
@@ -557,7 +557,7 @@ mod tests {
             context.bounds(),
             context.storage(),
         )
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         assert_eq!(
             held["request"]["claim"]["node"]["path"][1],
             json!({"node": 0})
@@ -601,14 +601,14 @@ mod tests {
             context.bounds(),
             context.storage(),
         )
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         ensure_available(
             &json!({"node_id": id("own", "own", "leaf"), "model": "test/m", "ordinal": 0}),
             &unavailable,
             context.bounds(),
             context.storage(),
         )
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     }
 
     /// Assumption slots are preserved without consulting a peer graph, and
@@ -635,7 +635,7 @@ mod tests {
             context.bounds(),
             context.storage(),
         )
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         assert_eq!(
             held["request"]["premises"][0]["key"]["assumptions"],
             json!([3, 7])
@@ -703,7 +703,7 @@ mod tests {
             context.bounds(),
             context.storage(),
         )
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         assert_eq!(
             held["counterexample"][0]["interface"]["path"][1],
             json!({"node": 0})

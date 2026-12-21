@@ -1421,7 +1421,7 @@ fn settled_under(bound: &str, limits: ExactProbLimits) -> TerminalValue {
     }
 }
 
-/// The typed outcome of a refuting-chain search that the work limit stopped.
+/// The typed outcome of a refuting-chain search stopped by its iteration limit.
 fn iteration_limit(value: u64) -> TerminalValue {
     TerminalValue::Incomplete(IncompleteCause::LimitReached {
         limit: ModelCheckLimit::ExactProbMaxIterations,
@@ -1450,12 +1450,12 @@ fn row_h4_retry_loop_search_over_the_iteration_limit_settles_incomplete() {
 }
 
 /// A claim whose largest constant is a million milliseconds has a delay list
-/// of a million entries. The search charges that length to the work limit
+/// of a million entries. The search reaches the iteration limit
 /// before building it, so `>= 1000000 ms` (hand: every run is below 4 ms, so
 /// the bound fails) stops at `max_iterations = 1000` with the typed limit.
 #[trace("FR-922-AC-6")]
 #[test]
-fn row_h4_retry_loop_a_huge_horizon_stops_at_the_work_limit() {
+fn row_h4_retry_loop_a_huge_horizon_stops_at_the_iteration_limit() {
     let limits = ExactProbLimits {
         max_iterations: 1000,
         ..Default::default()
@@ -1470,11 +1470,11 @@ fn row_h4_retry_loop_a_huge_horizon_stops_at_the_work_limit() {
     ));
 }
 
-/// A horizon past `i64` (the grid would run `0..=i64::MAX`) stops at the
-/// same limit and never builds the list.
+/// A horizon past `i64` (the grid would run `0..=i64::MAX`) stops at the same
+/// iteration limit and never builds the list.
 #[trace("FR-922-AC-6")]
 #[test]
-fn row_h4_retry_loop_an_overflowing_horizon_stops_at_the_work_limit() {
+fn row_h4_retry_loop_an_overflowing_horizon_stops_at_the_iteration_limit() {
     let limits = ExactProbLimits {
         max_iterations: 1000,
         ..Default::default()

@@ -1657,7 +1657,7 @@ pub(super) mod pass_fixtures {
         let numerator = filament_exact::Integer::from(value);
         let denominator = filament_exact::Integer::from(1_i64);
         Rational::from_parts(&numerator, &denominator, exec.bounds(), exec.storage())
-            .unwrap_or_else(std::panic::panic_any)
+            .unwrap_or_else(|error| std::panic::panic_any(error))
     }
 
     fn edge(target: &str) -> Edge {
@@ -1720,7 +1720,7 @@ pub(super) mod pass_fixtures {
     /// The pass completes on exactly `bytes` and stops one below.
     pub(in crate::analyze::exact) fn storage_limit(bytes: usize, pass: &Pass<'_>) {
         let bytes = u64::try_from(bytes).expect("a small byte count");
-        run(bytes, pass).unwrap_or_else(std::panic::panic_any);
+        run(bytes, pass).unwrap_or_else(|error| std::panic::panic_any(error));
         let short = run(bytes - 1, pass);
         match short {
             Err(ProbabilityDocumentError::Limit {
@@ -1773,7 +1773,7 @@ mod charge_tests {
             assert_eq!(found.states.len(), 3);
             Ok(())
         })
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     }
 
     /// `a -> {b, c}`: `b` decided true, `c` an explicit failure.
@@ -1824,7 +1824,7 @@ mod charge_tests {
             &exec,
         );
         assert!(classify_pass(&mut cx, false)
-            .unwrap_or_else(std::panic::panic_any)
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .is_empty());
     }
 
@@ -1839,7 +1839,7 @@ mod charge_tests {
             assert_eq!(found.states.len(), 3);
             Ok(())
         })
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     }
 
     fn row(label: &str) -> ExactProbabilityValue {
@@ -1950,7 +1950,7 @@ mod charge_tests {
         };
         let (complete, polls) = decompose(u64::MAX, CancelCause::Requested);
         assert_eq!(
-            complete.unwrap_or_else(std::panic::panic_any),
+            complete.unwrap_or_else(|error| std::panic::panic_any(error)),
             vec![BTreeSet::from([0, 1, 2]), BTreeSet::from([3])]
         );
         assert!(polls > 1, "the walk polls between its steps");

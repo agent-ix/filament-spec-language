@@ -652,17 +652,21 @@ mod tests {
         cancel.cancel(filament_exact::CancelCause::Requested);
         let root = TestRoot::with_cancel(&cancel);
         let exec = root.exec();
-        let stop = exec
+        let search_stop = exec
             .bounds()
             .poll()
             .expect_err("the cancelled context stops");
         let search = super::stop_cause(
-            super::RuleStop::NativePolicy(PolicyStateError::Stopped(stop.clone())),
+            super::RuleStop::NativePolicy(PolicyStateError::Stopped(search_stop)),
             &exec,
         );
+        let checker_stop = exec
+            .bounds()
+            .poll()
+            .expect_err("the cancelled context keeps stopping");
         let checker = super::checker_stop_cause(
             PlanCertificateCheckStop::NativeFailure(Box::new(
-                PlanCertificateCheckFailure::NativePolicy(PolicyStateError::Stopped(stop)),
+                PlanCertificateCheckFailure::NativePolicy(PolicyStateError::Stopped(checker_stop)),
             )),
             &exec,
         );

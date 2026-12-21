@@ -1151,13 +1151,13 @@ mod receipt_tests {
             &cancel,
             candidate::NativeProbabilityOperations,
         )
-        .unwrap_or_else(std::panic::panic_any) else {
+        .unwrap_or_else(|error| std::panic::panic_any(error)) else {
             panic!("first actual undefined post");
         };
         let system = world.system();
         let (witness, spelled) =
             materialize_inner(&system, claim, &path, None, &limits, &cancel, &exec)
-                .unwrap_or_else(std::panic::panic_any);
+                .unwrap_or_else(|error| std::panic::panic_any(error));
         assert_eq!(witness.evaluation.site.position, path.position);
         assert_eq!(witness.evaluation.cause, path.cause);
         assert_eq!(
@@ -1208,7 +1208,7 @@ mod receipt_tests {
             &cancel,
             candidate::NativeProbabilityOperations,
         )
-        .unwrap_or_else(std::panic::panic_any) else {
+        .unwrap_or_else(|error| std::panic::panic_any(error)) else {
             panic!("Every A reaches the same actual undefined read");
         };
         let (every_witness, _) = materialize_inner(
@@ -1220,7 +1220,7 @@ mod receipt_tests {
             &cancel,
             &exec,
         )
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         let decision = every_path
             .steps
             .iter()
@@ -1253,7 +1253,7 @@ mod receipt_tests {
         let mut exec = root.exec();
         let initial = system
             .try_initial(&mut exec)
-            .unwrap_or_else(std::panic::panic_any)
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .remove(0);
         let (raw, _) = system
             .state_key(
@@ -1261,12 +1261,12 @@ mod receipt_tests {
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
                 &exec,
             )
-            .unwrap_or_else(std::panic::panic_any);
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         let key = keys::model_state_key(None, &raw, limits.document, &cancel)
-            .unwrap_or_else(std::panic::panic_any);
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         let actions = system
             .actions(&initial, &mut exec)
-            .unwrap_or_else(std::panic::panic_any)
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .unwrap_or_else(|undecided| std::panic::panic_any(undecided));
         assert_eq!(actions.len(), 2);
         let first = fsl_replay::ProductAction::Identity(

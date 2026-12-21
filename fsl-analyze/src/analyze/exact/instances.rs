@@ -1042,7 +1042,7 @@ mod tests {
             .map(|index| (index < 5).then_some(0))
             .collect::<Vec<_>>();
         let ranks = super::reset_ranks(&product, &terminal, &choices, &cancel)
-            .unwrap_or_else(std::panic::panic_any);
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         assert_eq!(
             ranks,
             vec![Some(5), Some(4), Some(3), Some(2), Some(1), Some(0)]

@@ -88,7 +88,7 @@ fn stack_safe_recording_deep() {
             },
         );
         assess_recording(&package, &run, Some(&workflow_key()), None, &mut exec)
-            .unwrap_or_else(std::panic::panic_any)
+            .unwrap_or_else(|stop| std::panic::panic_any(stop))
     });
     assert!(
         assessed.obligations().iter().any(|entry| {
