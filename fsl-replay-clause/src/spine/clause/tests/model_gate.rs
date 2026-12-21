@@ -68,11 +68,17 @@ fn header(
     profiles: &[(&str, &str)],
     imports: &str,
 ) -> (String, fsl_semantics::model::intake::ModelPackageInput) {
+    let fixture = FixtureContext::new();
     let document = config_version_domain_document_with_operations(vec![
         size_operation(),
         config_version_probe_operation(),
     ]);
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .unwrap();
     let profiles: String = profiles
         .iter()
         .map(|(alias, identity)| format!("profile {alias} = \"{identity}\";\n"))
@@ -609,7 +615,7 @@ fn an_abstraction_declaration_needs_the_model_profile() {
         package: CONFIG_VERSION_PACKAGE_IDENTITY.to_owned(),
         node: config_version_population_identity(),
     };
-    let ident = |name: &str| filament_exact::Identifier::new(name).expect("an identifier");
+    let ident = |name: &str| fsl_replay_base::test_support::fixture_identifier(name);
     let authored = [
         AuthoredBinding::Object {
             key: object.clone(),
@@ -637,10 +643,11 @@ fn an_abstraction_declaration_needs_the_model_profile() {
             },
         },
     ];
+    let fixture = FixtureContext::new();
     let expected = compiled
         .package
         .checker_record()
-        .check_abstraction(&authored)
+        .check_abstraction(&authored, fixture.bounds(), fixture.storage())
         .expect("the bindings check")
         .with_sites(relation.sites().to_vec());
     assert_eq!(*relation, expected);

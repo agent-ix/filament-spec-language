@@ -103,8 +103,14 @@ fn model_compile(
     layer: &str,
     declarations: &str,
 ) -> (String, Result<ComposedUnit, Box<CompileRefusal>>) {
+    let fixture = FixtureContext::new();
     let document = document();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .unwrap();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = {layer:?};\nmodel M = {PACKAGE_IDENTITY:?};\n\

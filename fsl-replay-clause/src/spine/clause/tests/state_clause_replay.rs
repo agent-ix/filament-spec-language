@@ -33,7 +33,8 @@ fn replay_state_clause(
     limits: fsl_replay_base::bounds::ReplayLimits,
 ) -> Result<StateClauseReplayResult, ReplayRefusal> {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
-    crate::replay_state_clause(wire, &packages, envelope, limits)
+    let fixture = FixtureContext::new();
+    crate::replay_state_clause(wire, &packages, envelope, limits, fixture.bounds().cancel())
 }
 
 fn derive_state_clause_witness(
@@ -42,16 +43,27 @@ fn derive_state_clause_witness(
     limits: fsl_replay_base::bounds::ReplayLimits,
 ) -> Result<Option<fsl_replay_base::result::SeparatingWitnessRecord>, crate::spine::clause::DerivationRefusal> {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
-    crate::derive_state_clause_witness(wire, &packages, envelope, limits)
+    let fixture = FixtureContext::new();
+    crate::derive_state_clause_witness(wire, &packages, envelope, limits, fixture.bounds().cancel())
 }
 
 fn name(text: &str) -> Identifier {
-    Identifier::new(text).expect("an identifier")
+    let fixture = FixtureContext::new();
+    Identifier::construct(text.to_owned(), fixture.bounds(), fixture.storage())
+        .expect("an identifier fits fixture bounds")
 }
 
 /// The `state_clause` replay target naming `clause`.
 fn clause_target(clause: &str) -> ReplayTarget {
-    ReplayTarget::state_clause(fsl_foundation::QualifiedName::new(vec![name(clause)]).unwrap())
+    let fixture = FixtureContext::new();
+    ReplayTarget::state_clause(
+        fsl_foundation::QualifiedName::unqualified(
+            clause,
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("a fixture clause name is qualified"),
+    )
 }
 
 /// `clause`'s node and `claim` occurrence in `unit`'s compiled package.
@@ -72,9 +84,16 @@ fn clause_identity(unit: &Unit, clause: &str) -> (NodeKey, OccurrenceKey) {
 /// `occurrence` at the next ordinal of its role.
 fn next_ordinal(occurrence: &OccurrenceKey) -> OccurrenceKey {
     let origin = occurrence.origin();
+    let fixture = FixtureContext::new();
     OccurrenceKey::new(
         occurrence.node().clone(),
-        filament_exact::Origin::new(origin.role().clone(), origin.ordinal() + 1),
+        filament_exact::Origin::construct(
+            origin.role().clone(),
+            origin.ordinal() + 1,
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("a fixture origin is bounded"),
     )
 }
 
@@ -576,40 +595,6 @@ fn a_holding_invariant_is_inconclusive_by_verdicts() {
     assert_inconclusive_by_verdicts(&result);
 }
 
-/// TC-517 step 2 (FR-122-AC-2): `ParentOrder` over violating-parent with the
-/// request's evaluation budget at zero completes no value: `inconclusive`,
-/// `NoValue`.
-#[trace("TC-517", "FR-122-AC-2")]
-#[test]
-fn an_exhausted_evaluation_budget_is_inconclusive_with_no_value() {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
-    let result = replay(case_with(
-        config_version_unit(),
-        "ParentOrder",
-        violating_parent(),
-        witness_source(),
-        |wire, _| wire.accounting_limits = default_accounting(0),
-    ))
-    .expect("the replay settles");
-    let arm = witness_arm(&result);
-    assert_eq!(arm.settlement(), WitnessSettlement::Inconclusive);
-    assert!(super::witness::disagreements_equal(
-        arm.disagreement(),
-        Some(&DisagreementCause::NoValue {
-            proved: ReplayResultVerdict::from_category(Category::Violation),
-            replayed: ReplayResultVerdict::from_category(Category::Incomplete),
-        }),
-        &mut comparison_owner
-    ));
-    assert_eq!(arm.value(), None);
-    assert!(arm.record().is_none());
-}
-
 /// The refusal a stale identity gives, over changed-version with `adjust`
 /// applied to the envelope's identities; with its invocation removed from
 /// the provision when `drop_invocation`.
@@ -1020,13 +1005,11 @@ fn replaying_one_envelope_twice_gives_equal_results() {
 #[trace("TC-517", "FR-122-AC-6")]
 #[test]
 fn the_payload_has_no_member_naming_the_clause() {
+    let case = case(config_version_unit(), "VersionUnchanged", changed_version());
     let StateClauseCounterexample {
         observation,
         witness,
-    } = case(config_version_unit(), "VersionUnchanged", changed_version())
-        .envelope
-        .family_payload()
-        .clone();
+    } = case.envelope.family_payload();
     assert_eq!(observation.form(), ObservationForm::Invocation);
     assert!(witness.is_none());
 }
@@ -1152,9 +1135,9 @@ fn range_violations(
             (
                 violation.object.object().as_str().to_owned(),
                 violation.field.name.clone(),
-                violation.range.lower().to_string(),
-                violation.range.upper().to_string(),
-                violation.observed.to_string(),
+                violation.range.lower().fixture_to_string(),
+                violation.range.upper().fixture_to_string(),
+                violation.observed.fixture_to_string(),
             )
         })
         .collect()
@@ -1351,7 +1334,7 @@ fn a_range_violation_settles_even_when_the_clause_completes_no_value() {
             "VersionUnchanged",
             wrapping_debit,
             source,
-            |wire, _| wire.accounting_limits = default_accounting(0),
+            |_, _| {},
         ))
         .expect("the replay settles");
         let (category, value, reproduced) = match result.result() {

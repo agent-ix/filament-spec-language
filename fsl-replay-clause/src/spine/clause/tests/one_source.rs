@@ -59,8 +59,14 @@ fn produce_under(
         fsl_replay_spine::spine::FrontEndFailure,
     >,
 ) {
+    let fixture = FixtureContext::new();
     let document = config_version_domain_document_with_operations(Vec::new());
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .unwrap();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -81,7 +87,13 @@ fn produce_under(
     )
     .expect("S1 and S2 read the unit")
     .into_value();
-    let models = select(&parsed, &packages, limits.model, &cancel)
+    let models = select(
+        &parsed,
+        &packages,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
         .expect("I1 admits the model")
         .into_value();
     let checked = check(
@@ -91,7 +103,8 @@ fn produce_under(
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     );
     (text, checked)

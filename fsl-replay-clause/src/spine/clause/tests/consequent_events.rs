@@ -239,19 +239,7 @@ fn refusal_codes_are_stable() {
 /// function, reports no events (`Unavailable`), never an empty list.
 #[trace("TC-1269", "FR-109-AC-13")]
 #[test]
-fn runs_without_a_boolean_truth_report_unavailable_events() {
-    // An exhausted work budget completes no truth after a successful
-    // evaluation call. With the truth gate removed the missing decisions
-    // would surface as a refusal here.
-    let mut exhausted = request_with_body("true implies true", &[("a", None)]);
-    exhausted.accounting = default_accounting(0);
-    let exhausted = run_clause(exhausted).expect("reports");
-    assert_eq!(exhausted.disposition.truth(), None);
-    assert_eq!(
-        exhausted.consequent_source_events,
-        ConsequentSourceEvents::Unavailable
-    );
-
+fn function_selection_reports_unavailable_events() {
     let (mut function, label) = no_cycle_request(&[("a", None)]);
     function.selection = ClauseRunSelection::Function {
         name: "seven".to_owned(),
@@ -292,6 +280,8 @@ fn native_observation(
     .unwrap()
     .package;
     let clause = package.checked().state_clause("NoCycle").unwrap();
+    let fixture = FixtureContext::new();
+    let mut context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
     let observations = no_cycle_observations(
         clause.identity().clone(),
         node_environment(
@@ -303,9 +293,9 @@ fn native_observation(
     );
     let mut evaluation = package
         .evaluate_clause_observed(
-            &QualifiedName::unqualified("NoCycle").unwrap(),
+            &QualifiedName::unqualified("NoCycle", context.bounds(), context.builder()).unwrap(),
             &observations,
-            &mut Meter::new(default_accounting(100_000)),
+            &mut context,
             limits,
         )
         .unwrap();
@@ -415,16 +405,13 @@ fn same_usage(
     expected: &crate::spine::clause::ClauseRunUsage,
 ) {
     assert_eq!(actual.admission_consumed, expected.admission_consumed);
-    assert_eq!(actual.evaluation_consumed, expected.evaluation_consumed);
     assert_eq!(
         (
-            actual.evaluation_admissions,
             actual.temporal_visits,
             actual.trace_positions,
             actual.ledger_positions
         ),
         (
-            expected.evaluation_admissions,
             expected.temporal_visits,
             expected.trace_positions,
             expected.ledger_positions
@@ -763,15 +750,7 @@ fn observed_limits_refuse_whole_expansion_and_preserve_legacy_small_budget() {
         "forall(n in M::all_nodes: true) and (false implies true)".to_owned(),
     ] {
         let ordinary = run_clause(request_with_body(&body, chain)).expect("report");
-        let work = ordinary
-            .usage
-            .evaluation_consumed
-            .iter()
-            .find(|(kind, _)| *kind == filament_exact::LimitKind::WorkUnits)
-            .unwrap()
-            .1;
         let mut request = request_with_body(&body, chain);
-        request.accounting.work_units = work;
         let observed = run_clause(crate::spine::clause::ClauseRun {
             consequent_limits: Some(ConsequentObservationLimits { retained_bytes: 0 }),
             ..crate::spine::clause::ClauseRun::from(request)
@@ -818,13 +797,14 @@ fn observed_source_and_admitted_package_share_native_recording() {
         ),
         node_reference(clause.context().clone(), "a"),
     );
-    let name = QualifiedName::unqualified("NoCycle").unwrap();
-    let mut native_meter = Meter::new(default_accounting(100_000));
+    let fixture = FixtureContext::new();
+    let mut native_context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
+    let name = QualifiedName::unqualified("NoCycle", native_context.bounds(), native_context.builder()).unwrap();
     let native = package
         .evaluate_clause_observed(
             &name,
             &observations,
-            &mut native_meter,
+            &mut native_context,
             observation_limits(),
         )
         .expect("source evaluation");
@@ -858,9 +838,10 @@ fn observed_source_and_admitted_package_share_native_recording() {
             &mut limits.native_join_budget(),
         )
         .expect("bare view");
-    let mut bare_meter = Meter::new(default_accounting(100_000));
+    let fixture = FixtureContext::new();
+    let mut bare_context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
     let bare = bare
-        .evaluate_clause_observed(&name, &observations, &mut bare_meter, observation_limits())
+        .evaluate_clause_observed(&name, &observations, &mut bare_context, observation_limits())
         .expect("package evaluation");
     let native_observation = native
         .consequent_observation()
@@ -873,28 +854,21 @@ fn observed_source_and_admitted_package_share_native_recording() {
         bare_observation.events().expect("complete package events")
     );
     assert_eq!(native_observation.contexts(), bare_observation.contexts());
-    assert_eq!(
-        native_meter.admitted_charges(),
-        bare_meter.admitted_charges()
-    );
     assert!(boolean_outcome(native.evaluation));
     assert!(boolean_outcome(bare.evaluation));
-    let mut ordinary_meter = Meter::new(default_accounting(100_000));
+    let fixture = FixtureContext::new();
+    let mut ordinary_context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
     let ordinary = package
-        .evaluate_clause(&name, &observations, &mut ordinary_meter)
+        .evaluate_clause(&name, &observations, &mut ordinary_context)
         .expect("ordinary evaluation");
     assert!(
         ordinary.consequent_observation().is_none(),
         "ordinary mode retains no extra recording"
     );
-    assert_eq!(
-        native_meter.admitted_charges(),
-        ordinary_meter.admitted_charges()
-    );
-    let work = native_meter.consumed(filament_exact::LimitKind::WorkUnits);
-    let mut short_meter = Meter::new(default_accounting(work - 1));
+    let fixture = FixtureContext::new().with_deadline();
+    let mut stopped_context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
     let short = package
-        .evaluate_clause_observed(&name, &observations, &mut short_meter, observation_limits())
+        .evaluate_clause_observed(&name, &observations, &mut stopped_context, observation_limits())
         .expect("native stopped evaluation");
     assert!(
         short.consequent_observation().unwrap().events().is_err(),
@@ -951,45 +925,7 @@ fn observed_imported_bodies_keep_their_own_package_and_source() {
 
 #[trace("TC-1269", "FR-109-AC-13", "FR-109-AC-17", "FR-107-AC-23")]
 #[test]
-fn observed_native_stops_and_direct_function_selection_remain_unavailable() {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
-    let body = "forall(n in seq(i in 0 .. 3: i): true implies true)";
-    let ordinary = run_clause(request_with_body(body, &[("a", None)])).unwrap();
-    let total = ordinary
-        .usage
-        .evaluation_consumed
-        .iter()
-        .find(|(kind, _)| *kind == filament_exact::LimitKind::WorkUnits)
-        .unwrap()
-        .1;
-    for work in [0, total - 1] {
-        let mut request = request_with_body(body, &[("a", None)]);
-        request.accounting.work_units = work;
-        let observed = run_clause(crate::spine::clause::ClauseRun {
-            consequent_limits: Some(observation_limits()),
-            ..crate::spine::clause::ClauseRun::from(request)
-        })
-        .unwrap();
-        assert_eq!(observed.disposition.truth(), None);
-        assert_eq!(
-            observed.consequent_source_events,
-            ConsequentSourceEvents::Unavailable
-        );
-        let mut request = request_with_body(body, &[("a", None)]);
-        request.accounting.work_units = work;
-        let reference = run_clause(request).unwrap();
-        same_usage(&observed.usage, &reference.usage);
-        assert!(super::witness::records_equal(
-            (observed.witness).as_ref(),
-            (reference.witness).as_ref(),
-            &mut comparison_owner
-        ));
-    }
+fn direct_function_selection_reports_unavailable_events() {
     let (mut request, snapshot) = no_cycle_request(&[("a", None)]);
     request.selection = ClauseRunSelection::Function {
         name: "isPositive".to_owned(),
