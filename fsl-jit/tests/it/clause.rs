@@ -204,47 +204,72 @@ fn compare_clause(body: &str) {
         prepared.unsupported()
     );
 
-    let mut observations = AdmittedObservations {
-        usage: Default::default(),
-        clause: clause.identity().clone(),
-        current: Some(Observation {
-            identity: DocumentRef {
-                authority: "test".to_owned(),
-                identity: "current".to_owned(),
+    let bounds = crate::common::bounds(crate::common::ROOMY);
+    let (mut observations, member) = crate::common::with_ctx(&bounds, None, |ctx| {
+        let make_reference = || {
+            let root = NodeKey::construct(
+                "test".to_owned(),
+                vec![PathSegment::Text("root".to_owned())],
+                9,
+                ctx.bounds(),
+                ctx.builder(),
+            )?;
+            let universe = UniverseId::construct(root, ctx.bounds(), ctx.builder())?;
+            let object_type = clause.context().checked_copy(ctx.bounds(), ctx.builder())?;
+            let object = ObjectId::construct("p1".to_owned(), ctx.bounds(), ctx.builder())?;
+            ObjectReference::construct(
+                universe,
+                object_type,
+                object,
+                ctx.bounds(),
+                ctx.builder(),
+            )
+        };
+        let clause_identity = fsl_foundation::node_wire::node_key_from_view(
+            clause.identity().view(),
+            ctx.bounds(),
+            ctx.builder(),
+        )?;
+        let self_object = make_reference()?;
+        let member = make_reference()?;
+        Ok::<_, filament_exact::Stop>((
+            AdmittedObservations {
+                usage: Default::default(),
+                clause: clause_identity,
+                current: Some(Observation {
+                    identity: DocumentRef {
+                        authority: "test".to_owned(),
+                        identity: "current".to_owned(),
+                    },
+                    environment: ObjectEnvironment::default(),
+                    populations: Default::default(),
+                    out_of_range: Vec::new(),
+                }),
+                pre: None,
+                post: None,
+                self_object,
+                self_population: None,
+                invocation: None,
+                self_kind: SelfKind::Object,
+                receiver_pre: None,
+                receiver_post: None,
+                parameters: Vec::new(),
+                value_origins: Default::default(),
+                result: None,
+                created: Vec::new(),
+                deleted: Vec::new(),
             },
-            environment: ObjectEnvironment::default(),
-            populations: Default::default(),
-            out_of_range: Vec::new(),
-        }),
-        pre: None,
-        post: None,
-        self_object: ObjectReference::new(
-            UniverseId::new(
-                NodeKey::new("test", vec![PathSegment::Text("root".to_owned())], 9)
-                    .expect("universe root key"),
-            ),
-            clause.context().clone(),
-            ObjectId::new("p1".to_owned()).expect("object id"),
-        ),
-        self_population: None,
-        invocation: None,
-        self_kind: SelfKind::Object,
-        receiver_pre: None,
-        receiver_post: None,
-        parameters: Vec::new(),
-        value_origins: Default::default(),
-        result: None,
-        created: Vec::new(),
-        deleted: Vec::new(),
-    };
+            member,
+        ))
+    })
+    .unwrap_or_else(|stop| panic!("bounded observation fixture: {stop:?}"));
     let population = fsl_semantics::model::key::PopulationKey::from_declaration(&key("pumps"));
     let current = observations.current.as_mut().unwrap();
     current.populations.insert(population.clone(), true);
     current.environment = ObjectEnvironment::default()
         .with_population_sizes([(population.clone(), 1)].into())
         .with_population_completeness(current.populations.clone())
-        .with_population_members([(population, vec![observations.self_object.clone()])].into());
-    let bounds = crate::common::bounds(crate::common::ROOMY);
+        .with_population_members([(population, vec![member])].into());
     let expected = crate::common::with_ctx(&bounds, None, |ctx| {
         package.evaluate_clause(&crate::common::name("TankLevel"), &observations, ctx)
     })

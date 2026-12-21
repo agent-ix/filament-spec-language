@@ -888,7 +888,7 @@ pub(super) fn execute_with_items(
                 }
             }
             let bounds = filament_exact::Bounds::new(prepared.limits.value, Cancel::new());
-            let mut context = agreement_context(&bounds, &prepared.limits);
+            let context = agreement_context(&bounds, &prepared.limits);
             let mut settlement =
                 super::compare(&mut candidates, context.bounds(), context.builder())
                     .map_err(|stop| Error::QualificationStopped(Box::new(stop)))?;
@@ -1107,8 +1107,7 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
             fsl_foundation::budget::OutputAdmissionLimits {
                 // This output owner builds the fixture counterexample; the
                 // caller limit under test is applied later by Driver::replay.
-                work_units: crate::backend_agreement::OUTPUT_WORK_UNITS,
-                output_bytes: limits.spine.package.emit().output_bytes,
+                projected_nodes: limits.spine.package.emit().projected_nodes,
             },
         );
         let records = fsl_analyze::analyze::analyze_items(
