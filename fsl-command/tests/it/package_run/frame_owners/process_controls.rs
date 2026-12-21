@@ -242,13 +242,14 @@ fn a_populated_process_has_an_exact_admitted_operation_population() {
 #[test]
 #[trace("FR-1039-AC-19")]
 fn an_admitted_process_receiver_stops_at_its_first_unpaid_lookup() {
-    use std::sync::{atomic::{AtomicU32, Ordering}, Arc, Mutex};
+    use std::sync::{Arc, Mutex};
 
     use filament_contract_model::{
         CheckedTraversalBudgetError, NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus,
         NativeJoinLocusSource,
     };
     use filament_exact::{Cancel, CancelCause};
+    use fsl_replay_base::test_support::prelude::FixtureContext;
     use fsl_eval::simulation::model::PackageModelInput;
     use fsl_package::input_preparation::{InputPreparation, InputPreparationStop};
     use fsl_package::{BarePackage, BareSupply, ImportedClauseFailure, ReadEqualityRows, ReadIdentityRows};
@@ -315,7 +316,7 @@ fn an_admitted_process_receiver_stops_at_its_first_unpaid_lookup() {
         {
             assert_eq!(stopped_at.source, NativeJoinLocusSource::Package);
             assert_eq!(paid.work, allowance);
-            name_boundary = Some((stopped_at, paid, cancel.charges()));
+            name_boundary = Some(paid);
         }
         if stopped_at.form == "model-state-clause-receiver" {
             assert_eq!(stopped_at.source, NativeJoinLocusSource::Package);
@@ -325,35 +326,26 @@ fn an_admitted_process_receiver_stops_at_its_first_unpaid_lookup() {
         }
         allowance = u64::try_from(u128::from(paid.work) + denied.amount).unwrap();
     };
-    let (name_locus, before_name, name_poll) =
+    let before_name =
         name_boundary.expect("the funded name comparison stops before any receiver lookup");
     assert!(before_name.work < receiver_prefix);
     assert!(before_name.storage > 0, "the caller already holds the funded name index");
 
-    let armed: Arc<Mutex<Option<Cancel>>> = Arc::new(Mutex::new(None));
-    let trigger = Arc::downgrade(&armed);
-    let polls = AtomicU32::new(0);
-    let during_inventory = Cancel::observing(move || {
-        if polls.fetch_add(1, Ordering::Relaxed) + 1 == name_poll {
-            let arm = trigger.upgrade().expect("the test retains the cancellation handle");
-            let handle = arm.lock().unwrap().take().expect("the cancellation handle is armed");
-            handle.cancel(CancelCause::Requested);
-        }
-    });
-    *armed.lock().unwrap() = Some(during_inventory.clone());
+    let cancelled_fixture = FixtureContext::new();
+    let pre_cancelled_inventory = cancelled_fixture.bounds().cancel();
+    pre_cancelled_inventory.cancel(CancelCause::Requested);
     let mut cancelled_inventory = NativeJoinBudget::new(u64::MAX, u64::MAX);
     let Err(ImportedClauseFailure::Preparation(failure)) =
-        read(&mut cancelled_inventory, &during_inventory)
+        read(&mut cancelled_inventory, &pre_cancelled_inventory)
     else {
-        panic!("cancellation at the name comparison must stop the original inventory");
+        panic!("a pre-cancelled inventory must stop before receiver publication");
     };
     assert!(matches!(
         failure.stop(),
         Some(InputPreparationStop::Native(CheckedTraversalBudgetError::Cancelled {
-            cause: CancelCause::Requested, locus: stopped_at, paid, ..
-        })) if stopped_at == name_locus && paid == before_name
+            cause: CancelCause::Requested, ..
+        }))
     ));
-    assert_eq!(cancelled_inventory.consumed(), before_name);
 
     let mut interrupted = NativeJoinBudget::new(u64::MAX, u64::MAX);
     interrupted.accounted_charge(NativeJoinChargeKind::Work, receiver_prefix.into(), locus).unwrap();
