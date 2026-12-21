@@ -52,7 +52,7 @@ struct Fixture {
     request: ClauseRunRequest,
     steps: Vec<ModelStep>,
     state_keys: Vec<StateKey>,
-    checked: fsl_semantics::check::SourceCheckedGraph,
+    checked: fsl_replay::spine::CheckedUnit,
     missing_b: bool,
 }
 
@@ -311,7 +311,7 @@ impl Fixture {
     fn result(&self) -> Value {
         let request = self.model_request();
         let cancel = request.cancel.clone();
-        let (report, selection) = fsl_replay::spine::run_clause_retaining_selection(
+        let (report, selection) = fsl_replay::spine::run_clause_with_cancel_and_selection(
             request,
             &cancel,
         )
@@ -328,9 +328,17 @@ impl Fixture {
             let mut wrong = selection
                 .checked_copy(fixture.bounds(), fixture.storage())
                 .expect("fixture selection copy is bounded");
-            if let ClauseRunSelection::Temporal { trace, .. } = &mut wrong {
-                *trace = TraceInput::Finite(Vec::new());
-            }
+            wrong = match wrong {
+                ClauseRunSelection::Temporal {
+                    name, over, ledger, ..
+                } => ClauseRunSelection::Temporal {
+                    name,
+                    trace: TraceInput::Finite(Vec::new()),
+                    over,
+                    ledger,
+                },
+                selection => selection,
+            };
             assert!(matches!(
                 write_clause_run_result_for(&report, Some(&wrong)),
                 Err(fsl_replay::spine::NativeRunResultError::ModelSelectionRequired)
@@ -397,12 +405,17 @@ fn replay_read_witness(
         },
         key: "a".to_owned(),
     };
+    let expected_reference = carried
+        .model_over_binding()
+        .unwrap()
+        .typed(route.bounds(), route.storage())
+        .expect("fixture model binding copy is bounded");
     assert_eq!(
         letters
             .instance_reference(&instance, &context)
             .expect("fixture object reference is bounded")
             .as_ref(),
-        Some(&carried.model_over_binding().unwrap().typed())
+        Some(&expected_reference)
     );
     let prefix = carried
         .model_prefix()
@@ -664,8 +677,8 @@ fn pre_cancelled_supplied_model_trace_retains_its_deadline() {
     cancel.cancel(CancelCause::Deadline);
     assert!(matches!(
         replay_read_witness(&fixture, &document, &cancel),
-        Err(fsl_replay::ReplayRefusal::Stopped(record)
-            if record.cause == fsl_foundation::stop_record::StopCause::Deadline)
+        Err(fsl_replay::ReplayRefusal::Stopped(record))
+            if record.cause == fsl_foundation::stop_record::StopCause::Deadline
     ));
     assert_eq!(cancel.cause(), Some(CancelCause::Deadline));
 }
@@ -802,7 +815,7 @@ fn source_model_undefined_writes_guard_and_capture_loci() {
     ] {
         let request = fixture.model_request();
         let cancel = request.cancel.clone();
-        let (mut report, selection) = fsl_replay::spine::run_clause_retaining_selection(
+        let (mut report, selection) = fsl_replay::spine::run_clause_with_cancel_and_selection(
             request,
             &cancel,
         )

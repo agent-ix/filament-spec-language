@@ -188,7 +188,9 @@ fn a_timed_configuration_fixes_the_binding_unit() {
     // The binding is the clock role `plant` in its unit, never `model-steps`.
     let text = |segment: filament_exact::PathSegmentView<'_>| match segment {
         filament_exact::PathSegmentView::Text(text) => text.to_owned(),
-        other => format!("{other:?}"),
+        filament_exact::PathSegmentView::Node(_) => {
+            panic!("the clock binding path contains a nested node identity")
+        }
     };
     let path: Vec<String> = ms_bare.clock_binding().view().path().map(text).collect();
     assert_eq!(path, ["clock-binding", "role-clock", "plant", "ms"]);

@@ -251,7 +251,10 @@ fn conversion_handoff(compiled: &EmittedUnit<AdmittedContext>, oversized: bool) 
         )
         .expect("bounded source unit identity")
         .expect("the empty compound identity fits");
-    let mut table = context.unit_table().clone();
+    let mut table = context
+        .unit_table()
+        .checked_copy(fixture.bounds(), fixture.storage())
+        .expect("the admitted unit table copies within fixture bounds");
     table
         .insert(source_unit, fixture.bounds(), fixture.storage())
         .expect("dimensionless source retained");

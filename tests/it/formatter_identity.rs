@@ -424,8 +424,10 @@ fn the_outer_adapter_requires_a_decimal_parameter_policy() {
     )
     .expect_err("the actual producer adapter rejects a missing Decimal policy");
     let refused = match refused {
-        ReadFailure::Refused(refusal) => refusal,
-        ReadFailure::Stopped(stop) => panic!("bounded producer fixture stopped: {stop:?}"),
+        fsl_model_intake::ReadFailure::Refused(refusal) => refusal,
+        fsl_model_intake::ReadFailure::Stopped(stop) => {
+            panic!("bounded producer fixture stopped: {stop:?}")
+        }
     };
     assert_eq!(refused.code.as_str(), "invalid_model_binding");
     assert!(
@@ -967,7 +969,7 @@ fn subtype_fixture_diagnostics(graph: &fsl_semantics::check::SourceCheckedGraph,
         panic!("the population type is placed at its actual clause: {location:?}");
     };
     assert_eq!(clause, "SubInvariant");
-    assert_eq!(index, 0);
+    assert_eq!(*index, 0);
     assert_eq!(location.depth(), 0);
     let region = graph
         .occurrence_region(member.clone(), origin)
@@ -1107,11 +1109,11 @@ fn state_generated_occurrences_have_authored_regions() {
             panic!("generated state-fixture node must name its enclosing clause: {location:?}");
         };
         let expected = authored_names
-            .get(index)
+            .get(*index)
             .expect("the clause index names an original authored declaration");
         assert_eq!(name.as_str(), *expected, "authored clause name and index");
         assert_eq!(
-            graph.checked().state_clauses()[index].name(),
+            graph.checked().state_clauses()[*index].name(),
             name.as_str(),
             "the occurrence names its checked clause"
         );

@@ -696,7 +696,7 @@ fn actual_model_document_inputs_reach_malformed_and_noncanonical_codes() {
     let bytes = serde_json::to_vec(&document).expect("caller bytes encode the offered integer");
     let fsl_model_intake::ReadFailure::Refused(malformed_bound) =
         fsl_model_intake::parse_document(&bytes, IntakeLimits::default(), &bounds, &storage)
-        .expect_err("an exact negative multiplicity is rejected by the producer schema");
+        .expect_err("an exact negative multiplicity is rejected by the producer schema")
     else {
         panic!("the schema refusal is distinct from a kernel stop")
     };

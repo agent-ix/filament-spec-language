@@ -39,7 +39,6 @@ mod fixtures;
 pub(crate) use fixtures::*;
 #[path = "../support/kernel.rs"]
 mod kernel;
-pub(crate) use kernel::operation_copy;
 
 /// FR-103-AC-1 (TC-458 step 1): the `ConfigVersion` domain package admits.
 /// `Config::ConfigVersion` has `versionNumber: Int[0, 1000]` (required) and
@@ -67,7 +66,7 @@ fn an_operation_and_its_frame_admit_and_assemble() {
 
     let (unit, packages) = config_unit(&document);
     let built = parse_and_build(&unit);
-    let views = crate::kernel::admit_unit(
+    let views = kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
@@ -165,7 +164,7 @@ fn bound_integer_value_type_admits_and_assembles() {
 
     let (unit, packages) = config_unit(&document);
     let built = parse_and_build(&unit);
-    let views = crate::kernel::admit_unit(
+    let views = kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
@@ -386,7 +385,7 @@ fn process_model_members_assemble_as_an_identified_run_type() {
 
     let (unit, packages) = config_unit(&document);
     let built = parse_and_build(&unit);
-    let views = crate::kernel::admit_unit(
+    let views = kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
@@ -509,7 +508,7 @@ fn state_machine_fields_assemble_on_the_state_owner() {
         .expect("a representable state-machine field assembles on its state owner");
     let (unit, packages) = config_unit(&document);
     let built = parse_and_build(&unit);
-    let views = crate::kernel::admit_unit(
+    let views = kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
@@ -572,7 +571,7 @@ fn object_uuid_field_projects_as_uuid() {
         .expect("an object UUID identity field is assembled as a native UUID");
     let (unit, packages) = config_unit(&document);
     let built = parse_and_build(&unit);
-    let views = crate::kernel::admit_unit(
+    let views = kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
@@ -750,7 +749,7 @@ fn a_modifies_entry_naming_a_relationship_admits_as_a_grant() {
         admit_and_assemble(&document).expect("modifies naming a relationship admits and assembles");
     let (unit, packages) = config_unit(&document);
     let built = parse_and_build(&unit);
-    let views = crate::kernel::admit_unit(
+    let views = kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
@@ -917,7 +916,7 @@ fn a_version_number_typed_parameter_admits_and_is_typed_bound_integer() {
     let declarations = admit_and_assemble(&document).expect("a VersionNumber parameter admits");
     let (unit, packages) = config_unit(&document);
     let built = parse_and_build(&unit);
-    let views = crate::kernel::admit_unit(
+    let views = kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
@@ -1006,7 +1005,7 @@ fn a_record_value_type_beside_an_admitted_operation_assembles() {
 
     let (unit, packages) = config_unit(&bytes);
     let built = parse_and_build(&unit);
-    let views = crate::kernel::admit_unit(
+    let views = kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
@@ -1161,7 +1160,7 @@ fn admission_is_deterministic_regardless_of_document_order() {
         let declarations = admit_and_assemble(document).expect("the fixture admits and assembles");
         let (unit, packages) = config_unit(document);
         let built = parse_and_build(&unit);
-        let views = crate::kernel::admit_unit(
+        let views = kernel::admit_unit(
             &built.selections().models,
             &packages,
             ModelNormalizationLimits::default(),
@@ -1184,13 +1183,13 @@ fn admission_is_deterministic_regardless_of_document_order() {
                     .types
                     .object_type(id.clone())
                     .expect("the object type is declared")
-                    .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage())
+                    .checked_copy(&kernel::bounds(), &kernel::storage())
                     .expect("copied"),
                 declarations
                     .operations
                     .declared_by(id)
                     .iter()
-                    .map(crate::operation_copy)
+                    .map(kernel::operation_copy)
                     .collect::<Vec<_>>(),
             )
         };
@@ -1285,8 +1284,8 @@ fn inherited_members_resolve_through_a_second_alias() {
         ["ClockReference", "History::ConfigVersion", "History::Sub"],
         "domain object types are declared once under the first alias, beside the native clock target"
     );
-    let bounds = crate::kernel::bounds();
-    let storage = crate::kernel::storage();
+    let bounds = kernel::bounds();
+    let storage = kernel::storage();
     let original_clock = filament_exact::OriginalDeclarationKey::construct(
         "filament/native".to_owned(),
         "Clock".to_owned(),
