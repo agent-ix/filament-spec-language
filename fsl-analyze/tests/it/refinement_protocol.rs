@@ -1742,7 +1742,10 @@ fn tso_flush_fairness_replays_against_an_unmet_inc_assumption() {
             .iter()
             .skip(loop_entry)
             .filter_map(|step| step.protocol.as_ref())
-            .filter_map(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).ok())
+            .map(|bytes| {
+                serde_json::from_slice::<serde_json::Value>(bytes)
+                    .expect("each retained protocol transition is valid JSON")
+            })
             .any(|step| {
                 step["step"] == "memory"
                     && step["memory_step"]["step"] == "flush"

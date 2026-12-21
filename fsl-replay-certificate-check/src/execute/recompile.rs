@@ -403,7 +403,7 @@ mod unit {
     mod stop_mapping_tests {
         use super::*;
         use filament_exact::{
-            Bounds, CancelCause, Needed, PhysicalStop, StorageBudget, StorageClass, Stop,
+            Bounds, Cancel, CancelCause, Needed, PhysicalStop, StorageBudget, StorageClass, Stop,
         };
         use fsl_foundation::diagnostic::StageFailure;
         use fsl_foundation::exec::StorageOwner;
@@ -419,7 +419,7 @@ mod unit {
 
         #[test]
         fn physical_workspace_stop_remains_an_incomplete_stop() {
-            let bounds = fsl_replay_base::test_support::fixture_bounds();
+            let bounds = Bounds::new(crate::exec_fixture::LIMITS, Cancel::new());
             let exec = exec(&bounds);
             let stop = Stop::Physical(PhysicalStop::WorkspaceLimit {
                 class: StorageClass::Workspace,
@@ -437,7 +437,7 @@ mod unit {
 
         #[test]
         fn cancelled_stage_remains_a_cancelled_stop() {
-            let bounds = fsl_replay_base::test_support::fixture_bounds();
+            let bounds = Bounds::new(crate::exec_fixture::LIMITS, Cancel::new());
             let exec = exec(&bounds);
             let refusal = super::refusal(
                 &exec,
@@ -452,7 +452,7 @@ mod unit {
 
         #[test]
         fn stage_fault_remains_a_fault() {
-            let bounds = fsl_replay_base::test_support::fixture_bounds();
+            let bounds = Bounds::new(crate::exec_fixture::LIMITS, Cancel::new());
             let exec = exec(&bounds);
             let fault = InternalFault::new("front-end", "test-fault");
             let refusal = super::refusal(&exec, StageFailure::Fault(fault.clone()));

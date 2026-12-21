@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The FSL-owned evaluator corpus and its differential harness (FR-402,
-//! QSL-2064): the 22 fixed cases and the 256 generated ones, FSL's std
+//! QSL-2064): the 19 fixed cases and the 256 generated ones, FSL's std
 //! admission, and the std reference and `no_std` interpreter as evaluators
 //! over the same admitted input.
 
@@ -100,7 +100,7 @@ pub(crate) fn bundle_bytes(records: &[CaseRecord]) -> Vec<u8> {
         .collect()
 }
 
-/// The 22 fixed cases' records, in `case_id` order.
+/// The 19 fixed cases' records, in `case_id` order.
 pub(crate) fn fixed_records() -> Vec<CaseRecord> {
     fixed::cases()
         .iter()

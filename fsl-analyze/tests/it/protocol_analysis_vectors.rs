@@ -140,15 +140,11 @@ fn execute(context: &Value, case: &Value) -> Value {
     let protocol_source = case["protocol_source"].as_str().expect("authored source");
     let model = published(context, "model");
     let snapshot = published(context, "initial_snapshot");
-    let source = format!(
-        "{}{protocol_source}",
-        std::str::from_utf8(published(context, "prelude")).expect("native prelude")
-    );
-    let fixture = Fixture::from_published(
+    let fixture = Fixture::from_published_body(
         context["package_namespace"]
             .as_str()
             .expect("package namespace"),
-        &source,
+        protocol_source,
         model,
         snapshot,
     );

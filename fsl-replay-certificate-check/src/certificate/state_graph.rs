@@ -53,6 +53,7 @@ use fsl_eval::simulation::model::{
     ModelSimState, ModelSystem, NoClaimInstances, PredicateReading, TerminalClass,
 };
 use fsl_eval::simulation::{StateKey, StateKeyMap, StateKeySet, TransitionSystem};
+use fsl_semantics::model::observation::AdmissionFailure;
 
 use crate::certificate::check::{
     admit, expansion_halt, finish, poll, stopped, widen, Budgets, Checker, Halt, Step,
@@ -143,7 +144,16 @@ pub fn check_state_graph(
     }
     let simulation = crate::certificate::subject::subject_simulation(&request.subject);
     let budgets = Budgets::of(&simulation);
-    let system = admit(simulation, &request.subject.proof_bounds, exec)?;
+    let system = match admit(simulation, &request.subject.proof_bounds, exec) {
+        Ok(system) => system,
+        Err(ClosureRefusal::Admission(failure)) => match *failure {
+            AdmissionFailure::Stopped(stop) => {
+                return finish(Err(Halt::Kernel(stop)), &*exec);
+            }
+            failure => return Err(ClosureRefusal::Admission(Box::new(failure))),
+        },
+        Err(refusal) => return Err(refusal),
+    };
     if claim.over().is_none()
         && system
             .try_initial(exec)
