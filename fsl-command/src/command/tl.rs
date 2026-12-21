@@ -306,10 +306,10 @@ pub(super) fn lower(
         lowering.correspondence,
         &AtomMapping::default(),
         trace_form(lowering),
-        context.bounds(),
-        context.builder(),
+        ctx.bounds(),
+        ctx.builder(),
     )
-    .map_err(|error| tl_cause_with_context(error, context))
+    .map_err(|error| tl_cause_with_context(error, ctx))
 }
 
 /// The record of the clause a selected checked package names (FR-931 "The
@@ -400,7 +400,7 @@ pub(super) fn lower_over_package(
             storage: route_ctx.builder(),
         },
     )
-    .map_err(|error| tl_cause_with_context(error, &context))
+    .map_err(|error| tl_cause_with_context(error, &route_ctx))
     .map(PackageLowered::Record)
 }
 
