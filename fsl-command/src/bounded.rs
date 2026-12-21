@@ -8,8 +8,8 @@ pub(crate) fn integer_text(
     value: &Integer,
     bounds: &Bounds,
     storage: &StorageBudget,
-) -> Result<String, Stop> {
-    Ok(value.to_decimal_text(bounds, storage)?.as_str().to_owned())
+) -> Result<filament_exact::DecimalText, Stop> {
+    value.to_decimal_text(bounds, storage)
 }
 
 /// Parse a canonical integer; malformed spelling is `Ok(None)`, kernel stops
