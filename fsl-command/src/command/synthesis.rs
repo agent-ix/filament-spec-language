@@ -1309,12 +1309,12 @@ pub(super) fn run_bytes(
     if checked.plan().is_some() {
         let wire = fsl_package_base::wire_id::WireGraph::read_package_bytes_bounded(
             compiled.emitted.package().bytes(),
-            ctx.bounds(),
-            ctx.builder(),
+            request_context.bounds(),
+            request_context.builder(),
         )
         .map_err(|failure| match failure {
             fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => {
-                super::ctx_stop(&ctx, stop)
+                super::ctx_stop(&request_context, stop)
             }
             fsl_package_base::wire_id::BoundedWireGraphError::Graph(_) => refused(
                 "/request/synthesis",
@@ -1396,11 +1396,12 @@ pub(super) fn run_bytes(
                 format!("package admission: {failure:?}"),
             )
         })?;
-    let (check_world, check_projected) = read_value_synthesis(&bare, &claim.declaration, &ctx)?;
+    let (check_world, check_projected) =
+        read_value_synthesis(&bare, &claim.declaration, &request_context)?;
     let objective = ObjectiveSpec::read(&check_projected)?;
     // The search and the independent check are each a route root over the
     // request's value limits and the run's cancellation handle.
-    let ctx = RefCell::new(ctx);
+    let ctx = RefCell::new(request_context);
     let check_ctx = &ctx;
     let mut searcher = SourceEvaluator {
         package: compiled.checked.package(),
@@ -1643,7 +1644,7 @@ fn read_value_synthesis(
             refused(
                 "/request/synthesis",
                 format!("checked synthesis read: {failure:?}"),
-            ),
+            )
         })?;
     let world = bare.world(ctx.bounds(), ctx.builder()).map_err(|failure| {
         if let Some(stop) = failure.stop() {
@@ -2007,10 +2008,7 @@ mod tests {
         let fault = filament_semantic_value::catalog::InternalFault::new("S3", "synthesis-fixture");
         let expected = format!("checked synthesis expression fault: {fault:?}");
         let shown = super::ExpressionFault(fault).to_string();
-        assert_eq!(
-            shown,
-            expected
-        );
+        assert_eq!(shown, expected);
     }
 
     fn digit_domain() -> IntegerInterval {
@@ -2505,10 +2503,7 @@ mod tests {
             ]
         );
         assert_eq!(outcome["format"], "filament.synthesis-outcome/v1");
-        assert_eq!(
-            outcome["explored"],
-            serde_json::json!({"visited": 8})
-        );
+        assert_eq!(outcome["explored"], serde_json::json!({"visited": 8}));
         assert_eq!(
             outcome["limits"],
             serde_json::json!({"synthesis.max_candidates": 10_000_000})
