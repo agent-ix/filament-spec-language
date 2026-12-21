@@ -672,6 +672,7 @@ impl IncompleteCauseExt for IncompleteCause {
             Self::TimedOut
             | Self::Cancelled { .. }
             | Self::Stopped { .. }
+            | Self::KernelStopped(_)
             | Self::ResourceExhausted
             | Self::LimitReached { .. }
             | Self::UnresolvedDynamics
