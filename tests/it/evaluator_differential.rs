@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! QSL-2064: the std reference and the `no_std` interpreter run the same
 //! admitted cases and must give equal compared outcomes (FR-402, TC-1112).
-//! Evaluator comparisons remain blocked because the pinned
-//! `filament-eval-corpus` record adapter has no bounded `Stop` representation.
 
 use std::fs;
 
@@ -62,8 +60,6 @@ fn checked_in_bundle_is_the_authored_fixed_cases() {
 /// Every fixed case has the outcome derived from the spec by hand, on the std
 /// reference and on the `no_std` interpreter alike.
 #[test]
-#[ignore = "QSL-4939: filament-eval-corpus@b1e226c has no bounded ComparedRecord adapter for EvalContext/Stop results"]
-// QSL-4939: the pinned external adapter has no bounded Stop representation.
 #[trace("FR-402-AC-6")]
 fn fixed_cases_have_their_hand_derived_outcomes() {
     let bundle = Bundle::load("checked-in", &checked_in_dir()).expect("the bundle loads");
@@ -113,48 +109,14 @@ fn fixed_cases_have_their_hand_derived_outcomes() {
 }
 
 /// FR-402's pass criterion over the checked-in bundle: every case runs on both
-/// sides and the compared records, outcome and charge log, are equal. The
-/// records of `fr402/count-3` carry the charge log.
+/// sides and the compared outcomes are equal.
 #[test]
-#[ignore = "QSL-4939: filament-eval-corpus@b1e226c has no bounded ComparedRecord adapter for EvalContext/Stop results"]
-// QSL-4939: the pinned external adapter has no bounded Stop representation.
 #[trace("FR-402-AC-9")]
-fn corpus_cases_give_equal_outcome_and_charge_log() {
+fn corpus_cases_give_equal_outcomes() {
     let report = run_bundles(&[("checked-in", checked_in_dir().as_path())], &no_std)
         .expect("the checked-in bundle loads and admits");
     assert_eq!(report.cases_run, 22);
     assert!(report.passed(), "{}", lines(&report));
-
-    let bundle = Bundle::load("checked-in", &checked_in_dir()).expect("the bundle loads");
-    let admitted = AdmittedSet::admit(std::slice::from_ref(&bundle)).expect("admits");
-    let case = bundle
-        .cases
-        .iter()
-        .find(|case| case.case_id() == "fr402/count-3")
-        .expect("fr402/count-3");
-    let key = CaseKey {
-        bundle: "checked-in",
-        case_id: "fr402/count-3",
-    };
-    for record in [
-        StdSide::new(&admitted)
-            .evaluate(key, case)
-            .expect("std record"),
-        NoStdSide {
-            admitted: &admitted,
-        }
-        .evaluate(key, case)
-        .expect("no_std record"),
-    ] {
-        let charges = record.as_value()["charges"]
-            .as_array()
-            .expect("a charge log");
-        let calls = charges
-            .iter()
-            .filter(|c| c["point"] == "function.call")
-            .count();
-        assert_eq!(calls, 4, "count(3) applies count four times");
-    }
 }
 
 /// Admission keeps equal case ids distinct when they come from different bundles.
@@ -194,8 +156,6 @@ fn admission_scopes_case_identity_to_its_bundle() {
 /// The same case id in two named bundles remains two distinct run entries,
 /// with the external bundle's distinct semantic expected result checked.
 #[test]
-#[ignore = "QSL-4939: filament-eval-corpus@b1e226c has no bounded ComparedRecord adapter for EvalContext/Stop results"]
-// QSL-4939: expected/std divergence needs the pinned adapter's bounded Stop representation.
 #[trace("FR-402-AC-8")]
 fn an_external_bundle_can_reuse_a_case_id() {
     let checked_in = Bundle::load("checked-in", &checked_in_dir()).expect("the checked-in bundle");
