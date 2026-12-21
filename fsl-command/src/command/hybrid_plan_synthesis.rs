@@ -109,6 +109,11 @@ fn settle_generated_claim(
         deadline_ms,
         started,
     } = context;
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        settle.cancel,
+    );
+    let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     if deadline_ms.is_some_and(|limit| deadline_reached(limit, started.elapsed())) {
         return Ok(None);
     }
@@ -766,7 +771,10 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
             request: &request,
             sources: make_sources(),
             counts,
-            cause: IncompleteCause::GridExhausted((*grid).clone()),
+            cause: IncompleteCause::GridExhausted(
+                grid.checked_copy(ctx.bounds(), ctx.builder())
+                    .map_err(|stop| super::ctx_stop(&ctx, stop))?,
+            ),
             ctx: &ctx,
         });
     };
@@ -836,7 +844,10 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
         request: &request,
         sources: make_sources(),
         counts,
-        cause: IncompleteCause::GridExhausted((*grid).clone()),
+        cause: IncompleteCause::GridExhausted(
+            grid.checked_copy(ctx.bounds(), ctx.builder())
+                .map_err(|stop| super::ctx_stop(&ctx, stop))?,
+        ),
         ctx: &ctx,
     })
 }

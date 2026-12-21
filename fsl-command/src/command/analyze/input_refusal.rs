@@ -178,8 +178,10 @@ pub(in crate::command) fn package_input_refusal(
                 fsl_package::BareSelectionFailure::NativeJoin(failure) => {
                     return native_join_cause(*failure);
                 }
-                fsl_package::BareSelectionFailure::Stopped(stop) => {
-                    return super::ctx_stop(route_ctx, stop);
+                fsl_package::BareSelectionFailure::Slot(
+                    fsl_package::SlotSelectionFailure::Stopped(stop),
+                ) => {
+                    return crate::command::ctx_stop(route_ctx, stop);
                 }
                 failure => failure,
             };
@@ -197,7 +199,7 @@ pub(in crate::command) fn package_input_refusal(
                     (fsl_foundation::Code::RuntimeInvariant, catalog.cause())
                 }
                 Err(fsl_package::SlotSelectionFailure::Stopped(stop)) => {
-                    return super::bare_stop(stop);
+                    return crate::command::bare_stop(stop);
                 }
                 Err(
                     fsl_package::SlotSelectionFailure::MissingNode(_)

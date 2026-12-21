@@ -71,7 +71,12 @@ struct Dependency {
 fn dependency(identity: &str, clauses: &str) -> Dependency {
     let unit = format!("{MODEL_HEADER}{clauses}");
     let bytes = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
-    let models = fsl_model_intake::package_input([bytes.as_slice()]).expect("the model package");
+    let models = fsl_model_intake::package_input(
+        [bytes.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the model package");
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", identity),
@@ -91,9 +96,16 @@ fn dependency(identity: &str, clauses: &str) -> Dependency {
         fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the model is admitted");
-    let declarations =
-        PackageDeclarations::assemble(raw, identity.to_owned(), built, selected, Vec::new())
-            .expect("the dependency assembles");
+    let declarations = PackageDeclarations::assemble(
+        raw,
+        identity.to_owned(),
+        built,
+        selected,
+        Vec::new(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the dependency assembles");
     let package = Arc::new(CheckedPackage::link(
         declarations
             .check(
@@ -156,8 +168,12 @@ fn compile(declaration: &str, dependencies: &[&Dependency]) -> Result<CheckedPac
         .iter()
         .map(|dependency| dependency.import.clone())
         .collect();
-    let no_models = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
-        .expect("an empty model package input");
+    let no_models = fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("an empty model package input");
     let models = fsl_semantics::model::intake::admit_unit(
         &built.selections().models,
         &no_models,
@@ -166,8 +182,16 @@ fn compile(declaration: &str, dependencies: &[&Dependency]) -> Result<CheckedPac
         fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("an empty model selection is admitted");
-    let assembled = PackageDeclarations::assemble(raw, PACKAGE.to_owned(), built, models, imports)
-        .map_err(Failure::Assembly)?;
+    let assembled = PackageDeclarations::assemble(
+        raw,
+        PACKAGE.to_owned(),
+        built,
+        models,
+        imports,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .map_err(Failure::Assembly)?;
     let graph = assembled
         .check(
             CheckMode::Linked,
@@ -558,7 +582,12 @@ fn each_outcome_keeps_its_own_trust_basis_and_extent() {
     assert_eq!(assumed.declaration.slots()[env].role, SlotRole::Environment);
     let context = match &assumed.declaration.environment()[0].supplies {
         fsl_replay::planner::EnvSupplies::Fairness(premise) => {
-            fsl_foundation::node_wire::node_key_to_json(&premise.operation.context).expect("a node")
+            fsl_foundation::node_wire::node_key_to_json(
+                &premise.operation.context,
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
+            .expect("a node")
         }
         fsl_replay::planner::EnvSupplies::Assumption(_) => panic!("a scheduling member"),
     };

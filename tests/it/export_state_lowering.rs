@@ -424,10 +424,16 @@ fn expected_enum_case_rows(owners: &[&str]) -> Vec<(String, String)> {
             "model",
             "variant_type",
             &identity,
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
         )
         .expect("the enum declaration key");
-        let binding = fsl_foundation::node_wire::node_key_to_text(&declaration)
-            .expect("the enum declaration key has wire text");
+        let binding = fsl_foundation::node_wire::node_key_to_text(
+            &declaration,
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("the enum declaration key has wire text");
         for case in ["Gold", "Silver"] {
             expected.push((format!("e_{case}"), binding.clone()));
         }
