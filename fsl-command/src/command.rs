@@ -5076,6 +5076,7 @@ fn compile_outcome_inner(
                     compiled,
                     std::mem::take(&mut outcome.handoff_temporal_selections),
                     cancel,
+                    &route_ctx,
                 )?,
             ))
         } else {
@@ -5232,6 +5233,7 @@ fn stage_compile_handoff(
     compiled: crate::package_inputs::EmittedPackageInputs,
     temporal_selections: Vec<crate::package_inputs::ClockSelection>,
     cancel: &filament_exact::Cancel,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<crate::checked_handoff::StagedTree> {
     let Some(native_join) = handoff.native_join.as_ref() else {
         return Err(RunCause::ClauseRequest {
