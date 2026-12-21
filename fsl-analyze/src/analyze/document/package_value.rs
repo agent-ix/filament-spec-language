@@ -6,7 +6,7 @@ use filament_contract_model::{
     CapabilityKind, DomainKey as WireKey, DomainKind as WireKind, RequirementExtent,
     RequirementItemRow, RequirementRecord as WireRecord,
 };
-use filament_exact::{Bounds, Origin, Role, StorageBudget, Stop};
+use filament_exact::{Bounds, Origin, Role, Stop, StorageBudget};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::bound::DomainKind;
@@ -126,7 +126,12 @@ pub(crate) fn operation_contract_record<'row>(
     let held = std::iter::once(&record.result_bound)
         .chain(record.operation.as_ref())
         .chain(&record.model_objects)
-        .chain(record.populations.iter().map(|population| &population.member_type));
+        .chain(
+            record
+                .populations
+                .iter()
+                .map(|population| &population.member_type),
+        );
     for node in held {
         if package.node_key(node, bounds, storage)?.is_none() {
             return Ok(None);
@@ -180,9 +185,8 @@ fn item(
     let Some(WireRecord::ValueValidity(record)) = row.record.as_ref() else {
         return Ok(None);
     };
-    let expression = |node, ordinal| {
-        occurrence_of(package, node, "expression", ordinal, bounds, storage)
-    };
+    let expression =
+        |node, ordinal| occurrence_of(package, node, "expression", ordinal, bounds, storage);
     let conversion = match &record.conversion {
         Some((node, ordinal)) => match expression(node, *ordinal)? {
             Some(conversion) => Some(conversion),

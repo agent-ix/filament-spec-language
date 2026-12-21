@@ -4730,7 +4730,7 @@ fn protocol_derived_items(
 /// A request-item wire failure preserves a bounded kernel stop separately
 /// from ordinary JSON serialization errors.
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum RequestItemWireError {
+pub enum RequestItemWireError {
     /// JSON data could not be serialized.
     #[error(transparent)]
     Json(#[from] serde_json::Error),
