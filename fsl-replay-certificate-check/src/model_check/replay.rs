@@ -1494,7 +1494,7 @@ pub fn replay_checked_source_model_trace<P: FamilyPayload + Borrow<TemporalCount
         )
         .map_err(ReplayRefusal::Admission)?
         .with_proof_bounds(&subject.proof_bounds, ctx.bounds(), ctx.builder())
-        .map_err(|stop| stop_refusal(ctx, stop))?
+        .map_err(native_construction)?
         .with_identity_limits(identity);
         poll_cancel(ctx)?;
         let letters = own_clause_letters(&system, clause, envelope.occurrence_key(), ctx)?;
@@ -1573,7 +1573,7 @@ pub fn replay_timed_counterexample<P: FamilyPayload + Borrow<TemporalCounterexam
         )
         .map_err(ReplayRefusal::Admission)?
         .with_proof_bounds(&subject.proof_bounds, ctx.bounds(), ctx.builder())
-        .map_err(|stop| stop_refusal(ctx, stop))?;
+        .map_err(native_construction)?;
         poll_cancel(ctx)?;
         let letters = clause
             .map(|clause| own_clause_letters(&system, clause, envelope.occurrence_key(), ctx))
@@ -2923,7 +2923,7 @@ fn invariant(
         let value = match system.constraint_value(&position.state, name, ctx) {
             Ok(value) => value,
             Err(stop) if stop.is_internal_failure() => return Err(fault("invariant-letter")),
-            Err(stop) => return Err(stop_refusal(ctx, stop)),
+            Err(stop) => return Err(native_construction(stop)),
         };
         let at_last = index == last;
         match (value, &payload.kind) {
@@ -4358,7 +4358,7 @@ fn first_undefined<S: SubjectSystem>(
                     ));
                 }
                 Err(stop) if stop.is_internal_failure() => return Err(fault("state-constraint")),
-                Err(stop) => return Err(stop_refusal(ctx, stop)),
+                Err(stop) => return Err(native_construction(stop)),
             }
         }
         let (expansion, cut) = match expand_bounded(system, &position.state, ctx)? {

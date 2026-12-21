@@ -924,10 +924,18 @@ fn check_system<S: ClauseConstraints>(
     };
     // FR-125 Instancing orders the refusals: an unbounded root (above), then
     // no initial state, then no instance.
-    let first_initial = match system.initial_iter().next_with(exec).transpose() {
+    let first_initial = match system
+        .initial_iter()
+        .next_with(exec)
+        .map_err(Into::into)
+        .transpose()
+    {
         Ok(initial) => initial,
-        Err(ProtocolRefusal::InitialStop(stop)) => {
-            return finish(Err(Halt::Kernel(stop)), &*exec);
+        Err(refusal @ ProtocolRefusal::InitialStop(_)) => {
+            // Initial construction has an ExpansionStop, which carries more
+            // than a kernel Stop. Keep it intact through the refusal/finish
+            // boundary instead of reducing it to Halt::Kernel.
+            return finish(Err(ClosureRefusal::Protocol(refusal).into()), &*exec);
         }
         Err(error) => return Err(ClosureRefusal::Protocol(error)),
     };
