@@ -151,11 +151,15 @@ pub(super) fn read_file(
     intake.file(&selected.to_string_lossy(), intake.remaining)
 }
 
-fn package_failure(file: &str, error: fsl_package::PackageAdmissionRefusal) -> RunCause {
+fn package_failure(
+    intake: &Intake<'_>,
+    file: &str,
+    error: fsl_package::PackageAdmissionRefusal,
+) -> RunCause {
     if let Some(fsl_package::PackageAdmissionReaderFailure::Stopped(stop)) =
         error.reader_failure.as_deref()
     {
-        return super::bare_stop(stop.clone());
+        return intake.stop(stop.clone());
     }
     if let Some(fsl_package::PackageAdmissionReaderFailure::CatalogUnavailable(catalog_error)) =
         error.reader_failure.as_deref()
@@ -455,7 +459,7 @@ pub(super) fn admit(
         }
     }
     let mut evidence = fsl_package::checked_package_evidence(supplied, &BTreeMap::new())
-        .map_err(|error| package_failure("models", error))?;
+        .map_err(|error| package_failure(intake, "models", error))?;
     supply_extension_definitions(&mut evidence, definition_catalog)?;
     let mut dependencies = Vec::new();
     let mut remaining = BTreeMap::new();
@@ -501,7 +505,7 @@ pub(super) fn admit(
             limits,
             &mut budget,
         )
-        .map_err(|error| package_failure(&file, error))?;
+        .map_err(|error| package_failure(intake, &file, error))?;
         if read.package().name() != package.identity {
             return Err(refusal(&file, "conflicting-definition", None, &package.identity).into());
         }
@@ -513,10 +517,13 @@ pub(super) fn admit(
         let equality = fsl_package::ReadEqualityRows::read(
             &equality_bytes,
             read.package(),
-            budget.bounds(),
-            budget.storage(),
+            intake.bounds(),
+            intake.storage(),
         )
-            .map_err(|error| refusal(&equality_file, "refused-file", None, error))?;
+        .map_err(|error| match error {
+            fsl_package::EqualityFileRefusal::Stopped(stop) => intake.stop(stop),
+            error => refusal(&equality_file, "refused-file", None, error),
+        })?;
         let artifact = fsl_package::DependencyArtifact::from_admission(
             read,
             (identity_bytes.into(), identities),
@@ -549,7 +556,7 @@ pub(super) fn admit(
         limits,
         &mut budget,
     )
-    .map_err(|error| package_failure("checked-package.json", error))?;
+        .map_err(|error| package_failure(intake, "checked-package.json", error))?;
     let mut reachable = BTreeSet::new();
     let mut selected: Vec<_> = package.direct_dependencies().collect();
     while let Some(dependency) = selected.pop() {
@@ -613,10 +620,13 @@ pub(super) fn admit(
             fsl_package::ReadEqualityRows::read(
                 bytes,
                 &package,
-                budget.bounds(),
-                budget.storage(),
+                intake.bounds(),
+                intake.storage(),
             )
-                .map_err(|error| refusal("equality.json", "refused-file", None, error))
+            .map_err(|error| match error {
+                fsl_package::EqualityFileRefusal::Stopped(stop) => intake.stop(stop),
+                error => refusal("equality.json", "refused-file", None, error),
+            })
         })
         .transpose()?;
     Ok(Admitted {

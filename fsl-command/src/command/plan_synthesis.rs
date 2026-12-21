@@ -392,7 +392,7 @@ pub(super) fn run(
                 ) => method_failure("initial snapshot admission violated its invariant"),
                 fsl_analyze::plan_adapter::PlanModelError::Admission(
                     fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
-                ) => super::bare_stop(stop),
+                ) => super::ctx_stop(&ctx, stop),
             },
             fsl_analyze::plan_adapter::PlanExecutionError::Policy {
                 position,
@@ -412,7 +412,7 @@ pub(super) fn run(
             }
             fsl_analyze::plan_adapter::PlanExecutionError::Search(error) => match error {
                 fsl_analyze::plan_adapter::PlanAdapterError::Source(error) => {
-                    source_failure(error, initial, package, intake)
+                    source_failure(error, initial, package, intake, &ctx)
                 }
                 fsl_analyze::plan_adapter::PlanAdapterError::EvaluationFault(fault) => {
                     RunCause::SynthesisRequest {
@@ -459,6 +459,7 @@ fn stopped_result(
         certified: false,
         explored: Default::default(),
         cause: Some(cause),
+        stopped_at: None,
         negative_step: None,
     }
 }
@@ -611,7 +612,7 @@ pub(super) fn run_package(
         Ok,
     )?;
     let package = bare.package().name();
-    let pending = |original| super::analyze::package_input_refusal(original, package);
+    let pending = |original| super::analyze::package_input_refusal(original, package, ctx);
     // The package plan search is its own route root: the request's value
     // limits over the run's cancellation handle.
     let (mut result, rendered, objective) = {
@@ -920,7 +921,15 @@ fn source_failure(
     initial: &str,
     package: &CheckedPackage,
     intake: &Intake<'_>,
+    ctx: &EvalContext<'_>,
 ) -> RunCause {
+    let error = match error {
+        PlanReaderError::Policy(policy) => {
+            return plan_rule_failure(Box::new(RuleStop::NativePolicy(policy)));
+        }
+        PlanReaderError::Stopped(stop) => return super::ctx_stop(ctx, stop),
+        error => error,
+    };
     let location = match &error {
         PlanReaderError::Native(stop) => {
             return match stop.allocation_requested {
@@ -931,22 +940,17 @@ fn source_failure(
                 None => method_failure("ordinary native reservation unexpectedly denied"),
             };
         }
-        PlanReaderError::Stopped(stop) => return super::bare_stop(stop),
-        PlanReaderError::Policy(fsl_eval::automaton::PolicyStateError::Stopped(stop)) => {
-            return super::bare_stop(stop);
-        }
-        PlanReaderError::Policy(fsl_eval::automaton::PolicyStateError::Cancelled(cause)) => {
-            return RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Cancelled(cause)));
-        }
+        PlanReaderError::Stopped(stop) => return super::ctx_stop(ctx, stop),
         PlanReaderError::UnsupportedForm { location, .. } => location,
         PlanReaderError::UnsupportedResultDomain { location, .. } => location,
         PlanReaderError::NotAPlan(_)
         | PlanReaderError::UnknownOperation(_)
         | PlanReaderError::PackageInput(_)
-        | PlanReaderError::PackageUnsupported(_) => {
+        | PlanReaderError::PackageUnsupported(_)
+        | PlanReaderError::Policy(_)
+        | PlanReaderError::Stopped(_) => {
             return method_failure(&error.to_string());
         }
-        PlanReaderError::Policy(_) => return method_failure(&error.to_string()),
         PlanReaderError::ConflictingIdentity(conflict) => {
             return match conflict.admission_failure() {
                 fsl_semantics::model::observation::AdmissionFailure::Refused(record) => {

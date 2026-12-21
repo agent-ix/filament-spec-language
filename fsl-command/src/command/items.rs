@@ -103,10 +103,8 @@ pub(super) fn run_bytes(
         fsl_replay_base::limits::default_value_limits(),
         settle.cancel,
     );
-    let route_ctx = fsl_replay_spine::route::route_ctx(
-        &bounds,
-        filament_eval::StorageLimits::default(),
-    );
+    let route_ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let observation_keys = items
         .get("observations")
         .and_then(Value::as_object)
@@ -671,8 +669,10 @@ pub(super) fn run_bytes(
         if batch.items.len() != batch_slots.len() {
             return Err(RunCause::ItemsFault);
         }
-        for ((slot, call_output, clause_selection, clause_output_owner, clause_accounting), outcome) in
-            batch_slots.into_iter().zip(batch.items)
+        for (
+            (slot, call_output, clause_selection, clause_output_owner, clause_accounting),
+            outcome,
+        ) in batch_slots.into_iter().zip(batch.items)
         {
             let execution = match (outcome, call_output, clause_selection) {
                 (
@@ -1073,6 +1073,7 @@ fn value_invariant_items(
                 AdmissionFailure::Refused(record) => (20, record),
                 AdmissionFailure::Incomplete(record) => (22, record),
                 AdmissionFailure::Fault(_) => return Err(RunCause::ItemsFault),
+                AdmissionFailure::Stopped(stop) => return Err(super::ctx_stop(route_ctx, stop)),
             };
             let result = item_document(
                 &fsl_replay::spine::ItemRunOutcome::Unadmitted {
@@ -1123,7 +1124,7 @@ fn value_invariant_items(
             ))
         }
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Funding(failure)) => {
-            Err(funding_cause(&failure))
+            Err(funding_cause(&failure, route_ctx))
         }
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Supply(refusal)) => {
             Err(super::settle::supply_cause(refusal))
@@ -1139,11 +1140,17 @@ fn value_invariant_items(
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Preparation(original)) => {
             use fsl_package::input_preparation::InputPreparationStop;
             match original.stop() {
-                Some(InputPreparationStop::Cancelled { cause }) => Err(cancelled_cause(*cause)),
+                Some(stop) => Err(super::ctx_stop(route_ctx, stop.clone())),
                 _ => Err(super::analyze::preparation_cause(original)),
             }
         }
-        Err(fsl_replay::spine::ValueInvariantsBatchFailure::TimedProjection(original)) => Err(super::analyze::package_input_refusal(fsl_eval::simulation::model::PendingPackageForm::TimedProjection(original), package_id.map(|package| package.name.as_ref()).unwrap_or_default())),
+        Err(fsl_replay::spine::ValueInvariantsBatchFailure::TimedProjection(original)) => Err(
+            super::analyze::package_input_refusal(
+                fsl_eval::simulation::model::PendingPackageForm::TimedProjection(original),
+                package_id.map(|package| package.name.as_ref()).unwrap_or_default(),
+                route_ctx,
+            ),
+        ),
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::ModelInput(refusal)) => Err(
             super::settle::pending_form_cause(&refusal, "/items/selections"),
         ),
@@ -1179,17 +1186,16 @@ fn cancelled_cause(cause: filament_exact::CancelCause) -> RunCause {
 /// table (FR-940-AC-65): a denied native charge is its `i2.*` stage limit
 /// with the first unpaid charge, a cancel is the request's cancellation.
 #[implements("FR-255-AC-66")]
-fn funding_cause(failure: &fsl_package::BareFundingFailure) -> RunCause {
+fn funding_cause(
+    failure: &fsl_package::BareFundingFailure,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
+) -> RunCause {
     use filament_contract_model::CheckedReferenceTraversalError as Traversal;
     match failure {
-        Traversal::Budget(stop) => super::bare_stop(stop.clone()),
-        Traversal::Allocation { requested, .. } => RunCause::AnalyzePackage {
-            code: fsl_foundation::Code::ResourceExhausted,
-            cause: None,
-            pointer: None,
-            message: format!(
-                "resource_exhausted: type invariant table read allocation of {requested} bytes failed"
-            ),
+        Traversal::Budget(stop) => super::ctx_stop(route_ctx, stop.clone()),
+        Traversal::Allocation { requested } => RunCause::NativeConstruction {
+            requested: *requested,
+            location: None,
         },
     }
 }

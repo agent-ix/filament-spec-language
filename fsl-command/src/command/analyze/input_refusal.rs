@@ -9,7 +9,11 @@ use ix_trace_rs::implements;
 #[implements("FR-620-AC-21")]
 #[implements("FR-940-AC-83", "FR-254-AC-16", "FR-254-AC-17")]
 #[implements("FR-753-AC-11")]
-pub(in crate::command) fn package_run_cause(failure: PackageRunError, package: &str) -> RunCause {
+pub(in crate::command) fn package_run_cause(
+    failure: PackageRunError,
+    package: &str,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
+) -> RunCause {
     match failure {
         PackageRunError::ModelTestPreparation(error) => {
             crate::command::model_based_test::model_input_error(*error)
@@ -20,7 +24,7 @@ pub(in crate::command) fn package_run_cause(failure: PackageRunError, package: &
             locus: None,
             item: None,
         },
-        PackageRunError::Input(refusal) => package_input_refusal(refusal, package),
+        PackageRunError::Input(refusal) => package_input_refusal(refusal, package, route_ctx),
         PackageRunError::HybridOccurrenceCount(refusal) => RunCause::AnalyzePackage {
             code: fsl_foundation::Code::InvalidPackage,
             cause: Some("invalid-value".to_owned()),
@@ -85,42 +89,48 @@ pub(super) fn admitted_forms_do_not_cover(failure: &PackageRunError) -> bool {
 pub(in crate::command) fn package_input_refusal(
     refusal: fsl_eval::simulation::model::PendingPackageForm,
     package: &str,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> RunCause {
     use fsl_eval::simulation::model::PendingPackageForm;
     let message = refusal.to_string();
     match refusal {
         PendingPackageForm::PlanProjection(original) => {
-            use fsl_package::{BareProtocolPreparationError as Projection, PlanSynthesisReadFailure as Plan};
+            use fsl_package::{
+                BareProtocolPreparationError as Projection, PlanSynthesisReadFailure as Plan,
+            };
             match original {
                 Plan::Input(original) => preparation_cause(original),
-                Plan::Shape(fsl_semantics::check::PackagePlanAdmissionFailure::FieldProduct(original)) => {
-                    package_input_refusal(PendingPackageForm::Model(original), package)
-                }
+                Plan::Shape(fsl_semantics::check::PackagePlanAdmissionFailure::FieldProduct(
+                    original,
+                )) => package_input_refusal(PendingPackageForm::Model(original), package, route_ctx),
                 Plan::Shape(_) => RunCause::AnalyzePackage {
                     code: fsl_foundation::Code::InvalidModelBinding,
                     cause: Some("malformed-declaration".to_owned()),
                     pointer: Some("/request/synthesis/declaration".to_owned()),
                     message,
                 },
-                Plan::Projection(Projection::Identity(original)) => {
-                    preparation_cause(fsl_package::input_preparation::InputPreparationFailure::Codec(original))
-                }
+                Plan::Projection(Projection::Identity(original)) => preparation_cause(
+                    fsl_package::input_preparation::InputPreparationFailure::Codec(original),
+                ),
                 Plan::Projection(Projection::Selection(original)) => {
-                    package_input_refusal(PendingPackageForm::World(Box::new(original)), package)
+                    package_input_refusal(PendingPackageForm::World(Box::new(original)), package, route_ctx)
                 }
                 Plan::Projection(Projection::ForeignWorld) => {
-                    package_input_refusal(PendingPackageForm::InvalidBinding, package)
+                    package_input_refusal(PendingPackageForm::InvalidBinding, package, route_ctx)
                 }
                 Plan::Projection(Projection::Native(original)) => match *original {
                     fsl_foundation::budget::DiagnosticStop::Allocation { requested, .. } => {
-                        RunCause::NativeConstruction { requested, location: None }
+                        RunCause::NativeConstruction {
+                            requested,
+                            location: None,
+                        }
                     }
                     _ => RunCause::AnalyzePackage {
                         code: fsl_foundation::Code::RuntimeInvariant,
                         cause: Some("established-invariant-broken".to_owned()),
                         pointer: None,
                         message,
-                    }
+                    },
                 },
             }
         }
@@ -167,6 +177,9 @@ pub(in crate::command) fn package_input_refusal(
             let failure = match *failure {
                 fsl_package::BareSelectionFailure::NativeJoin(failure) => {
                     return native_join_cause(*failure);
+                }
+                fsl_package::BareSelectionFailure::Stopped(stop) => {
+                    return super::ctx_stop(route_ctx, stop);
                 }
                 failure => failure,
             };
@@ -216,13 +229,14 @@ pub(in crate::command) fn package_input_refusal(
                 message,
             }
         }
-        PendingPackageForm::Form { form, .. } => missing_model_identities(form)
-            .unwrap_or_else(|| RunCause::AnalyzeNotYetImplemented {
+        PendingPackageForm::Form { form, .. } => {
+            missing_model_identities(form).unwrap_or_else(|| RunCause::AnalyzeNotYetImplemented {
                 member: "package",
                 item: None,
                 detail: format!(": the {} form has no package form yet", form.name()),
                 locus: None,
-            }),
+            })
+        }
         PendingPackageForm::MultipleTimedPreconditions { node, count } => {
             RunCause::AnalyzeAmbiguousTimedPrecondition { node, count }
         }
@@ -279,9 +293,9 @@ pub(in crate::command) fn preparation_cause(
         ),
         None => match failure.stop() {
             Some(InputPreparationStop::Cancelled { cause, .. }) => {
-                return RunCause::SpineRun(Box::new(
-                    fsl_replay::spine::RunRefusal::Cancelled(*cause),
-                ));
+                return RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Cancelled(
+                    *cause,
+                )));
             }
             _ => failure.to_string(),
         },

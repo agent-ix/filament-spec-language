@@ -104,22 +104,34 @@ impl<'a> Provision<'a> {
             let mut held = self.held.borrow_mut();
             match held.as_mut() {
                 Some(lease) => {
-                    let total = lease.bytes().checked_add(bytes).ok_or_else(|| Fault::GraphStop {
-                        stop: Stop::Physical(PhysicalStop::Capacity {
-                            requested: Needed::from_size(u128::from(lease.bytes()) + u128::from(bytes)),
-                        }),
-                        locus: self.root(),
-                    })?;
+                    let total =
+                        lease
+                            .bytes()
+                            .checked_add(bytes)
+                            .ok_or_else(|| Fault::GraphStop {
+                                stop: Stop::Physical(PhysicalStop::Capacity {
+                                    requested: Needed::from_size(
+                                        u128::from(lease.bytes()) + u128::from(bytes),
+                                    ),
+                                }),
+                                locus: self.root(),
+                            })?;
                     lease.resize(total).map_err(|stop| Fault::GraphStop {
                         stop,
                         locus: self.root(),
                     })?;
                 }
                 None => {
-                    *held = Some(budget.storage.reserve(bytes).map_err(|stop| Fault::GraphStop {
-                        stop,
-                        locus: self.root(),
-                    })?);
+                    *held =
+                        Some(
+                            budget
+                                .storage
+                                .reserve(bytes)
+                                .map_err(|stop| Fault::GraphStop {
+                                    stop,
+                                    locus: self.root(),
+                                })?,
+                        );
                 }
             }
         }

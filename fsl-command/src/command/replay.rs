@@ -315,16 +315,15 @@ pub(super) fn run_bytes(
     ));
     match result {
         Ok(result) => {
-            let row =
-                replay_result_function_json(
-                    &result,
-                    Some(&mut output_owner),
-                    &super::output::wire_limits(),
-                )
-                .map_err(|error| RunCause::ReplayOutput {
-                    row_position: 0,
-                    error: Box::pin(error),
-                })?;
+            let row = replay_result_function_json(
+                &result,
+                Some(&mut output_owner),
+                &super::output::wire_limits(),
+            )
+            .map_err(|error| RunCause::ReplayOutput {
+                row_position: 0,
+                error: Box::pin(error),
+            })?;
             let row: Value = serde_json::from_str(&row).map_err(RunCause::Output)?;
             let outcome = fsl_replay::OutcomeDocument::from_replay_with_row(&result, row.clone());
             let published = RunResult {

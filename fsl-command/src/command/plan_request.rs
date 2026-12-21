@@ -336,13 +336,8 @@ fn exact_positive(value: &Value, ctx: &EvalContext<'_>) -> Result<Rational, Exac
         let Some(Value::String(text)) = object.get(name) else {
             return Ok(None);
         };
-        match Integer::parse_canonical(text, ctx.bounds(), ctx.builder()) {
-            Ok(value) => Ok(Some(value)),
-            Err(filament_exact::Stop::Semantic(filament_exact::SemanticStop::IntegerSpelling)) => {
-                Ok(None)
-            }
-            Err(stop) => Err(ExactPositiveError::Stopped(stop)),
-        }
+        crate::bounded::integer(text, ctx.bounds(), ctx.builder())
+            .map_err(ExactPositiveError::Stopped)
     };
     let closed = |names: &[&str]| object.keys().all(|key| names.contains(&key.as_str()));
     let rational = match object.get("type").and_then(Value::as_str) {
@@ -354,7 +349,7 @@ fn exact_positive(value: &Value, ctx: &EvalContext<'_>) -> Result<Rational, Exac
             if denominator.is_zero() || denominator.is_negative() {
                 return Err(invalid(PlanRequestCause::InvalidValue));
             }
-            Rational::from_parts(&numerator, &denominator, ctx.bounds(), ctx.builder())
+            crate::bounded::rational(&numerator, &denominator, ctx.bounds(), ctx.builder())
                 .map_err(ExactPositiveError::Stopped)?
         }
         Some("decimal") if closed(&["type", "coefficient", "scale"]) => {
@@ -366,7 +361,7 @@ fn exact_positive(value: &Value, ctx: &EvalContext<'_>) -> Result<Rational, Exac
                 .ok_or_else(|| invalid(PlanRequestCause::InvalidValue))?;
             let denominator = Integer::power_of_ten(scale, ctx.bounds(), ctx.builder())
                 .map_err(ExactPositiveError::Stopped)?;
-            Rational::from_parts(&coefficient, &denominator, ctx.bounds(), ctx.builder())
+            crate::bounded::rational(&coefficient, &denominator, ctx.bounds(), ctx.builder())
                 .map_err(ExactPositiveError::Stopped)?
         }
         _ => return Err(invalid(PlanRequestCause::WrongValueKind)),
@@ -381,18 +376,11 @@ pub(super) fn rational(
     value: &Rational,
     ctx: &EvalContext<'_>,
 ) -> Result<Value, filament_exact::Stop> {
-    let text = |integer: &Integer| {
-        fsl_foundation::scalar_wire::integer_text(
-            integer,
-            ctx.bounds().limits().text_input_bytes,
-            ctx.bounds(),
-            ctx.builder(),
-        )
-    };
-    Ok(
-        json!({"type": "rational", "numerator": text(value.numerator())?,
-        "denominator": text(value.denominator())?}),
-    )
+    let numerator = crate::bounded::integer_text(value.numerator(), ctx.bounds(), ctx.builder())?;
+    let denominator =
+        crate::bounded::integer_text(value.denominator(), ctx.bounds(), ctx.builder())?;
+    Ok(json!({"type": "rational", "numerator": numerator.as_str(),
+        "denominator": denominator.as_str()}))
 }
 
 /// One plan step as the outcome writes it.
