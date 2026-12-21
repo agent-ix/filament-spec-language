@@ -76,9 +76,6 @@ struct HybridPlanContext<'r> {
     package: &'r CheckedPackage,
     checked: &'r CheckedSynthesis,
     engines: &'r fsl_analyze::analyze::Engines,
-    cancel: &'r Cancel,
-    /// The value limits the hybrid plan evaluates under.
-    value: filament_exact::ValueLimits,
     wire: &'r fsl_package_base::wire_id::WireGraph,
     synthesis_node: &'r filament_exact::NodeKey,
 }
@@ -222,10 +219,6 @@ pub(super) fn run(
             })?,
         };
         let mut output_owner = super::package_run::output_owner(output_bytes);
-        let value = overrides.accounting_over(value_limits(
-            &request,
-            super::call_accounting(&super::wire::Accounting::default()),
-        ));
         return run_hybrid_plan(
             HybridPlanContext {
                 package_name,
@@ -233,8 +226,6 @@ pub(super) fn run(
                 package,
                 checked,
                 engines,
-                cancel,
-                value,
                 wire,
                 synthesis_node,
             },
@@ -772,6 +763,7 @@ fn run_hybrid_plan(
     request: &PlanRequest,
     deadline: &RouteDeadline<'_>,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    ctx: &mut EvalContext<'_>,
 ) -> super::Result<(u8, Json)> {
     let HybridPlanContext {
         package_name,
@@ -779,8 +771,6 @@ fn run_hybrid_plan(
         package,
         checked,
         engines,
-        cancel,
-        value,
         wire,
         synthesis_node,
     } = context;
@@ -800,16 +790,12 @@ fn run_hybrid_plan(
         )));
     };
     let deadline_ms = Some(u64::try_from(deadline.remaining().as_millis()).unwrap_or(u64::MAX));
-    // The hybrid plan is its own route root over the run's cancellation
-    // handle, which the route deadline trips.
-    let bounds = fsl_replay_spine::route::route_bounds(value, cancel);
-    let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let execution = fsl_analyze::hybrid_plan_adapter::execute_hybrid_plan(
         fsl_analyze::hybrid_plan_adapter::ExecuteHybridPlanRequest {
             package,
             checked,
             engines,
-            exec: &ctx,
+            exec: ctx,
             wire,
             synthesis_node,
             grid,
