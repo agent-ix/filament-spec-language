@@ -53,7 +53,11 @@ fn item(world: &World, claim: &str, max_witnesses: u32) -> Value {
     )
     .remove(0)
     .expect("the item settles a record");
-    OutcomeItem::wire_from_terminal_using(&record, &mut output_admission)
+    OutcomeItem::wire_from_terminal_using(
+        &record,
+        &mut output_admission,
+        &fsl_foundation::identity_text::WireLimits::new(fixture_bounds(), fixture_storage()),
+    )
         .expect("the item serializes")
 }
 
@@ -87,7 +91,11 @@ fn timed_item(world: &crate::timed_world::World, claim_name: &str, max_witnesses
     )
     .remove(0)
     .expect("the item settles a record");
-    OutcomeItem::wire_from_terminal_using(&record, &mut output_admission)
+    OutcomeItem::wire_from_terminal_using(
+        &record,
+        &mut output_admission,
+        &fsl_foundation::identity_text::WireLimits::new(fixture_bounds(), fixture_storage()),
+    )
         .expect("the item serializes")
 }
 

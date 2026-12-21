@@ -27,7 +27,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use filament_exact::Cancel;
+use filament_exact::{Bounds, Cancel, StorageBudget};
 use filament_semantic_value::catalog::Category;
 use fsl_cst::ParserContext;
 use fsl_foundation::{Code, SourceIdentity};
@@ -270,9 +270,11 @@ impl Input {
         &self,
         inputs: &ModelPackageInput,
         parser: &ParserContext,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<CheckedUnit, FrontEndFailure> {
-        let cancel = Cancel::new();
-        let mut limits = SpineLimits::default();
+        let cancel = bounds.cancel();
+        let limits = SpineLimits::default();
         let identity = SourceIdentity::new("fsl-bench", "protocol-source");
         let parsed = parse_with_context(
             &ParseRequest {
@@ -285,7 +287,7 @@ impl Input {
             parser,
         )?
         .into_value();
-        let models = select(&parsed, inputs, limits.model, &cancel)?.into_value();
+        let models = select(&parsed, inputs, limits.model, bounds, storage)?.into_value();
         Ok(check(
             &parsed,
             fsl_replay::spine::UnitCheckOptions::new(
@@ -293,7 +295,8 @@ impl Input {
                 &models,
                 &DependencyInput::default(),
                 limits,
-                &cancel,
+                bounds,
+                storage,
             ),
         )?
         .into_value())
@@ -301,9 +304,15 @@ impl Input {
 
     fn exercise(&self, parser: &ParserContext) {
         let document = model();
-        let inputs =
-            fsl_model_intake::package_input([document.as_slice()]).expect("the fixed model reads");
-        match self.check(&inputs, parser) {
+        let bounds = crate::route::bounds(crate::world::AMPLE);
+        let storage = crate::route::builder();
+        let inputs = fsl_model_intake::package_input(
+            [document.as_slice()],
+            &bounds,
+            &storage,
+        )
+        .expect("the fixed model reads");
+        match self.check(&inputs, parser, &bounds, &storage) {
             Ok(checked) => {
                 let refusals = checked
                     .package()

@@ -21,7 +21,7 @@ use serde_json::{json, Value};
 
 use super::{ConsumerType, InputFile, InputKind, Operation, Vector};
 
-/// The output stage's own bound on the nodes it projects into one result.
+/// The output stage's own bound on projected nodes in one result.
 pub(super) const OUTPUT_PROJECTED_NODES: u64 = 1_000_000;
 
 mod composition_analysis;
@@ -1321,22 +1321,20 @@ fn run(
             refusal => Err(Box::new(refusal)),
         },
     };
-    let output_storage = filament_exact::StorageBudget::new(
-        filament_exact::StorageClass::Builder,
-        fsl_package_base::internal::emit_limit_values(&limits.spine.package.emit()).0,
-    );
-    let wire_limits = fsl_foundation::identity_text::WireLimits::new(&bounds, &output_storage);
+    let wire_limits = fsl_foundation::identity_text::WireLimits::new(exec.bounds(), exec.builder());
     let document = match OutcomeDocument::from_run(
         &mut result,
         Some((&mut output_owner, &wire_limits)),
     ) {
         Ok(document) => document,
-        Err(fsl_replay::CauseCodecError::Stopped(stop))
-        | Err(fsl_replay::CauseCodecError::ProofBasisIdentityCopy(stop))
-        | Err(fsl_replay::CauseCodecError::IdentityComparison(stop))
-        | Err(fsl_replay::CauseCodecError::ValueWire(
-            fsl_foundation::value_wire::ValueWireError::Stopped(stop),
-        )) => return Err(kernel_stop_failure(&exec, stop)),
+        Err(
+            fsl_replay::CauseCodecError::Stopped(stop)
+            | fsl_replay::CauseCodecError::ProofBasisIdentityCopy(stop)
+            | fsl_replay::CauseCodecError::IdentityComparison(stop)
+            | fsl_replay::CauseCodecError::ValueWire(
+                fsl_foundation::value_wire::ValueWireError::Stopped(stop),
+            ),
+        ) => return Err(kernel_stop_failure(&exec, stop)),
         Err(error) => OutcomeDocument::new(
             fsl_replay::Operation::Execute,
             None,

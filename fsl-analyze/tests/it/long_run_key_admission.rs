@@ -18,6 +18,7 @@ use fsl_eval::simulation::model::{ModelKeyError, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::stop_record::StopCause;
 use fsl_foundation::{BackendId, RequestIndex, Setting};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use fsl_replay::{
     IncompleteCause, ModelCheckLimit, OutcomeItem, ProbabilityDocumentError,
     TerminalRecord,
@@ -133,7 +134,12 @@ fn identity_bytes_keep_their_actual_setting_and_wire_limit() {
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
     let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-    let wire = OutcomeItem::wire_from_terminal_using(&record, &mut output_owner).unwrap();
+    let wire = OutcomeItem::wire_from_terminal_using(
+        &record,
+        &mut output_owner,
+        &fsl_foundation::identity_text::WireLimits::new(fixture_bounds(), fixture_storage()),
+    )
+    .unwrap();
     assert_eq!(
         wire["cause"],
         serde_json::json!({"kind":"limit-reached","limit":"input_bytes","setting":"identity.input_bytes","value":0})

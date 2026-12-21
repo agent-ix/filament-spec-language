@@ -3,6 +3,7 @@
 
 use super::*;
 use std::collections::BTreeMap;
+use fsl_foundation::identity_text::WireLimits;
 use filament_checked::model::capability::Capability;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::{AbstractionKey, ValueView};
@@ -25,10 +26,17 @@ struct Fixture {
 }
 
 fn checked(source: &str, model: Option<&[u8]>) -> spine::CheckedUnit {
-    let packages = fsl_model_intake::package_input(model).unwrap();
     let identity = fsl_foundation::SourceIdentity::new("agent-ix", "unit.native");
     let limits = CallerLimits::default();
     let cancel = Cancel::new();
+    let bounds = fsl_replay_spine::route::route_bounds(limits.value, &cancel);
+    let exec = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let packages = fsl_model_intake::package_input(
+        model.into_iter(),
+        &bounds,
+        exec.builder(),
+    )
+    .unwrap();
     let parsed = spine::parse(
         &spine::ParseRequest {
             source: &identity,
@@ -40,7 +48,13 @@ fn checked(source: &str, model: Option<&[u8]>) -> spine::CheckedUnit {
     )
     .unwrap()
     .into_value();
-    let models = spine::select(&parsed, &packages, limits.spine.model, &cancel)
+    let models = spine::select(
+        &parsed,
+        &packages,
+        limits.spine.model,
+        &bounds,
+        exec.builder(),
+    )
         .unwrap()
         .into_value();
     spine::check(
@@ -50,7 +64,8 @@ fn checked(source: &str, model: Option<&[u8]>) -> spine::CheckedUnit {
             &models,
             &spine::DependencyInput::default(),
             limits.spine,
-            &cancel,
+            &bounds,
+            exec.builder(),
         ),
     )
     .unwrap()
@@ -78,10 +93,15 @@ fn validity(package: &fsl_package::CheckedPackage, owner: &str) -> OccurrenceKey
 }
 
 fn occurrence(item: &OccurrenceKey) -> Value {
-    serde_json::to_value(OccurrenceWire::of(item)).unwrap()
+    let limits = CallerLimits::default();
+    let cancel = Cancel::new();
+    let bounds = fsl_replay_spine::route::route_bounds(limits.value, &cancel);
+    let exec = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let wire = WireLimits::new(&bounds, exec.builder());
+    serde_json::to_value(OccurrenceWire::of(item, &wire)).unwrap()
 }
 
-fn expected_view(view: &ValueView) -> Value {
+fn expected_view(view: &ValueView, wire: &WireLimits<'_>) -> Value {
     let members: BTreeMap<_, _> = view
         .members
         .iter()
@@ -90,13 +110,13 @@ fn expected_view(view: &ValueView) -> Value {
                 name,
                 json!({
                     "rust_name": member.rust_name.as_str(),
-                    "view": expected_view(&member.view),
+                    "view": expected_view(&member.view, wire),
                 }),
             )
         })
         .collect();
     json!({
-        "value_type": fsl_foundation::identity_text::node_text(&view.type_node).unwrap(),
+        "value_type": fsl_foundation::identity_text::node_text(&view.type_node, wire).unwrap(),
         "members": members,
     })
 }
@@ -141,9 +161,21 @@ impl Fixture {
             },
         ];
         std::fs::write(directory.path().join("unit.native"), source).unwrap();
+        let value_limits = CallerLimits::default();
+        let cancel = Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(value_limits.value, &cancel);
+        let exec =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+        let wire = WireLimits::new(&bounds, exec.builder());
         std::fs::write(
             directory.path().join("items.json"),
-            serde_json::to_vec(&items.iter().map(OccurrenceWire::of).collect::<Vec<_>>()).unwrap(),
+            serde_json::to_vec(
+                &items
+                    .iter()
+                    .map(|item| OccurrenceWire::of(item, &wire).unwrap())
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap(),
         )
         .unwrap();
         if let Some(model) = model {

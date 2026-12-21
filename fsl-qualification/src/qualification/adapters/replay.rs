@@ -98,7 +98,9 @@ pub(super) fn execute(
         error => Failure::decode("", format!("model package intake: {error:?}")),
     })?;
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_package_base::internal::output_admission_limits(&limits.spine.package.emit()),
+        fsl_foundation::budget::OutputAdmissionLimits {
+            projected_nodes: super::OUTPUT_PROJECTED_NODES,
+        },
     );
     let replay_request = fsl_replay::decode_replay_request(request, limits.replay);
     let output_value_limits = replay_request
@@ -106,17 +108,12 @@ pub(super) fn execute(
         .map(|request| request.value_limits())
         .unwrap_or(limits.value);
     let output_bounds = fsl_replay_spine::route::route_bounds(output_value_limits, cancel);
-    let output_storage = filament_exact::StorageBudget::new(
-        filament_exact::StorageClass::Workspace,
-        limits.spine.package.emit().use_location_storage,
-    );
     let result = replay_bounded(
         replay_request,
         &packages,
         limits.replay,
         &output_bounds,
         &mut output_owner,
-        &output_storage,
     );
     let output_exec =
         fsl_replay_spine::route::route_ctx(&output_bounds, filament_eval::StorageLimits::default());
@@ -212,17 +209,17 @@ fn replay_bounded(
     limits: fsl_replay::ReplayLimits,
     bounds: &filament_exact::Bounds,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
-    storage: &filament_exact::StorageBudget,
 ) -> Result<fsl_replay::ReplayResult, ReplayRefusal> {
     let mut exec =
         fsl_replay_spine::route::route_ctx(bounds, filament_eval::StorageLimits::default());
+    let storage = exec.builder().clone();
     fsl_replay::replay(fsl_replay::ReplayJob::new(
         request,
         packages,
         limits,
         &mut exec,
         output_owner,
-        storage,
+        &storage,
     ))
 }
 

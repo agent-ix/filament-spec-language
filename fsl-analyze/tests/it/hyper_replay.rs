@@ -34,8 +34,7 @@ use crate::hyper_world::{
 
 fn fixture_output_admission() -> fsl_foundation::budget::OutputAdmission {
     fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-        output_bytes: 16_777_216,
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
     })
 }
 

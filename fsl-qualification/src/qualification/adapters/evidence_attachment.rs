@@ -14,7 +14,7 @@ use fsl_foundation::{
     wire_format::WireFormat,
     RequestIndex,
 };
-use filament_exact::{StorageBudget, StorageClass, StorageLease};
+use filament_exact::StorageLease;
 use fsl_route::{routing::RouteDisposition, CandidateOutcome};
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
@@ -67,11 +67,6 @@ pub(super) fn execute(
     let mut output = OutputAdmission::new(OutputAdmissionLimits {
         projected_nodes: super::OUTPUT_PROJECTED_NODES,
     });
-    let output_storage = StorageBudget::new(
-        StorageClass::Builder,
-        fsl_package_base::internal::emit_limit_values(&limits.spine.package.emit()).0,
-    );
-    let mut output_leases = Vec::new();
     command::with_analyze_execution(
         &path.path().join(&request.path),
         RunLimits::default(),
@@ -107,12 +102,15 @@ pub(super) fn execute(
             match checked {
                 Ok(value) => {
                     let (claims, bytes) = value.into_parts();
+                    let storage = exec
+                        .builder()
+                        .reserve(0)
+                        .map_err(|stop| super::kernel_stop_failure(&exec, stop))?;
                     let actual = Comparison {
                         output: &mut output,
                         exec: &exec,
-                        storage: &output_storage,
-                        leases: &mut output_leases,
                         path: &file.path,
+                        storage,
                     }
                     .claims(claims)?;
                     Ok(Execution {
@@ -144,9 +142,8 @@ pub(super) fn execute(
 struct Comparison<'a, 'b> {
     output: &'a mut OutputAdmission,
     exec: &'a fsl_eval::context::EvalContext<'b>,
-    storage: &'a StorageBudget,
-    leases: &'a mut Vec<StorageLease>,
     path: &'a str,
+    storage: filament_exact::StorageLease,
 }
 
 impl Comparison<'_, '_> {
@@ -161,28 +158,39 @@ impl Comparison<'_, '_> {
         }
     }
 
-    fn admit(&mut self, nodes: u64, storage: usize) -> Result<(), Failure> {
+    fn admit(&mut self, projected_nodes: usize) -> Result<(), Failure> {
         self.exec
             .bounds()
             .poll()
             .map_err(|stop| super::kernel_stop_failure(self.exec, stop))?;
+        let projected_nodes = u64::try_from(projected_nodes)
+            .map_err(|error| Failure::decode(self.path, error))?;
         self.output
-            .admit_projected_nodes(nodes)
-            .map_err(|error| self.denied(error))?;
-        let storage = u64::try_from(storage).map_err(|error| Failure::decode(self.path, error))?;
-        let lease = self
+            .admit_projected_nodes(projected_nodes)
+            .map_err(|error| self.denied(error))
+    }
+
+    fn reserve_storage(&mut self, bytes: usize) -> Result<(), Failure> {
+        let total = self
             .storage
-            .reserve(storage)
+            .bytes()
+            .checked_add(filament_exact::length_amount(bytes))
+            .ok_or_else(|| Failure::decode(self.path, "attachment comparison storage size"))?;
+        self.storage
+            .resize(total)
             .map_err(|stop| super::kernel_stop_failure(self.exec, stop))?;
-        self.leases.push(lease);
         Ok(())
     }
 
     fn array(&mut self, entries: usize) -> Result<Vec<Value>, Failure> {
+        let projected_nodes = entries
+            .checked_add(1)
+            .ok_or_else(|| Failure::decode(self.path, "attachment comparison array size"))?;
         let bytes = entries
             .checked_mul(std::mem::size_of::<Value>())
             .ok_or_else(|| Failure::decode(self.path, "attachment comparison array size"))?;
-        self.admit(1, bytes)?;
+        self.admit(projected_nodes)?;
+        self.reserve_storage(bytes)?;
         let mut output = Vec::new();
         output
             .try_reserve_exact(entries)
@@ -191,7 +199,8 @@ impl Comparison<'_, '_> {
     }
 
     fn text(&mut self, value: &'static str) -> Result<Value, Failure> {
-        self.admit(1, value.len())?;
+        self.admit(1)?;
+        self.reserve_storage(value.len())?;
         Ok(Value::String(value.to_owned()))
     }
 
@@ -199,10 +208,14 @@ impl Comparison<'_, '_> {
         &mut self,
         fields: [(&'static str, Value); N],
     ) -> Result<Value, Failure> {
-        // Each closed object has at most four entries. Charge its field
-        // slots and key text before constructing the comparison view.
-        let keys = fields.iter().map(|(name, _)| name.len()).sum::<usize>();
-        self.admit(1, N * std::mem::size_of::<(String, Value)>() + keys)?;
+        self.admit(N + 1)?;
+        let bytes = fields
+            .iter()
+            .try_fold(N * std::mem::size_of::<(String, Value)>(), |bytes, (key, _)| {
+                bytes.checked_add(key.len())
+            })
+            .ok_or_else(|| Failure::decode(self.path, "attachment comparison object size"))?;
+        self.reserve_storage(bytes)?;
         Ok(Value::Object(Map::from_iter(
             fields.map(|(key, value)| (key.to_owned(), value)),
         )))
@@ -253,6 +266,7 @@ impl Comparison<'_, '_> {
         }
         let format = self.text("evidence-attachment-result/1")?;
         let document = self.object([("claims", Value::Array(entries)), ("format", format)])?;
+        self.admit(0)?;
         Ok(fsl_foundation::unique_json::Deep::new(document))
     }
 }
@@ -374,8 +388,10 @@ mod tests {
             *accepted.actual,
             serde_json::from_slice::<Value>(wire).unwrap()
         );
+        let product_limits = fsl_replay::CallerLimits::from_operands(Vec::<String>::new())
+            .expect("empty fixture operands retain published defaults");
         let product_bounds = fsl_replay_spine::route::route_bounds(
-            supplied.value,
+            product_limits.value,
             &fsl_replay::Cancel::new(),
         );
         let product_storage = StorageBudget::new(StorageClass::Builder, 1 << 20);

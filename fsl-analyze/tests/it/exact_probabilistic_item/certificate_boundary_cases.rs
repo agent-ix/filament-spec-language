@@ -82,9 +82,6 @@ fn changing_the_one_loss_value_rejects_at_the_first_failed_bellman_state() {
     let CertificateLocus::ProbabilityProductState(actual) = at.as_locus() else {
         panic!("the rejection must identify a probability product state");
     };
-    output_admission
-        .admit_work(u64::try_from(actual.as_bytes().len()).expect("key length fits u64"))
-        .expect("the request output allowance funds the key comparison");
     assert_eq!(actual.as_bytes(), expected.as_bytes());
     assert!(record.exact_probabilistic.is_none());
     assert!(record.probabilistic_counterexample.is_none());

@@ -1681,8 +1681,7 @@ fn a_later_instance_violated_earlier_does_not_displace_the_first() {
     let limits = ModelCheckLimits::default();
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-            output_bytes: 16_777_216,
+            projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         },
     );
     let cancel = Cancel::new();
