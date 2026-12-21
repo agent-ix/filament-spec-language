@@ -100,7 +100,7 @@ pub(super) fn execute(
     work: Work,
     cancel: &filament_exact::Cancel,
 ) -> Result<RunResult> {
-    let bounds = super::route_bounds(work.limits.value, cancel);
+    let bounds = fsl_replay_spine::route::route_bounds(work.limits.value, cancel);
     let route =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let model = PackageModelInput::of_item_inputs_cancellable(
@@ -289,7 +289,7 @@ pub(super) fn execute(
     };
     // The model test is its own route root: the request's value limits over
     // the caller's cancellation handle, which carries the route deadline.
-    let bounds = super::route_bounds(work.limits.value, cancel);
+    let bounds = fsl_replay_spine::route::route_bounds(work.limits.value, cancel);
     let mut ctx =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     model
