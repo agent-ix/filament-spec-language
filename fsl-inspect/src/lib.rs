@@ -359,11 +359,25 @@ fn take_occurrence<'a>(
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
 ) -> Result<Option<OccurrenceView<'a>>, InspectFailure<InspectCause>> {
-    let key_text = key.render(bounds, storage)?;
+    let node_text = fsl_foundation::node_wire::node_key_to_text(key.node(), bounds, storage)?;
+    let key_text = alloc::format!(
+        "({}, {}, {})",
+        node_text.as_str(),
+        key.origin().role().as_str(),
+        key.origin().ordinal(),
+    );
     let kept = budget.admit(cancel, || OmittedEntry::named("occurrence", key_text))?;
     let mut kept_regions = 0;
     for region in regions {
-        let omitted = OmittedEntry::region(key, region, bounds, storage)?;
+        let omitted = OmittedEntry::region(
+            alloc::format!(
+                "({}, {}, {})",
+                node_text.as_str(),
+                key.origin().role().as_str(),
+                key.origin().ordinal(),
+            ),
+            region,
+        );
         let admitted = budget.admit(cancel, || omitted)?;
         if kept && admitted {
             kept_regions += 1;
