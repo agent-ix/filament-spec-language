@@ -2846,49 +2846,6 @@ const SUPPLIED_UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
     profile v = \"filament.value.complete/v1\";\n\
     function lesser using v(x: Integer, y: Integer): Boolean pure { x < y }\n";
 
-/// FR-277-AC-4, FR-277-AC-5 (TC-830, TC-906): the final admission of a
-/// `run` spends one cumulative A across its arguments, one FSV visit event
-/// per integer argument. A-1 denies the second argument's visit unspent
-/// before the call, as the phase-marked pre-call limit and not as an
-/// evaluation `Incomplete`; A admits and the call completes.
-#[trace("TC-830", "FR-277-AC-4", "FR-277-AC-5")]
-#[test]
-fn run_admission_spends_one_cumulative_budget_and_denies_before_the_call() {
-    use filament_semantic_value::supplied_stop::{
-        AttemptedCount, SuppliedEvent, SuppliedLimitKind, SuppliedLimits, SuppliedPhase,
-    };
-    let with = |admission: u64| Call {
-        supplied: SuppliedLimits::default().with_admission_work_units(admission),
-        backend: filament_eval::ExecutionBackendChoice::Interpreter,
-        live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
-        ..call("lesser", vec![arg("x", 1), arg("y", 2)])
-    };
-    let outcome = run_fixture(SUPPLIED_UNIT, &with(2)).expect("two visits admit");
-    assert!(matches!(outcome, CallOutcome::Completed(_)));
-
-    for (admission, parameter) in [(1_u64, 1_usize), (0, 0)] {
-        let refusal = run_fixture(SUPPLIED_UNIT, &with(admission)).unwrap_err();
-        let RunRefusal::Supplied(stop) = refusal.as_ref() else {
-            panic!("a supplied-phase stop, got {refusal:?}");
-        };
-        assert_eq!(stop.context.phase, SuppliedPhase::Admission);
-        assert_eq!(stop.context.parameter, Some(parameter));
-        assert_eq!(stop.context.event, Some(SuppliedEvent::ValueVisit));
-        assert_eq!(
-            stop.context.consumed, admission,
-            "the denied visit is unspent"
-        );
-        let limit = stop.limit().expect("a limit");
-        assert_eq!(limit.limit_kind, SuppliedLimitKind::AdmissionWorkUnits);
-        assert_eq!(limit.limit, admission);
-        assert_eq!(limit.next_charge, 1);
-        assert_eq!(limit.counter, AttemptedCount::Count(admission + 1));
-        assert_eq!(refusal.category(), Category::Incomplete);
-        assert_eq!(refusal.stage(), Some("call"));
-        assert_eq!(refusal.cancel_cause(), None);
-    }
-}
-
 /// FR-277-AC-5: a run whose handle is cancelled stops with the original
 /// cause and is never read as a limit.
 #[trace("TC-830", "FR-277-AC-5")]

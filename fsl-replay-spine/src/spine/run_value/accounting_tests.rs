@@ -10,7 +10,7 @@ use super::fixture::fixture;
 /// Review FND-002: a genuine catalog obeys the caller rather than a hidden64.
 #[test]
 fn review_fix_codec_depth_policy_has_no_implicit_ceiling() {
-    let fixture = fixture(None);
+    let fixture = fixture();
     let models = fixture._compiled.models.selected_models();
     let bounds = crate::route::test_bounds();
     let storage = StorageBudget::new(StorageClass::Builder, crate::route::DEFAULT_BUILDER_BYTES);
