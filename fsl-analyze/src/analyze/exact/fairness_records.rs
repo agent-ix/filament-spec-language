@@ -361,7 +361,7 @@ impl Charges<'_, '_> {
     }
 }
 
-impl NodeIdentitySink for Charges<'_> {
+impl NodeIdentitySink for Charges<'_, '_> {
     type Error = ProbabilityDocumentError;
     fn visit(&mut self) -> Result<(), Self::Error> {
         self.poll()

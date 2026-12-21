@@ -207,7 +207,7 @@ fn time_lock(
             limits: search_limits,
             reductions: &Reductions::default(),
         },
-        exec,
+        &mut exec.ctx_mut(),
     );
     if let Ok(ZoneCheckOutcome::Stopped { cause, .. }) = &outcome {
         observe(&search_limits, timed.max_clocks().get(), Some(*cause));
