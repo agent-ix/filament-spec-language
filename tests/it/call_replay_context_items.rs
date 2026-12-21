@@ -12,7 +12,7 @@ use fsl_foundation::{BackendId, SourceIdentity};
 use fsl_replay::{
     run_with_replay_context, Call, CallArgument, CallerLimits, CanonicalAssignment,
     DependencyInput, InconclusiveCause, Integer, InvocationDocumentRef, ObjectEnvironment,
-    ReplayLimits, TerminalValue, Value, WitnessValue,
+    ReplayLimits, ReplayRefusal, TerminalValue, Value, WitnessValue,
 };
 use fsl_replay_base::test_support::prelude::*;
 use fsl_route::request::items_from_requirements;
@@ -30,7 +30,7 @@ const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
 /// `inconclusive` with `replay-parity` (`x + 1` completes at `x = 9`).
 #[trace("TC-1173", "FR-404-AC-2", "FR-071-AC-33")]
 #[test]
-fn a_members_item_bounds_build_a_request_that_replays() {
+fn a_members_item_bounds_build_a_request_that_replays() -> Result<(), ReplayRefusal> {
     let fixture = FixtureContext::new();
     let exec = fixture.exec();
     let invocation = invocation_ref("q-call");
@@ -151,7 +151,7 @@ fn a_members_item_bounds_build_a_request_that_replays() {
         member.request_index(),
         plugin.clone(),
         ReplayLimits::default(),
-    );
+    )?;
     assert!(
         matches!(
             record.value(),
@@ -160,6 +160,7 @@ fn a_members_item_bounds_build_a_request_that_replays() {
         "member replay settles its actual outcome: {record:?}"
     );
     assert_eq!(record.backend(), Some(&plugin));
+    Ok(())
 }
 
 fn invocation_ref(identity: &str) -> InvocationDocumentRef {

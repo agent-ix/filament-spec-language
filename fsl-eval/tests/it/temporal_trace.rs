@@ -433,11 +433,6 @@ fn run_over(
     evaluate(&fixture.clause, trace, letters, &mut ctx).expect("the trace is readable")
 }
 
-/// Bounds whose deadline has passed before any work.
-fn past_deadline() -> filament_exact::Bounds {
-    crate::support::route::cancelled(CancelCause::Deadline)
-}
-
 /// Bounds nothing has cancelled, and their handle.
 fn live_bounds() -> (filament_exact::Bounds, filament_exact::Cancel) {
     let cancel = filament_exact::Cancel::new();
@@ -879,18 +874,22 @@ fn positions_decode_from_decimal_ascii_and_refuse_everything_else() {
     assert_eq!(TemporalPosition::new(0).descriptor(), "0");
 }
 
-/// FR-327-AC-4: `eventually[0,2] holds(c.level = 2)` `on origin` stopped by
-/// its deadline returns no truth value; the same request completes under a
-/// live handle, reading positions 0, 1 and 2.
+/// FR-327-AC-4: `eventually[0,2] holds(c.level = 2)` `on origin` stops when
+/// its deadline passes before the decisive observation. The same request
+/// completes under a live handle, reading positions 0, 1 and 2.
 #[trace("TC-837", "FR-327-AC-4")]
 #[test]
-fn a_visit_bound_below_the_visits_returns_no_truth_value() {
+fn a_deadline_during_a_finite_trace_returns_no_truth_value() {
     let fx = counter(EVENT, "eventually[0,2] holds(c.level = 2)");
-    let (short, _) = run(&fx, finite(3), counters(&[0, 1, 2]), Some(&past_deadline()));
+    let (bounds, cancel) = live_bounds();
+    let mut letters = Letters::new(&fx, counters(&[0, 1, 2]));
+    letters.cancel_at_read = Some((1, cancel));
+    let short = run_over(&fx, finite(3), &mut letters, Some(&bounds));
     let TemporalOutcome::Incomplete(incomplete) = short else {
-        panic!("a passed deadline stops the run: {short:?}");
+        panic!("the deadline stops the run before its decisive observation: {short:?}");
     };
     assert_eq!(incomplete.cause, StopCause::Deadline);
+    assert_eq!(letters.reads, [0, 1]);
     assert_eq!(
         TemporalOutcome::Incomplete(incomplete).category(),
         Category::Incomplete

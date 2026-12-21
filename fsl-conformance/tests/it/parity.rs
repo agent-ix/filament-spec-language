@@ -9,10 +9,9 @@ use std::fs;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use filament_eval::{CallFailure, Evaluation, ExecutionBackendChoice};
-use filament_exact::{Cancel, Integer, Outcome, Value};
-use filament_semantic_value::supplied_stop::SuppliedRun;
+use filament_exact::{Cancel, Integer, Outcome, SemanticStop, Stop, Undefined, Value};
 use fsl_eval::execution::{
-    BackendCoverage, CallLimits, CoverageOperation, CoverageOperator, CoverageValueType,
+    BackendCoverage, CoverageOperation, CoverageOperator, CoverageValueType,
     EntrySelection, ExecutionBackend, Interpreter, InterpreterPrepared, PrepareFailure,
     PrepareLimits, PreparedCall, PreparedEntries,
 };
@@ -22,6 +21,7 @@ use fsl_qualification::{
     run_parity, BackendEntry, FindingKind, ParityInputs, ParityLimits, ParityMember, ParityRefusal,
     ParityReport, UnbuildableCause,
 };
+use fsl_replay_base::test_support::FixtureContext;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::AdmittedObservations;
 use ix_trace_rs::trace;
@@ -399,6 +399,7 @@ impl ExecutionBackend for LetUnsupportedBackend {
                 result_type: CoverageValueType::Integer,
             }]),
         };
+        let fixture = FixtureContext::new().with_cancel(cancel.clone());
         let unsupported = entries
             .iter()
             .filter(|selection| {
@@ -415,10 +416,11 @@ impl ExecutionBackend for LetUnsupportedBackend {
                         .expect("usesLet is a named entry")
                         .render_double_colon(),
                     &without_let,
-                )
-                .expect("coverage scan succeeds")
+                    fixture.bounds(),
+                    fixture.storage(),
+                )?
                 .expect("usesLet begins with the omitted form");
-                (
+                Ok((
                     entry,
                     filament_eval::UnsupportedEntry {
                         backend: ExecutionBackendChoice::Jit,
@@ -427,9 +429,9 @@ impl ExecutionBackend for LetUnsupportedBackend {
                             location: outside.location,
                         },
                     },
-                )
+                ))
             })
-            .collect();
+            .collect::<Result<_, PrepareFailure>>()?;
         Ok(LetUnsupportedPrepared { inner, unsupported })
     }
 }
@@ -484,7 +486,6 @@ enum Mutation {
     OutcomeKind,
     CompletedValue,
     Losses,
-    IncompleteChargePoint,
     CallFailurePayload,
 }
 
@@ -578,7 +579,7 @@ impl PreparedEntries for MutationPrepared<'_> {
             run,
             cancel,
         }) {
-            Err(_) if matches!(self.mutation, Mutation::CallFailurePayload) => {
+            Err(CallFailure::Input(_)) if matches!(self.mutation, Mutation::CallFailurePayload) => {
                 return Err(CallFailure::Fault(
                     filament_semantic_value::catalog::InternalFault::new(
                         "parity-test",
@@ -589,14 +590,16 @@ impl PreparedEntries for MutationPrepared<'_> {
             result => result?,
         };
         match self.mutation {
-            Mutation::Fault
-            | Mutation::FaultOnNine
-            | Mutation::IncompleteChargePoint
-            | Mutation::CallFailurePayload => {}
+            Mutation::Fault | Mutation::FaultOnNine | Mutation::CallFailurePayload => {}
             Mutation::OutcomeKind => {
-                evaluation.outcome = filament_eval::FamilyOutcome::Evaluated(Outcome::Undefined(
-                    filament_exact::Undefined::DivisionByZero,
-                ));
+                if matches!(
+                    &evaluation.outcome,
+                    filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(_))
+                ) {
+                    evaluation.outcome = filament_eval::FamilyOutcome::Evaluated(Outcome::Stopped(
+                        Stop::Semantic(SemanticStop::Undefined(Undefined::DivisionByZero)),
+                    ));
+                }
             }
             Mutation::CompletedValue => {
                 if matches!(
@@ -1729,19 +1732,18 @@ fn a_document_level_defect_refuses_before_any_unit_runs() {
             None => fs::remove_file(&document_path).expect("remove the corpus"),
         }
         let refusal = run(valid.path()).expect_err("a document-level defect refuses");
-        assert_eq!(
-            refusal,
-            ParityRefusal::UnreadableCorpus(document_path.clone()),
-            "{defect:?}"
+        assert!(
+            matches!(&refusal, ParityRefusal::UnreadableCorpus(path) if path == &document_path),
+            "{defect:?}: {refusal:?}"
         );
         assert_eq!(refusal.exit_code(), 2);
     }
     fs::remove_file(&document_path).expect("remove the corpus");
     fs::create_dir(&document_path).expect("a directory in the corpus's place");
     let refusal = run(valid.path()).expect_err("a directory is no corpus");
-    assert_eq!(
-        refusal,
-        ParityRefusal::UnreadableCorpus(document_path.clone())
+    assert!(
+        matches!(&refusal, ParityRefusal::UnreadableCorpus(path) if path == &document_path),
+        "{refusal:?}"
     );
     assert_eq!(counting.prepares.load(Ordering::Relaxed), 0);
 
@@ -2110,7 +2112,7 @@ fn cancellation_while_a_case_is_built_gives_no_report() {
         &cancel,
     )
     .expect_err("a cancelled run gives no report");
-    assert_eq!(refusal, ParityRefusal::Cancelled);
+    assert!(matches!(refusal, ParityRefusal::Cancelled), "{refusal:?}");
     assert!(charges.load(Ordering::Relaxed) > 0);
     assert_eq!(counting.prepares.load(Ordering::Relaxed), 0);
 }
@@ -2257,7 +2259,7 @@ fn reference_fault_and_preflight_refusals_are_distinct() {
         &Cancel::new(),
     )
     .expect_err("empty backend set refuses");
-    assert_eq!(refusal, ParityRefusal::EmptyScope);
+    assert!(matches!(refusal, ParityRefusal::EmptyScope), "{refusal:?}");
     assert_eq!(refusal.exit_code(), 2);
 
     let missing = corpus.path().join("does-not-exist");

@@ -684,7 +684,9 @@ fn world_built_in_with_protocol_selection_and_source(
                 panic!("the unit checks: {refusals:?}")
             }
             fsl_semantics::check::ContextSourcePreparedCheckRefusal::Source(
-                fsl_package::EmitRefusal::Stopped(stop),
+                fsl_semantics::check::SourceUseRefusal::Budget(
+                    fsl_package::EmitRefusal::Stopped(stop),
+                ),
             ) => {
                 std::panic::panic_any(*stop)
             }

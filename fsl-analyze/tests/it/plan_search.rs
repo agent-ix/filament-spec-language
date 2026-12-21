@@ -6431,14 +6431,16 @@ fn native_tick_word_reads_lasso_and_finite_traces() {
     let letters = system
         .prepare_plan_clause_letters(ClauseSource::Source(clause), &mut exec)
         .unwrap();
-    let mut read = |trace: &TimedTrace| {
-        read_prepared_tick_plan_clause::<RuleStop>(&letters, &instances, &states, trace, &mut exec)
-            .unwrap()
-    };
-
     for (through, insufficient) in [(integer(0), true), (integer(1), false), (integer(2), false)] {
         let trace = TimedTrace::through(vec![integer(0)], through, &exec).unwrap();
-        let result = read(&trace);
+        let result = read_prepared_tick_plan_clause::<RuleStop>(
+            &letters,
+            &instances,
+            &states,
+            &trace,
+            &mut exec,
+        )
+        .unwrap();
         assert_eq!(
             matches!(result, TemporalOutcome::Pending),
             insufficient,
@@ -6453,7 +6455,15 @@ fn native_tick_word_reads_lasso_and_finite_traces() {
     }
 
     let trace = TimedTrace::through(vec![integer(0)], integer(1), &exec).unwrap();
-    assert!(matches!(read(&trace), TemporalOutcome::Violated { .. }));
+    let result = read_prepared_tick_plan_clause::<RuleStop>(
+        &letters,
+        &instances,
+        &states,
+        &trace,
+        &mut exec,
+    )
+    .unwrap();
+    assert!(matches!(result, TemporalOutcome::Violated { .. }));
 }
 
 #[test]

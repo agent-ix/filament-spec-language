@@ -2693,6 +2693,7 @@ impl<'a> ClauseState<'a> {
                 "null" => None,
                 carried => Some(
                     ClauseStream::from_state(clause.clause(), carried.as_bytes(), ctx)
+                        .map_err(refusal::stream)?
                         .ok_or_else(mismatch)?,
                 ),
             };
@@ -2728,6 +2729,7 @@ impl<'a> ClauseState<'a> {
         }
         if state.reading == Reading::Streamed {
             let mut stream = ClauseStream::from_state(clause.clause(), stream_text.as_bytes(), ctx)
+                .map_err(refusal::stream)?
                 .ok_or_else(mismatch)?;
             if let Some(index) = object["stop"].as_u64() {
                 let position = state

@@ -388,6 +388,7 @@ mod tests {
     }
 
     fn run(source: &str, limits: CallerLimits) -> RunWithReplayContext {
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
         let call = Call {
             clocks: Default::default(),
             wire_arguments: Vec::new(),
@@ -398,7 +399,7 @@ mod tests {
                 parameter: "x".to_owned(),
                 value: Value::Integer(Integer::from(3_i64)),
             }],
-            accounting: fsl_replay_base::test_support::scalar_limits(),
+            accounting: *fixture.bounds().limits(),
             storage: filament_eval::StorageLimits::default(),
             supplied: filament_semantic_value::supplied_stop::SuppliedLimits::default(),
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
@@ -414,7 +415,6 @@ mod tests {
             &source_invocation,
             &observation,
         );
-        let fixture = fsl_replay_base::test_support::FixtureContext::new();
         let exec = fixture.exec();
         run_with_replay_context(crate::call_replay_context::ReplayContextRun {
             unit: fsl_replay_spine::spine::compile::CompileUnit {
@@ -467,8 +467,10 @@ mod tests {
         let checked = &composed.checked;
         let models = &composed.models;
         let emitted = &composed.emitted_unit;
+        let execution_fixture =
+            fsl_replay_base::test_support::FixtureContext::new().with_limits(call.accounting);
         let mut eval = fsl_eval::context::EvalContext::route_root(
-            fixture.bounds(),
+            execution_fixture.bounds(),
             call.storage,
             fsl_eval::context::StorageSettings {
                 builder: "storage.builder_bytes",
@@ -779,7 +781,8 @@ mod tests {
         }
         let replayed =
             crate::replay_packages::replay_with_fixture_packages(wire, ReplayLimits::default());
-        let settled = record_plugin_replay(RequestIndex::new(0), plugin(), replayed);
+        let settled = record_plugin_replay(RequestIndex::new(0), plugin(), replayed)
+            .expect("the replay reaches its parity result");
         assert!(matches!(
             settled.value(),
             TerminalValue::Inconclusive(
@@ -859,7 +862,8 @@ mod tests {
         assert_eq!(wire.obligation_identity, expected);
         let replayed =
             crate::replay_packages::replay_with_fixture_packages(wire, ReplayLimits::default());
-        let refuted = record_plugin_replay(RequestIndex::new(0), plugin(), replayed);
+        let refuted = record_plugin_replay(RequestIndex::new(0), plugin(), replayed)
+            .expect("the replay reaches its refutation");
         assert!(matches!(refuted.value(), TerminalValue::Refuted));
         assert_eq!(refuted.backend(), Some(&plugin()));
     }
@@ -994,8 +998,10 @@ mod tests {
     #[trace("TC-1173", "FR-404-AC-3")]
     #[test]
     fn an_undefined_calls_member_refutes_and_an_incomplete_calls_request_is_unchanged() {
-        let source =
-            format!("{SOURCE}function r using v(x: Int[0, 9]): Integer pure {{ 10 mod x }}\n");
+        let source = format!(
+            "{SOURCE}function r using v(x: Int[0, 9]): Integer pure {{ 10 mod x }}\n\
+            function s using v(x: Int[0, 9]): Integer pure {{ x + 65535 }}\n"
+        );
         let call = |function: &str, x: i64| Call {
             clocks: Default::default(),
             wire_arguments: Vec::new(),
@@ -1021,6 +1027,7 @@ mod tests {
                 plugin(),
                 crate::replay_packages::replay_with_fixture_packages(wire, ReplayLimits::default()),
             )
+            .expect("the replay reaches a terminal record")
         };
         let record = settle(kernel_member_request(&source, &undefined, "r", 0));
         assert!(matches!(record.value(), TerminalValue::Refuted));
@@ -1032,13 +1039,26 @@ mod tests {
                 fsl_replay_base::proof_result::InconclusiveCause::ReplayParity(_)
             )
         ));
+        let limited_call = Call {
+            accounting: filament_exact::ValueLimits {
+                integer_bits: 16,
+                ..fsl_replay_base::test_support::scalar_limits()
+            },
+            ..call("s", 3)
+        };
         let incomplete =
-            run_with_replay_context_kernel(&source, CallerLimits::default(), &call("q", 3));
-        assert!(matches!(incomplete.outcome(), CallOutcome::Incomplete(_)));
+            run_with_replay_context_kernel(&source, CallerLimits::default(), &limited_call);
+        let CallOutcome::Incomplete(refusal) = incomplete.outcome() else {
+            panic!("expected an incomplete outcome, got {:?}", incomplete.outcome());
+        };
+        assert_eq!(refusal.stop.cause.as_str(), "value-limit");
+        assert_eq!(refusal.stop.setting, Some("value.integer_bits"));
+        assert_eq!(refusal.stop.bound, Some(16));
         let completed =
-            run_with_replay_context_kernel(&source, CallerLimits::default(), &call("q", 3));
-        let expected = kernel_member_request(&source, &completed, "q", 9);
-        let built = kernel_member_request(&source, &incomplete, "q", 9);
+            run_with_replay_context_kernel(&source, CallerLimits::default(), &call("s", 3));
+        assert!(matches!(completed.outcome(), CallOutcome::Completed(_)));
+        let expected = kernel_member_request(&source, &completed, "s", 9);
+        let built = kernel_member_request(&source, &incomplete, "s", 9);
         assert_eq!(built.package, expected.package);
         assert_eq!(built.obligation_identity, expected.obligation_identity);
         assert_eq!(built.replay_target, expected.replay_target);

@@ -160,6 +160,7 @@ use fsl_replay_base::certificate::task_product::vocabulary::{
     TaskClockCeiling, TaskDiagonalConstraint, TaskProductCertificate, TaskQueueBound,
     TaskSubtraction,
 };
+use fsl_replay_base::model_check::item::ItemRefusal;
 use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 
@@ -1014,9 +1015,10 @@ fn at_edge(edge: usize) -> CertificateLocus {
 fn subject_refusal<O>(refusal: SubjectRefusal) -> ZoneCertificateRefusal<O> {
     match refusal {
         SubjectRefusal::Admission(failure) => ZoneCertificateRefusal::Admission(failure),
-        SubjectRefusal::NoUniverse
-        | SubjectRefusal::Stopped(_)
-        | SubjectRefusal::InitialStateLimit(_) => ZoneCertificateRefusal::Unbounded,
+        SubjectRefusal::Stopped(stop) => ZoneCertificateRefusal::NativeConstruction(stop),
+        SubjectRefusal::NoUniverse | SubjectRefusal::InitialStateLimit(_) => {
+            ZoneCertificateRefusal::Unbounded
+        }
         SubjectRefusal::NoModels
         | SubjectRefusal::ProtocolSubject
         | SubjectRefusal::ProtocolAbstractSide
@@ -1465,7 +1467,11 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
     };
     request.item = item;
     let own_clause = match &request.item {
-        CertifiedItem::Clause { claim } => own_clause(&request.subject.package, claim, &*exec).ok(),
+        CertifiedItem::Clause { claim } => match own_clause(&request.subject.package, claim, &*exec) {
+            Ok(clause) => Some(clause),
+            Err(ItemRefusal::Stopped(stop)) => return kernel_settled(stop, exec),
+            Err(_) => None,
+        },
         _ => None,
     };
     let source = simulation.source_package();

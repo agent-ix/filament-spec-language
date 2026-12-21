@@ -3,6 +3,8 @@
 //! package read from its bytes alone, `BarePackage` and
 //! `EvidencePackage::from_package`, against the two routes that hold a source.
 
+use std::sync::Arc;
+
 use filament_contract_model::CheckedPackageV2;
 use fsl_eval::temporal::evidence::{ActivationState, EvidencePackage, Truth};
 use fsl_package::{BarePackage, IdentityFileRefusal, IdentityMember, ReadIdentityRows};
@@ -364,9 +366,11 @@ fn a_handoff_directory_gives_a_bare_package_and_an_identity_file() {
     let due = clause_ids(&evaluation)
         .into_iter()
         .find(|clause| {
-            evaluation
-                .subject(clause, None, &evidence_context)
-                .is_ok_and(|subject| subject.facts.name() == "Due")
+            evaluation.subject(clause, None, &evidence_context)
+                .expect("the clause reads")
+                .facts
+                .name()
+                == "Due"
         })
         .expect("Due");
     let asked = evidence_request(&evaluation, &due, None, 3);
@@ -514,8 +518,8 @@ fn a_public_record_projection_requires_its_original_carried_native_witness() {
     let descriptor = |index| {
         fsl_package::ProtocolSlotDescriptor::new(
             graph
-                .key(&protocol.node_id, fixture_bounds(), fixture_storage())
-                .unwrap(),
+                .key(&protocol.node_id, fixture.bounds(), fixture.storage())
+                .expect("the protocol key fits fixture bounds"),
             "captures",
             Some(index),
         )
@@ -1155,15 +1159,15 @@ fn a_record_typed_capture_projects_with_the_source_identities() {
     assert_eq!(reason(&refused), "capture-type");
 }
 
-/// Rewrite the emitted bytes of `built` with `edit` and read them back.
+/// Replace an emission's package bytes while retaining its producer rows.
 fn forged(
     built: &super::temporal_package_route::Built,
     edit: impl Fn(&mut serde_json::Value),
-) -> std::sync::Arc<fsl_package::Emission> {
+) -> Arc<fsl_package::Emission> {
     let mut wire: serde_json::Value =
         serde_json::from_slice(built.emission.package().bytes()).expect("JSON");
     edit(&mut wire);
-    std::sync::Arc::new(
+    Arc::new(
         built
             .emit_again()
             .with_package_bytes(serde_json::to_vec(&wire).expect("encodes")),
@@ -1335,11 +1339,11 @@ const ONE_CLAUSE: &str =
     "temporal Due using t over (c: Config::ConfigVersion) clock \"model-steps\" on origin { \
      always[0,3] holds(c.versionNumber >= 1) }";
 
-/// Rewrite the interval of the `always` node of `built`'s package.
+/// Rewrite the interval of the `always` node of an emitted package.
 fn with_interval(
     built: &super::temporal_package_route::Built,
     interval: serde_json::Value,
-) -> std::sync::Arc<fsl_package::Emission> {
+) -> Arc<fsl_package::Emission> {
     forged(built, |wire| {
         for node in wire["semantic_graph"]["nodes"]
             .as_array_mut()
@@ -1545,6 +1549,12 @@ fn every_temporal_operator_gives_the_same_result_over_the_three_routes() {
         )
         .expect("bare");
         let [clause] = clause_ids(&bytes).try_into().expect("one clause");
+        let atom_count = emitted
+            .subject(&clause, None, &evidence_context)
+            .expect("reads")
+            .facts
+            .formula()
+            .atom_count() as u64;
         for trace in &traces {
             let mut asked = evidence_request(&emitted, &clause, None, 3);
             asked.positions = trace
@@ -1557,15 +1567,7 @@ fn every_temporal_operator_gives_the_same_result_over_the_three_routes() {
                     position: index as u64,
                     valuations: [(0, first.clone()), (1, second.clone())]
                         .into_iter()
-                        .filter(|(atom, _)| {
-                            *atom
-                                < emitted
-                                    .subject(&clause, None, &evidence_context)
-                                    .expect("reads")
-                                    .facts
-                                    .formula()
-                                    .atom_count() as u64
-                        })
+                        .filter(|(atom, _)| *atom < atom_count)
                         .collect(),
                     ..EvidencePosition::default()
                 })
