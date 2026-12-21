@@ -7,7 +7,7 @@
 
 use std::cmp::Ordering;
 
-use filament_exact::{Integer, Rational};
+use filament_exact::{Integer, Rational, StorageBox};
 use fsl_engine_probabilistic::exact_probabilistic::{Fail, ItemExec, Q};
 
 /// Add two rationals under the item's route bounds and storage budget.
@@ -42,6 +42,14 @@ pub(super) fn compare(
 /// Copy a rational under the item's route bounds and storage budget.
 pub(super) fn copy(route: &ItemExec<'_>, value: &Rational) -> Result<Q, Fail> {
     route.copy(value)
+}
+
+/// Copy a boxed rational through the item's route bounds and storage budget.
+pub(super) fn copy_boxed(
+    route: &ItemExec<'_>,
+    value: &StorageBox<Rational>,
+) -> Result<Rational, Fail> {
+    route.kernel(value.checked_copy(route.bounds(), route.storage()))
 }
 
 /// Copy one rational into an owned payload under the item's value and storage bounds.

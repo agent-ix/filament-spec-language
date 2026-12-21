@@ -1165,9 +1165,45 @@ fn prove<'a>(
         exec,
     ) {
         Ok(certificate) => certificate,
-        Err(crate::zone_check::ZoneCheckRefusal::Stopped(record)) => {
+        Err(crate::zone_check::ZoneCheckRefusal::Stopped(stop)) => {
             return TaskProof {
-                verdict: ProofVerdict::Stopped(crate::analyze::stop_cause(&record)),
+                verdict: ProofVerdict::Stopped(match stop {
+                    crate::zone_check::ZoneStop::Cancelled => {
+                        fsl_replay::IncompleteCause::Cancelled {
+                            source: cancel
+                                .cause()
+                                .unwrap_or(filament_exact::CancelCause::Requested),
+                        }
+                    }
+                    crate::zone_check::ZoneStop::LimitReached(limit) => {
+                        let (limit, value) = match limit {
+                            crate::zone_check::ZoneCheckLimit::MaxSymbolicStates(value) =>
+                                (fsl_replay::ModelCheckLimit::ZoneMaxSymbolicStates, value),
+                            crate::zone_check::ZoneCheckLimit::MaxSymbolicTransitions(value) => (
+                                fsl_replay::ModelCheckLimit::ZoneMaxSymbolicTransitions,
+                                value,
+                            ),
+                            crate::zone_check::ZoneCheckLimit::MaxAutomatonStates(value) => (
+                                fsl_replay::ModelCheckLimit::ZoneMaxAutomatonStates,
+                                value,
+                            ),
+                            crate::zone_check::ZoneCheckLimit::MaxZoneBytes(value) => {
+                                (fsl_replay::ModelCheckLimit::ZoneMaxZoneBytes, value)
+                            }
+                            crate::zone_check::ZoneCheckLimit::MaxCheckWork(value) => {
+                                (fsl_replay::ModelCheckLimit::ZoneMaxCheckWork, value)
+                            }
+                            crate::zone_check::ZoneCheckLimit::MaxClocks(value) => {
+                                (fsl_replay::ModelCheckLimit::MaxClocks, value)
+                            }
+                        };
+                        fsl_replay::IncompleteCause::LimitReached {
+                            limit,
+                            value,
+                            required: None,
+                        }
+                    }
+                }),
                 certificate: None,
                 native_certificate: None,
             }
@@ -1228,6 +1264,18 @@ fn prove<'a>(
                 }
             }
             Err(TaskCertificateRefusal::Shape) => return fault(),
+            Err(TaskCertificateRefusal::Stopped(stop)) => {
+                return TaskProof {
+                    verdict: match exec.portable_stop(stop, None) {
+                        Ok(record) => {
+                            ProofVerdict::Stopped(crate::analyze::stop_cause(&record))
+                        }
+                        Err(_) => ProofVerdict::Fault,
+                    },
+                    certificate: None,
+                    native_certificate: None,
+                }
+            }
         }
     };
     let Ok(identity) = fsl_replay::certificate_identity_wire(claim, model) else {
@@ -1240,6 +1288,7 @@ fn prove<'a>(
         identity,
         claim,
         product.source(),
+        exec,
     );
     let Some((wire, read)) = transported else {
         return fault();
@@ -1250,23 +1299,29 @@ fn prove<'a>(
     accounting::update(accounting, |record| {
         accounting::zone_checker(record, limits)
     });
-    let certificate = match super::items::zone_certificate_with_provision(
-        fsl_replay::ZoneCertificateRequest {
-            identity: product.source().system().identity_limits(),
-            subject,
-            package_provision: Ok(None),
-            model,
-            max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
-            item: fsl_replay::CertifiedItem::Schedulability {
-                claim: checked_claim,
-            },
+    let certificate_request = fsl_replay::ZoneCertificateRequest {
+        identity: product.source().system().identity_limits(),
+        subject,
+        package_provision: Ok(None),
+        model,
+        max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
+        item: fsl_replay::CertifiedItem::Schedulability {
+            claim: checked_claim,
         },
+    };
+    let package_provision = match super::items::zone_certificate_with_provision(
+        &certificate_request.subject,
         cancel,
     ) {
-        Ok(certificate) => certificate,
+        Ok(provision) => provision,
         Err(_) => return fault(),
     };
-    let verdict = fsl_replay::check_zone_certificate(certificate, claim, &read, limits, exec);
+    let certificate_request = fsl_replay::ZoneCertificateRequest {
+        package_provision: Ok(package_provision.as_ref()),
+        ..certificate_request
+    };
+    let verdict =
+        fsl_replay::check_zone_certificate(certificate_request, claim, &read, limits, exec);
     TaskProof {
         verdict: match verdict {
             Ok(verdict) => ProofVerdict::Checked(verdict),

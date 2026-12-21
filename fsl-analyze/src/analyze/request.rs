@@ -205,7 +205,7 @@ impl ClaimItem {
             .occurrences(bounds, storage)
             .map_err(ClaimRefusal::Stopped)?;
         let graph_occurs = occurrences
-            .any(|(node, origin, _)| node == *claim.node() && origin == *claim.origin())
+            .any(|(node, origin, _)| node == *claim.node() && origin == *claim.origin());
         let mut schedule_occurs = false;
         for checked in graph.checked().task_sets().claims() {
             if fsl_semantics::source::schedule_claim_occurrence(checked, bounds, storage)
@@ -1472,7 +1472,7 @@ fn work<'a>(
         }
     }
     let absent = || AnalyzeItem::unadapted(item.request_index, item.kind, family);
-    let stopped = |stop, backend: &'static str| {
+    let stopped = |stop, backend: &str| {
         AnalyzeItem::new_with_output_admission(
             item.request_index,
             item.kind,
@@ -1828,7 +1828,7 @@ fn work<'a>(
         }
         None if item.kind == Capability::ValueValidity => {
             let root = limits.route_root(cancel);
-            let exec = root.exec();
+            let mut exec = root.exec();
             let select = |name: &str| {
                 fsl_replay::value_check::ValueTarget::select(
                     package,
