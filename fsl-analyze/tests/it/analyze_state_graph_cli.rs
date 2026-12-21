@@ -223,13 +223,12 @@ fn a_unique_path_claim_is_decided_and_a_budget_stops_it() {
     let stopped = run.item(1);
     assert_eq!(label(&stopped), "incomplete", "{stopped}");
     assert_eq!(stopped["record"]["cause"]["kind"], "limit-reached");
+    assert_eq!(stopped["record"]["cause"]["limit"], "max_states");
+    assert_eq!(stopped["record"]["cause"]["value"], 2);
+    assert_eq!(stopped["record"]["cause"]["setting"], "model_check.max_states");
     assert_eq!(stopped["accounting"]["request_index"], 1);
     assert_eq!(stopped["accounting"]["settled_by"], "result");
     assert_eq!(stopped["accounting"]["limits"]["max_states"], 2);
-    assert!(stopped["accounting"]["reached"]
-        .as_array()
-        .expect("actual stop")
-        .contains(&json!("max_states")));
     // A sampled witness found before the budget stops the run does not decide
     // the claim: its well-definedness is unchecked (FR-166, FR-169).
     assert_eq!(label(&run.item(2)), "inconclusive", "{}", run.item(2));
