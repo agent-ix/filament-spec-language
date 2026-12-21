@@ -41,6 +41,9 @@ fn public_corpus_leaves_retain_native_values_and_distinguishable_payloads() {
     token.cancel(CancelCause::Deadline);
     assert!(
         matches!(read_corpus_declared_domain(b"null", "/d", &graph, ReplayLimits::default(), &token),
-        Err(ReplayLeafReadError::Cancelled { pointer, cause: CancelCause::Deadline }) if pointer == "/d")
+        Err(ReplayLeafReadError::Stopped {
+            pointer,
+            stop: filament_exact::Stop::Cancelled { cause: CancelCause::Deadline },
+        }) if pointer == "/d")
     );
 }

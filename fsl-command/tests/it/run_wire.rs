@@ -391,11 +391,8 @@ fn a_timestamped_trace_runs_from_a_request_file_and_returns_the_ledger() {
         let (report, selection) =
             fsl_replay_clause::spine::clause::run_clause_retaining_selection(request, &cancel)
                 .expect("a report with its original selection");
-        let typed_bytes = fsl_replay::spine::write_clause_run_result_for(
-            &report,
-            Some(&selection),
-        )
-        .expect("the report writes");
+        let typed_bytes = fsl_replay::spine::write_clause_run_result_for(&report, Some(&selection))
+            .expect("the report writes");
         let typed_document: Value = serde_json::from_slice(&typed_bytes).unwrap();
         assert_eq!(typed_document, document, "run {index}");
         assert_eq!(
@@ -2097,8 +2094,23 @@ fn a_record_sample_ledger_file_carries_each_covered_fingerprint() {
 /// and the events handed to the sink before its first call, and answers
 /// every item `verdict`.
 #[derive(Debug)]
+enum FixtureVerdict {
+    Proved,
+    Unknown,
+}
+
+impl FixtureVerdict {
+    fn answer(&self) -> fsl_analyze::provider::ProviderVerdict {
+        match self {
+            Self::Proved => fsl_analyze::provider::ProviderVerdict::Proved,
+            Self::Unknown => fsl_analyze::provider::ProviderVerdict::Unknown,
+        }
+    }
+}
+
+#[derive(Debug)]
 struct CountingProvider {
-    verdict: fsl_analyze::provider::ProviderVerdict,
+    verdict: FixtureVerdict,
     /// How long each `settle` call takes before it answers.
     delay: std::time::Duration,
     calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -2131,7 +2143,7 @@ impl fsl_analyze::provider::ExternalProvider for CountingProvider {
 
 fn provider_answers(
     request: &fsl_analyze::provider::ProviderRequest<'_>,
-    verdict: &fsl_analyze::provider::ProviderVerdict,
+    verdict: &FixtureVerdict,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<
     Vec<fsl_analyze::provider::ProviderAnswer>,
@@ -2147,7 +2159,7 @@ fn provider_answers(
             Ok(fsl_analyze::provider::ProviderAnswer::new(
                 item.index(),
                 item.kind(),
-                verdict.clone(),
+                verdict.answer(),
             )
             .expect("a routed fixture index is an FR-331-safe count"))
         })
@@ -2189,17 +2201,14 @@ impl Recorded {
 
     /// The recording provider, advertising `value-validity` `unbounded`
     /// over integers and answering every item `verdict`.
-    fn provider(
-        &self,
-        verdict: fsl_analyze::provider::ProviderVerdict,
-    ) -> fsl_analyze::analyze::Engine {
+    fn provider(&self, verdict: FixtureVerdict) -> fsl_analyze::analyze::Engine {
         self.slow_provider(verdict, std::time::Duration::ZERO)
     }
 
     /// [`Self::provider`] taking `delay` to answer each request.
     fn slow_provider(
         &self,
-        verdict: fsl_analyze::provider::ProviderVerdict,
+        verdict: FixtureVerdict,
         delay: std::time::Duration,
     ) -> fsl_analyze::analyze::Engine {
         let descriptor = fsl_route::descriptor_from_manifest(
@@ -2240,7 +2249,7 @@ impl Recorded {
     /// handle, so a test can expire the item's deadline without elapsed time.
     fn blocking_provider(
         &self,
-        verdict: fsl_analyze::provider::ProviderVerdict,
+        verdict: FixtureVerdict,
         entered: std::sync::mpsc::SyncSender<filament_exact::Cancel>,
         released: std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
     ) -> fsl_analyze::analyze::Engine {
@@ -2282,7 +2291,7 @@ impl Recorded {
 
 #[derive(Debug)]
 struct BlockingProvider {
-    verdict: fsl_analyze::provider::ProviderVerdict,
+    verdict: FixtureVerdict,
     entered: std::sync::mpsc::SyncSender<filament_exact::Cancel>,
     released: std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
     calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -2447,15 +2456,13 @@ fn equivalent_package_analyze(items: Value, providers: Vec<fsl_analyze::analyze:
 #[test]
 #[trace("TC-2984", "FR-644-AC-8")]
 fn command_monitor_items_equal_the_package_route_of_its_clocked_compile() {
-    use fsl_analyze::provider::ProviderVerdict;
-
     let clauses = json!([{"name": "Reaches"}, {"name": "Never"}]);
     let items = json!([{"claim": "Even", "kind": "value-validity", "backend": RECORDING}]);
     let recorded = Recorded::new();
     let (summary, _) = monitor_with_items(
         clauses,
         Some(items.clone()),
-        vec![recorded.provider(ProviderVerdict::Proved)],
+        vec![recorded.provider(FixtureVerdict::Proved)],
         &recorded,
         &filament_exact::Cancel::new(),
     );
@@ -2463,7 +2470,7 @@ fn command_monitor_items_equal_the_package_route_of_its_clocked_compile() {
     let value = summary.as_value();
     let analyzed = Recorded::new();
     let document =
-        equivalent_package_analyze(items, vec![analyzed.provider(ProviderVerdict::Proved)]);
+        equivalent_package_analyze(items, vec![analyzed.provider(FixtureVerdict::Proved)]);
     assert_eq!(
         analyzed.calls(),
         1,
@@ -2480,15 +2487,13 @@ fn command_monitor_items_equal_the_package_route_of_its_clocked_compile() {
 #[test]
 #[trace("TC-3240", "FR-1052-AC-14")]
 fn require_certified_withholds_a_monitor_s_trusted_items() {
-    use fsl_analyze::provider::ProviderVerdict;
-
     let clauses = json!([{"name": "Reaches"}, {"name": "Never"}]);
     let recorded = Recorded::new();
     let (summary, _) = monitor_with_members(
         clauses.clone(),
         json!({"items": [{"claim": "Even", "kind": "value-validity", "backend": RECORDING}],
             "require_certified": true}),
-        vec![recorded.provider(ProviderVerdict::Proved)],
+        vec![recorded.provider(FixtureVerdict::Proved)],
         &recorded,
         &filament_exact::Cancel::new(),
     );
@@ -2541,15 +2546,13 @@ fn clause_summary(summary: &Value) -> Value {
 #[trace("TC-2984", "FR-644-AC-8")]
 #[trace("TC-2984", "FR-635-AC-5")]
 fn command_monitor_settles_its_items_through_the_started_providers() {
-    use fsl_analyze::provider::ProviderVerdict;
-
     let clauses = json!([{"name": "Reaches"}, {"name": "Never"}]);
     let items = json!([{"claim": "Even", "kind": "value-validity", "backend": RECORDING}]);
     let recorded = Recorded::new();
     let (summary, seen) = monitor_with_items(
         clauses.clone(),
         Some(items.clone()),
-        vec![recorded.provider(ProviderVerdict::Proved)],
+        vec![recorded.provider(FixtureVerdict::Proved)],
         &recorded,
         &filament_exact::Cancel::new(),
     );
@@ -2610,7 +2613,7 @@ fn command_monitor_without_items_calls_no_provider() {
     let (with, events_with) = monitor_with_items(
         clauses.clone(),
         None,
-        vec![recorded.provider(fsl_analyze::provider::ProviderVerdict::Proved)],
+        vec![recorded.provider(FixtureVerdict::Proved)],
         &recorded,
         &filament_exact::Cancel::new(),
     );
@@ -2649,8 +2652,6 @@ fn command_monitor_without_items_calls_no_provider() {
 #[test]
 #[trace("TC-2984", "FR-644-AC-10")]
 fn command_monitor_settles_unknown_backends_and_unknown_answers() {
-    use fsl_analyze::provider::ProviderVerdict;
-
     let clauses = json!([{"name": "Reaches"}, {"name": "Never"}]);
     let plain = Recorded::new();
     let (_, ac1_events) = monitor_with_items(
@@ -2665,7 +2666,7 @@ fn command_monitor_settles_unknown_backends_and_unknown_answers() {
     let (summary, seen) = monitor_with_items(
         clauses.clone(),
         Some(json!([{"claim": "Even", "kind": "value-validity", "backend": "fsl.absent"}])),
-        vec![absent.provider(ProviderVerdict::Proved)],
+        vec![absent.provider(FixtureVerdict::Proved)],
         &absent,
         &filament_exact::Cancel::new(),
     );
@@ -2683,7 +2684,7 @@ fn command_monitor_settles_unknown_backends_and_unknown_answers() {
     let (summary, _) = monitor_with_items(
         clauses,
         Some(items.clone()),
-        vec![unknown.provider(ProviderVerdict::Unknown)],
+        vec![unknown.provider(FixtureVerdict::Unknown)],
         &unknown,
         &filament_exact::Cancel::new(),
     );
@@ -2700,7 +2701,7 @@ fn command_monitor_settles_unknown_backends_and_unknown_answers() {
     let (summary, _) = monitor_with_items(
         json!([{"name": "Reaches"}]),
         Some(items.clone()),
-        vec![successful.provider(ProviderVerdict::Unknown)],
+        vec![successful.provider(FixtureVerdict::Unknown)],
         &successful,
         &filament_exact::Cancel::new(),
     );
@@ -2718,8 +2719,8 @@ fn command_monitor_settles_unknown_backends_and_unknown_answers() {
         json!([{"name": "Never"}]),
         Some(items),
         vec![
-            repeated.provider(ProviderVerdict::Proved),
-            repeated.provider(ProviderVerdict::Proved),
+            repeated.provider(FixtureVerdict::Proved),
+            repeated.provider(FixtureVerdict::Proved),
         ],
         &repeated,
         &filament_exact::Cancel::new(),
@@ -2745,8 +2746,8 @@ fn a_cancelled_monitor_stops_before_provider_items() {
         json!([{"name": "Reaches"}, {"name": "Never"}]),
         Some(json!([{"claim": "Even", "kind": "value-validity", "backend": RECORDING}])),
         vec![
-            recorded.provider(fsl_analyze::provider::ProviderVerdict::Proved),
-            recorded.provider(fsl_analyze::provider::ProviderVerdict::Proved),
+            recorded.provider(FixtureVerdict::Proved),
+            recorded.provider(FixtureVerdict::Proved),
         ],
         &recorded,
         &cancel,
@@ -2771,7 +2772,7 @@ fn an_expired_open_deadline_sends_no_provider_request_or_event() {
         clauses,
         json!({"items": [{"claim": "Even", "kind": "value-validity", "backend": RECORDING}],
             "deadline_ms": 0}),
-        vec![recorded.provider(fsl_analyze::provider::ProviderVerdict::Proved)],
+        vec![recorded.provider(FixtureVerdict::Proved)],
         &recorded,
         &filament_exact::Cancel::new(),
     );
@@ -2794,7 +2795,7 @@ fn a_deadline_expiring_mid_settlement_stops_opening() {
     let (entered, in_flight) = std::sync::mpsc::sync_channel(1);
     let released = std::sync::Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
     let provider = recorded.blocking_provider(
-        fsl_analyze::provider::ProviderVerdict::Proved,
+        FixtureVerdict::Proved,
         entered,
         std::sync::Arc::clone(&released),
     );

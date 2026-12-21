@@ -145,8 +145,13 @@ fn public_compile_strictly_reads_derived_state_conjunctions() {
 
     let model_bytes = std::fs::read(directory.path().join("switch.semantic-ir.json"))
         .expect("read the exact model document used by compilation");
-    let model_documents = crate::fixture_package_input([model_bytes.as_slice()])
-        .expect("the public compiler's model input is admissible");
+    let context = fsl_replay_base::test_support::FixtureContext::new();
+    let model_documents = fsl_model_intake::package_input(
+        [model_bytes.as_slice()],
+        context.bounds(),
+        context.storage(),
+    )
+    .expect("the public compiler's model input is admissible");
     let admitted = fsl_package::admit_checked_package(
         outcome.package_bytes(),
         &model_documents,
@@ -154,8 +159,14 @@ fn public_compile_strictly_reads_derived_state_conjunctions() {
     )
     .expect("the public compile output passes the strict checked-package reader");
 
-    let wire = fsl_package::wire_id::resolved_package_value(outcome.package_bytes())
-        .expect("the public compile package's node IDs resolve");
+    let mut wire: Value = serde_json::from_slice(outcome.package_bytes())
+        .expect("the public compile package is JSON");
+    fsl_package::wire_id::resolve_operand_slots_bounded(
+        &mut wire,
+        context.bounds(),
+        context.storage(),
+    )
+    .expect("the public compile package's node IDs resolve");
     let nodes = wire["semantic_graph"]["nodes"]
         .as_array()
         .expect("package semantic nodes");
