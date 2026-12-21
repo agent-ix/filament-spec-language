@@ -5,16 +5,16 @@
 //! been mapped to it; FR-331-AC-87 instead specifies a semantic-incomplete
 //! diagnostic and is not a resource-funding criterion.
 
-use fsl_replay_base::result::CauseCodecError;
-use fsl_replay_base::proof_result::solver_basis::SolverMethod;
 use super::*;
-use fsl_replay_base::model_check::outcome::AppliedReduction;
-use fsl_replay_base::proof_result::{ExactBound, ExactEntry, ExactOrBounds};
-use fsl_replay_base::result::terminal_data::ExactRational;
 use filament_exact::{ObjectReference, StorageLease};
 use fsl_eval::simulation::{SampleProvenance, SymmetryClass};
 use fsl_foundation::identity_text::WireLimits;
+use fsl_replay_base::model_check::outcome::AppliedReduction;
+use fsl_replay_base::proof_result::solver_basis::SolverMethod;
 use fsl_replay_base::proof_result::RetainedOutput;
+use fsl_replay_base::proof_result::{ExactBound, ExactEntry, ExactOrBounds};
+use fsl_replay_base::result::terminal_data::ExactRational;
+use fsl_replay_base::result::CauseCodecError;
 
 #[cfg(test)]
 mod tests;
@@ -65,11 +65,11 @@ fn storage(owner: &mut Admission<'_>, bytes: usize) -> Result<(), CauseCodecErro
 fn text(source: &str, owner: &mut Admission<'_>) -> Result<String, CauseCodecError> {
     storage(owner, source.len())?;
     let mut copied = String::new();
-    copied.try_reserve_exact(source.len()).map_err(|_| {
-        CauseCodecError::ProofBasisAllocation {
+    copied
+        .try_reserve_exact(source.len())
+        .map_err(|_| CauseCodecError::ProofBasisAllocation {
             requested: source.len(),
-        }
-    })?;
+        })?;
     copied.push_str(source);
     Ok(copied)
 }
@@ -105,10 +105,7 @@ fn exact(
     Ok(ExactRational::new(copied, bounds, storage)?)
 }
 
-fn bound(
-    source: &ExactBound,
-    owner: &mut Admission<'_>,
-) -> Result<ExactBound, CauseCodecError> {
+fn bound(source: &ExactBound, owner: &mut Admission<'_>) -> Result<ExactBound, CauseCodecError> {
     owner.wire.bounds.poll()?;
     match source {
         ExactBound::Finite(value) => exact(value, owner).map(ExactBound::Finite),
@@ -124,10 +121,7 @@ fn reference(
     Ok(source.clone())
 }
 
-fn entry(
-    source: &ExactEntry,
-    owner: &mut Admission<'_>,
-) -> Result<ExactEntry, CauseCodecError> {
+fn entry(source: &ExactEntry, owner: &mut Admission<'_>) -> Result<ExactEntry, CauseCodecError> {
     let value = match &source.value {
         ExactOrBounds::Exact { value } => ExactOrBounds::Exact {
             value: exact(value, owner)?,

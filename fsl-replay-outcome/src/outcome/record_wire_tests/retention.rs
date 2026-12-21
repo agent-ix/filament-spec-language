@@ -15,13 +15,13 @@ use std::sync::Arc;
 #[test]
 #[trace("FSpec-FR-331-AC-87", "FR-069-AC-1", "FR-069-AC-4")]
 fn terminal_retention_has_native_wire_label_and_preserves_record_storage() {
+    use crate::outcome::OutcomeItem;
+    use fsl_foundation::RequestIndex;
     use fsl_replay_base::bounds::{BoundExceeded, ReplayLimits};
     use fsl_replay_base::proof_result::{
         measured_encoded_bytes, read_backend_provider_envelope, BackendProviderSource,
         ProofResultRefusal,
     };
-    use crate::outcome::OutcomeItem;
-    use fsl_foundation::RequestIndex;
     use fsl_replay_settle::TerminalRecord;
     let mut output = OutputAdmission::new(OutputAdmissionLimits {
         projected_nodes: 1024,
@@ -33,23 +33,27 @@ fn terminal_retention_has_native_wire_label_and_preserves_record_storage() {
         .expect("admitted source");
     let native = left.native_value() as *const TerminalValue;
     let owned = TerminalRecord::from_nonrefuting_value(
-        RequestIndex::new(0), fsl_foundation::BackendId::new("backend"), original(),
-    ).expect("the original unsupported value is nonrefuting");
+        RequestIndex::new(0),
+        fsl_foundation::BackendId::new("backend"),
+        original(),
+    )
+    .expect("the original unsupported value is nonrefuting");
     let record = TerminalRecord::from_nonrefuting_value(
-        RequestIndex::new(0), fsl_foundation::BackendId::new("backend"), left,
-    ).expect("the retained unsupported value is nonrefuting");
+        RequestIndex::new(0),
+        fsl_foundation::BackendId::new("backend"),
+        left,
+    )
+    .expect("the retained unsupported value is nonrefuting");
     assert!(std::ptr::eq(record.value(), native));
     assert_eq!(record.value().category(), owned.value().category());
     assert_eq!(
         record.value().measured_bytes(),
         owned.value().measured_bytes()
     );
-    let shared_wire =
-        OutcomeItem::wire_from_terminal_using(&record, &mut output, &wire_limits)
-            .expect("shared native wire");
-    let owned_wire =
-        OutcomeItem::wire_from_terminal_using(&owned, &mut output, &wire_limits)
-            .expect("owned native wire");
+    let shared_wire = OutcomeItem::wire_from_terminal_using(&record, &mut output, &wire_limits)
+        .expect("shared native wire");
+    let owned_wire = OutcomeItem::wire_from_terminal_using(&owned, &mut output, &wire_limits)
+        .expect("owned native wire");
     assert_eq!(shared_wire, owned_wire);
     assert_eq!(shared_wire["result"], "unsupported");
     assert_eq!(shared_wire["cause"]["kind"], "recovery-view");
@@ -95,9 +99,9 @@ fn terminal_retention_has_native_wire_label_and_preserves_record_storage() {
 fn shared_terminal_observations_preserve_scalar_verdict_and_evidence_guards() {
     use crate::outcome::OutcomeItem;
     use fsl_foundation::{BackendId, RequestIndex};
-    use fsl_replay_settle::TerminalRecord;
-    use fsl_replay_base::proof_result::{Certification, TerminalRecordRefusal};
     use fsl_replay_base::proof_result::axes::OutcomeAxes;
+    use fsl_replay_base::proof_result::{Certification, TerminalRecordRefusal};
+    use fsl_replay_settle::TerminalRecord;
     // Public storage may wrap a scalar even though the splitting policy
     // keeps it inline. Admit those fixture sources on the same real owner
     // so normalization is tested independently of that optimization.
@@ -125,17 +129,22 @@ fn shared_terminal_observations_preserve_scalar_verdict_and_evidence_guards() {
         proof.category(),
         filament_semantic_value::catalog::Category::Success
     );
-    assert_eq!(fsl_replay_base::outcome::label::ItemLabel::of(&proof), fsl_replay_base::outcome::label::ItemLabel::Proved);
+    assert_eq!(
+        fsl_replay_base::outcome::label::ItemLabel::of(&proof),
+        fsl_replay_base::outcome::label::ItemLabel::Proved
+    );
     assert_eq!(
         OutcomeAxes::of_record(&proof, false),
         OutcomeAxes::of_record(proof.native_value(), false)
     );
     let source = TerminalRecord::from_nonrefuting_value(
-        RequestIndex::new(0), BackendId::new("backend"), proof,
-    ).expect("the shared proof is nonrefuting");
-    let wire =
-        OutcomeItem::wire_from_terminal_using(&source, &mut output, &wire_limits)
-            .expect("original proof wire");
+        RequestIndex::new(0),
+        BackendId::new("backend"),
+        proof,
+    )
+    .expect("the shared proof is nonrefuting");
+    let wire = OutcomeItem::wire_from_terminal_using(&source, &mut output, &wire_limits)
+        .expect("original proof wire");
     assert_eq!(wire["result"], "proved");
     assert_eq!(wire["certification"], "certified");
 
@@ -146,7 +155,8 @@ fn shared_terminal_observations_preserve_scalar_verdict_and_evidence_guards() {
             TerminalValue::Unsupported(UnavailabilityCause::Disposition),
             &wire_limits,
         ),
-    ).expect("non-refuted outcome");
+    )
+    .expect("non-refuted outcome");
     assert!(record.settled_by_disposition());
     assert!(
         record.diagnostic().is_some(),
@@ -196,11 +206,14 @@ fn certification_policy_retains_basis_once_and_wire_view_keeps_same_source() {
     use crate::outcome::OutcomeItem;
     use fsl_foundation::{BackendId, RequestIndex};
     use fsl_replay_settle::TerminalRecord;
-    let record = Box::new(TerminalRecord::from_nonrefuting_value(
-        RequestIndex::new(3),
-        BackendId::new("backend"),
-        uncertified_proof(),
-    ).expect("uncertified proof"));
+    let record = Box::new(
+        TerminalRecord::from_nonrefuting_value(
+            RequestIndex::new(3),
+            BackendId::new("backend"),
+            uncertified_proof(),
+        )
+        .expect("uncertified proof"),
+    );
     let address = record.as_ref() as *const TerminalRecord;
     let basis = reduction_buffer(record.value());
     let mut output = OutputAdmission::new(OutputAdmissionLimits {

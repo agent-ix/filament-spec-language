@@ -5,7 +5,9 @@ use filament_exact::{StorageBudget, StorageClass};
 use fsl_foundation::identity_text::WireLimits;
 use fsl_foundation::BackendId;
 use fsl_foundation::RequestIndex;
-use fsl_replay_base::proof_result::read_proof_cap_fixtures::{basis_buffer, owner, proof, with_stream};
+use fsl_replay_base::proof_result::read_proof_cap_fixtures::{
+    basis_buffer, owner, proof, with_stream,
+};
 use fsl_replay_base::proof_result::settling::storage_value;
 use fsl_replay_base::proof_result::*;
 use fsl_replay_base::test_support::fixture_bounds;
@@ -14,12 +16,7 @@ use ix_trace_rs::trace;
 use std::sync::Arc;
 
 #[test]
-#[trace(
-    "FR-529-AC-12",
-    "FSpec-FR-492-AC-8",
-    "FR-622-AC-3",
-    "FR-226-AC-13"
-)]
+#[trace("FR-529-AC-12", "FSpec-FR-492-AC-8", "FR-622-AC-3", "FR-226-AC-13")]
 fn read_proof_cap_shared_keeps_original_arc_basis_and_certified_sibling() {
     let mut output = owner(200_000);
     let storage = StorageBudget::new(StorageClass::Retained, 200_000);
@@ -37,7 +34,8 @@ fn read_proof_cap_shared_keeps_original_arc_basis_and_certified_sibling() {
         RequestIndex::new(7),
         BackendId::new("cap-fixture"),
         native,
-    ).expect("proof");
+    )
+    .expect("proof");
     let record = with_stream(record);
     let stream = std::ptr::from_ref(record.load_buffering_diagnostics().unwrap().native());
     let _ = allocation_counter::measure(|| {});

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-use fsl_foundation::exec::{Exec, StorageOwner};
-use fsl_foundation::stop_record::{StopCause, StopRecord};
 use filament_exact::{Needed, PhysicalStop, Stop, StorageBudget, StorageClass};
 use filament_semantic_value::catalog::Category::{self, Inconclusive, Success, Violation};
 use fsl_eval::temporal::{TemporalOutcome, TemporalPosition};
+use fsl_foundation::exec::{Exec, StorageOwner};
+use fsl_foundation::stop_record::{StopCause, StopRecord};
 use fsl_replay_base::hybrid_replay::counterexample::{
     HybridCounterexample, HybridCounterexampleKind,
 };
@@ -46,10 +46,7 @@ fn bound_stop() -> StopRecord {
 fn physical_storage_stop() -> StopRecord {
     let bounds = fsl_replay_base::test_support::fixture_bounds();
     let storage = StorageBudget::new(StorageClass::Builder, 1);
-    let exec = Exec::route_root(
-        &bounds,
-        StorageOwner::new(storage, "storage.builder_bytes"),
-    );
+    let exec = Exec::route_root(&bounds, StorageOwner::new(storage, "storage.builder_bytes"));
     *exec
         .stop_record(Stop::Physical(PhysicalStop::WorkspaceLimit {
             class: StorageClass::Builder,

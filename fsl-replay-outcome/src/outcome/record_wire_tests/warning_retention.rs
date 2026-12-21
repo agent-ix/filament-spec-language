@@ -2,16 +2,18 @@
 //! Retained load-buffering warnings written as outcome items.
 
 use crate::outcome::accounting::{AccountingError, AccountingSettlement, ItemAccounting};
-use fsl_replay_base::proof_result::warning_retention_fixtures::{owner, storage, transition, warnings};
+use crate::outcome::OutcomeItem;
+use filament_exact::{PhysicalStop, Stop};
+use fsl_foundation::identity_text::WireLimits;
+use fsl_foundation::BackendId;
+use fsl_foundation::RequestIndex;
+use fsl_replay_base::proof_result::warning_retention_fixtures::{
+    owner, storage, transition, warnings,
+};
 use fsl_replay_base::proof_result::*;
 use fsl_replay_base::result::CauseCodecError;
 use fsl_replay_base::test_support::fixture_bounds;
 use fsl_replay_settle::TerminalRecord;
-use crate::outcome::OutcomeItem;
-use filament_exact::{PhysicalStop, Stop};
-use fsl_foundation::BackendId;
-use fsl_foundation::RequestIndex;
-use fsl_foundation::identity_text::WireLimits;
 use ix_trace_rs::trace;
 
 fn terminal(source: RetainedWarningSource) -> TerminalRecord {
@@ -86,8 +88,8 @@ fn warning_retaining_deduplicates_decoded_identity_and_keeps_distinct_pairs() {
             limits.storage,
         )
         .unwrap();
-    let wire = OutcomeItem::wire_from_terminal_using(&terminal(source), &mut output, &limits)
-        .unwrap();
+    let wire =
+        OutcomeItem::wire_from_terminal_using(&terminal(source), &mut output, &limits).unwrap();
     let decoded: RecordedWarning =
         serde_json::from_value(wire["accounting"]["warnings"][0].clone()).unwrap();
     let projected = output.projected_nodes();
@@ -124,14 +126,12 @@ fn warning_retaining_wire_denial_does_not_drain_original_source() {
         ItemAccounting::from_terminal(&record),
         Err(AccountingError::OutputOwnerRequired)
     ));
-    assert!(
-        matches!(
-            OutcomeItem::wire_from_terminal_using(&record, &mut output, &limits),
-            Err(CauseCodecError::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
-                bound, ..
-            }))) if bound == bytes
-        )
-    );
+    assert!(matches!(
+        OutcomeItem::wire_from_terminal_using(&record, &mut output, &limits),
+        Err(CauseCodecError::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
+            bound, ..
+        }))) if bound == bytes
+    ));
     assert_eq!(native.len(), 1);
     let warning = record.warnings().next().unwrap();
     let RecordedWarning::RetainedLoadBuffering(warning) = warning else {
