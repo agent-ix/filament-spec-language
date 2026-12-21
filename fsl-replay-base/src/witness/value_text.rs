@@ -407,7 +407,7 @@ fn sort_keyed(
             let (mut left, mut right, mut output) = (start, middle, start);
             while left < middle && right < end {
                 w.bounds.poll()?;
-                if compare(arena, keyed[left].0, keyed[right].0, compared, w)?
+                if compare(arena, keyed[left].0, keyed[right].0, compared)
                     != std::cmp::Ordering::Greater
                 {
                     scratch[output] = keyed[left];
