@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use fsl_foundation::identity_text::WireLimits;
 use fsl_foundation::runtime_value_path_wire::OccurrenceWire;
 use fsl_foundation::unique_json::{self, Deep};
 use fsl_package::{BoundItem, ExportRefusal};
@@ -159,6 +160,9 @@ pub(super) fn execute(
             ));
         }
     }
+    let bounds = fsl_replay_spine::route::route_bounds(limits.value, cancel);
+    let exec = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let wire_limits = WireLimits::new(&bounds, exec.builder());
     let selectors: Vec<OccurrenceWire> = serde_json::from_slice(selectors)
         .map_err(|error| Failure::decode("/input", error.to_string()))?;
     let items = selectors
@@ -166,13 +170,16 @@ pub(super) fn execute(
         .enumerate()
         .map(|(index, selector)| {
             selector
-                .read()
-                .map_err(|error| Failure::decode(format!("/input/{index}"), error.to_string()))
+                .read(&wire_limits)
+                .map_err(|error| wire_failure(&exec, format!("/input/{index}"), error))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let packages = match fsl_model_intake::package_input(inputs.models()) {
+    let packages = match fsl_model_intake::package_input(inputs.models(), &bounds, exec.builder()) {
         Ok(packages) => packages,
-        Err(refusal) => {
+        Err(fsl_model_intake::ReadFailure::Stopped(stop)) => {
+            return Err(super::kernel_stop_failure(&exec, stop));
+        }
+        Err(fsl_model_intake::ReadFailure::Refused(refusal)) => {
             return super::compile_refusal(&fsl_replay::ReplayRefusal::DomainPackages(Box::new(
                 refusal,
             )))
@@ -191,7 +198,13 @@ pub(super) fn execute(
         Ok(parsed) => parsed.into_value(),
         Err(failure) => return super::front_end_failure(failure),
     };
-    let selected = match spine::select(&parsed, &packages, limits.spine.model, cancel) {
+    let selected = match spine::select(
+        &parsed,
+        &packages,
+        limits.spine.model,
+        &bounds,
+        exec.builder(),
+    ) {
         Ok(selected) => selected.into_value(),
         Err(failure) => return super::front_end_failure(failure),
     };
@@ -203,7 +216,8 @@ pub(super) fn execute(
             &selected,
             &dependencies,
             limits.spine,
-            cancel,
+            &bounds,
+            exec.builder(),
         ),
     ) {
         Ok(checked) => checked.into_value(),
@@ -213,9 +227,14 @@ pub(super) fn execute(
         Ok(emitted) => emitted.into_value(),
         Err(failure) => return super::front_end_failure(failure),
     };
-    let results = fsl_package::export_bindings(checked.package(), &items);
+    let results = fsl_package::export_bindings(checked.package(), &items, &bounds, exec.builder())
+        .map_err(|stop| stop_failure(&exec, stop))?;
     let projection = Projection {
-        items: results.iter().map(project).collect::<Result<_, _>>()?,
+        items: results
+            .iter()
+            .map(|result| project(result, &wire_limits))
+            .collect::<Result<_, _>>()
+            .map_err(|error| project_failure(&exec, error))?,
     };
     let actual = serde_json::to_value(projection).map_err(|error| fault(error.to_string()))?;
     let bytes = fsl_foundation::canonical_json::encode_value(&actual)
@@ -228,18 +247,21 @@ pub(super) fn execute(
 }
 
 #[implements("FR-350-AC-81")]
-fn project(result: &Result<BoundItem, ExportRefusal>) -> Result<Row<'_>, Failure> {
+fn project(
+    result: &Result<BoundItem, ExportRefusal>,
+    wire: &WireLimits<'_>,
+) -> Result<Row<'_>, ProjectFailure> {
     match result {
         Ok(bound) => Ok(Row::Bound {
-            item: OccurrenceWire::of(&bound.item),
+            item: OccurrenceWire::of(&bound.item, wire).map_err(ProjectFailure::from)?,
             bindings: bound
                 .bindings
                 .iter()
-                .map(|entry| binding(entry, &bound.value_views))
+                .map(|entry| binding(entry, &bound.value_views, wire))
                 .collect::<Result<_, _>>()?,
         }),
         Err(refusal @ ExportRefusal::Unbound { item, elements }) => Ok(Row::Refused {
-            item: OccurrenceWire::of(item),
+            item: OccurrenceWire::of(item, wire).map_err(ProjectFailure::from)?,
             code: refusal.code().as_str(),
             cause: "missing-name",
             kind: "unbound",
@@ -253,7 +275,7 @@ fn project(result: &Result<BoundItem, ExportRefusal>) -> Result<Row<'_>, Failure
             operation: None,
         }),
         Err(refusal @ ExportRefusal::UnknownItem { item }) => Ok(Row::Refused {
-            item: OccurrenceWire::of(item),
+            item: OccurrenceWire::of(item, wire).map_err(ProjectFailure::from)?,
             code: refusal.code().as_str(),
             cause: "missing-name",
             kind: "unknown-item",
@@ -261,7 +283,7 @@ fn project(result: &Result<BoundItem, ExportRefusal>) -> Result<Row<'_>, Failure
             operation: None,
         }),
         Err(refusal @ ExportRefusal::ForeignOperation { item, operation }) => Ok(Row::Refused {
-            item: OccurrenceWire::of(item),
+            item: OccurrenceWire::of(item, wire).map_err(ProjectFailure::from)?,
             code: refusal.code().as_str(),
             cause: "operation-link",
             kind: "foreign-operation",
@@ -270,7 +292,7 @@ fn project(result: &Result<BoundItem, ExportRefusal>) -> Result<Row<'_>, Failure
         }),
         Err(refusal @ ExportRefusal::MissingOperationFrame { item, operation }) => {
             Ok(Row::Refused {
-                item: OccurrenceWire::of(item),
+                item: OccurrenceWire::of(item, wire).map_err(ProjectFailure::from)?,
                 code: refusal.code().as_str(),
                 cause: "operation-link",
                 kind: "missing-operation-frame",
@@ -278,7 +300,21 @@ fn project(result: &Result<BoundItem, ExportRefusal>) -> Result<Row<'_>, Failure
                 operation: Some(operation.clone()),
             })
         }
-        Err(ExportRefusal::Fault(error)) => Err(fault(format!("{error:?}"))),
+        Err(ExportRefusal::Fault(error)) => Err(ProjectFailure::Fault(fault(format!("{error:?}")))),
+    }
+}
+
+enum ProjectFailure {
+    Stop(filament_exact::Stop),
+    Fault(Failure),
+}
+
+impl From<fsl_foundation::value_wire::ValueWireError> for ProjectFailure {
+    fn from(error: fsl_foundation::value_wire::ValueWireError) -> Self {
+        match error {
+            fsl_foundation::value_wire::ValueWireError::Stopped(stop) => Self::Stop(stop),
+            error => Self::Fault(fault(error.to_string())),
+        }
     }
 }
 
@@ -313,7 +349,8 @@ fn key(key: &AbstractionKey) -> Key<'_> {
 fn binding<'a>(
     (key, binding): &'a (AbstractionKey, CheckedBinding),
     value_views: &'a [(AbstractionKey, BindingValueViews)],
-) -> Result<Binding<'a>, Failure> {
+    wire: &WireLimits<'_>,
+) -> Result<Binding<'a>, ProjectFailure> {
     let views = value_views
         .iter()
         .find(|(view_key, _)| view_key == key)
@@ -330,8 +367,8 @@ fn binding<'a>(
             value_views: views
                 .into_iter()
                 .flat_map(|views| views.fields.iter())
-                .map(|(name, view)| Ok((name.as_str(), view_export(view)?)))
-                .collect::<Result<_, Failure>>()?,
+                .map(|(name, view)| Ok((name.as_str(), view_export(view, wire)?)))
+                .collect::<Result<_, ProjectFailure>>()?,
         }),
         (AbstractionKey::Population(key), CheckedBinding::Population(binding)) => {
             Ok(Binding::Population {
@@ -345,24 +382,18 @@ fn binding<'a>(
                 collection: binding.collection.as_str(),
                 source: binding.source.as_str(),
                 target: binding.target.as_str(),
-                source_position: binding
-                    .source_position
-                    .as_ref()
-                    .map(|field| field.as_str()),
-                target_position: binding
-                    .target_position
-                    .as_ref()
-                    .map(|field| field.as_str()),
+                source_position: binding.source_position.as_ref().map(|field| field.as_str()),
+                target_position: binding.target_position.as_ref().map(|field| field.as_str()),
             })
         }
         (AbstractionKey::Frame(key), CheckedBinding::Frame(checked)) => {
             let binding = checked.binding();
             let frame_nodes = checked
                 .frame_nodes()
-                .map(|nodes| -> Result<FrameNodes, Failure> {
+                .map(|nodes| -> Result<FrameNodes, ProjectFailure> {
                     Ok(FrameNodes {
-                        frame: node_text(&nodes.frame())?,
-                        anchor: node_text(&nodes.anchor())?,
+                        frame: node_text(&nodes.frame(), wire)?,
+                        anchor: node_text(&nodes.anchor(), wire)?,
                     })
                 })
                 .transpose()?;
@@ -382,22 +413,24 @@ fn binding<'a>(
                 parameter_views: views
                     .into_iter()
                     .flat_map(|views| views.parameters.iter())
-                    .map(|(name, view)| Ok((name.as_str(), view_export(view)?)))
-                    .collect::<Result<_, Failure>>()?,
+                    .map(|(name, view)| Ok((name.as_str(), view_export(view, wire)?)))
+                    .collect::<Result<_, ProjectFailure>>()?,
                 result_view: views
                     .and_then(|views| views.result.as_ref())
-                    .map(view_export)
+                    .map(|view| view_export(view, wire))
                     .transpose()?,
                 frame_nodes,
             })
         }
-        _ => Err(fault("exported binding kind differs from its model key")),
+        _ => Err(ProjectFailure::Fault(fault(
+            "exported binding kind differs from its model key",
+        ))),
     }
 }
 
-fn view_export(view: &ValueView) -> Result<ViewExport<'_>, Failure> {
+fn view_export(view: &ValueView, wire: &WireLimits<'_>) -> Result<ViewExport<'_>, ProjectFailure> {
     Ok(ViewExport {
-        value_type: node_text(&view.type_node)?,
+        value_type: node_text(&view.type_node, wire)?,
         members: view
             .members
             .iter()
@@ -406,18 +439,48 @@ fn view_export(view: &ValueView) -> Result<ViewExport<'_>, Failure> {
                     name.as_str(),
                     ViewMemberExport {
                         rust_name: member.rust_name.as_str(),
-                        view: Box::new(view_export(&member.view)?),
+                        view: Box::new(view_export(&member.view, wire)?),
                     },
                 ))
             })
-            .collect::<Result<_, Failure>>()?,
+            .collect::<Result<_, ProjectFailure>>()?,
     })
 }
 
 #[implements("FR-350-AC-81")]
-fn node_text(node: &filament_exact::NodeKey) -> Result<String, Failure> {
-    fsl_foundation::identity_text::node_text(node)
-        .ok_or_else(|| fault("frame node could not be encoded"))
+fn node_text(
+    node: &filament_exact::NodeKey,
+    wire: &WireLimits<'_>,
+) -> Result<String, ProjectFailure> {
+    fsl_foundation::identity_text::node_text(node, wire).map_err(ProjectFailure::from)
+}
+
+fn stop_failure(exec: &fsl_eval::context::EvalContext<'_>, stop: filament_exact::Stop) -> Failure {
+    match exec.portable_stop(stop, None) {
+        Ok(record) => match Failure::stopped(*record, exec.bounds(), exec.builder()) {
+            Ok(failure) => failure,
+            Err(stop) => Failure::unclassified_kernel_stop(stop),
+        },
+        Err(not_stop) => Failure::unclassified_kernel_stop(not_stop.0),
+    }
+}
+
+fn wire_failure(
+    exec: &fsl_eval::context::EvalContext<'_>,
+    pointer: String,
+    error: fsl_foundation::value_wire::ValueWireError,
+) -> Failure {
+    match error {
+        fsl_foundation::value_wire::ValueWireError::Stopped(stop) => stop_failure(exec, stop),
+        error => Failure::decode(pointer, error.to_string()),
+    }
+}
+
+fn project_failure(exec: &fsl_eval::context::EvalContext<'_>, error: ProjectFailure) -> Failure {
+    match error {
+        ProjectFailure::Stop(stop) => stop_failure(exec, stop),
+        ProjectFailure::Fault(failure) => failure,
+    }
 }
 
 #[implements("FR-350-AC-81")]
@@ -427,6 +490,7 @@ fn fault(message: impl Into<String>) -> Failure {
         cause: Some("binding-export"),
         pointer: String::new(),
         message: message.into(),
+        stopped: None,
     }
 }
 

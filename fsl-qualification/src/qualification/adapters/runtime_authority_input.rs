@@ -2,7 +2,7 @@
 //! Raw constructor inputs for the FR-1060 plan-authority corpus composition.
 
 use filament_contract_model::{CheckedOccurrence, CheckedOccurrenceRole};
-use filament_exact::{Integer, Origin, Rational, Role};
+use filament_exact::{Bounds, Integer, Origin, Rational, Role, StorageBudget};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::monitor_root::{emit_plan_root, PlanRoot, PlanRootRefusal, PlanRootRequest};
 use fsl_foundation::{node_wire::WireNodeId, SourceIdentity};
@@ -52,7 +52,7 @@ pub(super) struct PlanInput {
     pub checked_source: (String, String),
     pub package: String,
     pub clause: String,
-    pub checked_claim: (String, WireNodeId, CheckedOccurrence, String),
+    pub checked_claim: CheckedClaimInput,
     pub target: (
         String,
         String,
@@ -63,6 +63,24 @@ pub(super) struct PlanInput {
         u64,
     ),
     pub agreement_horizon: u64,
+}
+
+#[derive(Deserialize)]
+pub(super) struct CheckedClaimInput(
+    pub String,
+    #[serde(deserialize_with = "read_wire_node_id")] pub WireNodeId,
+    pub CheckedOccurrence,
+    pub String,
+);
+
+fn read_wire_node_id<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<WireNodeId, D::Error> {
+    let value = serde_json::Value::deserialize(decoder)?;
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    fsl_foundation::node_wire::node_key_from_json(&value, bounds, storage)
+        .map(WireNodeId)
+        .map_err(|stop| {
+            serde::de::Error::custom(format!("bounded node identity read stopped: {stop:?}"))
+        })
 }
 
 impl PlanInput {
@@ -95,7 +113,7 @@ impl PlanInput {
     pub(super) fn checked_selection(
         &self,
     ) -> Result<(SourceIdentity, MonitorSubject), PlanInputError> {
-        let (package, node, occurrence, clause) = &self.checked_claim;
+        let CheckedClaimInput(package, node, occurrence, clause) = &self.checked_claim;
         let role = match occurrence.role {
             CheckedOccurrenceRole::Declaration => "declaration",
             CheckedOccurrenceRole::Type => "type",
@@ -126,24 +144,28 @@ impl PlanInput {
         packages: &ModelPackageInput,
         package: &LibraryName,
         limits: SpineLimits,
+        bounds: &Bounds,
+        storage: &StorageBudget,
         cancel: &Cancel,
     ) -> Result<PlanRoot, PlanRootRefusal> {
         let source = SourceIdentity::new(&self.source.0, &self.source.1);
         let (counter, unit, width_bits, uncertainty, rate, gap, activations) = &self.target;
-        let ratio = |value: ExactRational| {
+        let ratio = |value: ExactRational| -> Result<Rational, PlanRootRefusal> {
             // ExactRational has already admitted a positive, nonzero denominator.
-            Rational::new(
-                Integer::from(value.numerator()),
-                Integer::from(value.denominator()),
+            Rational::from_parts(
+                &Integer::from(value.numerator()),
+                &Integer::from(value.denominator()),
+                bounds,
+                storage,
             )
-            .expect("admitted exact rational denominator")
+            .map_err(PlanRootRefusal::Stopped)
         };
         let target = MonitorTarget {
             counter: counter.clone(),
             unit: unit.clone(),
             width_bits: *width_bits,
-            uncertainty: ratio(*uncertainty),
-            max_event_rate: rate.map(ratio),
+            uncertainty: ratio(*uncertainty)?,
+            max_event_rate: rate.map(ratio).transpose()?,
             max_reading_gap: *gap,
             max_activations: *activations,
         };
@@ -162,6 +184,8 @@ impl PlanInput {
                 clause: &self.clause,
                 target: &target,
                 settings: &settings,
+                bounds,
+                storage,
             },
             cancel,
         )

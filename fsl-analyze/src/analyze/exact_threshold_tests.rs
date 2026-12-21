@@ -68,7 +68,7 @@ mod threshold_tests {
             super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
+                work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
                 output_bytes: request_limits.subject.emit.output_bytes,
             },
         );
@@ -125,7 +125,7 @@ mod threshold_tests {
             super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
+                work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
                 output_bytes: request_limits.subject.emit.output_bytes,
             },
         );
@@ -168,7 +168,7 @@ mod threshold_tests {
         request_limits.subject.emit.output_bytes = 0;
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
+                work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
                 output_bytes: request_limits.subject.emit.output_bytes,
             },
         );
@@ -217,7 +217,7 @@ mod threshold_tests {
             super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
+                work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
                 output_bytes: request_limits.subject.emit.output_bytes,
             },
         );
@@ -374,7 +374,7 @@ mod threshold_tests {
             super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
+                work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
                 output_bytes: request_limits.subject.emit.output_bytes,
             },
         );

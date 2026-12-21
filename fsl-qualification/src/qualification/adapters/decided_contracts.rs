@@ -172,18 +172,6 @@ fn refused_execution(actual: Value) -> Execution {
     }
 }
 
-fn stopped_execution(stop: filament_exact::Stop) -> Execution {
-    Execution {
-        actual: fsl_foundation::unique_json::Deep::new(json!({
-            "code":"incomplete",
-            "cause":"bounded-stop",
-            "stop":format!("{stop:?}"),
-        })),
-        bytes: None,
-        partition: Partition::Incomplete,
-    }
-}
-
 fn render_refusal(cause: fsl_inspect::RenderCause) -> Execution {
     let code = filament_semantic_value::catalog::CatalogCoded::catalog_code(&cause);
     let fields =
@@ -259,12 +247,11 @@ pub(super) fn view(inputs: &Inputs<'_>, cancel: &fsl_replay::Cancel) -> Result<E
         fsl_replay_base::limits::default_value_limits(),
         cancel,
     );
-    let exec =
-        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let exec = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let identity =
         fsl_foundation::SourceIdentity::new("agent-ix", format!("qualification:{}", source.path));
     let limits = fsl_replay::spine::SpineLimits::default();
-    let parsed = fsl_replay::spine::parse(
+    let parsed = match fsl_replay::spine::parse(
         &fsl_replay::spine::ParseRequest {
             source: &identity,
             path: &source.path,
@@ -272,30 +259,43 @@ pub(super) fn view(inputs: &Inputs<'_>, cancel: &fsl_replay::Cancel) -> Result<E
         },
         limits.source,
         cancel,
-    )
-    .map_err(|error| Failure::decode(&source.path, format!("{error:?}")))?;
-    let packages = fsl_model_intake::package_input(
-        inputs.models(),
-        exec.bounds(),
+    ) {
+        Ok(parsed) => parsed,
+        Err(failure) => return super::front_end_failure(failure),
+    };
+    let packages = fsl_model_intake::package_input(inputs.models(), &bounds, exec.builder())
+        .map_err(|error| match error {
+            fsl_model_intake::ReadFailure::Stopped(stop) => super::kernel_stop_failure(&exec, stop),
+            error => Failure::decode("/input/files", format!("{error:?}")),
+        })?;
+    let admitted = match fsl_replay::spine::select(
+        parsed.value(),
+        &packages,
+        limits.model,
+        &bounds,
         exec.builder(),
-    )
-        .map_err(|error| Failure::decode("/input/files", format!("{error:?}")))?;
-    let admitted = fsl_replay::spine::select(parsed.value(), &packages, limits.model, cancel)
-        .map_err(|error| Failure::decode("/input/files", format!("{error:?}")))?;
-    let checked = fsl_replay::spine::check(
+    ) {
+        Ok(admitted) => admitted,
+        Err(failure) => return super::front_end_failure(failure),
+    };
+    let checked = match fsl_replay::spine::check(
         parsed.value(),
         fsl_replay::spine::UnitCheckOptions::new(
             "qualification".to_owned(),
             admitted.value(),
             &fsl_replay::spine::DependencyInput::default(),
             limits,
-            cancel,
+            &bounds,
+            exec.builder(),
         ),
-    )
-    .map_err(|error| Failure::decode(&source.path, format!("{error:?}")))?;
-    let emitted = fsl_replay::spine::package(checked.value(), limits.package, cancel)
-        .map_err(|error| Failure::decode(&source.path, format!("{error:?}")))?
-        .into_value();
+    ) {
+        Ok(checked) => checked,
+        Err(failure) => return super::front_end_failure(failure),
+    };
+    let emitted = match fsl_replay::spine::package(checked.value(), limits.package, cancel) {
+        Ok(emitted) => emitted.into_value(),
+        Err(failure) => return super::front_end_failure(failure),
+    };
     let sources = fsl_inspect::RenderSources::from_sources(emitted.sources().iter().cloned())
         .with_source_map(Arc::new(emitted.emission().source_map().clone()));
     let query = match document.bind(
@@ -345,10 +345,12 @@ pub(super) fn view(inputs: &Inputs<'_>, cancel: &fsl_replay::Cancel) -> Result<E
                 Ok(document) => document,
                 Err(stop) => {
                     return Err(match exec.portable_stop(stop, None) {
-                        Ok(record) => match Failure::stopped(*record, exec.bounds(), exec.builder()) {
-                            Ok(failure) => failure,
-                            Err(stop) => Failure::unclassified_kernel_stop(stop),
-                        },
+                        Ok(record) => {
+                            match Failure::stopped(*record, exec.bounds(), exec.builder()) {
+                                Ok(failure) => failure,
+                                Err(stop) => Failure::unclassified_kernel_stop(stop),
+                            }
+                        }
                         Err(not_stop) => Failure::unclassified_kernel_stop(not_stop.0),
                     });
                 }

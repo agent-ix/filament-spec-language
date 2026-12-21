@@ -10,7 +10,7 @@ use filament_semantic_value::catalog::Category;
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::unique_json::{self, Deep};
 use fsl_foundation::wire_format::WireFormat;
-use fsl_foundation::{AccountingSetting, SettingLimits};
+use fsl_foundation::Setting;
 use fsl_replay::spine;
 use fsl_replay::{Cancel, OutcomeDocument};
 use fsl_replay_base::limits::ValueLimitsExt;
@@ -326,6 +326,19 @@ impl Failure {
     }
 }
 
+pub(super) fn kernel_stop_failure(
+    exec: &fsl_eval::context::EvalContext<'_>,
+    stop: filament_exact::Stop,
+) -> Failure {
+    match exec.portable_stop(stop, None) {
+        Ok(record) => match Failure::stopped(*record, exec.bounds(), exec.builder()) {
+            Ok(failure) => failure,
+            Err(stop) => Failure::unclassified_kernel_stop(stop),
+        },
+        Err(not_stop) => Failure::unclassified_kernel_stop(not_stop.0),
+    }
+}
+
 fn stop_location(
     location: filament_exact::Location,
     bounds: &filament_exact::Bounds,
@@ -336,8 +349,8 @@ fn stop_location(
     Ok(StopLocation {
         node: node.as_str().to_owned(),
         occurrence: StopOccurrence {
-            role: occurrence.origin().role().as_str().to_owned(),
-            ordinal: occurrence.origin().ordinal(),
+            role: occurrence.role().as_str().to_owned(),
+            ordinal: occurrence.ordinal(),
         },
     })
 }
@@ -872,8 +885,19 @@ fn execute(
                 return compile_native_request(inputs, request_file, request_bytes);
             }
             let (source, bytes) = inputs.one(InputKind::Source)?;
-            let packages = fsl_model_intake::package_input(inputs.models()).map_err(|refusal| {
-                Failure::decode("/input/files", format!("model package intake: {refusal:?}"))
+            let bounds = fsl_replay_spine::route::route_bounds(limits.value, cancel);
+            let exec = fsl_replay_spine::route::route_ctx(
+                &bounds,
+                filament_eval::StorageLimits::default(),
+            );
+            let packages = fsl_model_intake::package_input(
+                inputs.models(),
+                &bounds,
+                exec.builder(),
+            )
+            .map_err(|error| match error {
+                fsl_model_intake::ReadFailure::Stopped(stop) => kernel_stop_failure(&exec, stop),
+                error => Failure::decode("/input/files", format!("{error:?}")),
             })?;
             match fsl_replay::compile_package(fsl_replay::CompileRequest::new(
                 fsl_replay::CompileUnit {
@@ -962,13 +986,9 @@ pub(super) fn front_end_failure(failure: spine::FrontEndFailure) -> Result<Execu
         StageFailure::Limit(limit) | StageFailure::LimitWithPayload(limit, _) => front_end_failure(
             StageFailure::Refused(Box::new(spine::CompileRefusal::Limit(limit))),
         ),
-        StageFailure::Cancelled(cause) => from_document(
-            OutcomeDocument::from_run_refusal(
-                fsl_replay::Operation::Execute,
-                &spine::RunRefusal::Cancelled(cause),
-            ),
-            None,
-        ),
+        StageFailure::Cancelled(cause) => Err(Failure::unclassified_kernel_stop(
+            filament_exact::Stop::Cancelled { cause },
+        )),
         StageFailure::Fault(fault) => from_document(
             OutcomeDocument::from_run_refusal(
                 fsl_replay::Operation::Execute,
@@ -993,9 +1013,14 @@ fn run(
     let call_input = document(call_bytes, schema)?;
     let function = text(&call_input["function"], "/function")?;
     let source_identity = fsl_foundation::SourceIdentity::new("agent-ix", &source.path);
-    let packages = match fsl_model_intake::package_input(inputs.models()) {
+    let bounds = fsl_replay_spine::route::route_bounds(limits.value, cancel);
+    let exec = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let packages = match fsl_model_intake::package_input(inputs.models(), &bounds, exec.builder()) {
         Ok(packages) => packages,
-        Err(refusal) => {
+        Err(fsl_model_intake::ReadFailure::Stopped(stop)) => {
+            return Err(kernel_stop_failure(&exec, stop));
+        }
+        Err(fsl_model_intake::ReadFailure::Refused(refusal)) => {
             return compile_refusal(&fsl_replay::ReplayRefusal::DomainPackages(Box::new(
                 refusal,
             )))
@@ -1013,7 +1038,13 @@ fn run(
         Ok(parsed) => parsed.into_value(),
         Err(failure) => return front_end_failure(failure),
     };
-    let selected = match spine::select(&parsed, &packages, limits.spine.model, cancel) {
+    let selected = match spine::select(
+        &parsed,
+        &packages,
+        limits.spine.model,
+        &bounds,
+        exec.builder(),
+    ) {
         Ok(selected) => selected.into_value(),
         Err(failure) => return front_end_failure(failure),
     };
@@ -1024,7 +1055,8 @@ fn run(
             &selected,
             &spine::DependencyInput::default(),
             limits.spine,
-            cancel,
+            &bounds,
+            exec.builder(),
         ),
     ) {
         Ok(checked) => checked.into_value(),
@@ -1034,8 +1066,15 @@ fn run(
         Ok(emitted) => emitted.into_value(),
         Err(failure) => return front_end_failure(failure),
     };
-    let wire_graph = fsl_replay::WireGraph::read_package_bytes(emitted.package().bytes())
-        .map_err(|message| Failure::decode("/input/files", message))?;
+    let wire_graph = fsl_replay::WireGraph::read_package_bytes_bounded(
+        emitted.package().bytes(),
+        &bounds,
+        exec.builder(),
+    )
+    .map_err(|error| match error {
+        fsl_package::wire_id::BoundedWireGraphError::Stop(stop) => kernel_stop_failure(&exec, stop),
+        error => Failure::decode("/input/files", format!("{error:?}")),
+    })?;
     let mut objects = fsl_replay::ObjectEnvironment::new(Default::default());
     let mut snapshot = None;
     let snapshots = inputs
@@ -1082,9 +1121,11 @@ fn run(
             &selected_document,
             limits.observation,
             &required,
+            &bounds,
+            exec.builder(),
         ) {
             Ok((objects, _)) => objects,
-            Err(failure) => return admission_failure(failure),
+            Err(failure) => return admission_failure(failure, &exec),
         };
         snapshot = Some(
             unique_json::read(bytes).map_err(|message| Failure::decode("/input/files", message))?,
@@ -1093,8 +1134,6 @@ fn run(
     let signature = checked.package().checked().functions().callable(function);
     let values = array(&call_input["arguments"], "/arguments")?;
     let mut arguments = Vec::new();
-    let mut population_meter =
-        fsl_semantics::model::population::AdmissionMeter::new(limits.admission);
     if let Some(signature) = signature {
         for (index, value) in values.iter().enumerate() {
             let (parameter, parameter_type) =
@@ -1105,7 +1144,7 @@ fn run(
                     )
                 })?;
             if let filament_exact::ValueType::Population(maximum) = parameter_type {
-                use fsl_semantics::model::population::{admit_binding, AdmissionOutcome};
+                use fsl_semantics::model::population::BoundedAdmissionOutcome;
                 let pointer = format!("/arguments/{index}");
                 let name = text(&value["name"], &pointer)?;
                 let provenance = objects
@@ -1135,26 +1174,32 @@ fn run(
                     &objects,
                     &fsl_semantics::model::key::PopulationKey::decode(name.to_owned()),
                     &member_order,
+                    &bounds,
+                    exec.builder(),
                 ) {
                     Ok(document) => document,
-                    Err(failure) => return admission_failure(failure),
+                    Err(failure) => return admission_failure(failure, &exec),
                 };
-                let binding = match admit_binding(
+                let binding = match fsl_semantics::model::population::admit_binding_bounded(
                     &model.view,
                     &document,
                     key,
                     fsl_semantics::model::dispatch::GeneralizationClosure::Closed,
                     *maximum,
-                    &mut population_meter,
+                    &limits.admission,
+                    &bounds,
+                    exec.builder(),
                 ) {
-                    AdmissionOutcome::Admitted(binding) => binding,
-                    AdmissionOutcome::Fault(fault) => {
+                    Ok(BoundedAdmissionOutcome::Admitted(binding)) => binding,
+                    Err(stop) => return Err(kernel_stop_failure(&exec, stop)),
+                    Ok(BoundedAdmissionOutcome::Fault(fault)) => {
                         return admission_failure(
                             fsl_semantics::model::observation::AdmissionFailure::Fault(fault),
+                            &exec,
                         )
                     }
-                    AdmissionOutcome::Refused(refusal)
-                    | AdmissionOutcome::UnknownClosure(refusal) => {
+                    Ok(BoundedAdmissionOutcome::Refused(refusal))
+                    | Ok(BoundedAdmissionOutcome::UnknownClosure(refusal)) => {
                         return Ok(Execution {
                             actual: Deep::new(
                                 json!({"code":refusal.code.as_str(), "cause":refusal.catalog_code().cause(), "fields":refusal.cause.catalog_fields()}),
@@ -1169,7 +1214,7 @@ fn run(
                             },
                         });
                     }
-                    AdmissionOutcome::Incomplete(incomplete) => {
+                    Ok(BoundedAdmissionOutcome::Incomplete(incomplete)) => {
                         return Ok(Execution {
                             actual: Deep::new(
                                 json!({"code":"resource_exhausted", "cause":"insufficient-next-charge", "fields":incomplete.denial().catalog_fields()}),
@@ -1190,38 +1235,32 @@ fn run(
             }
             arguments.push(spine::CallArgument {
                 parameter: parameter.clone(),
-                value: call_value(value, &objects, &wire_graph, index)?,
+                value: call_value(value, &objects, &wire_graph, index, &exec)?,
             });
         }
     }
-    let mut accounting = fsl_replay_base::limits::default_value_limits();
+    let mut value_limits = limits.value;
     for (name, value) in object(&call_input["accounting"], "/accounting")? {
-        let setting = AccountingSetting::ALL
-            .iter()
-            .copied()
-            .find(|setting| setting.name() == format!("accounting.{name}"))
-            .ok_or_else(|| {
-                Failure::decode(format!("/accounting/{name}"), "unknown accounting counter")
-            })?;
-        if !accounting.set_bound(setting, unsigned(value, &format!("/accounting/{name}"))?) {
+        let setting_name = format!("value.{name}");
+        let setting = Setting::from_name(&setting_name)
+            .ok_or_else(|| Failure::decode(format!("/accounting/{name}"), "unknown value limit"))?;
+        if !value_limits.set_bound(setting, unsigned(value, &format!("/accounting/{name}"))?) {
             return Err(Failure::decode(
                 format!("/accounting/{name}"),
-                "the counter bounds no value",
+                "the setting is not a value limit",
             ));
         }
     }
     for operand in overrides {
         if let Some((name, _)) = operand.split_once('=') {
-            if let Some(fsl_foundation::SettingName::Accounting(setting)) =
-                fsl_foundation::SettingName::from_name(name)
-            {
+            if let Some(setting) = Setting::from_name(name) {
                 if let Some((_, bound)) = limits
                     .value
                     .bounds()
                     .into_iter()
                     .find(|(candidate, _)| *candidate == setting)
                 {
-                    accounting.set_bound(setting, bound);
+                    value_limits.set_bound(setting, bound);
                 }
             }
         }
@@ -1229,7 +1268,7 @@ fn run(
     let mut call = spine::Call::new(
         function.to_owned(),
         arguments,
-        accounting,
+        value_limits,
         Default::default(),
     );
     // FR-350 compares the public entry's typed result; FR-100/FR-650
@@ -1245,7 +1284,7 @@ fn run(
             .0,
         },
     );
-    let mut result = spine::run(fsl_replay::RunRequest::new(
+    let result = spine::run(fsl_replay::RunRequest::new(
         fsl_replay::CompileUnit {
             source: source_identity,
             package_name: "qualification".to_owned(),
@@ -1258,8 +1297,23 @@ fn run(
         &call,
         &objects,
         cancel,
-    ))
-    .map(|execution| execution.outcome);
+    ));
+    let mut result = match result {
+        Ok(execution) => Ok(execution.outcome),
+        Err(refusal) => match *refusal {
+            spine::RunRefusal::Cancelled(cause) => {
+                return Err(kernel_stop_failure(
+                    &exec,
+                    filament_exact::Stop::Cancelled { cause },
+                ));
+            }
+            spine::RunRefusal::Stopped(record) => {
+                return Err(Failure::stopped(*record, exec.bounds(), exec.builder())
+                    .unwrap_or_else(Failure::unclassified_kernel_stop));
+            }
+            refusal => Err(Box::new(refusal)),
+        },
+    };
     let document = match OutcomeDocument::from_run(&mut result, Some(&mut output_owner)) {
         Ok(document) => document,
         Err(error) => OutcomeDocument::new(
@@ -1274,11 +1328,15 @@ fn run(
     from_document(document, None)
 }
 
-fn admission_failure(failure: observation::AdmissionFailure) -> Result<Execution, Failure> {
+fn admission_failure(
+    failure: observation::AdmissionFailure,
+    exec: &fsl_eval::context::EvalContext<'_>,
+) -> Result<Execution, Failure> {
     let partition = match &failure {
         observation::AdmissionFailure::Refused(_) => Partition::Result,
         observation::AdmissionFailure::Incomplete(_) => Partition::Incomplete,
         observation::AdmissionFailure::Fault(_) => Partition::ToolFailure,
+        observation::AdmissionFailure::Stopped(_) => Partition::ToolFailure,
     };
     match failure {
         observation::AdmissionFailure::Refused(record)
@@ -1296,6 +1354,29 @@ fn admission_failure(failure: observation::AdmissionFailure) -> Result<Execution
             bytes: None,
             partition: Partition::ToolFailure,
         }),
+        observation::AdmissionFailure::Stopped(stop) => Err(kernel_stop_failure(exec, stop)),
+    }
+}
+
+fn wire_graph_failure(
+    exec: &fsl_eval::context::EvalContext<'_>,
+    pointer: &str,
+    error: fsl_package::wire_id::WireGraphError,
+) -> Failure {
+    use fsl_package::wire_id::{
+        StructuralKeyMaterializationError, WireGraphError, WireGraphPreparationError, WireIdError,
+    };
+    match error {
+        WireGraphError::Cancelled(cause) => {
+            kernel_stop_failure(exec, filament_exact::Stop::Cancelled { cause })
+        }
+        WireGraphError::Materialization(StructuralKeyMaterializationError::Stopped {
+            stop,
+            ..
+        })
+        | WireGraphError::Preparation(WireGraphPreparationError::Stopped(stop))
+        | WireGraphError::Id(WireIdError::Stopped(stop)) => kernel_stop_failure(exec, stop),
+        error => return Failure::decode(pointer, error.to_string()),
     }
 }
 
@@ -1318,6 +1399,7 @@ fn call_value(
     objects: &fsl_replay::ObjectEnvironment,
     graph: &fsl_replay::WireGraph,
     index: usize,
+    exec: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<fsl_replay::Value, Failure> {
     let pointer = format!("/arguments/{index}");
     match text(&value["kind"], &pointer)? {
@@ -1327,9 +1409,9 @@ fn call_value(
             .ok_or_else(|| Failure::decode(pointer, "expected a Boolean")),
         "integer" => {
             let spelling = text(&value["decimal"], &pointer)?;
-            let integer = spelling
-                .parse::<fsl_replay::Integer>()
-                .map_err(|error| Failure::decode(&pointer, format!("{error:?}")))?;
+            let integer =
+                fsl_replay::Integer::parse_canonical(spelling, exec.bounds(), exec.builder())
+                    .map_err(|stop| kernel_stop_failure(exec, stop))?;
             Ok(fsl_replay::Value::Integer(integer))
         }
         "population" => {
@@ -1343,11 +1425,11 @@ fn call_value(
         }
         "reference" => {
             let universe = graph
-                .key_of_value(&value["universe"])
-                .map_err(|message| Failure::decode(&pointer, message.to_string()))?;
+                .key_of_value(&value["universe"], exec.bounds(), exec.builder())
+                .map_err(|error| wire_graph_failure(exec, &pointer, error))?;
             let object_type = graph
-                .key_of_value(&value["type"])
-                .map_err(|message| Failure::decode(&pointer, message.to_string()))?;
+                .key_of_value(&value["type"], exec.bounds(), exec.builder())
+                .map_err(|error| wire_graph_failure(exec, &pointer, error))?;
             let identity = text(&value["object_identity"], &pointer)?;
             for reference in objects.references() {
                 if reference.universe().root_type() != &universe
@@ -1361,8 +1443,10 @@ fn call_value(
                     "model",
                     "object_type",
                     original.node(),
+                    exec.bounds(),
+                    exec.builder(),
                 )
-                .map_err(|error| Failure::decode(&pointer, error.to_string()))?;
+                .map_err(|stop| kernel_stop_failure(exec, stop))?;
                 if admitted_type == object_type {
                     return Ok(fsl_replay::Value::Reference(reference.clone()));
                 }

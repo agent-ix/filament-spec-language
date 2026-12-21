@@ -14,9 +14,8 @@
 //!
 //! A case holds one selection (the FR-312 `clause`, `frame` or `function`
 //! member shape), `observations` naming the snapshot and invocation files it
-//! reads by key, and optionally any of `limits`, `observation_limits`,
-//! `model_limits` and `accounting`. `limits` and `model_limits` map FR-255
-//! setting names to bounds and `accounting` maps counter names to bounds;
+//! reads by key, and optionally any of `limits`, `observation_limits` and
+//! `model_limits`. `limits` and `model_limits` map FR-255 setting names to bounds;
 //! `observation_limits` takes `document_bytes`, `objects_per_document`,
 //! `values_per_document` and `post_state`.
 
@@ -25,8 +24,9 @@ use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
+use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass};
 use fsl_foundation::source::provenance::RawSourceRef;
-use fsl_foundation::{AccountingSetting, Setting, SettingLimits, Source, SourceIdentity};
+use fsl_foundation::{Setting, SettingLimits, Source, SourceIdentity};
 use fsl_replay::shared_wire::LocatedReason;
 use fsl_replay::spine::{
     classify_clause_run, read_clause_run_request, AnchorWire, Classification, ClauseRunRefusal,
@@ -92,8 +92,6 @@ struct CaseFile {
     observation_limits: Option<ObservationLimitsWire>,
     #[serde(default)]
     model_limits: BTreeMap<String, u64>,
-    #[serde(default)]
-    accounting: BTreeMap<String, u64>,
 }
 
 /// What is wrong with one pair. Rendered into the pair's tool-failure result.
@@ -270,8 +268,12 @@ pub(crate) fn compare_pair(pair: RevisionPair) -> Result<Vec<CaseEntry>, PairDef
     }
     let prior_reference = reference_of(&prior)?;
     let superseding_reference = reference_of(&superseding)?;
-    let packages = fsl_model_intake::package_input(packages.iter().map(Vec::as_slice))
-        .map_err(|refusal| PairDefect::Packages(format!("{refusal:?}")))?;
+    let cancel = Cancel::new();
+    let bounds = Bounds::new(fsl_replay_base::limits::default_value_limits(), cancel);
+    let storage = StorageBudget::new(StorageClass::Builder, u64::MAX);
+    let packages =
+        fsl_model_intake::package_input(packages.iter().map(Vec::as_slice), &bounds, &storage)
+            .map_err(|refusal| PairDefect::Packages(format!("{refusal:?}")))?;
     let dependencies = DependencyInput::new(dependencies)
         .map_err(|error| PairDefect::Dependencies(error.to_string()))?;
     Ok(cases
@@ -467,25 +469,35 @@ fn case_requests(
     let limits =
         QualificationCaseLimits::of(&case.file).map_err(|error| at(&error.at, error.reason))?;
     let observations = case.observations.clone()?;
+    let cancel = Cancel::new();
+    let bounds = Bounds::new(limits.value, cancel.clone());
+    let storage_budget = StorageBudget::new(StorageClass::Builder, u64::MAX);
+    let storage = fsl_foundation::exec::StorageOwner::new(storage_budget, "storage.builder");
+    let exec = fsl_foundation::exec::Exec::route_root(&bounds, storage);
     let build = |revision: &SourceProvision| {
-        read_clause_run_request(ClauseRequestParts {
-            clocks: Default::default(),
-            source: revision.source(),
-            package_name: super::layering::package_name_of(&revision.identity),
-            packages: packages.clone(),
-            dependencies: dependencies.clone(),
-            observations: observations.clone(),
-            selection: case
-                .file
-                .selection
-                .into_parts()
-                .map_err(|error| at(&error.at, error.reason))?,
-            limits: limits.spine,
-            observation_limits: limits.observation,
-            accounting: limits.accounting(),
-            ledger: None,
-        })
-        .map_err(|error| at(&error.at, error.reason))
+        read_clause_run_request(
+            ClauseRequestParts {
+                clocks: Default::default(),
+                source: revision.source(),
+                package_name: super::layering::package_name_of(&revision.identity),
+                packages: packages.clone(),
+                dependencies: dependencies.clone(),
+                observations: observations.clone(),
+                selection: case
+                    .file
+                    .selection
+                    .into_parts()
+                    .map_err(|error| at(&error.at, error.reason))?,
+                limits: limits.spine,
+                observation_limits: limits.observation,
+                accounting: limits.value,
+                cancel: cancel.clone(),
+                clocks: Default::default(),
+                ledger: None,
+            },
+            &exec,
+        )
+        .map_err(|error| at("selection", format!("{error:?}")))
     };
     let [prior, superseding] = revisions;
     Ok((build(prior)?, build(superseding)?))
@@ -568,7 +580,7 @@ fn dependencies(
 struct QualificationCaseLimits {
     spine: SpineLimits,
     observation: ObservationLimits,
-    accounting: Vec<(AccountingSetting, u64)>,
+    value: filament_exact::ValueLimits,
 }
 
 impl QualificationCaseLimits {
@@ -577,10 +589,11 @@ impl QualificationCaseLimits {
     fn of(case: &CaseFile) -> Result<Self, LocatedReason> {
         let refused = |member: &str, reason: String| LocatedReason::new(member, reason);
         let mut spine = SpineLimits::default();
+        let mut value = fsl_replay_base::limits::default_value_limits();
         for (name, bound) in &case.limits {
             let setting = Setting::from_name(name)
                 .ok_or_else(|| refused("limits", format!("{name} is not a setting")))?;
-            if !spine.set_bound(setting, *bound) {
+            if !value.set_bound(setting, *bound) && !spine.set_bound(setting, *bound) {
                 return Err(refused("limits", format!("{name} is not a spine limit")));
             }
         }
@@ -596,31 +609,11 @@ impl QualificationCaseLimits {
         }
         let observation = ObservationLimitsWire::resolve(case.observation_limits.as_ref())
             .map_err(|error| refused("observation_limits", error.reason))?;
-        let mut value = fsl_replay_base::limits::default_value_limits();
-        let accounting = case
-            .accounting
-            .iter()
-            .map(
-                |(name, bound)| match AccountingSetting::from_counter(name) {
-                    Some(setting) if value.set_bound(setting, *bound) => Ok((setting, *bound)),
-                    Some(_) => Err(refused("accounting", format!("{name} bounds no value"))),
-                    None => Err(refused("accounting", format!("{name} is not a counter"))),
-                },
-            )
-            .collect::<Result<Vec<_>, _>>()?;
         Ok(Self {
             spine,
             observation,
-            accounting,
+            value,
         })
-    }
-
-    fn accounting(&self) -> filament_exact::ValueLimits {
-        let mut limits = fsl_replay_base::limits::default_value_limits();
-        for (setting, bound) in &self.accounting {
-            limits.set_bound(*setting, *bound);
-        }
-        limits
     }
 }
 

@@ -243,6 +243,7 @@ mod tests {
         let item = ItemExec::new(root.exec(), u64::MAX);
         let subject = SubjectLimits {
             expansion: ExpansionLimits { max_candidates: 2 },
+            meter: item.bounds().limits(),
         };
         let product_limit = settle_product_refusal(
             ProductRefusal::Stopped(ProductStop::Limit {
@@ -267,6 +268,7 @@ mod tests {
                 allocation_requested: None,
                 cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
                 limit: Some(fsl_eval::simulation::ExpansionLimit::MaxCandidates),
+                kernel: None,
             }),
             subject,
             &item,
@@ -289,6 +291,7 @@ mod tests {
         let item = ItemExec::new(root.exec(), u64::MAX);
         let subject = SubjectLimits {
             expansion: ExpansionLimits { max_candidates: 2 },
+            meter: item.bounds().limits(),
         };
         let record = settle_product_refusal(
             ProductRefusal::NotSimulated(NotSimulated::Extent(
@@ -319,6 +322,7 @@ mod tests {
         let item = ItemExec::new(root.exec(), u64::MAX);
         let subject = SubjectLimits {
             expansion: ExpansionLimits { max_candidates: 2 },
+            meter: item.bounds().limits(),
         };
         let cases = [
             (
@@ -371,6 +375,7 @@ mod tests {
         let item = ItemExec::new(root.exec(), u64::MAX);
         let subject = SubjectLimits {
             expansion: ExpansionLimits { max_candidates: 2 },
+            meter: item.bounds().limits(),
         };
         let first = crate::exact_probabilistic::ProbKey {
             binding: None,
@@ -466,7 +471,14 @@ mod zone_document_tests {
         use fsl_foundation::diagnostic::Code;
 
         let cases = [
-            (ModelKeyError::Denied, Code::ResourceExhausted),
+            (
+                ModelKeyError::Stopped(filament_exact::Stop::ValueLimit {
+                    limit: filament_exact::LimitKind::ValueOccurrences,
+                    bound: 1,
+                    needed: filament_exact::Needed::AtLeast(2),
+                }),
+                Code::ResourceExhausted,
+            ),
             (ModelKeyError::SizeOverflow, Code::ResourceExhausted),
             (
                 ModelKeyError::Unsupported("retained-type"),

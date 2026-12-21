@@ -7933,7 +7933,7 @@ mod proof_value_tests {
                 .unwrap()
                 .as_ptr();
             let mut admitted = OutputAdmission::new(OutputAdmissionLimits {
-                work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
+                work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
                 output_bytes: declared.subject.emit.output_bytes,
             });
             let (retained, value) = original
@@ -8068,7 +8068,7 @@ mod proof_value_tests {
         let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
+                work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
                 output_bytes: limits.subject.emit.output_bytes,
             },
         );
@@ -8092,7 +8092,7 @@ mod proof_value_tests {
         let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
+                work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
                 output_bytes: limits.subject.emit.output_bytes,
             },
         );
@@ -8145,7 +8145,7 @@ mod proof_value_tests {
         let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
+                work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
                 output_bytes: limits.subject.emit.output_bytes,
             },
         );
@@ -8207,7 +8207,7 @@ mod proof_value_tests {
         let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
+                work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
                 output_bytes: limits.subject.emit.output_bytes,
             },
         );
@@ -8281,7 +8281,7 @@ mod caller_count_tests {
 
 #[cfg(test)]
 mod package_read_stop_tests {
-    use super::AnalyzeRefusal;
+    use super::{AnalyzeRefusal, EngineBounds, Setting};
     use filament_semantic_value::catalog::Category;
     use ix_trace_rs::trace;
 

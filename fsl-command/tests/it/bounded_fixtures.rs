@@ -7,7 +7,7 @@ pub(crate) fn fixture_package_input<'a>(
     documents: impl IntoIterator<Item = &'a [u8]>,
 ) -> Result<
     fsl_model_intake::ModelPackageInput,
-    fsl_semantics::model::intake::ReadFailure<fsl_semantics::model::intake::ModelRefusal>,
+    fsl_semantics::model::intake::ReadFailure<fsl_semantics::model::normalize::ModelRefusal>,
 > {
     let context = FixtureContext::new();
     fsl_model_intake::package_input(documents, context.bounds(), context.storage())

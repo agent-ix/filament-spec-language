@@ -653,14 +653,14 @@ pub(crate) fn assert_identity_names_claim(ws: &Workspace, item: &Value) {
     let written = std::fs::read(ws.path("analyze.json")).expect("the request document");
     let document: Value = serde_json::from_slice(&written).expect("the request is JSON");
     let (_, package) = package_selection(ws, &document["request"]);
-    let route = crate::route::TestRoot::new();
-    let exec = route.exec();
+    let root = crate::route::TestRoot::new();
+    let exec = root.exec();
     let graph = fsl_package::wire_id::WireGraph::read_package_bytes_bounded(
         &package,
         exec.bounds(),
         exec.builder(),
     )
-    .expect("the package has a graph");
+        .expect("the package has a graph");
     let claim = graph
         .structural_value_bounded(&item["request"]["claim"]["node"], exec.bounds(), exec.builder())
         .expect("the claim node resolves");

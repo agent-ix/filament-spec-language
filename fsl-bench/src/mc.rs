@@ -48,7 +48,7 @@ use fsl_replay::{ModelCheckItem, ModelCheckLimits, ModelCheckOutcome};
 
 type Reads = Result<
     BTreeSet<fsl_semantics::model::footprint::SymbolicLocation>,
-    fsl_semantics::model::footprint::FootprintRefusal,
+    fsl_semantics::model::footprint::FootprintDerivationError,
 >;
 
 use crate::world::{Model, Operation, World, WorldError, BOOLEAN};
@@ -193,7 +193,7 @@ impl ModelLetters for FieldLetters {
         _atom: FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        _ctx: &mut EvalContext<'_>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         self.evaluations.set(self.evaluations.get() + 1);
         let value = state
@@ -203,8 +203,14 @@ impl ModelLetters for FieldLetters {
             .and_then(|objects| objects.get(instance.key.as_str()))
             .and_then(|object| object.fields.get(&self.field));
         match value {
-            Some(filament_exact::Value::Integer(integer)) => {
-                let integer: i64 = integer.to_string().parse().map_err(|_| unobserved())?;
+            Some(value) if let filament_exact::Value::Integer(integer) = value.as_ref() => {
+                let text = fsl_foundation::scalar_wire::integer_text(
+                    integer,
+                    u64::MAX,
+                    ctx.bounds(),
+                    ctx.builder(),
+                )?;
+                let integer: i64 = text.parse().map_err(|_| unobserved())?;
                 Ok(if (self.holds)(integer) {
                     AtomReading::True
                 } else {
@@ -224,11 +230,11 @@ impl ModelLetters for FieldLetters {
         Err(unobserved())
     }
 
-    fn activation_reads(&self) -> Reads {
+    fn activation_reads(&self, _ctx: &EvalContext<'_>) -> Reads {
         Ok(BTreeSet::new())
     }
 
-    fn reads(&self, _atom: FormulaNodeId) -> Reads {
+    fn reads(&self, _atom: FormulaNodeId, _ctx: &EvalContext<'_>) -> Reads {
         Ok(BTreeSet::new())
     }
 }
@@ -301,6 +307,8 @@ fn run_state_graph_subject(
             output_bytes: u64::MAX,
         },
     );
+    let bounds = crate::route::bounds(crate::world::AMPLE);
+    let mut context = crate::route::root(&bounds);
     let run = check_state_graph(
         StateGraphRequest {
             subject,
@@ -317,7 +325,7 @@ fn run_state_graph_subject(
             retained: None,
         },
         &mut output_owner,
-        &Cancel::new(),
+        &mut context,
     )
     .map_err(|refusal| fail("check_state_graph", refusal))?;
     if !run.graph.open.is_empty() {
@@ -401,6 +409,8 @@ fn check_item_with_options(
     fingerprint: Option<FingerprintOptions>,
     spill_memory_ceiling_bytes: Option<u64>,
 ) -> Result<ModelCheckOutcome, AxisError> {
+    let bounds = crate::route::bounds(crate::world::AMPLE);
+    let mut context = crate::route::root(&bounds);
     check_model(
         ModelCheckRequest {
             workers: 1,
@@ -415,7 +425,7 @@ fn check_item_with_options(
             smt_run: Default::default(),
             reductions: Default::default(),
         },
-        &Cancel::new(),
+        &mut context,
     )
     .map_err(|refusal| fail("check_model", refusal))
 }
@@ -691,10 +701,12 @@ pub fn run_observation(world: &World) -> Result<Work, AxisError> {
 pub fn observation_case(
     world: &World,
 ) -> Result<(ModelSystem<'_>, fsl_semantics::model::state::ModelState), AxisError> {
-    let system = ModelSystem::new(world.simulation())
+    let bounds = crate::route::bounds(crate::world::AMPLE);
+    let mut context = crate::route::root(&bounds);
+    let system = ModelSystem::new(world.simulation(), &mut context)
         .map_err(|failure| fail("ModelSystem::new", failure))?;
     let initial = system
-        .initial_states()
+        .initial_states(&context)
         .map_err(|stop| fail("ModelSystem::initial_states", stop))?
         .first()
         .ok_or_else(|| fail("initial state", "none"))?
@@ -710,10 +722,10 @@ pub fn observation_case(
         .populations
         .retain(|population, _| population == &world.population);
     let system = system
-        .with_initial_states([(state.clone(), anchor)])
+        .with_initial_states([(state.clone(), anchor)], &context)
         .map_err(|failure| fail("ModelSystem::with_initial_states", failure))?;
     system
-        .observe(&state)
+        .observe(&state, &context)
         .map_err(|failure| fail("observation", failure))?;
     Ok((system, state))
 }
@@ -788,14 +800,19 @@ pub fn run_reach(world: &World, workers: NonZeroUsize) -> Result<Work, AxisError
         capacities: Vec::new(),
         memory,
     };
-    let model = ModelSystem::new(subject.model.simulation.clone())
+    let bounds = crate::route::bounds(crate::world::AMPLE);
+    let mut context = crate::route::root(&bounds);
+    let model = ModelSystem::new(subject.model.simulation.clone(), &mut context)
         .map_err(|failure| fail("ModelSystem::new", failure))?;
-    let system = ProtocolSystem::new(model, &subject, Sc)
+    let system = ProtocolSystem::new(model, &subject, Sc, &mut context)
         .map_err(|refusal| fail("ProtocolSystem::new", refusal))?;
+    let bounds = crate::route::bounds(crate::world::AMPLE);
+    let context_for_worker = || crate::route::root(&bounds);
     let reached = system
         .reachable(
             workers,
             fsl_eval::simulation::ExplorationLimits::default().max_states,
+            &context_for_worker,
         )
         .map_err(|refusal| fail("reachable", refusal))?;
     let edges: usize = reached.states.iter().map(|state| state.steps.len()).sum();
@@ -846,9 +863,12 @@ pub fn keys(objects: usize, fields: usize, parser: &ParserContext) -> Result<Wor
 ///
 /// [`AxisError`] when the subject has no initial state or the key has no
 /// encoding.
-pub fn run_encode(system: &ModelSystem<'_>) -> Result<Work, AxisError> {
+pub fn run_encode(
+    system: &ModelSystem<'_>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<Work, AxisError> {
     let initial = system
-        .try_initial()
+        .try_initial(ctx)
         .map_err(|stop| fail("ModelSystem::try_initial", stop))?;
     let state = initial
         .first()
@@ -857,6 +877,7 @@ pub fn run_encode(system: &ModelSystem<'_>) -> Result<Work, AxisError> {
         .state_key(
             state,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            ctx,
         )
         .map_err(|refusal| fail("state_key", refusal))?;
     Ok(Work {
@@ -969,6 +990,8 @@ pub fn run_sample(world: &World, workers: usize) -> Result<Work, AxisError> {
         .ok_or_else(|| fail("claim", "P95 is not checked"))?;
     let sampler = DefinitionRef::new("agent-ix", "filament.simulation.sampler/v1")
         .map_err(|e| fail("sampler", e))?;
+    let bounds = crate::route::bounds(crate::world::AMPLE);
+    let mut context = crate::route::root(&bounds);
     let outcome = check_statistical(
         StatisticalRequest {
             workers,
@@ -982,7 +1005,7 @@ pub fn run_sample(world: &World, workers: usize) -> Result<Work, AxisError> {
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
         },
-        &Cancel::new(),
+        &mut context,
     )
     .map_err(|refusal| fail("check_statistical", refusal))?;
     match outcome {
@@ -1052,10 +1075,12 @@ pub fn run_identity_probe(
             model_work(&outcome, letters.evaluations())?.0
         }
         "encode" => {
-            let system = ModelSystem::new(subject.simulation)
+            let bounds = crate::route::bounds(crate::world::AMPLE);
+            let mut context = crate::route::root(&bounds);
+            let system = ModelSystem::new(subject.simulation, &mut context)
                 .map_err(|error| fail("identity probe", error))?;
-            let first = run_encode(&system)?;
-            let second = run_encode(&system)?;
+            let first = run_encode(&system, &mut context)?;
+            let second = run_encode(&system, &mut context)?;
             if first != second {
                 return Err(fail("identity probe", "warm and cold identities differ"));
             }
@@ -1152,9 +1177,11 @@ mod tests {
             "two public reads share one raw write"
         );
         let world = keys(1, 1, &parser).expect("key fixture builds");
-        let system = ModelSystem::new(world.simulation()).expect("model admits");
+        let bounds = crate::route::bounds(crate::world::AMPLE);
+        let mut context = crate::route::root(&bounds);
+        let system = ModelSystem::new(world.simulation(), &mut context).expect("model admits");
         let state = system
-            .try_initial()
+            .try_initial(&mut context)
             .expect("model initial states build")
             .remove(0);
         let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
@@ -1163,8 +1190,12 @@ mod tests {
             filament_canonical::Limits::new(identity.input_bytes),
         )
         .expect("reference identity encodes");
-        let first = system.state_key(&state, identity).expect("cold identity");
-        let second = system.state_key(&state, identity).expect("warm identity");
+        let first = system
+            .state_key(&state, identity, &context)
+            .expect("cold identity");
+        let second = system
+            .state_key(&state, identity, &context)
+            .expect("warm identity");
         assert_eq!(first.0, expected, "cold identity preserves canonical bytes");
         assert_eq!(second, first, "warm identity preserves bytes and state key");
     }
@@ -1281,9 +1312,11 @@ mod tests {
     fn encode_smallest_size_keys_one_state() {
         let parser = ParserContext::new();
         let world = keys(1, 1, &parser).expect("the state builds");
-        let system = ModelSystem::new(world.simulation()).expect("the subject admits");
+        let bounds = crate::route::bounds(crate::world::AMPLE);
+        let mut context = crate::route::root(&bounds);
+        let system = ModelSystem::new(world.simulation(), &mut context).expect("the subject admits");
         assert_eq!(
-            run_encode(&system).expect("runs"),
+            run_encode(&system, &mut context).expect("runs"),
             Work {
                 states: 1,
                 key_bytes: 845,
@@ -1291,8 +1324,10 @@ mod tests {
             }
         );
         let larger = keys(2, 1, &parser).expect("the state builds");
-        let system = ModelSystem::new(larger.simulation()).expect("the subject admits");
-        assert!(run_encode(&system).expect("runs").key_bytes > 845);
+        let bounds = crate::route::bounds(crate::world::AMPLE);
+        let mut context = crate::route::root(&bounds);
+        let system = ModelSystem::new(larger.simulation(), &mut context).expect("the subject admits");
+        assert!(run_encode(&system, &mut context).expect("runs").key_bytes > 845);
     }
 
     #[test]

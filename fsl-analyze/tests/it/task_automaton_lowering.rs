@@ -1125,6 +1125,7 @@ fn the_written_task_search_evidence_round_trips_through_the_planner_reader() {
         &planner_entry(record),
         0,
         fsl_replay::planner::ProviderParty::FirstParty,
+        &crate::route::TestRoot::new().exec(),
     )
     .unwrap_or_else(|refusal| panic!("the planner reader refused {refusal:?}: {item}"));
     let evidence = read.task_search.expect("the evidence is retained");
@@ -1176,6 +1177,7 @@ fn a_queue_overflow_stop_settles_unresolved_dynamics_with_task_search_evidence()
         &planner_entry(&item["record"]),
         0,
         fsl_replay::planner::ProviderParty::FirstParty,
+        &crate::route::TestRoot::new().exec(),
     )
     .unwrap_or_else(|refusal| panic!("the planner reader refused {refusal:?}: {item}"));
     assert!(read.task_search.is_some_and(|found| found.limit.is_none()));
@@ -1230,6 +1232,7 @@ fn a_closed_search_without_a_certificate_settles_certificate_unchecked() {
         &entry,
         0,
         fsl_replay::planner::ProviderParty::FirstParty,
+        &crate::route::TestRoot::new().exec(),
     )
     .unwrap_or_else(|refusal| panic!("the planner reader refused {refusal:?}: {item}"));
     assert!(read.task_search.is_none());

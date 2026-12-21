@@ -2,7 +2,6 @@
 //! Timed dense-idle-tail workloads for QSL-3578.
 
 use crate::world::{Model, Operation, World, WorldError};
-use filament_exact::Cancel;
 use filament_semantic_value::selection::{DefinitionRef, InvalidDefinitionComponent};
 use fsl_analyze::statistical::{check_statistical, StatisticalRequest};
 use fsl_replay::statistical::{
@@ -103,6 +102,8 @@ impl std::error::Error for TimedIdleError {}
 /// Returns an error when the checked package has no `Probe` claim or the
 /// statistical request is refused.
 pub fn run_flat_dense_tail(world: &World) -> Result<StatisticalOutcome, TimedIdleError> {
+    let bounds = crate::route::bounds(crate::world::AMPLE);
+    let mut exec = crate::route::root(&bounds);
     let graph = world.package.checker_record();
     let claim = graph
         .checked()
@@ -134,7 +135,7 @@ pub fn run_flat_dense_tail(world: &World) -> Result<StatisticalOutcome, TimedIdl
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
         },
-        &Cancel::new(),
+        &mut exec,
     )
     .map_err(TimedIdleError::Statistical)
 }
