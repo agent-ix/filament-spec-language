@@ -167,6 +167,42 @@
       "properties": {"backend": {"enum": ["aot", "jit"]}, "resource": {"const": "executable-memory"}},
       "additionalProperties": false
     },
+    "stopAmount": {"type": "string", "pattern": "^(0|[1-9][0-9]*)$"},
+    "stopNeeded": {
+      "type": "object", "required": ["kind", "amount", "unit"],
+      "properties": {
+        "kind": {"enum": ["exact", "at-least", "unrepresentable"]},
+        "amount": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/stopAmount"}]},
+        "unit": {"enum": ["bits", "digits", "places", "bytes", "scalars", "edges", "occurrences", "frames", "count"]}
+      },
+      "if": {"properties": {"kind": {"const": "unrepresentable"}}},
+      "then": {"properties": {"amount": {"type": "null"}}},
+      "else": {"properties": {"amount": {"$ref": "#/$defs/stopAmount"}}},
+      "additionalProperties": false
+    },
+    "stopLocation": {
+      "oneOf": [{"type": "null"}, {"type": "string", "pattern": "^(|/([^~/]|~[01])*)+$"}, {"$ref": "#/$defs/expressionLocation"}]
+    },
+    "stopRecord": {
+      "type": "object", "required": ["cause", "setting", "bound", "needed", "location", "call_stack", "position"],
+      "properties": {
+        "cause": {"enum": ["value-limit", "storage-limit", "search-limit", "live-frames", "input-limit", "deadline", "cancelled"]},
+        "setting": {"type": ["string", "null"]},
+        "bound": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/stopAmount"}]},
+        "needed": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/stopNeeded"}]},
+        "location": {"$ref": "#/$defs/stopLocation"},
+        "call_stack": {"type": ["array", "null"], "items": {"type": "object", "required": ["callee", "location"], "properties": {"callee": {"type": "string"}, "location": {"$ref": "#/$defs/stopLocation"}}, "additionalProperties": false}},
+        "position": {"oneOf": [{"type": "null"}, {"type": "object", "required": ["kind", "index"], "properties": {"kind": {"type": "string"}, "index": {"$ref": "#/$defs/stopAmount"}}, "additionalProperties": false}]},
+        "steps": {"$ref": "#/$defs/stopAmount"}
+      },
+      "allOf": [
+        {"if": {"properties": {"cause": {"enum": ["deadline", "cancelled"]}}},
+         "then": {"properties": {"bound": {"type": "null"}, "needed": {"type": "null"}}},
+         "else": {"properties": {"setting": {"type": "string", "minLength": 1}, "bound": {"$ref": "#/$defs/stopAmount"}, "needed": {"$ref": "#/$defs/stopNeeded"}}}},
+        {"if": {"properties": {"cause": {"const": "cancelled"}}}, "then": {"properties": {"setting": {"type": "null"}}}}
+      ],
+      "additionalProperties": false
+    },
     "diagnostic": {
       "type": "object", "required": ["cause", "code", "details", "locus", "message"],
       "properties": {
@@ -175,7 +211,8 @@
         "details": {"oneOf": [{"type": "null"}, {"type": "object", "minProperties": 1, "properties": {"function": {"type": "string"}, "position": {"type": "integer", "minimum": 0}, "path": {"type": "string"}, "parameter": {"type": "string"}, "model_identity": {"type": "string"}, "population": {"type": "object"}, "expected": {"type": "object"}, "member": {"type": "string"}, "type": {"type": "object"}, "required": {"type": "object"}, "supplied": {"type": "object"}, "stage": {"type": "string"}, "invariant": {"type": "string"}, "capability": {"type": "string"}, "kind": {"type": "string"}, "bound": {"type": "string", "pattern": "^(0|[1-9][0-9]*)$"}, "actual": {"type": "string", "pattern": "^(0|[1-9][0-9]*)$"}, "setting": {"type": "string"}, "requested": {"type": "string", "pattern": "^(0|[1-9][0-9]*)$"}, "location": {"$ref": "#/$defs/expressionLocation"}, "missing": {"type": "array", "items": {"oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]}}, "accepted": {"type": "array", "items": {"type": "string"}}}, "dependentRequired": {"location": ["requested"]}, "unevaluatedProperties": false}, {"type":"object","required":["pointer"],"properties":{"pointer":{"type":"string","pattern":"^(|/([^~/]|~[01])*)+$"}},"additionalProperties":false},
           {"$ref": "#/$defs/backendMissing"},
           {"$ref": "#/$defs/untranslatableEntry"},
-          {"$ref": "#/$defs/environmentRefused"}
+          {"$ref": "#/$defs/environmentRefused"},
+          {"type": "object", "required": ["stop"], "properties": {"stop": {"$ref": "#/$defs/stopRecord"}}, "additionalProperties": false}
         ]},
         "selection": {"enum": ["model", "library", "sibling-unit", "unimported-library", "function-owner", "byte-provision", "extension-definition", "source", "package-reference"]},
         "hint": {"type": "string", "minLength": 1, "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F]*\\.$"},

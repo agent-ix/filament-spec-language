@@ -248,7 +248,7 @@ fn a_routed_composition_is_unsupported_beside_its_proved_premises() {
         component_request["program"]["source"] = json!({
             "file": component_file,
             "authority": "test",
-            "identity": component_package,
+            "identity": component_file,
             "document": "Component",
             "formal_revision": 1
         });
