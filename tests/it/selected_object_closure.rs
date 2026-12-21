@@ -3,13 +3,15 @@
 
 use filament_contract_model::{
     CheckedNodeOwner, CheckedOccurrenceRole, CheckedOperationEffect, CheckedOperationEffectOrigin,
-    CheckedPackageV2, ExactTypeProjectionErrorCode, SelectedExactIdentities, SelectedExactIdentity,
-    SelectedTypeDeclarations,
+    CheckedPackageV2, ExactTypeProjectionBoundedError, ExactTypeProjectionErrorCode,
+    SelectedExactIdentities, SelectedExactIdentity, SelectedTypeDeclarations,
+    SelectedTypeDeclarationsBoundedError,
 };
 use filament_exact::{Presence, ValueType};
 use fsl_command::checked_handoff::{evidence, write, CheckedHandoffRequest, Corpus};
 use fsl_command::package_inputs::Request;
 use fsl_package::ReadIdentityRows;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use ix_trace_rs::trace;
 use serde_json::Value;
 
@@ -55,7 +57,8 @@ fn fixture_with_source(document: &Value, source_text: &str) -> Fixture {
     let rows = ReadIdentityRows::read(
         &files["identities.json"],
         &package,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the required identity carrier joins the admitted package");
     Fixture {
@@ -70,16 +73,18 @@ fn project(fixture: &Fixture) -> SelectedTypeDeclarations {
         .rows
         .selected(
             &fixture.package,
-            &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("native row join");
     fixture
         .package
-        .project_selected_type_declarations(
+        .project_selected_type_declarations_bounded(
             &identities,
             &[],
             &[],
-            &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("every selected document object has its genuine declaration witness")
 }
@@ -287,28 +292,34 @@ fn selected_object_closure_refuses_missing_and_foreign_object_witnesses() {
         .iter()
         .find(|row| row.original_identity.as_ref() == tc1070::model::id("Other"))
         .expect("Other has an authentic final row");
-    let missing = SelectedExactIdentities::from_stage_rows(
+    let missing = SelectedExactIdentities::from_stage_rows_bounded(
         &fixture.package,
         declarations
             .iter()
             .filter(|row| row.structural_node != other.structural_node)
             .cloned(),
         fixture.rows.fields().iter().cloned(),
-        &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the remaining genuine rows join individually");
     let refusal = fixture
         .package
-        .project_selected_type_declarations(
+        .project_selected_type_declarations_bounded(
             &missing,
             &[],
             &[],
-            &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect_err("a model reference cannot substitute for its missing object witness");
-    assert_eq!(
-        refusal.code,
-        ExactTypeProjectionErrorCode::UnavailableIdentityWitness
+    assert!(
+        matches!(
+            refusal,
+            SelectedTypeDeclarationsBoundedError::Refused(ref failure)
+                if failure.code == ExactTypeProjectionErrorCode::UnavailableIdentityWitness
+        ),
+        "{refusal:?}"
     );
 
     let mut foreign = declarations.to_vec();
@@ -323,16 +334,21 @@ fn selected_object_closure_refuses_missing_and_foreign_object_witnesses() {
         .find(|row| row.structural_node == other.structural_node)
         .unwrap()
         .structural_node = elsewhere_node;
-    let refusal = SelectedExactIdentities::from_stage_rows(
+    let refusal = SelectedExactIdentities::from_stage_rows_bounded(
         &fixture.package,
         foreign,
         fixture.rows.fields().iter().cloned(),
-        &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect_err("an original object identity cannot join another object's real node");
-    assert_eq!(
-        refusal.code,
-        ExactTypeProjectionErrorCode::MismatchedIdentityWitness
+    assert!(
+        matches!(
+            refusal,
+            ExactTypeProjectionBoundedError::Refused(ref failure)
+                if failure.code == ExactTypeProjectionErrorCode::MismatchedIdentityWitness
+        ),
+        "{refusal:?}"
     );
 }
 
@@ -346,7 +362,7 @@ fn selected_object_closure_refuses_a_model_reference_whose_object_witness_is_abs
         .iter()
         .find(|row| row.original_identity.as_ref() == tc1070::model::id("Other"))
         .expect("Other has its real emitted declaration");
-    let identities = SelectedExactIdentities::from_stage_rows(
+    let identities = SelectedExactIdentities::from_stage_rows_bounded(
         &fixture.package,
         fixture
             .rows
@@ -355,73 +371,26 @@ fn selected_object_closure_refuses_a_model_reference_whose_object_witness_is_abs
             .filter(|row| row.structural_node != other.structural_node)
             .cloned(),
         fixture.rows.fields().iter().cloned(),
-        &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the checked package remains valid when one identity witness is omitted");
     let refusal = fixture
         .package
-        .project_selected_type_declarations(
+        .project_selected_type_declarations_bounded(
             &identities,
             &[],
             &[],
-            &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect_err("the selected model reference cannot replace its omitted object witness");
-    assert_eq!(
-        refusal.code,
-        ExactTypeProjectionErrorCode::UnavailableIdentityWitness
+    assert!(
+        matches!(
+            refusal,
+            SelectedTypeDeclarationsBoundedError::Refused(ref failure)
+                if failure.code == ExactTypeProjectionErrorCode::UnavailableIdentityWitness
+        ),
+        "{refusal:?}"
     );
-}
-
-/// FR-533-AC-22 (catalog budget): a native budget that pays every earlier
-/// join of `with_supply` and the declaration projection but not the
-/// population catalog makes `with_supply` return `PopulationCatalog`, with the
-/// catalog error's bound and attempted total, and no `BarePackage`.
-#[trace("FR-533-AC-22", "TC-1333")]
-#[test]
-fn a_budget_short_of_the_population_catalog_is_the_catalog_failure() {
-    use filament_contract_model::{
-        CheckedModelPopulationCatalogError as CatalogError,
-        CheckedModelPopulationCatalogLimitKind as Kind, CheckedModelPopulationCatalogLimits,
-        NativeJoinBudget,
-    };
-    let fixture = fixture(&tc1070::document_ep());
-    let supply = fsl_package::BareSupply {
-        identities: &fixture.rows,
-        equality: None,
-    };
-    let mut measure = NativeJoinBudget::new(10_000_000, 10_000_000);
-    fsl_package::BarePackage::new(&fixture.package)
-        .with_supply(supply, &mut measure)
-        .expect("a large budget pays every read");
-    let paid = measure.consumed();
-    let error = fsl_package::BarePackage::new(&fixture.package)
-        .with_supply(supply, &mut NativeJoinBudget::new(paid.work, paid.storage))
-        .expect_err("nothing is left for the catalog");
-    let fsl_package::NativeJoinFailure::PopulationCatalog { setting, limit } = error else {
-        panic!("the catalog is the failing read: {error:?}")
-    };
-    let Err(CatalogError::Limit {
-        kind,
-        limit: bound,
-        consumed,
-        ..
-    }) = fixture
-        .package
-        .selected_model_population_catalog(CheckedModelPopulationCatalogLimits {
-            work: 0,
-            entries: 0,
-        })
-    else {
-        panic!("a zero allowance cannot read the catalog")
-    };
-    assert_eq!(
-        setting,
-        match kind {
-            Kind::Work => fsl_foundation::Setting::I2WorkUnits,
-            Kind::Entries => fsl_foundation::Setting::I2NativeJoinStorage,
-        }
-    );
-    assert_eq!(limit.configured_bound(), bound);
-    assert_eq!(limit.actual(), u128::from(consumed));
 }

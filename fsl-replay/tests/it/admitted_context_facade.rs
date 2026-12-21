@@ -21,10 +21,6 @@ use fsl_replay_base::test_support::{
 use fsl_replay_spine::route::{route_exec, test_bounds};
 use ix_trace_rs::trace;
 
-fn native() -> filament_contract_model::NativeJoinBudget {
-    filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000)
-}
-
 const HEADER: &str =
     "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n";
 // `GREEN` is declared and used by no function.
@@ -78,7 +74,7 @@ fn admit(
             stages,
             replay,
         ),
-        &native(),
+        &fsl_replay_base::test_support::FixtureContext::new().exec(),
     )
 }
 
@@ -277,7 +273,7 @@ fn alone(
             limits(1 << 20),
             ReplayLimits::default(),
         ),
-        &native(),
+        &fsl_replay_base::test_support::FixtureContext::new().exec(),
     )
     .expect("the library compiles")
 }

@@ -139,7 +139,7 @@ impl NativeProtocolPrefixRefusal {
 /// request token.
 ///
 /// # Errors
-/// The original visit denial, or the stop the route or token raised.
+/// The stop the route or token raised.
 #[implements("FR-895-AC-56", "FR-895-AC-57")]
 pub fn admit_recording_read_work(
     original: &fsl_eval::simulation::model::ReferenceBudget,
@@ -147,18 +147,11 @@ pub fn admit_recording_read_work(
     locus: filament_contract_model::NativeJoinLocus,
 ) -> Result<(), NativeProtocolPrefixRefusal> {
     use NativeProtocolPrefixRefusal as Refusal;
-    let budget = original.0.lock().map_err(|_| Refusal::Poisoned)?;
-    if let Some(denied) = budget.visit_denial() {
-        return Err(Refusal::Visits {
-            denied,
-            locus: budget.denial_locus(),
-        });
-    }
     let stopped = |stop| Refusal::Stopped {
         stop,
         locus: Some(locus),
     };
-    budget.bounds().poll().map_err(stopped)?;
+    original.0.bounds().poll().map_err(stopped)?;
     if cancel.poll() {
         if let Some(cause) = cancel.cause() {
             return Err(stopped(filament_exact::Stop::Cancelled { cause }));
@@ -168,7 +161,7 @@ pub fn admit_recording_read_work(
 }
 
 /// Reserve `bytes` of producer-owned recording storage from the original
-/// native-join owner. The caller holds the lease for as long as the bytes
+/// storage owner. The caller holds the lease for as long as the bytes
 /// stay live.
 ///
 /// # Errors
@@ -193,6 +186,5 @@ pub fn reserve_recording_read(
             },
         ))
     })?;
-    let budget = original.0.lock().map_err(|_| Refusal::Poisoned)?;
-    budget.storage().reserve(bytes).map_err(stopped)
+    original.0.storage().reserve(bytes).map_err(stopped)
 }

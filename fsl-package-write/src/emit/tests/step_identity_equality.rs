@@ -7,7 +7,6 @@
 use super::protocol_requirements::fixture_w::{document, PROFILES_W, W};
 use super::*;
 use filament_checked::node::CheckedLiteral;
-use filament_contract_model::NativeJoinBudget;
 use filament_semantic_value::checking::CheckMode;
 use ix_trace_rs::trace;
 
@@ -80,6 +79,7 @@ fn emitted(clause: &str) -> (Emission, Vec<u8>) {
 /// The operation identity of every producer equality row of `W` with
 /// `clause`, sorted; every row is admitted when `admit`.
 fn identities_of(clause: &str, admit: bool) -> Vec<String> {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (emission, document) = emitted(clause);
     let mut evidence = read_evidence(&emission);
     evidence
@@ -95,7 +95,8 @@ fn identities_of(clause: &str, admit: bool) -> Vec<String> {
             &admitted,
             row.checked_node(),
             row.occurrence(),
-            &mut NativeJoinBudget::new(10_000_000, 10_000_000),
+            &bounds,
+            &storage,
         )
         .expect("the equality is admitted");
     }
@@ -455,11 +456,12 @@ fn with_projected_atom(clause: &str, inspect: impl FnOnce(&crate::ReaderProtocol
     let Read::Verified { admitted, .. } = read_with(&emission, &evidence) else {
         panic!("identity fixture admitted");
     };
-    let mut budget = NativeJoinBudget::new(10_000_000, 10_000_000);
-    let identities = crate::emit::identity_rows::identity_rows(&emission, &admitted, &mut budget)
-        .expect("identity rows");
-    let witness = crate::emit::equality_reader::equality_witness(&emission, &admitted, &mut budget)
-        .expect("equality witness");
+    let identities =
+        crate::emit::identity_rows::identity_rows(&emission, &admitted, &bounds, &storage)
+            .expect("identity rows");
+    let witness =
+        crate::emit::equality_reader::equality_witness(&emission, &admitted, &bounds, &storage)
+            .expect("equality witness");
     let bytes = witness
         .to_bytes(&admitted, &bounds, &storage)
         .expect("equality bytes");
@@ -471,7 +473,8 @@ fn with_projected_atom(clause: &str, inspect: impl FnOnce(&crate::ReaderProtocol
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            &bounds,
+            &storage,
         )
         .expect("bytes view");
     bare.world(&bounds, &storage)

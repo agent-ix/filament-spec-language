@@ -87,16 +87,17 @@ pub(super) fn with_dispatch(unit: &Unit, inspect: impl FnOnce(&BarePackage<'_>))
     )
     .expect("the original body and candidate rows are admitted");
     let admitted = read.admitted();
-    let mut budget = limits.native_join_budget();
-    let identities = fsl_package::identity_rows(&emission, admitted, &mut budget).unwrap();
-    let equality = fsl_package::equality_witness(&emission, admitted, &mut budget).unwrap();
+    let (witness_bounds, witness_storage) = limits.execution_resources(&filament_exact::Cancel::new());
+    let identities = fsl_package::identity_rows(&emission, admitted, &witness_bounds, &witness_storage).unwrap();
+    let equality = fsl_package::equality_witness(&emission, admitted, &witness_bounds, &witness_storage).unwrap();
     let bare = BarePackage::new(admitted)
         .with_supply(
             BareSupply {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            &witness_bounds,
+            &witness_storage,
         )
         .unwrap();
     inspect(&bare);

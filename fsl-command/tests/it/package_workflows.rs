@@ -156,7 +156,7 @@ fn fixture_with_model_and_program(model: &str, program: &str) -> tempfile::TempD
             "models":models(),"program":{"source":source("program.native")},
             "output":{"package":"package.json"},
             "handoff":{"directory":"handoff","package_name":"test:workflows:program.native",
-            }
+                "native_join":{"storage":1_u64 << 24}}
         }}))
         .unwrap(),
     )

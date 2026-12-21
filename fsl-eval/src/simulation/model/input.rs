@@ -323,10 +323,36 @@ pub enum ProtocolDefinition<'a> {
     Package(Box<fsl_package_read::protocol_view::ProtocolExecutionView<'a>>),
 }
 
-/// The original invocation's native-join ledger and identity ceiling.
-/// Cloning its shared handle does not clone or reset the ledger.
+/// Route resources shared by reference input and replay.
+#[derive(Debug)]
+pub struct ReferenceExecution {
+    bounds: Bounds,
+    storage: StorageBudget,
+}
+
+impl ReferenceExecution {
+    /// Share the originating route's bounds and storage owner.
+    pub fn new(bounds: &Bounds, storage: &StorageBudget) -> Self {
+        Self {
+            bounds: bounds.clone(),
+            storage: storage.clone(),
+        }
+    }
+
+    /// Original cancellation and value bounds.
+    pub fn bounds(&self) -> &Bounds {
+        &self.bounds
+    }
+
+    /// Original live storage owner.
+    pub fn storage(&self) -> &StorageBudget {
+        &self.storage
+    }
+}
+
+/// The original invocation's execution resources and identity ceiling.
 pub type ReferenceBudget = (
-    std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
+    std::sync::Arc<ReferenceExecution>,
     filament_semantic_value::identity_limits::IdentityLimits,
 );
 
@@ -354,25 +380,25 @@ impl<'a> ModelCheckInput<'a> {
             .map(|clause| clause.identity.clone())
     }
 
-    /// Carry the invocation's original native-join ledger and identity ceiling
+    /// Carry the invocation's original execution resources and identity ceiling
     /// to every runtime cloned from this input. Resource metadata grants no
     /// declaration or evaluator authority.
     #[must_use]
     #[implements("FR-752-AC-24")]
     pub fn with_reference_budget(
         mut self,
-        budget: std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
+        budget: std::sync::Arc<ReferenceExecution>,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
     ) -> Self {
         self.reference_budget = Some((budget, identity));
         self
     }
 
-    /// The same original ledger and identity policy supplied by the operation.
+    /// The original execution resources and identity policy supplied by the operation.
     pub fn reference_budget(
         &self,
     ) -> Option<(
-        &std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
+        &std::sync::Arc<ReferenceExecution>,
         filament_semantic_value::identity_limits::IdentityLimits,
     )> {
         self.reference_budget
@@ -1096,6 +1122,7 @@ impl<'p> ProbabilisticParts<'p> {
     ) -> Result<Self, PendingPackageForm> {
         let ProbabilisticPackageInputs { package, packages } = inputs;
         let (bounds, storage) = match owner {
+            #[cfg(test)]
             InputBudget::Native(budget) => (budget.bounds(), budget.storage()),
             InputBudget::Bounded(bounds, storage) => (*bounds, *storage),
         };
@@ -1107,24 +1134,9 @@ impl<'p> ProbabilisticParts<'p> {
         .map_err(|original| PendingPackageForm::World(Box::new(original)))?;
         let model_selections =
             fsl_package_read::analysis_view::AnalysisView::model_selections(package);
-        let (source, unavailable_sources) = match owner {
-            InputBudget::Native(_) => UnavailableSourceModels::read_bounded(
-                package,
-                source_objects,
-                retain_unavailable_sources,
-                bounds,
-                storage,
-                keys,
-            )?,
-            InputBudget::Bounded(bounds, storage) => UnavailableSourceModels::read_bounded(
-                package,
-                source_objects,
-                retain_unavailable_sources,
-                bounds,
-                storage,
-                keys,
-            )?,
-        };
+        let (source, unavailable_sources) = UnavailableSourceModels::read_bounded(
+            package, source_objects, retain_unavailable_sources, bounds, storage, keys,
+        )?;
         let mut selections = model_selections.clone();
         selections.extend(
             source
@@ -1399,6 +1411,7 @@ struct TraceInputRequest<'package, 'request> {
 }
 
 enum InputBudget<'a> {
+    #[cfg(test)]
     Native(&'a filament_contract_model::NativeJoinBudget),
     Bounded(&'a Bounds, &'a StorageBudget),
 }
@@ -1587,12 +1600,12 @@ impl<'p> PackageModelInput<'p> {
             .map_err(PendingPackageForm::from)
     }
 
-    /// Carry the already consumed invocation ledger into package runtimes.
+    /// Carry the original invocation's resources into package runtimes.
     #[must_use]
     #[implements("FR-752-AC-26")]
     pub fn with_reference_budget(
         mut self,
-        budget: std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
+        budget: std::sync::Arc<ReferenceExecution>,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
     ) -> Self {
         let binding = (budget, identity);
@@ -1669,6 +1682,7 @@ impl<'p> PackageModelInput<'p> {
     /// with single-segment names. Units outside that reconstruction are not
     /// supplied by this bridge; an operation that cannot be typed still refuses
     /// rather than being left out.
+    #[implements("FR-1044-AC-16", "FR-1051-AC-43")]
     pub fn of_bounded(
         package: &'p BarePackage<'p>,
         packages: &fsl_semantics::model::intake::ModelPackageInput,
@@ -1691,29 +1705,6 @@ impl<'p> PackageModelInput<'p> {
             held_keys: None,
             ordinary_item_scope: false,
         })
-    }
-
-    /// Package model input that also refuses selected model object types with no
-    /// checked attributes: the state-machine and process object types are
-    /// declared under the bounds and storage owner of `budget`.
-    ///
-    /// # Errors
-    ///
-    pub fn of_cancellable(
-        package: &'p BarePackage<'p>,
-        packages: &fsl_semantics::model::intake::ModelPackageInput,
-        normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
-        budget: &mut filament_contract_model::NativeJoinBudget,
-    ) -> Result<Self, PendingPackageForm> {
-        let input = Self::of_trace_input(
-            package,
-            packages,
-            normalization,
-            false,
-            false,
-            budget,
-        )?;
-        input.with_model_object_attributes()
     }
 
     /// Reconstruct the package model under the caller's execution and storage
@@ -1750,30 +1741,9 @@ impl<'p> PackageModelInput<'p> {
         Ok(self)
     }
 
-    /// [`Self::of_bounded`] under the invocation's own `budget`: the package world's
-    /// type-environment work runs under its bounds and storage owner. This keeps
-    /// the ordinary reconstruction mode.
-    #[implements("FR-1044-AC-16")]
-    #[implements("FR-1051-AC-43")]
-    pub fn of_with_native_budget(
-        package: &'p BarePackage<'p>,
-        packages: &fsl_semantics::model::intake::ModelPackageInput,
-        normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
-        budget: &mut filament_contract_model::NativeJoinBudget,
-    ) -> Result<Self, PendingPackageForm> {
-        Self::of_trace_input(
-            package,
-            packages,
-            normalization,
-            false,
-            false,
-            budget,
-        )
-    }
-
     /// Prepare shared item inputs while retaining unavailable optional source
     /// models for their own consuming-item settlements. Each available model
-    /// is normalized once under the bounds and storage owner of `native_budget`.
+    /// is normalized once under the bounds and storage owner of the invocation.
     ///
     /// # Errors
     /// As [`Self::of_bounded`]; unavailable optional source-model facts instead remain
@@ -1785,10 +1755,11 @@ impl<'p> PackageModelInput<'p> {
         selected_tasks: &[(&CheckedNodeId, u64)],
         packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
-        native_budget: &mut filament_contract_model::NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, PendingPackageForm> {
         Self::item_inputs_with_keys(
-            package, refinements, selected_tasks, packages, normalization, native_budget,
+            package, refinements, selected_tasks, packages, normalization, bounds, storage,
             None, true,
         )
     }
@@ -1804,12 +1775,13 @@ impl<'p> PackageModelInput<'p> {
         selected_tasks: &[(&CheckedNodeId, u64)],
         packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
-        native_budget: &mut filament_contract_model::NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
         hybrid: &'p fsl_package_read::PackageHybridReader<'_>,
         whole_package_observation: bool,
     ) -> Result<Self, PendingPackageForm> {
         Self::item_inputs_with_keys(
-            package, refinements, selected_tasks, packages, normalization, native_budget,
+            package, refinements, selected_tasks, packages, normalization, bounds, storage,
             hybrid.wire_for(package), !whole_package_observation,
         )
     }
@@ -1821,7 +1793,8 @@ impl<'p> PackageModelInput<'p> {
         selected_tasks: &[(&CheckedNodeId, u64)],
         packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
-        native_budget: &mut filament_contract_model::NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
         held_keys: Option<&'p fsl_package_base::wire_id::WireGraph>,
         ordinary_item_scope: bool,
     ) -> Result<Self, PendingPackageForm> {
@@ -1834,7 +1807,7 @@ impl<'p> PackageModelInput<'p> {
             timed_trace: false,
             source_objects: false,
             retain_unavailable_sources: true,
-            owner: InputBudget::Native(native_budget),
+            owner: InputBudget::Bounded(bounds, storage),
             refinements,
             selected_tasks: Some(selected_tasks),
             held_keys,
@@ -1852,7 +1825,8 @@ impl<'p> PackageModelInput<'p> {
         refinements: &[fsl_package_read::refinement_view::RefinementView<'p>],
         packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
-        native_budget: &mut filament_contract_model::NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, PendingPackageForm> {
         let input = Self::of_trace_input_for_refinements(TraceInputRequest {
             #[cfg(test)]
@@ -1863,7 +1837,7 @@ impl<'p> PackageModelInput<'p> {
             timed_trace: false,
             source_objects: false,
             retain_unavailable_sources: false,
-            owner: InputBudget::Native(native_budget),
+            owner: InputBudget::Bounded(bounds, storage),
             refinements: Some(refinements),
             selected_tasks: None,
             held_keys: None,
@@ -1883,7 +1857,8 @@ impl<'p> PackageModelInput<'p> {
         package: &'p BarePackage<'p>,
         packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
-        budget: &mut filament_contract_model::NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, PendingPackageForm> {
         Self::of_trace_input(
             package,
@@ -1891,26 +1866,8 @@ impl<'p> PackageModelInput<'p> {
             normalization,
             false,
             true,
-            budget,
-        )
-    }
-
-    /// [`Self::of_source_objects`] using the invocation's cumulative native
-    /// ledger for the package world's actual type-environment work.
-    #[implements("FR-1044-AC-16")]
-    pub fn of_source_objects_with_native_budget(
-        package: &'p BarePackage<'p>,
-        packages: &fsl_semantics::model::intake::ModelPackageInput,
-        normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
-        budget: &mut filament_contract_model::NativeJoinBudget,
-    ) -> Result<Self, PendingPackageForm> {
-        Self::of_trace_input(
-            package,
-            packages,
-            normalization,
-            false,
-            true,
-            budget,
+            bounds,
+            storage,
         )
     }
 
@@ -1924,7 +1881,8 @@ impl<'p> PackageModelInput<'p> {
         package: &'p BarePackage<'p>,
         packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
-        budget: &mut filament_contract_model::NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, PendingPackageForm> {
         Self::of_trace_input(
             package,
@@ -1932,7 +1890,8 @@ impl<'p> PackageModelInput<'p> {
             normalization,
             true,
             false,
-            budget,
+            bounds,
+            storage,
         )
     }
 
@@ -1944,7 +1903,8 @@ impl<'p> PackageModelInput<'p> {
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
         timed_trace: bool,
         source_objects: bool,
-        budget: &mut filament_contract_model::NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, PendingPackageForm> {
         Self::of_trace_input_for_refinements(TraceInputRequest {
             #[cfg(test)]
@@ -1955,7 +1915,7 @@ impl<'p> PackageModelInput<'p> {
             timed_trace,
             source_objects,
             retain_unavailable_sources: false,
-            owner: InputBudget::Native(budget),
+            owner: InputBudget::Bounded(bounds, storage),
             refinements: None,
             selected_tasks: None,
             held_keys: None,
@@ -1985,6 +1945,7 @@ impl<'p> PackageModelInput<'p> {
             ordinary_item_scope,
         } = request;
         let (bounds, storage) = match &owner {
+            #[cfg(test)]
             InputBudget::Native(budget) => (budget.bounds(), budget.storage()),
             InputBudget::Bounded(bounds, storage) => (*bounds, *storage),
         };
@@ -2308,7 +2269,8 @@ impl<'p> PackageModelInput<'p> {
         package: &BarePackage<'_>,
         packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
-        budget: &mut filament_contract_model::NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<SourceProbabilisticModel, PendingPackageForm> {
         if let Some((form, node)) = package.first_unread_node_form() {
             return Err(PendingPackageForm::Form {
@@ -2316,7 +2278,7 @@ impl<'p> PackageModelInput<'p> {
                 node: node.clone(),
             });
         }
-        let owner = InputBudget::Native(budget);
+        let owner = InputBudget::Bounded(bounds, storage);
         Ok(ProbabilisticParts::read(
             ProbabilisticPackageInputs { package, packages },
             normalization,
@@ -2375,12 +2337,9 @@ impl<'p> PackageModelInput<'p> {
         {
             return Err(PendingClauseForm::BudgetUnavailable);
         }
-        let mut form = if let Some((shared, _)) = self.reference_budget.as_ref() {
-            let mut budget = shared
-                .lock()
-                .map_err(|_| PendingClauseForm::BudgetUnavailable)?;
+        let mut form = if self.reference_budget.is_some() {
             self.package
-                .temporal_clause_run_form_for_use(claim, &mut budget)
+                .temporal_clause_run_form_for_use(claim, bounds, storage)
                 .map_err(PendingClauseForm::Use)?
         } else {
             self.package
@@ -2498,12 +2457,9 @@ impl<'p> PackageModelInput<'p> {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<fsl_semantics::source::ClauseCheck, PendingClauseForm> {
-        let mut form = if let Some((shared, _)) = self.reference_budget.as_ref() {
-            let mut budget = shared
-                .lock()
-                .map_err(|_| PendingClauseForm::BudgetUnavailable)?;
+        let mut form = if self.reference_budget.is_some() {
             declaring
-                .temporal_clause_run_form_for_use(claim, &mut budget)
+                .temporal_clause_run_form_for_use(claim, bounds, storage)
                 .map_err(PendingClauseForm::Use)?
         } else {
             declaring
@@ -2926,10 +2882,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         captures: &[Value],
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
-        context: Option<(
-            &filament_semantic_value::provenance::OccurrenceKey,
-            &mut filament_contract_model::NativeJoinBudget,
-        )>,
+        context: Option<&OccurrenceKey>,
     ) -> Result<Option<Evaluation>, crate::value::TemporalUseFailure>;
     /// Evaluate an exact eventuality's predicate at its authenticated claim
     /// occurrence, reading a source body or an admitted package projection.
@@ -3043,10 +2996,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         objects: &ObjectEnvironment,
         reference_bindings: &super::ReferenceBindings,
         ctx: &mut EvalContext<'_>,
-        consuming: Option<(
-            &OccurrenceKey,
-            &mut filament_contract_model::NativeJoinBudget,
-        )>,
+        consuming: Option<&OccurrenceKey>,
     ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
         let _ = (
             clause,
@@ -3116,9 +3066,8 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
-        let _ = (claim, native_budget);
+        let _ = claim;
         self.evaluate_holds(atom, over, captures, objects, ctx)
             .map_err(crate::value::TemporalUseFailure::Call)
     }
@@ -3135,9 +3084,8 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
-        let _ = (claim, native_budget);
+        let _ = claim;
         self.evaluate_package_capture(clause, index, over, captures, objects, ctx)
             .map_err(crate::value::TemporalUseFailure::Call)
     }
@@ -3156,9 +3104,8 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         types: &filament_semantic_value::declaration::TypeEnvironment,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
-        let _ = (claim, native_budget);
+        let _ = claim;
         self.evaluate_model_holds(
             atom,
             over,
@@ -3182,9 +3129,8 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
-        let _ = (claim, native_budget);
+        let _ = claim;
         self.evaluate_guard(clause, over, objects, ctx)
             .map_err(crate::value::TemporalUseFailure::Call)
     }
@@ -3201,9 +3147,8 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
-        let _ = (claim, native_budget);
+        let _ = claim;
         self.evaluate_model_guard(
             clause,
             over,
@@ -4057,10 +4002,7 @@ impl ModelEvaluator for CheckedPackage {
         captures: &[Value],
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
-        context: Option<(
-            &filament_semantic_value::provenance::OccurrenceKey,
-            &mut filament_contract_model::NativeJoinBudget,
-        )>,
+        context: Option<&OccurrenceKey>,
     ) -> Result<Option<Evaluation>, crate::value::TemporalUseFailure> {
         CheckedPackageEvaluation::evaluate_aggregate_component(
             self, clause, slot, over, captures, objects, ctx, context,
@@ -4206,7 +4148,6 @@ impl ModelEvaluator for CheckedPackage {
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
         CheckedPackageEvaluation::evaluate_holds_for_use(
             self,
@@ -4216,7 +4157,6 @@ impl ModelEvaluator for CheckedPackage {
             objects,
             ctx,
             claim,
-            native_budget,
         )
     }
 
@@ -4231,7 +4171,6 @@ impl ModelEvaluator for CheckedPackage {
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
         CheckedPackageEvaluation::evaluate_package_capture_for_use(
             self,
@@ -4242,7 +4181,6 @@ impl ModelEvaluator for CheckedPackage {
             objects,
             ctx,
             claim,
-            native_budget,
         )
     }
 
@@ -4259,7 +4197,6 @@ impl ModelEvaluator for CheckedPackage {
         _types: &filament_semantic_value::declaration::TypeEnvironment,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
         CheckedPackageEvaluation::evaluate_model_holds_for_use(
             self,
@@ -4271,7 +4208,6 @@ impl ModelEvaluator for CheckedPackage {
             reference_bindings,
             ctx,
             claim,
-            native_budget,
         )
     }
 
@@ -4284,7 +4220,6 @@ impl ModelEvaluator for CheckedPackage {
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
         CheckedPackageEvaluation::evaluate_guard_for_use(
             self,
@@ -4293,7 +4228,6 @@ impl ModelEvaluator for CheckedPackage {
             objects,
             ctx,
             claim,
-            native_budget,
         )
     }
 
@@ -4308,7 +4242,6 @@ impl ModelEvaluator for CheckedPackage {
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
         CheckedPackageEvaluation::evaluate_model_guard_for_use(
             self,
@@ -4319,7 +4252,6 @@ impl ModelEvaluator for CheckedPackage {
             reference_bindings,
             ctx,
             claim,
-            native_budget,
         )
     }
 
@@ -5097,10 +5029,7 @@ impl ModelEvaluator for BarePackage<'_> {
         captures: &[Value],
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
-        context: Option<(
-            &filament_semantic_value::provenance::OccurrenceKey,
-            &mut filament_contract_model::NativeJoinBudget,
-        )>,
+        context: Option<&OccurrenceKey>,
     ) -> Result<Option<Evaluation>, crate::value::TemporalUseFailure> {
         CheckedPackageEvaluation::evaluate_aggregate_component(
             self, clause, slot, over, captures, objects, ctx, context,
@@ -5256,7 +5185,6 @@ impl ModelEvaluator for BarePackage<'_> {
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
         CheckedPackageEvaluation::evaluate_holds_for_use(
             self,
@@ -5266,7 +5194,6 @@ impl ModelEvaluator for BarePackage<'_> {
             objects,
             ctx,
             claim,
-            native_budget,
         )
     }
 
@@ -5281,7 +5208,6 @@ impl ModelEvaluator for BarePackage<'_> {
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
         CheckedPackageEvaluation::evaluate_package_capture_for_use(
             self,
@@ -5292,7 +5218,6 @@ impl ModelEvaluator for BarePackage<'_> {
             objects,
             ctx,
             claim,
-            native_budget,
         )
     }
 
@@ -5309,7 +5234,6 @@ impl ModelEvaluator for BarePackage<'_> {
         types: &filament_semantic_value::declaration::TypeEnvironment,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
         crate::value::evaluate_bare_model_holds_for_use_with_types(
             self,
@@ -5322,7 +5246,6 @@ impl ModelEvaluator for BarePackage<'_> {
             types,
             ctx,
             claim,
-            native_budget,
         )
     }
 
@@ -5335,7 +5258,6 @@ impl ModelEvaluator for BarePackage<'_> {
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
         CheckedPackageEvaluation::evaluate_guard_for_use(
             self,
@@ -5344,7 +5266,6 @@ impl ModelEvaluator for BarePackage<'_> {
             objects,
             ctx,
             claim,
-            native_budget,
         )
     }
 
@@ -5359,7 +5280,6 @@ impl ModelEvaluator for BarePackage<'_> {
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
         CheckedPackageEvaluation::evaluate_model_guard_for_use(
             self,
@@ -5370,7 +5290,6 @@ impl ModelEvaluator for BarePackage<'_> {
             reference_bindings,
             ctx,
             claim,
-            native_budget,
         )
     }
 
@@ -6225,10 +6144,7 @@ impl ModelEvaluator for BarePackage<'_> {
         objects: &ObjectEnvironment,
         reference_bindings: &super::ReferenceBindings,
         ctx: &mut EvalContext<'_>,
-        consuming: Option<(
-            &OccurrenceKey,
-            &mut filament_contract_model::NativeJoinBudget,
-        )>,
+        consuming: Option<&OccurrenceKey>,
     ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
         crate::value::evaluate_bare_model_capture(
             self,

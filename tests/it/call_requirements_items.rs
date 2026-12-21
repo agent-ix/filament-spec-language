@@ -302,7 +302,7 @@ fn bare_call_requirements_match_the_compiled_unit_and_strictly_read_all_rows() {
                 filament_semantic_value::provenance::OccurrenceKey::new(
                     bare.node_key(node)
                         .expect("the conversion node is admitted"),
-                    filament_exact::Origin::new(filament_exact::Role::new("expression"), *ordinal),
+                    fsl_replay_base::test_support::fixture_origin("expression", *ordinal),
                 )
             });
             assert_eq!(converted.as_ref(), source_record.conversion_context());
@@ -318,8 +318,8 @@ fn bare_call_requirements_match_the_compiled_unit_and_strictly_read_all_rows() {
                     filament_semantic_value::provenance::OccurrenceKey::new(
                         bare.node_key(&row.guard)
                             .expect("the guard node is admitted"),
-                        filament_exact::Origin::new(
-                            filament_exact::Role::new("expression"),
+                        fsl_replay_base::test_support::fixture_origin(
+                            "expression",
                             row.occurrence,
                         ),
                     ),

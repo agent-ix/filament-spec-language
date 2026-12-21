@@ -613,6 +613,8 @@ mod tests {
             })
         );
         assert_eq!(output.live(), charge);
+        drop(third);
+        assert_eq!(output.live(), 0);
     }
 
     #[test]

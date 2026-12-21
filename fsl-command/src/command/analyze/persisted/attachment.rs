@@ -535,7 +535,9 @@ mod tests {
             .unwrap_or(false)
         };
         let mut low = 0_u64;
-        let mut high = 1_000_000_000;
+        let mut high = Setting::I2NativeJoinStorage
+            .default_bound()
+            .expect("the native storage setting has a finite bound");
         assert!(can_preflight(high));
         // Calibrate enough storage for original recovery and the borrowed
         // preflight, then let the public binder reach its actual writer.

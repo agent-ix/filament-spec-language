@@ -2739,10 +2739,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         captures: &[Value],
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
-        context: Option<(
-            &filament_semantic_value::provenance::OccurrenceKey,
-            &mut filament_contract_model::NativeJoinBudget,
-        )>,
+        context: Option<&filament_semantic_value::provenance::OccurrenceKey>,
     ) -> Result<Option<Evaluation>, TemporalUseFailure>;
     /// Call the named function: `function.call`, then its body. Refused
     /// `InputRefusal::UnknownFunction` for a name `function` finds
@@ -2990,9 +2987,8 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        native_budget: &mut filament_contract_model::NativeJoinBudget,
-    ) -> Result<Evaluation, TemporalUseFailure> {
-        let _ = (claim, native_budget);
+        ) -> Result<Evaluation, TemporalUseFailure> {
+        let _ = claim;
         self.evaluate_holds(atom, over, captures, objects, ctx)
             .map_err(TemporalUseFailure::Call)
     }
@@ -3009,9 +3005,8 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        native_budget: &mut filament_contract_model::NativeJoinBudget,
-    ) -> Result<Evaluation, TemporalUseFailure> {
-        let _ = (claim, native_budget);
+        ) -> Result<Evaluation, TemporalUseFailure> {
+        let _ = claim;
         self.evaluate_package_capture(clause, index, over, captures, objects, ctx)
             .map_err(TemporalUseFailure::Call)
     }
@@ -3029,9 +3024,8 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        native_budget: &mut filament_contract_model::NativeJoinBudget,
-    ) -> Result<Evaluation, TemporalUseFailure> {
-        let _ = (claim, native_budget);
+        ) -> Result<Evaluation, TemporalUseFailure> {
+        let _ = claim;
         self.evaluate_model_holds(
             atom,
             over,
@@ -3055,9 +3049,8 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         observation: ObservationIdentity,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        native_budget: &mut filament_contract_model::NativeJoinBudget,
-    ) -> Result<ClauseEvaluation, TemporalUseFailure> {
-        let _ = (claim, native_budget);
+        ) -> Result<ClauseEvaluation, TemporalUseFailure> {
+        let _ = claim;
         self.evaluate_holds_traced(atom, binders, objects, observation, ctx)
             .map_err(TemporalUseFailure::Call)
     }
@@ -3072,9 +3065,8 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        native_budget: &mut filament_contract_model::NativeJoinBudget,
-    ) -> Result<Evaluation, TemporalUseFailure> {
-        let _ = (claim, native_budget);
+        ) -> Result<Evaluation, TemporalUseFailure> {
+        let _ = claim;
         self.evaluate_guard(clause, over, objects, ctx)
             .map_err(TemporalUseFailure::Call)
     }
@@ -3091,9 +3083,8 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        native_budget: &mut filament_contract_model::NativeJoinBudget,
-    ) -> Result<Evaluation, TemporalUseFailure> {
-        let _ = (claim, native_budget);
+        ) -> Result<Evaluation, TemporalUseFailure> {
+        let _ = claim;
         self.evaluate_model_guard(
             clause,
             over,
@@ -4117,13 +4108,10 @@ impl CheckedPackageEvaluation for CheckedPackage {
         captures: &[Value],
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
-        context: Option<(
-            &filament_semantic_value::provenance::OccurrenceKey,
-            &mut filament_contract_model::NativeJoinBudget,
-        )>,
+        context: Option<&filament_semantic_value::provenance::OccurrenceKey>,
     ) -> Result<Option<Evaluation>, TemporalUseFailure> {
         let clause = match context {
-            Some((claim, _)) => source_clause_for_use(self.checked(), key, claim)?,
+            Some(claim) => source_clause_for_use(self.checked(), key, claim)?,
             None => source_clause(self.checked(), key)?,
         };
         use filament_contract_model::CheckedUseLocationSlot as Slot;
@@ -4706,8 +4694,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        _native_budget: &mut filament_contract_model::NativeJoinBudget,
-    ) -> Result<Evaluation, TemporalUseFailure> {
+        ) -> Result<Evaluation, TemporalUseFailure> {
         evaluate_holds_at_claim(self, atom, over, captures, objects, ctx, claim)
             .map_err(TemporalUseFailure::Call)
     }
@@ -4724,8 +4711,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        _native_budget: &mut filament_contract_model::NativeJoinBudget,
-    ) -> Result<Evaluation, TemporalUseFailure> {
+        ) -> Result<Evaluation, TemporalUseFailure> {
         evaluate_model_holds_at_claim(
             self,
             atom,
@@ -4750,8 +4736,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         observation: ObservationIdentity,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        _native_budget: &mut filament_contract_model::NativeJoinBudget,
-    ) -> Result<ClauseEvaluation, TemporalUseFailure> {
+        ) -> Result<ClauseEvaluation, TemporalUseFailure> {
         evaluate_holds_traced_at_claim(self, atom, binders, objects, observation, ctx, claim)
             .map_err(TemporalUseFailure::Call)
     }
@@ -4765,8 +4750,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        _native_budget: &mut filament_contract_model::NativeJoinBudget,
-    ) -> Result<Evaluation, TemporalUseFailure> {
+        ) -> Result<Evaluation, TemporalUseFailure> {
         evaluate_guard_at_claim(self, clause, over, objects, ctx, claim)
             .map_err(TemporalUseFailure::Call)
     }
@@ -4782,8 +4766,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        _native_budget: &mut filament_contract_model::NativeJoinBudget,
-    ) -> Result<Evaluation, TemporalUseFailure> {
+        ) -> Result<Evaluation, TemporalUseFailure> {
         evaluate_model_guard_at_claim(
             self,
             clause,

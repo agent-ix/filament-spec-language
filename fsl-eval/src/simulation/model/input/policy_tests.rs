@@ -2,22 +2,19 @@
 //! Selected policy queries borrow the input's original allowance and cancellation.
 
 use super::*;
-use filament_contract_model::NativeJoinBudget;
 use filament_exact::{Bounds, CancelCause, Stop, StorageBudget, StorageClass};
 use fsl_package_read::input_preparation::InputPreparationStop;
 use fsl_package_read::{BareClauseRefusal, BareSelectionFailure, ProbabilityReadFailure};
 use ix_trace_rs::trace;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 /// The bounds and builder owner the selected policy queries run under.
 type Kernel = (Bounds, StorageBudget);
 
 fn with_owner<R>(
-    mut original: NativeJoinBudget,
     cancel: &filament_exact::Cancel,
     check: impl FnOnce(
         &PackageModelInput<'_>,
-        &Arc<Mutex<NativeJoinBudget>>,
         &OccurrenceKey,
         &Kernel,
     ) -> R,
@@ -53,7 +50,8 @@ fn with_owner<R>(
             "/../fsl-package-read/src/bare_probability/fixtures/places/identities.json"
         )),
         &admitted,
-        &mut original,
+        &kernel.0,
+        &kernel.1,
     )
     .unwrap();
     let equality = fsl_package::ReadEqualityRows::read(
@@ -72,7 +70,8 @@ fn with_owner<R>(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut original,
+            &kernel.0,
+            &kernel.1,
         )
         .unwrap();
     let selected = fsl_package::AnalysisView::claim_name(&bare, "Alpha").unwrap();
@@ -82,12 +81,12 @@ fn with_owner<R>(
         &[],
         &packages,
         Default::default(),
-        &mut original,
+        &kernel.0,
+        &kernel.1,
     )
     .unwrap();
-    let ledger = Arc::new(Mutex::new(original));
     let owner = owner.with_reference_budget(
-        Arc::clone(&ledger),
+        Arc::new(ReferenceExecution::new(&kernel.0, &kernel.1)),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
     let claim = OccurrenceKey::new(
@@ -96,7 +95,7 @@ fn with_owner<R>(
             .unwrap(),
         crate::test_ids::origin("claim", selected.occurrence.ordinal),
     );
-    check(&owner, &ledger, &claim, &kernel)
+    check(&owner, &claim, &kernel)
 }
 
 fn assert_clock_policy(
@@ -132,10 +131,9 @@ fn stop(error: ProbabilityReadFailure) -> InputPreparationStop {
 fn selected_policy_query_keeps_original_cancellation_before_classification() {
     let cancel = filament_exact::Cancel::new();
     with_owner(
-        NativeJoinBudget::new(u64::MAX, u64::MAX),
         &cancel,
-        |owner, ledger, claim, kernel| {
-            let prefix = ledger.lock().unwrap().visits();
+        |owner, claim, kernel| {
+            let prefix = kernel.1.live();
             cancel.cancel(CancelCause::Deadline);
             for _ in 0..2 {
                 assert_eq!(
@@ -149,7 +147,7 @@ fn selected_policy_query_keeps_original_cancellation_before_classification() {
                     },
                     "the original deadline precedes policy"
                 );
-                assert_eq!(ledger.lock().unwrap().visits(), prefix);
+                assert_eq!(kernel.1.live(), prefix);
             }
         },
     );
@@ -159,9 +157,8 @@ fn selected_policy_query_keeps_original_cancellation_before_classification() {
 #[test]
 fn selected_policy_query_authenticates_the_original_occurrence() {
     with_owner(
-        NativeJoinBudget::new(u64::MAX, u64::MAX),
         &filament_exact::Cancel::new(),
-        |owner, _, claim, kernel| {
+        |owner, claim, kernel| {
             let ordinal = claim.origin().ordinal();
             for origin in [
                 crate::test_ids::origin("claim", ordinal.checked_add(1).unwrap()),

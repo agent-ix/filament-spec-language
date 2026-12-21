@@ -51,8 +51,12 @@ pub(crate) fn report_with_inputs(inputs: &ParityInputs) -> Result<fsl_qualificat
         &fsl_jit::Jit,
         Some(fsl_jit::coverage()),
     )];
-    run_parity(&backends, inputs, &ParityLimits::default(), &Cancel::new())
-        .map_err(|refusal| Error::QualificationRefusal(refusal_message(refusal)))
+    run_parity(&backends, inputs, &ParityLimits::default(), &Cancel::new()).map_err(|refusal| {
+        match refusal {
+            ParityRefusal::Stopped(stop) => Error::QualificationStopped(Box::new(stop)),
+            refusal => Error::QualificationRefusal(refusal_message(refusal)),
+        }
+    })
 }
 
 #[ix_trace_rs::string_edge]
@@ -84,6 +88,7 @@ fn refusal_message(refusal: ParityRefusal) -> String {
         ParityRefusal::EmptyScope => "empty-scope".to_owned(),
         ParityRefusal::UnreadableCorpus(path) => format!("unreadable-corpus: {}", path.display()),
         ParityRefusal::Cancelled => "cancelled".to_owned(),
+        ParityRefusal::Stopped(stop) => format!("bounded comparison stopped: {stop:?}"),
     }
 }
 

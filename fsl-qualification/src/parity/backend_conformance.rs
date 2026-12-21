@@ -250,6 +250,7 @@ pub fn operational(choice: ExecutionBackendChoice, backend: &dyn SuppliedBackend
         SessionLimits {
             live_occurrences: 0,
             held: 0,
+            held_frames: 0,
         },
     )
     .expect("live bound stop is an evaluation");
@@ -348,6 +349,7 @@ fn nested_bounds(
         SessionLimits {
             live_occurrences: 3,
             held: 0,
+            held_frames: 0,
         },
     )
     .expect("nested bound gives an evaluation");
@@ -369,6 +371,7 @@ fn nested_bounds(
         SessionLimits {
             live_occurrences: 4,
             held: 0,
+            held_frames: 0,
         },
     )
     .expect("exact nested bound completes");
@@ -463,33 +466,78 @@ fn model_input(
         .checked()
         .state_clause(clause_name)
         .expect("checked clause");
-    let reference = ObjectReference::new(
-        UniverseId::new(
-            NodeKey::new(
-                "backend-contract",
-                vec![filament_exact::PathSegment::Text("root".into())],
-                1,
-            )
-            .expect("universe key"),
-        ),
-        clause.context().clone(),
-        ObjectId::new("widget").expect("object identity"),
-    );
+    let cancel = Cancel::new();
+    let bounds = route_bounds(PARITY_VALUES, &cancel);
+    let ctx = route_ctx(&bounds, StorageLimits::default());
+    let storage = ctx.builder();
+    let node = NodeKey::construct(
+        "backend-contract".to_owned(),
+        vec![filament_exact::PathSegment::Text("root".into())],
+        1,
+        ctx.bounds(),
+        storage,
+    )
+    .expect("universe key");
+    let universe = UniverseId::construct(node, ctx.bounds(), storage).expect("universe");
+    let object = ObjectId::construct("widget".to_owned(), ctx.bounds(), storage)
+        .expect("object identity");
+    let reference = ObjectReference::construct(
+        universe,
+        clause.context().checked_copy(ctx.bounds(), storage).expect("object type"),
+        object,
+        ctx.bounds(),
+        storage,
+    )
+    .expect("object reference");
+    let closure_universe = UniverseId::construct(
+        fsl_foundation::node_wire::node_key_from_view(
+            reference.universe().root_type().view(),
+            ctx.bounds(),
+            storage,
+        )
+        .expect("closure universe key"),
+        ctx.bounds(),
+        storage,
+    )
+    .expect("closure universe");
+    let closure_object = ObjectReference::construct(
+        closure_universe,
+        reference
+            .object_type()
+            .checked_copy(ctx.bounds(), storage)
+            .expect("closure object type"),
+        ObjectId::construct(
+            reference.object().as_str().to_owned(),
+            ctx.bounds(),
+            storage,
+        )
+        .expect("closure object identity"),
+        ctx.bounds(),
+        storage,
+    )
+    .expect("closure reference");
     let objects = ObjectClosure::new(
         package.checker_record().scope().types(),
         [(
-            reference.clone(),
+            closure_object,
             vec![(
                 "code",
                 FieldValue::Present(Value::Integer(Integer::from(7_i64))),
             )],
         )],
         &[],
+        ctx.bounds(),
+        storage,
     )
     .expect("object fields admit");
     AdmittedObservations {
         usage: Default::default(),
-        clause: clause.identity().clone(),
+        clause: fsl_foundation::node_wire::node_key_from_view(
+            clause.identity().view(),
+            ctx.bounds(),
+            storage,
+        )
+        .expect("clause identity"),
         current: Some(Observation {
             identity: DocumentRef {
                 authority: "backend-contract".into(),
