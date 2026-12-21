@@ -2,8 +2,8 @@
 //! A bounded family retains the selected held slot and its original data.
 
 use super::*;
-use filament_exact::{Integer, Rational};
 use fsl_eval::simulation::model::{ClockValuation, TimedState, TimedSystem};
+use fsl_replay_base::test_support::fixture_rational;
 use serde_json::json;
 
 fn third_clock(
@@ -14,19 +14,20 @@ fn third_clock(
     let [initial] = initial.as_slice() else {
         panic!("one genuine initial state");
     };
-    let mut values = initial.clocks().values().to_vec();
+    let mut values: Vec<_> = initial.clocks().values().iter()
+        .map(|value| value.checked_copy(exec.bounds(), exec.builder()).expect("the initial clock copies"))
+        .collect();
     let mut slots = Vec::new();
     for (index, place) in timed.places().iter().enumerate() {
-        assert!(timed.live(place, initial.discrete()));
+        assert!(timed.live(place, initial.discrete(), exec).expect("live-place query"));
         let [slot] = place.slots() else {
             panic!("one original collection selector");
         };
         slots.push(*slot);
-        values[index] =
-            Rational::from_integer(Integer::from(if *slot == 2 { 2_i64 } else { 0_i64 }));
+        values[index] = fixture_rational(if *slot == 2 { 2 } else { 0 }, 1);
     }
     assert_eq!(slots, [0, 1, 2]);
-    TimedState::new(initial.discrete().clone(), ClockValuation::new(values))
+    TimedState::new(initial.discrete().clone(), ClockValuation::new(values, exec.bounds(), exec.builder()).expect("fixture clock valuation"))
 }
 
 fn bounded_world(body: &str) -> crate::timed_world::World {
@@ -50,7 +51,7 @@ fn assert_bounded_family_keeps_held_two(body: &str) {
     let world = bounded_world(body);
     let root = crate::route::TestRoot::new();
     let mut exec = root.exec();
-    let source_system = world.system();
+    let source_system = ModelSystem::new(world.request(), &mut exec).expect("source model system");
     let source = TimedSystem::new(&source_system, "M", &exec).expect("source timed model");
     let source_state = third_clock(&source, &exec);
     let source_steps = source
@@ -63,7 +64,7 @@ fn assert_bounded_family_keeps_held_two(body: &str) {
 
     let handoff = timed_forms::admitted(&world);
     let bare = bare(&handoff);
-    let timed_rows = fsl_package::TimedModelNodes::from_admitted(bare.package())
+    let timed_rows = fsl_package::TimedModelNodes::from_admitted(bare.package(), exec.bounds(), exec.builder())
         .expect("the strictly admitted timed rows");
     let binder_facts = timed_rows
         .iter()
@@ -79,10 +80,13 @@ fn assert_bounded_family_keeps_held_two(body: &str) {
                 .map(|node| &node.body)
         })
         .collect::<Vec<_>>();
+    let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget()
+        .with_execution(exec.bounds(), exec.builder());
     let owner = PackageModelInput::of(
             &bare,
             world.request().packages,
             ModelNormalizationLimits::default(),
+            &mut budget,
         )
         .unwrap_or_else(|error| {
             panic!(
@@ -134,7 +138,7 @@ fn bounded_clock_only_producer_retains_its_strict_admission_refusal() {
     let world = bounded_world("e.x >= 1 ms");
     let root = crate::route::TestRoot::new();
     let mut exec = root.exec();
-    let source_system = world.system();
+    let source_system = ModelSystem::new(world.request(), &mut exec).expect("source model system");
     let source = TimedSystem::new(&source_system, "M", &exec).expect("source timed model");
     let source_state = third_clock(&source, &exec);
     assert_eq!(

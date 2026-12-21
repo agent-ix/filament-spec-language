@@ -6,8 +6,7 @@ use super::*;
 #[trace("FR-195-AC-1", "FR-195-AC-3")]
 #[test]
 fn thresholds_one_decimal_unit_around_the_exact_probability_remain_distinct() {
-    let expected =
-        Rational::new(Integer::from(24_i64), Integer::from(25_i64)).expect("nonzero denominator");
+    let expected = fixture_rational(24, 25);
     for (threshold, holds) in [
         ("0.95999999999999999999", true),
         ("0.96", true),

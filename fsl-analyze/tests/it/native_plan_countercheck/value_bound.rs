@@ -692,9 +692,12 @@ fn a_foreign_model_cannot_supply_the_initial_snapshot_or_demand_its_value_bound(
     selected["fields"][0]["typeRef"] = json!("ix://filament/native/Boolean");
     selected["operations"] = json!([]);
     let mut documents = ModelDocuments::new(serde_json::to_vec(&model).unwrap());
-    documents.packages =
-        fsl_model_intake::package_input([documents.document.as_slice(), foreign_model.as_bytes()])
-            .expect("both domain packages are admitted");
+    documents.packages = fsl_model_intake::package_input(
+        [documents.document.as_slice(), foreign_model.as_bytes()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("both domain packages are admitted");
     let selected = documents.write(
         "selected",
         MODEL_ID,

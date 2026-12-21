@@ -41,6 +41,7 @@ use fsl_replay::{
     SmtEncodingLimits, TemporalCounterexample, TerminalValue, UndefinedEvaluation, UndefinedLocus,
     UndefinedSite,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -868,7 +869,7 @@ fn a_lasso_bound_over_an_unadmitted_key_is_refused_before_any_step() {
         stutter_closure: false,
     };
     let replay = |key: &str| {
-        let mut payload = payload.clone();
+        let mut payload = payload.fixture_copy();
         payload.over_binding = Some(bound(key));
         let refused = crate::model_intake_support::replay_model_trace_with_temporal_selections(
             request(
@@ -1771,7 +1772,6 @@ fn an_on_each_past_or_interval_proof_settles_certified() {
         fsl_replay::ModelSettlementRequest {
             certificate: &request,
             limits: &ModelCheckLimits::default(),
-            cancel: &Cancel::new(),
             clocks: fsl_replay::SettlementClockSelection::Configured(
                 temporal_clock_selections.clone(),
             ),
@@ -1784,6 +1784,7 @@ fn an_on_each_past_or_interval_proof_settles_certified() {
             )),
         },
         &mut output_owner,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -1979,7 +1980,11 @@ fn a_hand_built_guards_undefined_activation_replays_for_its_instance() {
         prefix,
         over_binding: Some(bound("d")),
         fairness: node.clause().fairness().to_vec(),
-        kind: CounterexampleKind::UndefinedEvaluation(claimed.clone()),
+        kind: CounterexampleKind::UndefinedEvaluation(
+            claimed
+                .copy_within(fixture_bounds(), fixture_storage())
+                .expect("fixture reading fits"),
+        ),
         lasso: None,
         blocked: Vec::new(),
         refinement: None,
@@ -2012,7 +2017,7 @@ fn a_hand_built_guards_undefined_activation_replays_for_its_instance() {
         .into_observations()
         .0
     };
-    let settlement = replay(counterexample.clone());
+    let settlement = replay(counterexample.fixture_copy());
     let ModelTraceObservation::Reproduced {
         value,
         trace_position,
