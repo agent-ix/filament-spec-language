@@ -14,12 +14,12 @@ use crate::analyze_cli_support::{analyze, bounded, counter_request, label, Works
 mod catalogue_verdicts {
     use std::collections::{BTreeSet, VecDeque};
 
-    use filament_exact::Cancel;
     use fsl_analyze::model_check::{check_model, ModelCheckRequest};
     use crate::route::TestRoot;
     use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
     use fsl_eval::simulation::TransitionSystem;
     use fsl_replay::{InvariantClause, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome};
+    use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
     use fsl_route::reductions::Reductions;
     use ix_trace_rs::trace;
 
@@ -58,7 +58,7 @@ mod catalogue_verdicts {
                 smt_encoding: Default::default(),
                 smt_run: Default::default(),
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .expect("the finite model is checked")
     }
@@ -197,7 +197,7 @@ mod catalogue_verdicts {
                     smt_encoding: Default::default(),
                     smt_run: Default::default(),
                 },
-                &Cancel::new(),
+                &mut TestRoot::new().exec(),
             )
             .expect("the invariant item is checked");
             let expected = reachable(&case)
@@ -306,7 +306,7 @@ mod catalogue_verdicts {
                 smt_encoding: Default::default(),
                 smt_run: Default::default(),
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .expect("checked");
         let ModelCheckOutcome::Violated {
@@ -335,7 +335,8 @@ mod catalogue_verdicts {
         let finite_replay = replay_with_fsl_replay(
             &world,
             &[],
-            *finite.clone(),
+            finite.copy_within(fixture_bounds(), fixture_storage())
+                .expect("the finite witness fits fixture storage"),
             invariant_node,
             invariant_occurrence,
         );
@@ -372,7 +373,8 @@ mod catalogue_verdicts {
         let deadlock_replay = replay_with_fsl_replay(
             &world,
             &[],
-            *deadlock.clone(),
+            deadlock.copy_within(fixture_bounds(), fixture_storage())
+                .expect("the deadlock witness fits fixture storage"),
             deadlock_node,
             deadlock_occurrence,
         );
@@ -421,7 +423,7 @@ mod catalogue_verdicts {
                 smt_encoding: Default::default(),
                 smt_run: Default::default(),
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .expect("checked");
         let ModelCheckOutcome::Violated {
@@ -450,7 +452,8 @@ mod catalogue_verdicts {
         let liveness_replay = replay_with_fsl_replay(
             &world,
             &selections,
-            *lasso.clone(),
+            lasso.copy_within(fixture_bounds(), fixture_storage())
+                .expect("the lasso witness fits fixture storage"),
             liveness_node.clone(),
             liveness_occurrence,
         );
@@ -745,7 +748,7 @@ mod catalogue_verdicts {
                     smt_encoding: Default::default(),
                     smt_run: Default::default(),
                 },
-                &Cancel::new(),
+                &mut TestRoot::new().exec(),
             )
             .expect("the finite liveness product is checked");
             let expected_holds = !has_property_avoiding_cycle(&case, target, !fairness.is_empty());

@@ -525,10 +525,16 @@ fn long_run_control_stops_preserve_actual_causes_without_acceptance() {
     let world = availability();
     let bytes = produce(&world, "Lower");
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
-        let cancel = Cancel::new();
-        cancel.cancel(cause);
+        let fixture = match cause {
+            CancelCause::Requested => {
+                let cancel = Cancel::new();
+                cancel.cancel(CancelCause::Requested);
+                FixtureContext::new().with_cancel(cancel)
+            }
+            CancelCause::Deadline => FixtureContext::new().with_deadline(),
+        };
         assert!(
-            matches!(check(&world, "Lower", &bytes, &cancel, limits()), Err(ProbabilityDocumentError::Cancelled(actual)) if actual == cause)
+            matches!(check(&world, "Lower", &bytes, fixture.bounds().cancel(), limits()), Err(ProbabilityDocumentError::Cancelled(actual)) if actual == cause)
         );
     }
     let mut capped = limits();
@@ -576,7 +582,7 @@ fn phase_observed_cancellation_uses_the_actual_checker_control() {
                 &item,
                 &bytes,
                 limits(),
-                &mut TestRoot::new().exec(),
+                &Cancel::new(),
                 &mut probe,
             )
             .unwrap();
@@ -586,14 +592,14 @@ fn phase_observed_cancellation_uses_the_actual_checker_control() {
             ExactProbabilityCertificateCheck::Accepted(_)
         ));
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
-            let root = TestRoot::new();
+            let fixture = FixtureContext::new();
             let mut probe = PhaseProbe::stopping_at(phase, cause);
             let stopped = subject.check_long_run_observing(
                 claims,
                 &item,
                 &bytes,
                 limits(),
-                &mut root.exec(),
+                fixture.bounds().cancel(),
                 &mut probe,
             );
             assert!(probe.has_reached(phase), "phase {phase:?}");
@@ -858,7 +864,7 @@ fn conflicting_long_run_identity_refuses_before_key_enumeration() {
             &item,
             &foreign,
             limits(),
-            &mut TestRoot::new().exec(),
+            &Cancel::new(),
             &mut probe
         ),
         Err(ProbabilityDocumentError::IdentityMismatch)
@@ -874,7 +880,7 @@ fn conflicting_long_run_identity_refuses_before_key_enumeration() {
             &item,
             &bytes,
             limits(),
-            &mut TestRoot::new().exec(),
+            &Cancel::new(),
             &mut probe,
         )
         .unwrap();

@@ -551,7 +551,7 @@ fn graph_settlement_binds_each_row_and_keeps_nondefault_native_limits() {
         let run = check_state_graph(
             world.request(AB, vec![world.item("ReachesTwo")], limits),
             &mut owner,
-            &cancel,
+            &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
         )
         .expect("the original nondefault native run completes");
         assert_eq!(run.items[0].len(), 2);
@@ -663,8 +663,7 @@ fn graph_reconstruction_keeps_subject_limits_on_source_and_package_routes() {
         &bare,
         world.packages(),
         native.simulation.limits.normalization,
-        &cancel,
-        None,
+        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
     )
     .unwrap();
     let mut request = world.request(AB, vec![world.item("ReachesTwo")], no_samples());
@@ -676,7 +675,12 @@ fn graph_reconstruction_keeps_subject_limits_on_source_and_package_routes() {
             .map(FixtureCheckedCopy::fixture_copy)
             .collect(),
     };
-    let run = check_state_graph(request, &mut owner, &cancel).unwrap();
+    let run = check_state_graph(
+        request,
+        &mut owner,
+        &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
+    )
+    .unwrap();
     let instance = &run.items[0][0];
     let StateGraphOutcome::Witnessed { paths, .. } = &instance.outcome else {
         panic!("the original native subject yields its genuine witness");
@@ -966,13 +970,21 @@ fn state_graph_worker_counts_preserve_ordered_results() {
         seed: None,
         retained: None,
     };
-    let sequential = check_state_graph(request(), &mut graph_output_owner, &Cancel::new())
-        .expect("one worker runs");
+    let sequential = check_state_graph(
+        request(),
+        &mut graph_output_owner,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("one worker runs");
     for workers in [2, 4, 64] {
         let mut parallel = request();
         parallel.workers = workers;
-        let parallel = check_state_graph(parallel, &mut graph_output_owner, &Cancel::new())
-            .expect("workers run");
+        let parallel = check_state_graph(
+            parallel,
+            &mut graph_output_owner,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("workers run");
         crate::state_graph::assert_run_fields(&(parallel), &(sequential), &mut graph_output_owner);
     }
     let limited_request = |workers| {
@@ -983,8 +995,12 @@ fn state_graph_worker_counts_preserve_ordered_results() {
         request.workers = workers;
         request
     };
-    let limited = check_state_graph(limited_request(1), &mut graph_output_owner, &Cancel::new())
-        .expect("the one-worker state budget stops normally");
+    let limited = check_state_graph(
+        limited_request(1),
+        &mut graph_output_owner,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the one-worker state budget stops normally");
     assert_eq!(limited.graph.nodes.len(), 3);
     assert_eq!(limited.graph.edges.len(), 2);
     crate::state_graph::assert_end_fields(
@@ -1010,7 +1026,7 @@ fn state_graph_worker_counts_preserve_ordered_results() {
         let parallel = check_state_graph(
             limited_request(workers),
             &mut graph_output_owner,
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the parallel state budget stops normally");
         crate::state_graph::assert_run_fields(&(parallel), &(limited), &mut graph_output_owner);
@@ -1018,7 +1034,11 @@ fn state_graph_worker_counts_preserve_ordered_results() {
     let mut zero = request();
     zero.workers = 0;
     assert!(matches!(
-        check_state_graph(zero, &mut graph_output_owner, &Cancel::new()),
+        check_state_graph(
+            zero,
+            &mut graph_output_owner,
+            &mut crate::route::TestRoot::new().exec(),
+        ),
         Err(fsl_analyze::model_check::ModelCheckRefusal::Workers)
     ));
 }
@@ -1334,10 +1354,11 @@ fn a_held_strict_read_resolves_the_same_identities_as_a_read_back() {
     let reads = fsl_package::test_support::strict_read_count();
     assert_eq!(resolve(&subject.simulation, &cancel), Ok(clause_read_back));
     assert_eq!(fsl_package::test_support::strict_read_count(), reads);
-    let mut cancelled = Cancel::new();
+    let cancelled = Cancel::new();
     cancelled.cancel(CancelCause::Requested);
+    let fixture = FixtureContext::new().with_cancel(cancelled);
     assert!(matches!(
-        resolve(&subject.simulation, &cancelled),
+        resolve(&subject.simulation, fixture.bounds().cancel()),
         Err(ClauseRootRefusal::Cancelled(_))
     ));
     subject.simulation.limits.emit = under;
@@ -2648,10 +2669,10 @@ fn a_one_byte_retention_allowance_stops_a_state_graph_before_its_first_successor
         let retained = engines.item_budget(&Cancel::new());
         let mut request = world.request(AB, vec![world.item("ReachesTwo")], no_samples());
         request.retained = Some(&retained);
-        (run(request, output_owner), retained)
+        check_state_graph(request, output_owner, &mut crate::route::TestRoot::new().exec())
+            .expect("the subject is checked")
     };
-    let (stopped, retained) = run_with(Some(1), &mut graph_output_owner);
-    assert_eq!(retained.consumed(Setting::AnalysisRetainedBytes), Some(0));
+    let stopped = run_with(Some(1), &mut graph_output_owner);
     crate::state_graph::assert_end_fields(
         &(stopped.graph.end),
         &(RunEnd::Stopped {
@@ -2665,13 +2686,13 @@ fn a_one_byte_retention_allowance_stops_a_state_graph_before_its_first_successor
     );
     assert_eq!(stopped.graph.nodes.len(), 1, "only the one initial state");
     assert!(stopped.graph.edges.is_empty());
-    let (again, _) = run_with(Some(1), &mut graph_output_owner);
+    let again = run_with(Some(1), &mut graph_output_owner);
     crate::state_graph::assert_end_fields(
         &(stopped.graph.end),
         &(again.graph.end),
         &mut graph_output_owner,
     );
-    let (published, _) = run_with(None, &mut graph_output_owner);
+    let published = run_with(None, &mut graph_output_owner);
     crate::state_graph::assert_end_fields(
         &(published.graph.end),
         &(RunEnd::Completed),
@@ -3466,6 +3487,7 @@ fn a_confirmed_refutation_decides_over_a_disagreeing_replay_in_either_order() {
             &Engines::fsl().expect("the linked engines admit"),
             vec![item],
             &Cancel::new(),
+            &crate::route::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )

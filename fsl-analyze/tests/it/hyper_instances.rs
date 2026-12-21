@@ -1100,13 +1100,11 @@ fn assert_distinct(members: &[Json], count: usize, automaton: usize) {
 
 /// The certificate of the one instance of a holding HP-2, HP-3 or HP-6 run.
 fn held_certificate(outcome: HyperOutcome) -> ProductClosureCertificate {
-    let HyperOutcome::Holds { certificates, .. } = outcome else {
+    let HyperOutcome::Holds { mut certificates, .. } = outcome else {
         panic!("the body holds: {outcome:?}");
     };
-    let [certificate] = certificates.as_slice() else {
-        panic!("one instance: {certificates:?}");
-    };
-    certificate.clone()
+    assert_eq!(certificates.len(), 1, "one instance: {certificates:?}");
+    certificates.pop().expect("one instance")
 }
 
 /// `p` over positions 0, 1 and 2, true of every lamp: the automaton is in a

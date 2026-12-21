@@ -29,7 +29,8 @@ fn admitted_quantified_time_invariant_bounds_live_slots_and_is_vacuous_when_empt
         let bare = bare(&handoff);
         let root = crate::route::TestRoot::new();
         let mut exec = root.exec();
-        let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget()
+        let mut budget = fsl_package::V2ReadLimits::fixture()
+            .native_join_budget()
             .with_execution(exec.bounds(), exec.builder());
         let input = PackageModelInput::of(
             &bare,
@@ -41,7 +42,8 @@ fn admitted_quantified_time_invariant_bounds_live_slots_and_is_vacuous_when_empt
         let mut request = world.request();
         request.input = input.input();
         let package_system = ModelSystem::new(request, &mut exec).expect("package model system");
-        let source_system = ModelSystem::new(world.request(), &mut exec).expect("source model system");
+        let source_system =
+            ModelSystem::new(world.request(), &mut exec).expect("source model system");
         let source = TimedSystem::new(&source_system, "M", &exec).expect("source timed model");
         let package =
             TimedSystem::new(&package_system, "test/timed", &exec).expect("package timed model");
@@ -78,7 +80,9 @@ fn admitted_quantified_time_invariant_bounds_live_slots_and_is_vacuous_when_empt
                 timed
                     .places()
                     .iter()
-                    .filter(|place| timed.live(place, initial.discrete(), &exec).expect("live-place query"))
+                    .filter(|place| timed
+                        .live(place, initial.discrete(), &exec)
+                        .expect("live-place query"))
                     .count(),
                 live_count,
                 "only the snapshot's actual elements have live clocks"
@@ -110,7 +114,10 @@ fn admitted_quantified_time_invariant_bounds_live_slots_and_is_vacuous_when_empt
                     "accepted delays preserve exact original clock valuations"
                 );
                 for (index, place) in source.places().iter().enumerate() {
-                    if source.live(place, source_state.discrete(), &exec).expect("live-place query") {
+                    if source
+                        .live(place, source_state.discrete(), &exec)
+                        .expect("live-place query")
+                    {
                         assert_eq!(
                             source_state.clocks().values()[index],
                             duration,

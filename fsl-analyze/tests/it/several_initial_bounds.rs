@@ -280,6 +280,7 @@ pub(crate) fn run(
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let analysis_root = crate::route::TestRoot::new();
     analyze_items(
         &Engines::fsl().expect("EN-5 registers"),
         vec![exact_probabilistic_item(
@@ -287,7 +288,8 @@ pub(crate) fn run(
             request,
             output_limits.value,
         )],
-        &Cancel::new(),
+        analysis_root.bounds().cancel(),
+        &analysis_root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )

@@ -3,9 +3,7 @@
 //! model and item data.
 
 use filament_checked::model::temporal::CheckedTemporalClause;
-use filament_exact::Stop;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{ModelSubject, ProtocolSubject};
 #[cfg(any(test, feature = "test-support"))]
 use fsl_package_base::PackageProvision;
@@ -28,22 +26,22 @@ pub struct ProtocolCertificateBounds {
 /// their already resolved occurrence in `claim`.
 #[implements("FR-1051-AC-4")]
 pub fn protocol_certificate_request<'a>(
-    subject_builder: for<'s, 'c> fn(
+    subject_builder: for<'s, 'e> fn(
         &ModelSubject<'s>,
-        &EvalContext<'c>,
+        &fsl_eval::context::EvalContext<'e>,
     ) -> Result<
         Option<fsl_replay_base::certificate::subject::vocabulary::CheckedSubject<'s>>,
-        Stop,
+        filament_exact::Stop,
     >,
     subject: ProtocolSubject<'a>,
-    exec: &EvalContext<'_>,
+    exec: &fsl_eval::context::EvalContext<'_>,
     temporal_clock_selections: &'a [TemporalClockSelection],
     item: ModelCheckItem<'_>,
     bounds: ProtocolCertificateBounds,
     claim: Option<&OccurrenceKey>,
 ) -> Result<
     Option<fsl_replay_base::certificate::closure::vocabulary::ProtocolCertificateRequest<'a>>,
-    Stop,
+    filament_exact::Stop,
 > {
     let ProtocolCertificateBounds {
         max_store_buffer,

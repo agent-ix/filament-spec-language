@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use filament_eval::FamilyOutcome;
-use filament_exact::{Outcome, Rational, Value};
+use filament_exact::{Outcome, Rational, StorageBox, Value};
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_analyze::monitor_entries::{render, spec_from_plan, EntrySpec, Expr};
 use crate::route::TestRoot;
@@ -17,6 +17,7 @@ use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_replay::TimedMonitorPlan;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 
@@ -84,7 +85,7 @@ pub(crate) fn package_of(declarations: &str) -> CheckedPackage {
 
 #[test]
 fn the_generated_declarations_check() {
-    let spec = spec_from_plan(&deadline_plan()).expect("the plan is generated");
+    let spec = spec_from_plan(&deadline_plan(), fixture_bounds(), fixture_storage()).expect("the plan is generated");
     let _ = package_of(&render(&spec));
 }
 
@@ -95,7 +96,7 @@ fn the_generated_declarations_check() {
 
 /// The `holds` atoms of `plan`'s formula, by formula index.
 pub(crate) fn atoms_of(plan: &TimedMonitorPlan) -> Vec<usize> {
-    spec_from_plan(plan)
+    spec_from_plan(plan, fixture_bounds(), fixture_storage())
         .expect("the plan is in the generated fragment")
         .atoms
 }
@@ -123,6 +124,10 @@ pub(crate) fn reference_code(outcome: TickOutcome) -> i64 {
 }
 
 pub(crate) fn reference_spec<'p>(plan: &'p TimedMonitorPlan) -> TickMonitorSpec<'p> {
+    let boxed = |value: &Rational| {
+        StorageBox::admitted(value.fixture_copy(), fixture_bounds(), fixture_storage())
+            .expect("the tick fixture value fits")
+    };
     TickMonitorSpec {
         formula: plan.program().evaluator_formula(),
         activation: plan.program().activation(),
@@ -133,15 +138,15 @@ pub(crate) fn reference_spec<'p>(plan: &'p TimedMonitorPlan) -> TickMonitorSpec<
                 (
                     id.index(),
                     TickBound {
-                        lower: interval.lower().clone(),
+                        lower: boxed(interval.lower()),
                         lower_closed: interval.lower_closed(),
-                        upper: interval.upper().cloned(),
+                        upper: interval.upper().map(boxed),
                         upper_closed: interval.upper_closed(),
                     },
                 )
             })
             .collect(),
-        uncertainty: plan.uncertainty().clone(),
+        uncertainty: boxed(plan.uncertainty()),
         exact: plan.exact_positions(),
         width_bits: plan.binding().width_bits(),
         max_reading_gap: plan.max_reading_gap(),
@@ -161,7 +166,8 @@ pub(crate) fn run_reference_with(
     spec: TickMonitorSpec<'_>,
     inputs: &[Input],
 ) -> Vec<Vec<(i128, i64)>> {
-    let mut monitor = TickMonitorReference::new(spec);
+    let mut monitor = TickMonitorReference::new(spec, fixture_bounds(), fixture_storage())
+        .expect("the reference fixture fits");
     inputs
         .iter()
         .map(|input| {
@@ -200,7 +206,7 @@ pub(crate) fn run_reference(plan: &TimedMonitorPlan, inputs: &[Input]) -> Vec<Ve
 /// the modular delta and the reading-gap fault (RT FR-276, FSL FR-251
 /// "Counter faults").
 pub(crate) fn run_entries(plan: &TimedMonitorPlan, inputs: &[Input]) -> Vec<Vec<(i128, i64)>> {
-    let spec = spec_from_plan(plan).expect("the plan is in the generated fragment");
+    let spec = spec_from_plan(plan, fixture_bounds(), fixture_storage()).expect("the plan is in the generated fragment");
     run_entries_with(plan, &spec, inputs)
 }
 
@@ -355,7 +361,7 @@ fn run_entries_core(
         let Value::Integer(value) = element else {
             panic!("integers")
         };
-        let number: i128 = value.as_big().try_into().expect("small");
+        let number: i128 = value.fixture_to_string().parse().expect("small");
         if number < 0 {
             steps.push(Vec::new());
             probes.push(Vec::new());
@@ -399,7 +405,7 @@ fn sorted(mut steps: Vec<Vec<(i128, i64)>>) -> Vec<Vec<(i128, i64)>> {
 #[test]
 fn the_entries_agree_with_the_reference_on_a_deadline_trace() {
     let plan = deadline_plan();
-    let atom = spec_from_plan(&plan).unwrap().atoms[0];
+    let atom = spec_from_plan(&plan, fixture_bounds(), fixture_storage()).unwrap().atoms[0];
     let inputs = vec![
         Input::Reading(0, vec![(atom, false)]),
         Input::Reading(1000, vec![(atom, false)]),
@@ -465,9 +471,9 @@ fn trace(seed: u64, atoms: &[usize], width_bits: u32, length: usize) -> Vec<Inpu
     inputs
 }
 
-fn differential(formula: &str, target: fsl_replay::MonitorTarget, traces: u64) {
-    let plan = premise_plan(formula, &target);
-    let spec = spec_from_plan(&plan).unwrap_or_else(|refusal| panic!("{formula}: {refusal}"));
+fn differential(formula: &str, target: &fsl_replay::MonitorTarget, traces: u64) {
+    let plan = premise_plan(formula, target);
+    let spec = spec_from_plan(&plan, fixture_bounds(), fixture_storage()).unwrap_or_else(|refusal| panic!("{formula}: {refusal}"));
     for seed in 0..traces {
         let inputs = trace(seed * 7919 + 13, &spec.atoms, target.width_bits, 14);
         let entries = sorted(run_entries(&plan, &inputs));
@@ -552,7 +558,7 @@ fn families() -> [fsl_replay::MonitorTarget; 4] {
 #[test]
 fn every_operator_agrees_with_the_reference_without_uncertainty() {
     for shape in SHAPES {
-        differential(shape, families()[0].clone(), 25);
+        differential(shape, &families()[0], 25);
     }
 }
 
@@ -560,7 +566,7 @@ fn every_operator_agrees_with_the_reference_without_uncertainty() {
 #[test]
 fn every_operator_agrees_with_the_reference_under_uncertainty() {
     for shape in SHAPES {
-        differential(shape, families()[1].clone(), 25);
+        differential(shape, &families()[1], 25);
     }
 }
 
@@ -568,7 +574,7 @@ fn every_operator_agrees_with_the_reference_under_uncertainty() {
 #[test]
 fn small_buffers_overflow_the_same_way() {
     for shape in SHAPES {
-        differential(shape, families()[2].clone(), 25);
+        differential(shape, &families()[2], 25);
     }
 }
 
@@ -576,7 +582,7 @@ fn small_buffers_overflow_the_same_way() {
 #[test]
 fn reading_gaps_fail_the_open_instances_the_same_way() {
     for shape in SHAPES {
-        differential(shape, families()[3].clone(), 25);
+        differential(shape, &families()[3], 25);
     }
 }
 
@@ -593,7 +599,7 @@ pub(crate) const ROOT_SHAPES: [&str; 5] = [
 fn unbounded_roots_fold_one_outcome_per_activation_like_the_reference() {
     for shape in ROOT_SHAPES {
         for target in families() {
-            differential(shape, target, 25);
+            differential(shape, &target, 25);
         }
     }
 }
@@ -603,7 +609,7 @@ fn unbounded_roots_fold_one_outcome_per_activation_like_the_reference() {
 fn nested_operators_agree_with_the_reference_on_every_trace_family() {
     for shape in nested_shapes() {
         for target in families() {
-            differential(&shape, target, 12);
+            differential(&shape, &target, 12);
         }
     }
 }
@@ -614,7 +620,7 @@ fn a_zero_activation_capacity_never_starts_the_root() {
     let mut target = microsecond_target(crate::monitor_plan::ratio(0, 1), 2, 12, 3600);
     target.max_activations = 0;
     for shape in ROOT_SHAPES {
-        differential(shape, target.clone(), 10);
+        differential(shape, &target, 10);
     }
 }
 
@@ -665,7 +671,7 @@ fn try_root_bytes_with(
 ) -> Result<(Vec<u8>, filament_contract_model::CheckedPackageEvidence), fsl_package::EmitRefusal> {
     use fsl_package::{emit, emit_monitor_plan_over, MonitorPlanWire};
     let plan = premise_plan(formula, target);
-    let mut spec = spec_from_plan(&plan).unwrap();
+    let mut spec = spec_from_plan(&plan, fixture_bounds(), fixture_storage()).unwrap();
     edit_spec(&mut spec);
     let (package, _) = crate::monitor_plan::checked_clause_in(formula, &tweak(render(&spec)), true);
     let emission = emit(
@@ -682,8 +688,8 @@ fn try_root_bytes_with(
     let mut premises = Premises {
         counter: plan.root_premises().counter,
         tick_unit: plan.binding().unit().to_owned(),
-        rate: plan.root_premises().max_event_rate,
-        uncertainty: plan.root_premises().uncertainty,
+        rate: plan.root_premises().max_event_rate.fixture_copy(),
+        uncertainty: plan.root_premises().uncertainty.fixture_copy(),
         activation_capacity: plan.root_premises().activation_capacity,
         capacity_delta: 0,
         state: "State",
@@ -863,7 +869,7 @@ fn the_entries_carry_the_declaration_less_function_key() {
 fn gap_results(acks: &[bool]) -> (usize, Vec<Vec<(i128, i64)>>) {
     let target = microsecond_target(crate::monitor_plan::ratio(0, 1), 2, 16, 100);
     let plan = premise_plan("eventually[0 ms, 3 ms] holds(c.versionNumber = 3)", &target);
-    let spec = spec_from_plan(&plan).unwrap();
+    let spec = spec_from_plan(&plan, fixture_bounds(), fixture_storage()).unwrap();
     let atom = spec.atoms[0];
     let mut inputs: Vec<Input> = acks
         .iter()
@@ -918,7 +924,7 @@ fn a_gap_fails_the_open_activation_held_instance() {
         ("always holds(c.versionNumber = 3)", true),
     ] {
         let plan = premise_plan(shape, &target);
-        let atom = spec_from_plan(&plan).unwrap().atoms[0];
+        let atom = spec_from_plan(&plan, fixture_bounds(), fixture_storage()).unwrap().atoms[0];
         // The first reading is the baseline, the second an event, the third
         // jumps past `max_reading_gap`, the fourth is differenced from it.
         let inputs = vec![
@@ -951,7 +957,7 @@ fn a_gap_fails_the_open_activation_held_instance() {
 fn an_aggregate_atom_is_unknown_in_the_entries() {
     let target = microsecond_target(crate::monitor_plan::ratio(0, 1), 2, 12, 3600);
     let plan = premise_plan("eventually[0 ms, 3 ms] holds(c.versionNumber = 3)", &target);
-    let mut spec = spec_from_plan(&plan).unwrap();
+    let mut spec = spec_from_plan(&plan, fixture_bounds(), fixture_storage()).unwrap();
     let atom = spec.atoms[0];
     let node = spec
         .nodes
@@ -984,23 +990,63 @@ fn an_aggregate_atom_is_unknown_in_the_entries() {
 /// given a capacity of one.
 #[test]
 fn an_interval_operator_without_a_buffer_row_is_refused() {
+    use fsl_replay::{ClockBindingKey, MonitorAtom, MonitorProgram, TickInterval};
+
     let target = microsecond_target(crate::monitor_plan::ratio(0, 1), 2, 12, 3600);
-    let plan = premise_plan("eventually[0 ms, 3 ms] holds(c.versionNumber = 3)", &target);
+    let formula = "eventually[0 ms, 3 ms] holds(c.versionNumber = 3)";
+    let plan = premise_plan(formula, &target);
     let node = interval_node(&plan);
+    let (package, _) = crate::monitor_plan::checked_clause(formula);
+    let clause = package.checked().temporal_clauses()[0]
+        .clause()
+        .checked_copy(fixture_bounds(), fixture_storage())
+        .expect("the fixture clause copies");
+    let program = plan.program();
+    let copy_body = |body: &filament_checked::CheckedBody| {
+        body.checked_copy(fixture_bounds(), fixture_storage())
+            .expect("the fixture body copies")
+    };
+    let program = MonitorProgram::from_clause(
+        program.root(),
+        clause,
+        program.activation(),
+        program.atoms().iter().map(|atom| {
+            MonitorAtom::new(atom.id(), copy_body(atom.body()), atom.slots())
+        }).collect(),
+        program.guard().map(|(body, slots)| (copy_body(body), slots)),
+    ).with_helpers(program.helpers().iter().map(|(key, body)| {
+        (key.clone(), copy_body(body))
+    }).collect());
     let without = TimedMonitorPlan::new(
         plan.subject().clone(),
-        plan.binding().clone(),
-        plan.uncertainty().clone(),
+        ClockBindingKey::new(
+            plan.binding().counter(),
+            plan.binding().unit(),
+            plan.binding().unit_seconds().fixture_copy(),
+            plan.binding().width_bits(),
+        ),
+        plan.uncertainty().fixture_copy(),
         plan.max_reading_gap(),
-        plan.program().clone(),
-        plan.intervals().to_vec(),
+        program,
+        plan.intervals().iter().map(|(id, interval)| {
+            let lower = interval.lower().fixture_copy();
+            let interval = match interval.upper() {
+                Some(upper) => TickInterval::new(
+                    lower, interval.lower_closed(), upper.fixture_copy(), interval.upper_closed(),
+                ),
+                None => TickInterval::unbounded(lower, interval.lower_closed()),
+            };
+            (*id, interval)
+        }).collect(),
         Vec::new(),
-        plan.rate_limit().clone(),
+        plan.rate_limit().fixture_copy(),
         plan.activation_capacity(),
     );
     assert_eq!(
-        spec_from_plan(&without),
-        Err(fsl_analyze::monitor_entries::EntryRefusal::MissingBuffer { node })
+        spec_from_plan(&without, fixture_bounds(), fixture_storage()),
+        Err(fsl_analyze::monitor_entries::EntryError::Refused(
+            fsl_analyze::monitor_entries::EntryRefusal::MissingBuffer { node },
+        ))
     );
 }
 
@@ -1013,7 +1059,7 @@ fn the_entries_evaluate_atoms_from_admitted_values() {
     let formula = ROOT_SHAPES[0];
     let target = microsecond_target(crate::monitor_plan::ratio(0, 1), 2, 12, 3600);
     let plan = premise_plan(formula, &target);
-    let mut spec = spec_from_plan(&plan).unwrap();
+    let mut spec = spec_from_plan(&plan, fixture_bounds(), fixture_storage()).unwrap();
     spec.clause = Some(fsl_analyze::monitor_entries::ClauseSource {
         parameters: vec![("versionNumber".to_owned(), "Integer".to_owned())],
         atoms: spec
@@ -1061,7 +1107,7 @@ fn an_atom_without_a_projection_settles_incomplete_atom_projection() {
     ] {
         let target = microsecond_target(crate::monitor_plan::ratio(0, 1), 2, 12, 3600);
         let plan = premise_plan(shape, &target);
-        let mut spec = spec_from_plan(&plan).unwrap();
+        let mut spec = spec_from_plan(&plan, fixture_bounds(), fixture_storage()).unwrap();
         let atom = *spec.atoms.last().unwrap();
         spec.unprojectable = vec![atom];
         let mut saw_projection = false;
@@ -1183,7 +1229,7 @@ fn a_nested_once_is_retained_for_the_sum_of_the_bounds_plus_a_cover_per_level() 
         &tick_target(2, 8),
     );
     assert_eq!(capacities(&plan), [22, 32]);
-    let spec = spec_from_plan(&plan).unwrap();
+    let spec = spec_from_plan(&plan, fixture_bounds(), fixture_storage()).unwrap();
     let inner = i128::try_from(plan.intervals()[1].0.index()).unwrap();
     let inputs = evenly(34, 100, spec.atoms[0], |_| false);
     let entries = run_entries(&plan, &inputs);
@@ -1207,7 +1253,7 @@ fn simultaneous_overflows_are_reported_lowest_subformula_first() {
         &tick_target(2, 8),
     );
     assert_eq!(capacities(&plan), [22, 22]);
-    let spec = spec_from_plan(&plan).unwrap();
+    let spec = spec_from_plan(&plan, fixture_bounds(), fixture_storage()).unwrap();
     let nodes: Vec<i128> = plan
         .intervals()
         .iter()
@@ -1238,7 +1284,7 @@ fn mixed_direction_nesting_keeps_the_inner_entry_until_every_reader_settled() {
     ] {
         let plan = premise_plan(&formula, &tick_target(2, 8));
         assert_eq!(capacities(&plan), [outer, 32], "{formula}");
-        let spec = spec_from_plan(&plan).unwrap();
+        let spec = spec_from_plan(&plan, fixture_bounds(), fixture_storage()).unwrap();
         let atom = spec.atoms[0];
         let mut inputs: Vec<Input> = (0..30)
             .map(|n| Input::Reading(n * 517, vec![(atom, n == 0)]))
@@ -1296,7 +1342,7 @@ fn a_nested_unbounded_operator_shares_the_activation_capacity() {
         &format!("once[0 ms, 10 ms] eventually {P}"),
         &tick_target(2, 2),
     );
-    let spec = spec_from_plan(&plan).unwrap();
+    let spec = spec_from_plan(&plan, fixture_bounds(), fixture_storage()).unwrap();
     let eventually = spec.nodes.iter().find(|n| n.interval.is_none()).unwrap().id;
     let inputs: Vec<Input> = [0, 1000, 2000]
         .into_iter()
@@ -1333,7 +1379,7 @@ const ON_EACH: &str = "on each (q: M::ConfigVersion)";
 #[test]
 fn an_on_each_instance_records_the_event_position_it_was_created_at() {
     let plan = premise_plan_on(ROOT_SHAPES[0], ON_EACH, &tick_target(2, 8));
-    let spec = spec_from_plan(&plan).unwrap();
+    let spec = spec_from_plan(&plan, fixture_bounds(), fixture_storage()).unwrap();
     assert_eq!(spec.activation, ActivationKind::Each);
     let truths = |req: bool| vec![(spec.atoms[0], req), (spec.atoms[1], false)];
     let inputs = vec![
@@ -1362,7 +1408,7 @@ fn a_guarded_on_each_activation_starts_instances_where_the_guard_holds() {
         "on each (q: M::ConfigVersion) when (q.versionNumber = 2)",
         &tick_target(2, 8),
     );
-    let mut spec = spec_from_plan(&plan).unwrap();
+    let mut spec = spec_from_plan(&plan, fixture_bounds(), fixture_storage()).unwrap();
     assert_eq!(spec.activation, ActivationKind::EachGuarded);
     spec.clause = Some(ClauseSource {
         parameters: vec![("versionNumber".to_owned(), "Integer".to_owned())],
@@ -1386,7 +1432,8 @@ fn a_guarded_on_each_activation_starts_instances_where_the_guard_holds() {
         .collect();
     inputs.push(Input::Watermark(1_000));
     let entries = run_entries_with(&plan, &spec, &inputs);
-    let mut reference = TickMonitorReference::new(reference_spec(&plan));
+    let mut reference = TickMonitorReference::new(reference_spec(&plan), fixture_bounds(), fixture_storage())
+        .expect("the reference fixture fits");
     let expected: Vec<Vec<(i128, i64)>> = inputs
         .iter()
         .zip(readings.iter().map(Some).chain(std::iter::once(None)))
@@ -1439,7 +1486,7 @@ fn a_guarded_on_each_activation_starts_instances_where_the_guard_holds() {
 #[test]
 fn the_third_live_instance_is_refused_by_the_activation_capacity() {
     let plan = premise_plan_on(ROOT_SHAPES[0], ON_EACH, &tick_target(2, 2));
-    let spec = spec_from_plan(&plan).unwrap();
+    let spec = spec_from_plan(&plan, fixture_bounds(), fixture_storage()).unwrap();
     let root = i128::try_from(spec.root).unwrap();
     let req = vec![(spec.atoms[0], true), (spec.atoms[1], false)];
     let inputs = vec![
@@ -1476,7 +1523,7 @@ fn the_third_live_instance_is_refused_by_the_activation_capacity() {
 fn a_gap_advances_now_by_the_gap_and_the_next_reading_is_a_delta_of_ten() {
     let target = microsecond_target(crate::monitor_plan::ratio(0, 1), 2, 16, 100);
     let plan = premise_plan("eventually[0 ms, 3 ms] holds(c.versionNumber = 3)", &target);
-    let spec = spec_from_plan(&plan).unwrap();
+    let spec = spec_from_plan(&plan, fixture_bounds(), fixture_storage()).unwrap();
     let truths = vec![(spec.atoms[0], false)];
     let inputs = vec![
         Input::Reading(65_530, truths.clone()),
@@ -1503,7 +1550,7 @@ fn a_gap_advances_now_by_the_gap_and_the_next_reading_is_a_delta_of_ten() {
 fn a_past_window_is_indeterminate_until_it_has_refilled_past_the_marker() {
     let target = microsecond_target(crate::monitor_plan::ratio(0, 1), 2, 16, 2000);
     let plan = premise_plan("once[0 ms, 10 ms] holds(c.versionNumber = 3)", &target);
-    let spec = spec_from_plan(&plan).unwrap();
+    let spec = spec_from_plan(&plan, fixture_bounds(), fixture_storage()).unwrap();
     let node = i128::try_from(interval_node(&plan)).unwrap();
     let truths = |p: bool| vec![(spec.atoms[0], p)];
     let mut inputs = vec![
@@ -1540,7 +1587,7 @@ fn a_past_window_is_indeterminate_until_it_has_refilled_past_the_marker() {
 #[test]
 fn two_monitors_from_one_plan_share_no_state() {
     let plan = deadline_plan();
-    let spec = spec_from_plan(&plan).unwrap();
+    let spec = spec_from_plan(&plan, fixture_bounds(), fixture_storage()).unwrap();
     let atom = spec.atoms[0];
     let source = format!(
         "{}\nfunction scenario using v(): Sequence<Integer> pure {{ \
@@ -1568,7 +1615,7 @@ fn two_monitors_from_one_plan_share_no_state() {
         .elements()
         .iter()
         .map(|value| match value {
-            Value::Integer(value) => value.as_big().try_into().unwrap(),
+            Value::Integer(value) => value.fixture_to_string().parse().unwrap(),
             other => panic!("{other:?}"),
         })
         .collect();
@@ -1677,7 +1724,7 @@ fn the_emitted_program_holds_the_atom_bodies_the_entries_and_the_state_type() {
     for wanted in ["State", "Inputs", "Scope", "Result", "Outcome"] {
         assert!(names.iter().any(|n| n == wanted), "{wanted}");
     }
-    let atoms = spec_from_plan(&premise_plan(formula, &target))
+    let atoms = spec_from_plan(&premise_plan(formula, &target), fixture_bounds(), fixture_storage())
         .unwrap()
         .atoms;
     for atom in atoms {
@@ -1695,7 +1742,7 @@ fn unbounded_past_operators_reach_generated_entries() {
         "historically holds(c.versionNumber = 2)",
     ] {
         let plan = premise_plan(formula, &base_target());
-        let spec = spec_from_plan(&plan)
+        let spec = spec_from_plan(&plan, fixture_bounds(), fixture_storage())
             .unwrap_or_else(|refusal| panic!("`{formula}` is generated: {refusal:?}"));
         let _ = package_of(&render(&spec));
     }
@@ -1734,7 +1781,7 @@ const UNBOUNDED_OVER_FUTURE: [&str; 3] = [
 fn unbounded_operators_agree_with_the_reference_on_every_trace_family() {
     for shape in UNBOUNDED_SHAPES.iter().chain(&UNBOUNDED_OVER_FUTURE) {
         for target in families() {
-            differential(shape, target, 25);
+            differential(shape, &target, 25);
         }
     }
 }
@@ -1751,7 +1798,7 @@ fn an_unbounded_once_is_planned_with_a_cover_width_buffer() {
     target.uncertainty = crate::monitor_plan::ratio(2, 1);
     let plan = premise_plan(&format!("once {P}"), &target);
     assert_eq!(capacities(&plan), [2]);
-    let spec = spec_from_plan(&plan).unwrap();
+    let spec = spec_from_plan(&plan, fixture_bounds(), fixture_storage()).unwrap();
     let inputs = evenly(40, 600, spec.atoms[0], |_| false);
     let (entries, lengths) = run_entries_probe(&plan, &spec, &inputs, "map(x in s.buffer_0: x.tf)");
     assert_eq!(entries, run_reference(&plan, &inputs));
@@ -1765,7 +1812,7 @@ fn an_unbounded_once_is_planned_with_a_cover_width_buffer() {
 #[test]
 fn an_aged_out_entry_is_folded_into_the_summary_cell() {
     let plan = premise_plan(&format!("once {P}"), &tick_target(2, 8));
-    let spec = spec_from_plan(&plan).unwrap();
+    let spec = spec_from_plan(&plan, fixture_bounds(), fixture_storage()).unwrap();
     let atom = spec.atoms[0];
     let inputs = vec![
         Input::Reading(0, vec![(atom, true)]),
@@ -1799,7 +1846,7 @@ fn an_aged_out_entry_is_folded_into_the_summary_cell() {
 #[test]
 fn an_overflow_of_an_unbounded_past_operator_is_sticky() {
     let plan = premise_plan(&format!("once {P}"), &tick_target(2, 8));
-    let spec = spec_from_plan(&plan).unwrap();
+    let spec = spec_from_plan(&plan, fixture_bounds(), fixture_storage()).unwrap();
     let atom = spec.atoms[0];
     let inputs = vec![
         Input::Reading(0, vec![(atom, false)]),
@@ -1827,7 +1874,7 @@ fn a_lower_bounded_unbounded_once_decides_after_its_lower_bound() {
         &tick_target(2, 8),
     );
     assert_eq!(capacities(&plan), [12]);
-    let spec = spec_from_plan(&plan).unwrap();
+    let spec = spec_from_plan(&plan, fixture_bounds(), fixture_storage()).unwrap();
     let atom = spec.atoms[0];
     let inputs = vec![
         Input::Reading(0, vec![(atom, true)]),

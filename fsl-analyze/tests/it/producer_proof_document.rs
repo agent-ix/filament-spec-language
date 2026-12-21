@@ -35,6 +35,7 @@ fn produce(world: &crate::prob_world::World, name: &str) -> Vec<u8> {
             crate::route::value_limits(),
         )],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
