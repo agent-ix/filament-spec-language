@@ -7,7 +7,7 @@ use filament_exact::{FieldValue, NodeKey, Value, ValueType};
 use fsl_command::checked_handoff::Corpus;
 use fsl_eval::value::{CheckedPackageEvaluation, ProtocolSlot, ProtocolSupply, SuppliedValue};
 use fsl_package::{BarePackage, BareSupply, ProtocolSlotDescriptor};
-use fsl_replay_base::test_support::prelude::fixture_rational;
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 use super::checked_handoff::{admitted, request, tree};
@@ -16,7 +16,7 @@ use fsl_command::checked_handoff::{evidence, write};
 mod checked_state_core;
 
 fn int(value: i64) -> Value {
-    Value::Integer(value.into())
+    Value::Integer(fixture_integer_value(i128::from(value)))
 }
 
 /// The recipe R handoff files and the key of its compensation `name`.
@@ -712,6 +712,7 @@ fn assert_case_arm_union(unrelated: &str) {
     .expect("the selected library");
     let limits = SpineLimits::default();
     let cancel = filament_exact::Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let parsed = spine::parse(
         &ParseRequest {
             source: &source,
@@ -723,7 +724,13 @@ fn assert_case_arm_union(unrelated: &str) {
     )
     .expect("the case-arm unit parses")
     .into_value();
-    let models = spine::select(&parsed, &packages, limits.model, &cancel)
+    let models = spine::select(
+        &parsed,
+        &packages,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
         .expect("the model is selected")
         .into_value();
     let checked = spine::check(
@@ -733,7 +740,8 @@ fn assert_case_arm_union(unrelated: &str) {
             &models,
             &dependencies,
             limits,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .expect("the genuine case-arm unit checks")
@@ -854,6 +862,7 @@ fn assert_case_arm_union(unrelated: &str) {
             ("targetFull", recipe.amount(&bare, target)),
             ("activatedFull", Value::Boolean(activated)),
         ];
+        let fixture = FixtureContext::new();
         let supply = ProtocolSupply {
             binders: values
                 .iter()
@@ -865,7 +874,15 @@ fn assert_case_arm_union(unrelated: &str) {
                         .expect("a caller source")
                         .binder()
                         .clone();
-                    (binder, SuppliedValue::Value(value.clone()).into())
+                    (
+                        binder,
+                        SuppliedValue::Value(
+                            value
+                                .checked_copy(fixture.bounds(), fixture.storage())
+                                .expect("fixture supplied value copies within bounds"),
+                        )
+                        .into(),
+                    )
                 })
                 .collect(),
             observation: None,
@@ -885,7 +902,15 @@ fn assert_case_arm_union(unrelated: &str) {
                         .expect("a caller source on the bare route")
                         .binder()
                         .clone();
-                    (binder, SuppliedValue::Value(value.clone()).into())
+                    (
+                        binder,
+                        SuppliedValue::Value(
+                            value
+                                .checked_copy(fixture.bounds(), fixture.storage())
+                                .expect("fixture supplied value copies within bounds"),
+                        )
+                        .into(),
+                    )
                 })
                 .collect(),
             observation: None,
