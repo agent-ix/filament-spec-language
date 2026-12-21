@@ -1814,10 +1814,11 @@ fn deadlock_parity_with_terminal_variant(
     expects_refuted: bool,
     terminal_variant: Option<&crate::model_world::World>,
 ) -> Option<fsl_replay::ModelTraceValue> {
+    use crate::derived_request_support::derived_model_item;
     use filament_exact::Cancel;
     use fsl_analyze::analyze::DeadlineSupply;
     use fsl_analyze::analyze::{
-        analyze_items, deadlock_model_item, derived_model_item, AnalyzeLimits, Engine, Engines,
+        analyze_items, deadlock_model_item, AnalyzeLimits, Engine, Engines,
         PackageDeadlockSubject, RunInput, TemporalItem,
     };
     use fsl_route::request::{DerivedLimits, ItemKind};
@@ -2147,10 +2148,11 @@ fn a_package_route_deadlock_item_joins_a_terminal_declaration_as_the_source_does
 #[trace("TC-1142", "FR-411-AC-5")]
 #[test]
 fn a_package_route_run_over_another_terminal_declaration_is_refused_as_the_source_is() {
+    use crate::derived_request_support::derived_model_item;
     use fsl_analyze::analyze::DeadlineSupply;
     use fsl_analyze::analyze::DerivedItemMismatch;
     use fsl_analyze::analyze::{
-        derived_model_item, AnalyzeLimits, PackageDeadlockSubject, TemporalItem,
+        AnalyzeLimits, PackageDeadlockSubject, TemporalItem,
     };
     use fsl_route::request::{DerivedLimits, ItemKind};
 
