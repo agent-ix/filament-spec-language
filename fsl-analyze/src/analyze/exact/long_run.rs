@@ -227,8 +227,8 @@ where
         }
     };
     for state in &product.states {
-        if let Err(error) = candidate.poll() {
-            return document_failure(error, subject, exec);
+        if candidate.poll(exec).is_err() {
+            return document_failure(candidate.denied(), subject, exec);
         }
         if state.certificate_state.is_some() {
             return not_yet(NOT_YET);
@@ -243,8 +243,8 @@ where
         return not_yet(NOT_YET);
     }
     for state in &product.states {
-        if let Err(error) = candidate.poll() {
-            return document_failure(error, subject, exec);
+        if candidate.poll(exec).is_err() {
+            return document_failure(candidate.denied(), subject, exec);
         }
         if state.monitor.is_some() || state.accumulator.is_some() || state.pending.is_some() {
             return not_yet(NOT_YET);
@@ -258,8 +258,8 @@ where
     }
     let mut predicate = Vec::with_capacity(product.labels.len());
     for labels in &product.labels {
-        if let Err(error) = candidate.poll() {
-            return document_failure(error, subject, exec);
+        if candidate.poll(exec).is_err() {
+            return document_failure(candidate.denied(), subject, exec);
         }
         predicate.push(labels.first().copied().unwrap_or(false));
     }
@@ -874,12 +874,12 @@ fn every_scheduler(
     let mut pending = vec![initial];
     reached[initial.index()] = true;
     while let Some(state) = pending.pop() {
-        if let Err(error) = candidate.poll() {
-            return document_failure(error, subject, exec);
+        if candidate.poll(exec).is_err() {
+            return document_failure(candidate.denied(), subject, exec);
         }
         for edge in chain.outgoing(state) {
-            if let Err(error) = candidate.poll() {
-                return document_failure(error, subject, exec);
+            if candidate.poll(exec).is_err() {
+                return document_failure(candidate.denied(), subject, exec);
             }
             if !edge.probability.is_zero() && !reached[edge.to.index()] {
                 reached[edge.to.index()] = true;
@@ -890,8 +890,8 @@ fn every_scheduler(
     let mut rows = Vec::new();
     let mut reached_count = 0usize;
     for is_reached in &reached {
-        if let Err(error) = candidate.poll() {
-            return document_failure(error, subject, exec);
+        if candidate.poll(exec).is_err() {
+            return document_failure(candidate.denied(), subject, exec);
         }
         reached_count += usize::from(*is_reached);
     }
@@ -903,8 +903,8 @@ fn every_scheduler(
         return document_failure(error, subject, exec);
     }
     for (state, model) in product.states.iter().enumerate() {
-        if let Err(error) = candidate.poll() {
-            return document_failure(error, subject, exec);
+        if candidate.poll(exec).is_err() {
+            return document_failure(candidate.denied(), subject, exec);
         }
         if !reached[state] {
             continue;
@@ -936,8 +936,8 @@ fn every_scheduler(
         .drain(..)
         .zip(evidence.gain_bias.drain(..))
     {
-        if let Err(error) = candidate.poll() {
-            return document_failure(error, subject, exec);
+        if candidate.poll(exec).is_err() {
+            return document_failure(candidate.denied(), subject, exec);
         }
         if keep(component.states.first()) {
             kept_components.push(component);
@@ -961,8 +961,8 @@ fn every_scheduler(
     let mut scheduler = Vec::new();
     let mut spelled = Vec::new();
     for state in product.ids() {
-        if let Err(error) = candidate.poll() {
-            return document_failure(error, subject, exec);
+        if candidate.poll(exec).is_err() {
+            return document_failure(candidate.denied(), subject, exec);
         }
         if !reached[state.index()] {
             continue;
@@ -1256,12 +1256,12 @@ fn fair_randomized_refutation(
     reached[initial.index()] = true;
     pending.push(*initial);
     while let Some(state) = pending.pop() {
-        if let Err(error) = budget.poll() {
-            return document_failure(error, subject, exec);
+        if budget.poll(exec).is_err() {
+            return document_failure(budget.denied(), subject, exec);
         }
         for edge in chain.outgoing(state) {
-            if let Err(error) = budget.poll() {
-                return document_failure(error, subject, exec);
+            if budget.poll(exec).is_err() {
+                return document_failure(budget.denied(), subject, exec);
             }
             if !edge.probability.is_zero() && !reached[edge.to.index()] {
                 reached[edge.to.index()] = true;
@@ -1276,8 +1276,8 @@ fn fair_randomized_refutation(
     let mut scheduler = Vec::new();
     let mut spelled = Vec::new();
     for state in product.ids() {
-        if let Err(error) = budget.poll() {
-            return document_failure(error, subject, exec);
+        if budget.poll(exec).is_err() {
+            return document_failure(budget.denied(), subject, exec);
         }
         if !reached[state.index()] {
             continue;
@@ -1321,8 +1321,8 @@ fn fair_randomized_refutation(
             crate::exact_probabilistic::SchedulerChoice::Randomized(distribution) => {
                 let mut alternatives = Vec::with_capacity(distribution.len());
                 for (ActionChoice(index), probability) in distribution {
-                    if let Err(error) = budget.poll() {
-                        return document_failure(error, subject, exec);
+                    if budget.poll(exec).is_err() {
+                        return document_failure(budget.denied(), subject, exec);
                     }
                     let mut selected = vec![None; product.states.len()];
                     selected[state.index()] = Some(*index);
@@ -1357,8 +1357,8 @@ fn fair_randomized_refutation(
         let spelled_key =
             fsl_eval::simulation::StateKey::from_canonical_bytes(state_key.as_bytes().to_vec());
         for (action, probability) in alternatives {
-            if let Err(error) = budget.poll() {
-                return document_failure(error, subject, exec);
+            if budget.poll(exec).is_err() {
+                return document_failure(budget.denied(), subject, exec);
             }
             let AnalyzerAction::Identity(identity) = action else {
                 return not_yet(NOT_YET);
@@ -1469,8 +1469,7 @@ fn admit_weights<'e>(
     for rewards in edges {
         budget.poll(exec).map_err(|_| budget.denied())?;
         for (reward, value) in rewards {
-            budget.poll()?;
-            let admission = budget.admission();
+            budget.poll(exec).map_err(|_| budget.denied())?;
             if reward != name {
                 continue;
             }
@@ -1528,7 +1527,7 @@ fn bias_rows(
     )?;
     let mut rows = Vec::with_capacity(evidence.bias.len());
     for (state, value) in &evidence.bias {
-        budget.poll()?;
+        budget.poll(exec).map_err(|_| budget.denied())?;
         let state = product
             .states
             .get(state.index())
@@ -1578,7 +1577,7 @@ fn components(
     )?;
     let mut components = Vec::with_capacity(solution.components.len());
     for (component, evidence) in solution.components.iter().zip(&solution.gain_bias) {
-        budget.poll()?;
+        budget.poll(exec).map_err(|_| budget.denied())?;
         if component.states.len() != evidence.bias.len() {
             return Err(ProbabilityDocumentError::Malformed);
         }
@@ -1589,7 +1588,7 @@ fn components(
             Some((system, ComponentPolicy::Deterministic(selected))) => {
                 let mut rows = Vec::with_capacity(component.states.len());
                 for state in &component.states {
-                    budget.poll()?;
+                    budget.poll(exec).map_err(|_| budget.denied())?;
                     let choice =
                         match policy_action(product, *state, selected, exec).map_err(|error| {
                             match error {
@@ -1625,7 +1624,7 @@ fn components(
             Some((system, ComponentPolicy::Randomized(selected))) => {
                 let mut rows = Vec::with_capacity(component.states.len());
                 for state in &component.states {
-                    budget.poll()?;
+                    budget.poll(exec).map_err(|_| budget.denied())?;
                     let choices = match selected.get(state.index()).and_then(Option::as_ref) {
                         Some(crate::exact_probabilistic::SchedulerChoice::Deterministic(
                             crate::exact_probabilistic::ActionChoice(index),
@@ -1723,7 +1722,7 @@ fn components(
         };
         let mut zero_weight = None;
         for pair in &solution.zero_weight {
-            budget.poll()?;
+            budget.poll(exec).map_err(|_| budget.denied())?;
             let pair: &ZeroWeightResult = pair;
             if pair.component == component.states {
                 zero_weight = Some(zero_weight_pair(
@@ -1789,12 +1788,12 @@ fn zero_weight_pair(
     )?;
     let mut selected = vec![None; product.states.len()];
     for (state, choice) in &pair.policy {
-        budget.poll()?;
+        budget.poll(exec).map_err(|_| budget.denied())?;
         selected[state.index()] = Some(*choice);
     }
     let mut policy = Vec::new();
     for (state, _) in &pair.policy {
-        budget.poll()?;
+        budget.poll(exec).map_err(|_| budget.denied())?;
         let action =
             match crate::exact_probabilistic::policy_action(product, *state, &selected, exec)
                 .map_err(|error| match error {
