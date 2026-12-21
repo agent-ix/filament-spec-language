@@ -1083,10 +1083,12 @@ fn recommend_observation_with_an_explicit_origin_instance_matches_like_one_that_
         );
         recording["observations"][0]["instance"] =
             json!({"authority": "test/workflow", "kind": "workflow-instance", "identity": b"w-2"});
+        let assessed = assess(system, budget, cancel, &recording)
+            .unwrap_or_else(|error| panic!("{route}: another workflow instance is admitted: {error}"));
         assert!(
-            assess(system, budget, cancel, &recording).map_or(true, |assessed| assessed
+            assessed
                 .native_facts()
-                .is_some_and(|native| native.instance_recovery().is_none())),
+                .is_some_and(|native| native.instance_recovery().is_none()),
             "{route}: another workflow instance is never matched"
         );
     });
