@@ -55,17 +55,28 @@ fn a_partial_mdp_reward_lower_checks_every_enabled_action() {
     let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = &settlement else {
         panic!("a partial reward lower settles terminal: {settlement:?}");
     };
+    let comparison = match record.value() {
+        fsl_replay::TerminalValue::Proved {
+            basis:
+                fsl_replay::ProofBasis::ValueBounds {
+                    lower,
+                    upper: fsl_replay::ExactBound::Infinity,
+                    exploration: fsl_replay::BoundsExploration::Partial,
+                    ..
+                },
+            certification: fsl_replay::Certification::Certified,
+        } => Some(super::fixture_compare_rationals(
+            lower.value(),
+            &super::fixture_rational(2, 1),
+        )),
+        _ => None,
+    };
     assert!(
-        matches!(record.value(), fsl_replay::TerminalValue::Proved {
-        basis: fsl_replay::ProofBasis::ValueBounds {
-            lower, upper: fsl_replay::ExactBound::Infinity,
-            exploration: fsl_replay::BoundsExploration::Partial, ..
-        }, certification: fsl_replay::Certification::Certified,
-    } if match super::fixture_compare_rationals(lower.value(), &super::fixture_rational(2, 1)) {
-        filament_exact::Outcome::Completed(order) => order.is_eq(),
-        filament_exact::Outcome::Stopped(stop) => panic!("fixture comparison stopped: {stop:?}"),
-    }),
-        "{record:?}"
+        matches!(
+            &comparison,
+            Some(filament_exact::Outcome::Completed(order)) if order.is_eq()
+        ),
+        "the partial MDP lower has the expected value; comparison: {comparison:?}; record: {record:?}"
     );
     let [request] = requests.as_slice() else {
         panic!("one lower without a counterpart: {requests:?}");
