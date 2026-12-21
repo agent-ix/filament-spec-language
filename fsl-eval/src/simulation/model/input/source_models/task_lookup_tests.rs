@@ -39,11 +39,12 @@ fn fixture(
     let original =
         fsl_package::admit_checked_package(emission.package().bytes(), &packages, limits).unwrap();
     let mut witness_budget = limits.native_join_budget();
-    let identities = fsl_package::identity_rows(&emission, &original, &mut witness_budget)
+    let (bounds, storage) = kernel();
+    let identities = fsl_package::identity_rows(&emission, &original, &bounds, &storage)
         .unwrap()
         .to_bytes(&original, &kernel().0, &kernel().1)
         .unwrap();
-    let equality = fsl_package::equality_witness(&emission, &original, &mut witness_budget)
+    let equality = fsl_package::equality_witness(&emission, &original, &bounds, &storage)
         .unwrap()
         .to_bytes(&original, &kernel().0, &kernel().1)
         .unwrap();
