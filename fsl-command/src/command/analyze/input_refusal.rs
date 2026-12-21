@@ -197,7 +197,7 @@ pub(in crate::command) fn package_input_refusal(
                     (fsl_foundation::Code::RuntimeInvariant, catalog.cause())
                 }
                 Err(fsl_package::SlotSelectionFailure::Stopped(stop)) => {
-                    return super::bare_stop(stop);
+                    return super::super::ctx_stop(route_ctx, stop);
                 }
                 Err(
                     fsl_package::SlotSelectionFailure::MissingNode(_)
@@ -207,9 +207,6 @@ pub(in crate::command) fn package_input_refusal(
                     fsl_foundation::Code::RuntimeInvariant,
                     "established-invariant-broken",
                 ),
-                Err(fsl_package::SlotSelectionFailure::Stopped(stop)) => {
-                    return super::super::ctx_stop(route_ctx, stop);
-                }
             };
             RunCause::AnalyzePackage {
                 code,

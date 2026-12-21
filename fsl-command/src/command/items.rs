@@ -633,31 +633,26 @@ pub(super) fn run_bytes(
             // FR-651: the one compile's refusal is the whole request's,
             // at its refusing stage, as a single run reports it.
             // A stop of the shared compile is the whole request's stop.
-            fsl_replay::spine::ProgramBatchRefusal::Compile(report) => match report.disposition {
-                fsl_replay::spine::ClauseDisposition::ArgumentRefusal(refusal)
-                    if matches!(
-                        *refusal,
-                        fsl_replay::spine::RunRefusal::Cancelled(_)
-                            | fsl_replay::spine::RunRefusal::Stopped(_)
-                    ) =>
-                {
-                    RunCause::SpineRun(refusal)
+            fsl_replay::spine::ProgramBatchRefusal::Compile(report) => {
+                let mut disposition = report.disposition;
+                if let Some(stop) = disposition.take_stop(&route_ctx) {
+                    return match stop {
+                        Ok(record) => RunCause::SpineRun(Box::new(
+                            fsl_replay::spine::RunRefusal::Stopped(record),
+                        )),
+                        Err(fault) => RunCause::SpineRun(Box::new(
+                            fsl_replay::spine::RunRefusal::Fault(fault),
+                        )),
+                    };
                 }
-                fsl_replay::spine::ClauseDisposition::ArgumentRefusal(_) => RunCause::ItemsFault,
-                fsl_replay::spine::ClauseDisposition::Compile(_) => report
-                    .disposition
-                    .into_compile_refusal()
-                    .map_or(RunCause::ItemsFault, |refusal| {
-                        located_compile_refusal(refusal, admitted_sources, batch_source)
-                    }),
-                fsl_replay::spine::ClauseDisposition::EvaluateFault(_) => report
-                    .disposition
-                    .into_evaluation_fault()
-                    .map_or(RunCause::ItemsFault, |fault| {
-                        RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(fault)))
-                    }),
-                _ => RunCause::ItemsFault,
-            },
+                if let Some(refusal) = disposition.into_compile_refusal() {
+                    located_compile_refusal(refusal, admitted_sources, batch_source)
+                } else if let Some(fault) = disposition.into_evaluation_fault() {
+                    RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(fault)))
+                } else {
+                    RunCause::ItemsFault
+                }
+            }
         })?;
         if batch.items.len() != batch_slots.len() {
             return Err(RunCause::ItemsFault);

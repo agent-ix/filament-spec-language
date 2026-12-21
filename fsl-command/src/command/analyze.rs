@@ -824,6 +824,9 @@ fn package_clause_refusal(
             fsl_foundation::Code::RuntimeInvariant,
             fault.catalog_code().cause(),
         ),
+        PackageClauseRefusal::Domains(fsl_semantics::family::ClassifyFailure::Stopped(stop)) => {
+            return RunCause::AnalyzeOutcomeRead(AnalyzeReadError::Stopped(stop));
+        }
         PackageClauseRefusal::Arena
         | PackageClauseRefusal::Shape
         | PackageClauseRefusal::ClockBinding => (
@@ -2827,7 +2830,7 @@ pub(super) fn over_admitted_package<R>(
         Ok(supply) => supply,
         Err(refusal) => return AdmittedAttempt::Settled(Err(super::settle::supply_cause(refusal))),
     };
-    let equality = match supply.equality_bytes(&read) {
+    let equality = match supply.equality_bytes(&read, &budget) {
         Ok(bytes) => bytes,
         Err(refusal) => return AdmittedAttempt::Settled(Err(super::settle::supply_cause(refusal))),
     };
@@ -3042,7 +3045,7 @@ fn with_settled_items<'u, R>(
                 route_ctx.bounds(),
                 route_ctx.builder(),
             )
-            .map_err(|stop| super::ctx_stop(route_ctx, stop))?;
+            .map_err(|stop| super::ctx_stop(&route_ctx, stop))?;
         }
     }
     let visit = visit.expect("the visitor is unspent until a settlement takes it");
@@ -3084,6 +3087,7 @@ fn with_settled_items<'u, R>(
         &binding,
         &routed.limits,
         &protocol_ordinals,
+        &mut route_ctx,
     );
     routed
         .limits
