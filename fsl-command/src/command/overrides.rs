@@ -407,7 +407,6 @@ pub(super) fn refuse_request_clocks(route: RunRoute, clocks: &RequestClocks) -> 
 pub(super) fn admit(route: RunRoute, overrides: &RequestOverrides<'_>) -> Result<()> {
     // Every override member is named, so a new one is decided here.
     let RequestOverrides {
-        value_limits,
         clocks,
         output,
         limits,
@@ -419,16 +418,7 @@ pub(super) fn admit(route: RunRoute, overrides: &RequestOverrides<'_>) -> Result
     if clocks.is_some() && !reads.clocks {
         return Err(unapplied(route, "clocks"));
     }
-    let named = value_limits
-        .into_iter()
-        .flatten()
-        .map(|(name, _)| *name)
-        .chain(
-            limits
-                .into_iter()
-                .flatten()
-                .map(|(name, _)| *name),
-        );
+    let named = limits.into_iter().flatten().map(|(name, _)| *name);
     for name in named {
         if !reads.accepts(name) {
             return Err(unapplied(route, name.name()));

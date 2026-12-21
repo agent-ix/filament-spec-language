@@ -75,7 +75,8 @@ pub(super) fn details(
             fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(_) => types::Details::Empty {},
         },
         RunCause::PlanTransition(_) | RunCause::PlanTransitionIdentity(_) => cause
-            .plan_transition_details()?
+            .plan_transition_details()
+            .map_err(PlanDetailsError::Serialization)?
             .map_or(types::Details::Empty {}, types::Details::Object),
         RunCause::PlanStorageCapacity { requested } => {
             types::Details::Object(serde_json::Map::from_iter([(
