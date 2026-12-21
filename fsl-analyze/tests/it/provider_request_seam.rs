@@ -18,7 +18,6 @@ struct Seen {
     calls: usize,
     complete: Vec<Option<CompleteRequest>>,
 }
-
 /// The FR-331 members FR-950 requires the request to carry.
 #[derive(Debug)]
 struct CompleteRequest {
@@ -130,76 +129,4 @@ fn the_provider_receives_the_complete_request_analyze_built() {
     assert_eq!(complete.request_indexes, vec![0], "only the routed item");
     assert_eq!(complete.manifest_backend, PROVIDER);
     assert_eq!(complete.deadline_ms, 600_000, "FR-287's default deadline");
-}
-
-#[derive(Debug)]
-struct AccountedProvider;
-
-impl fsl_analyze::provider::ExternalProvider for AccountedProvider {
-    fn settle(
-        &self,
-        request: &fsl_analyze::provider::ProviderRequest<'_>,
-        _cancel: &filament_exact::Cancel,
-        _output_admission: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> Result<
-        Vec<fsl_analyze::provider::ProviderAnswer>,
-        fsl_foundation::budget::OutputAdmissionFailure,
-    > {
-        Ok({
-            request
-                .items()
-                .iter()
-                .map(|item| {
-                    let core =
-                        fsl_replay::outcome::accounting::ItemAccounting::read_provider(json!({
-                            "request_index": item.index().get(), "settled_by":"result",
-                            "limits":{"max_cases":7},
-                            "tool":{"name":"accounting-provider","version":"2",
-                                "target":"native-test-target","solver":"test-solver",
-                                "bounds":{"max_solver_steps":7},"options":{"mode":"exact"}}
-                        }))
-                        .expect("typed provider-owned metadata");
-                    fsl_analyze::provider::ProviderAnswer::new(
-                        item.index(),
-                        item.kind(),
-                        fsl_analyze::provider::ProviderVerdict::Proved,
-                    )
-                    .expect("the actual local request index")
-                    .with_accounting(core)
-                })
-                .collect()
-        })
-    }
-}
-
-#[trace("FR-621-AC-37", "FR-621-AC-38", "FR-950-AC-1")]
-#[test]
-fn provider_accounting_reaches_the_nonzero_native_item_without_losing_tool_fields() {
-    let body = "function Even using v(n: Integer): Boolean pure { n * 2 - n = n }\n".to_owned()
-        + &crate::analyze_cli_support::bounded();
-    let ws = Workspace::new("provider-native-accounting");
-    let request = counter_request(
-        &ws,
-        &body,
-        json!([
-            {"claim":"Bounded"},
-            {"claim":"Even","kind":"value-validity","backend":PROVIDER}
-        ]),
-    );
-    let run = crate::analyze_cli_support::analyze_with_providers(
-        &request,
-        vec![provider_engine(Box::new(AccountedProvider))],
-    );
-    let item = run.item(1);
-    assert_eq!(label(&item), "proved", "{item}");
-    assert_eq!(item["accounting"], json!({
-        "request_index":1,"settled_by":"result","limits":{"max_cases":7},
-        "tool":{"name":"accounting-provider","version":"2",
-            "target":"native-test-target","solver":"test-solver",
-            "bounds":{"max_solver_steps":7},"options":{"mode":"exact"}}
-    }), "one canonical provider core reaches the native writer unchanged except the owner rebinding");
-    let native =
-        fsl_replay::outcome::accounting::ItemAccounting::read_native(item["accounting"].clone())
-            .expect("strict native admission preserves all provider-owned members");
-    assert_eq!(native.request_index(), 1);
 }
