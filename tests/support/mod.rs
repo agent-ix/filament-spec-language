@@ -111,8 +111,12 @@ pub(crate) fn observation_producer() -> filament_observation::AdmittedStaticBund
 #[cfg(feature = "checked-handoff")]
 pub(crate) fn resolved_package(bytes: &[u8]) -> serde_json::Value {
     let mut wire: serde_json::Value = serde_json::from_slice(bytes).expect("a package document");
-    fsl_package::wire_id::resolve_operand_slots(&mut wire)
-        .expect("every operand slot names a row entry");
+    fsl_package::wire_id::resolve_operand_slots_bounded(
+        &mut wire,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("every operand slot names a row entry");
     wire
 }
 

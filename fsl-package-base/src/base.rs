@@ -121,9 +121,9 @@ pub enum SourceMapDefect {
     Provenance(#[from] InvalidProvenance),
 }
 
-/// Why the reader could not admit the offered bytes (ADR-011 §4). Distinct
-/// from a [`fsl_foundation::diagnostic::LimitExceeded`]: a refusal names a
-/// defect in the input, never a resource ceiling (FR-322-AC-9).
+/// Why the reader could not admit the offered bytes (ADR-011 §4). A refusal
+/// names a defect in the input. Structural ceilings and bounded execution
+/// stops travel separately through the stage outcome (FR-322-AC-9).
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum V2ReadRefusal {
     /// IR refused the contract version (ADR-013 O-22), located at the

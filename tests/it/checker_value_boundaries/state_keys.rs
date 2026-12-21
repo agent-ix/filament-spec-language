@@ -76,7 +76,7 @@ fn deep_record_state_keys_preserve_each_link_and_the_absent_terminal() {
             universes:vec![PopulationUniverse {population:filament_checked::key::DeclarationKey {package:carrier::PACKAGE.into(),node:carrier::id("cargo")},keys:vec!["box".into()]}],
 limits: fsl_eval::simulation::model::SubjectRunLimits { normalization: ModelNormalizationLimits::default(), observation: ObservationLimits::default(), expansion: ExpansionLimits {max_candidates:1}, emit: fsl_package::EmitLimits::new(1_048_576) },
 }, &mut context).expect("both real initial states admit");
-        let states = system.try_initial().expect("the initial states construct");
+        let states = system.try_initial(&mut context).expect("the initial states construct");
         assert_eq!(states.len(),2,"a nonempty deep chain must not coalesce with absence");
         let encode = |state| filament_canonical::to_vec(&system.key(state),filament_canonical::Limits::new(16_777_216)).unwrap();
         let shallow_key = String::from_utf8(encode(&states[0])).unwrap();

@@ -2092,6 +2092,7 @@ fn import_protocol_dependency(
     let library = fsl_semantics::library::LibraryName::new("test/protocol-dependency")
         .expect("library identity");
     let mut admitted = crate::read::AdmittedPackages::default();
+    let (bounds, storage) = execution();
     let view = crate::read_import_view(
         &package,
         &emission,
@@ -2100,6 +2101,8 @@ fn import_protocol_dependency(
         &mut admitted,
         crate::V2ReadLimits::fixture(),
         crate::EmitLimits::fixture(),
+        &bounds,
+        &storage,
     )
     .expect("dependency import view is admitted");
 
@@ -2720,6 +2723,7 @@ fn assert_dependency_node_rows_check_the_receiver() {
     ));
     let dependency_emission = emit_checked(&dependency).expect("dependency emits");
     let mut admitted = crate::read::AdmittedPackages::default();
+    let (bounds, storage) = execution();
     let view = crate::read_import_view(
         &dependency,
         &dependency_emission,
@@ -2728,6 +2732,8 @@ fn assert_dependency_node_rows_check_the_receiver() {
         &mut admitted,
         crate::V2ReadLimits::fixture(),
         crate::EmitLimits::fixture(),
+        &bounds,
+        &storage,
     )
     .expect("dependency import view");
     let unit = |target: &str| {

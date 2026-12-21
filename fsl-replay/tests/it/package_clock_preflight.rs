@@ -171,7 +171,10 @@ fn package_clock_preflight_binds_distinct_authorities_of_the_same_profile_kind()
                 .temporal_run_clause(&claim, 100_000, fixture_bounds(), fixture_storage())
                 .expect("the actual package clause and profile");
             if name == "ClockA" {
-                let view = bare.temporal_subject(&named.declaration).unwrap();
+                let view = bare
+                    .temporal_subject(&named.declaration, ctx.bounds(), ctx.builder())
+                    .expect("the live route can read the temporal subject")
+                    .expect("the named declaration is a temporal subject");
                 let uses = view.formula_graph();
                 assert!(
                     uses.iter().enumerate().any(|(at, node)| {
@@ -186,8 +189,10 @@ fn package_clock_preflight_binds_distinct_authorities_of_the_same_profile_kind()
                         &admitted,
                         &named.declaration,
                         1,
+                        ctx.bounds(),
+                        ctx.builder(),
                     ),
-                    Err(fsl_package_read::checked_views::ViewRefusal::FormulaTooLarge)
+                    Ok(Err(fsl_package_read::checked_views::ViewRefusal::FormulaTooLarge))
                 ));
             }
             let mut selected = source_rows[index].clone();
