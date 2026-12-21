@@ -96,6 +96,7 @@ impl CallRequirements {
     ///
     /// The original kernel stop when equality did not decide: a stopped
     /// comparison says nothing about whether the calls are the same.
+    #[implements("FR-395-AC-11")]
     pub fn same_call(&self, other: &Self, exec: &Exec) -> Result<bool, Stop> {
         if self.function != other.function || self.arguments.len() != other.arguments.len() {
             return Ok(false);
@@ -172,6 +173,7 @@ impl CallRequirementsExt for CallRequirements {
 /// Whether two argument values are equal: a population by its id (the
 /// kernel's equality refuses a population pair), any other value by the
 /// kernel's planned equality under the route's bounds.
+#[implements("FR-395-AC-11")]
 fn same_value(left: &Value, right: &Value, exec: &Exec) -> Result<bool, Stop> {
     match (left, right) {
         (Value::Population(left), Value::Population(right)) => Ok(left == right),
