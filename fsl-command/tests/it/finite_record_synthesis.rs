@@ -34,14 +34,6 @@ fn agrees_from_source_and_package() {
             json!({"declaration": "Missing", "limits": {"max_candidates": 2}}),
             22,
         ),
-        (
-            json!({"declaration": "Best", "limits": {"max_candidates": 3, "max_work": 2}}),
-            0,
-        ),
-        (
-            json!({"declaration": "Best", "limits": {"max_candidates": 3, "max_work": 1}}),
-            22,
-        ),
     ];
     let mut results = Vec::new();
     for (selection, expected_exit) in &cases {
@@ -77,7 +69,7 @@ fn agrees_from_source_and_package() {
             {"name": "pallets", "value": {"type": "integer", "value": "1"}},
         ])
     );
-    assert_eq!(candidate["explored"], json!({"visited": 5, "work": 5}));
+    assert_eq!(candidate["explored"]["visited"], 5);
     assert_eq!(candidate["lineage"]["index"], 4);
     assert_eq!(candidate["lineage"]["symmetry"], "identity");
 
@@ -88,18 +80,18 @@ fn agrees_from_source_and_package() {
         optimized["objective"]["value"],
         json!({"type": "integer", "value": "2"})
     );
-    assert_eq!(optimized["explored"], json!({"visited": 2, "work": 2}));
+    assert_eq!(optimized["explored"]["visited"], 2);
 
     assert_eq!(results[2]["status"], "no-candidate");
-    assert_eq!(results[2]["explored"], json!({"visited": 6, "work": 6}));
+    assert_eq!(results[2]["explored"]["visited"], 6);
     assert_eq!(results[3]["status"], "incomplete");
-    assert_eq!(results[3]["explored"], json!({"visited": 2, "work": 2}));
+    assert_eq!(results[3]["explored"]["visited"], 2);
     assert_eq!(results[3]["cause"]["setting"], "synthesis.max_candidates");
 
     let best = &results[4];
     assert_eq!(best["check"], "validated");
     assert_eq!(best["optimal"], true);
-    assert_eq!(best["explored"], json!({"visited": 2, "work": 2}));
+    assert_eq!(best["explored"]["visited"], 2);
     assert_eq!(best["lineage"]["index"], 1);
     assert_eq!(
         best["objective"]["value"],
@@ -113,9 +105,6 @@ fn agrees_from_source_and_package() {
             {"name": "available", "value": {"type": "boolean", "value": true}},
         ])
     );
-    assert_eq!(results[5]["status"], "incomplete");
-    assert_eq!(results[5]["explored"], json!({"visited": 1, "work": 1}));
-    assert_eq!(results[5]["cause"]["setting"], "synthesis.max_work");
 }
 
 #[test]
@@ -188,7 +177,7 @@ synthesis Pick using v grammar Label domain Label satisfies { size(Pick.label) >
     assert_eq!(exit, 0, "{from_source}");
     let candidate = &from_source["synthesis"];
     assert_eq!(candidate["check"], "validated", "{from_source}");
-    assert_eq!(candidate["explored"], json!({"visited": 2, "work": 2}));
+    assert_eq!(candidate["explored"]["visited"], 2);
     compile_named(
         path,
         unit,
@@ -224,7 +213,7 @@ synthesis Pick using v grammar Label domain Label satisfies { size(Pick.label) =
     let candidate = &source_result["synthesis"];
     assert_eq!(candidate["check"], "validated", "{source_result}");
     assert_eq!(candidate["lineage"]["index"], 15, "{source_result}");
-    assert_eq!(candidate["explored"], json!({"visited": 16, "work": 16}));
+    assert_eq!(candidate["explored"]["visited"], 16);
 
     compile_named(path, unit, unit_source["identity"].as_str().unwrap());
     let (exit, package_result) = run(

@@ -78,7 +78,6 @@ fn compile_stage_and_output_limits_come_from_request_overrides() {
     let mut limits = std::collections::BTreeMap::from([
         (fsl_foundation::Setting::S1Tokens, 1_000_000),
         (fsl_foundation::Setting::S1Nodes, 1_000_000),
-        (fsl_foundation::Setting::S1WorkUnits, 1_000_000),
     ]);
     let overrides = RequestOverrides {
         limits: Some(&limits),

@@ -214,7 +214,7 @@ fn task_availability_observes_the_caller_cancellation_through_the_owner() {
                 timed_trace: false,
                 source_objects: true,
                 retain_unavailable_sources: true,
-                budget: &mut owner_budget,
+                owner: super::super::InputBudget::Native(&owner_budget),
                 refinements: None,
                 selected_tasks: None,
                 held_keys: None,
