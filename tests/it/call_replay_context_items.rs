@@ -17,6 +17,7 @@ use fsl_replay::{
 };
 use fsl_route::request::items_from_requirements;
 use fsl_route::Registry;
+use fsl_replay_base::test_support::prelude::*;
 use fsl_semantics::check::PackageDeclarations;
 use ix_trace_rs::trace;
 
@@ -48,7 +49,7 @@ fn a_members_item_bounds_build_a_request_that_replays() {
         function: "q".to_owned(),
         arguments: vec![CallArgument {
             parameter: "x".to_owned(),
-            value: Value::Integer(Integer::from(3_i64)),
+            value: Value::Integer(fixture_integer_value(3)),
         }],
         accounting: fsl_replay_base::limits::default_value_limits(),
         supplied: SuppliedLimits::default(),

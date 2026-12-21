@@ -5,9 +5,10 @@ use std::collections::BTreeMap;
 
 use fsl_replay::{
     call_site, CallSiteUnit, CanonicalAssignment, DependencyInput, Identifier, QualifiedName,
-    ReplayLimits, ReplayPackage, ReplayRequestWire, ReplaySource, RequestClocks,
-    RequestTargetWire, SourceIdentity, StateEnvironment, WitnessValue,
+    ReplayLimits, ReplayPackage, ReplayRequestWire, ReplaySource, RequestClocks, RequestTargetWire,
+    SourceIdentity, StateEnvironment, WitnessValue,
 };
+use fsl_replay_base::test_support::prelude::*;
 
 const OBSERVATION_IDENTITY: &str = "ix://test/observation/tc-921-replay-accounting-limit";
 
@@ -31,8 +32,8 @@ pub(crate) fn request_with_value(
     value: WitnessValue,
 ) -> ReplayRequestWire {
     let source = SourceIdentity::new("agent-ix", "test:tc-921");
-    let name = QualifiedName::new(vec![Identifier::new(function).expect("function identifier")])
-        .expect("qualified function name");
+    let name =
+        QualifiedName::new(vec![fixture_identifier(function)]).expect("qualified function name");
     let site = call_site(
         &fsl_cst::ParserContext::new(),
         source.clone(),
@@ -93,9 +94,13 @@ pub(crate) fn settle_plugin_request(
     backend: fsl_replay::BackendId,
     limits: fsl_replay::ReplayLimits,
 ) -> fsl_replay::TerminalRecord {
-    let packages =
-        fsl_model_intake::package_input_from_documents(wire.documents.iter().map(Vec::as_slice))
-            .expect("fixture model packages admit");
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let packages = fsl_model_intake::package_input_from_documents(
+        wire.documents.iter().map(Vec::as_slice),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("fixture model packages admit");
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
             work_units: u64::MAX,

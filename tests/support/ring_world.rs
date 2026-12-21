@@ -17,11 +17,12 @@
 use std::sync::Arc;
 
 use filament_semantic_value::checking::CheckMode;
+use fsl_replay_base::test_support::prelude::*;
 use std::collections::BTreeMap;
 
 use filament_exact::{FieldValue, Integer, UnionMember, UnionValue, Value, ValueType};
-use fsl_eval::context::EvalContext;
 use filament_semantic_value::checking::CheckingLimits;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelSimulationRequest, ModelSystem, PopulationUniverse,
 };
@@ -49,8 +50,11 @@ fn object_reference(
     type_key: &filament_checked::key::DeclarationKey,
     key_text: &str,
 ) -> filament_exact::ObjectReference {
-    let bounds = fsl_replay_spine::route::test_bounds();
-    let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let fixture = FixtureContext::new();
+    let ctx = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
     system
         .object_reference(type_key, key_text, &ctx)
         .expect("the object is referenced")
@@ -670,10 +674,15 @@ fn unit_text(
 
 /// The two domain packages' documents, by identity.
 fn packages(variant: Variant) -> fsl_semantics::model::intake::ModelPackageInput {
-    fsl_model_intake::package_input([
-        queue_document(variant).as_slice(),
-        ring_document(variant).as_slice(),
-    ])
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    fsl_model_intake::package_input(
+        [
+            queue_document(variant).as_slice(),
+            ring_document(variant).as_slice(),
+        ],
+        fixture.bounds(),
+        fixture.storage(),
+    )
     .unwrap()
 }
 
@@ -701,10 +710,13 @@ pub fn check_in(
     .expect("S1 parses the unit");
     assert!(parsed.is_admissible(), "S1: {:?}", parsed.diagnostics());
     let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
+    let fixture = FixtureContext::new();
     let models = admit_unit(
         &built.selections().models,
         &documents,
         ModelNormalizationLimits::default(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the model selections admit")
     .with_parsed_operation_clauses(|text| {
@@ -712,7 +724,7 @@ pub fn check_in(
             &fsl_cst::ParserContext::new(),
             text,
             fsl_cst::SyntaxLimits::default(),
-            &filament_exact::Cancel::new(),
+            fixture.bounds().cancel(),
         )
     })
     .expect("the operation clauses parse");
@@ -722,6 +734,8 @@ pub fn check_in(
         built,
         models,
         Vec::new(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the unit assembles");
     declarations

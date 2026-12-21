@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 use filament_exact::{Integer, Value, ValueLimits};
 use fsl_foundation::SourceIdentity;
+use fsl_replay_base::test_support::prelude::*;
 use fsl_replay::{
     call_site, replay_value_parity, CanonicalAssignment, DependencyInput, EnvelopeSource,
     Identifier, NoPayload, ProfileSelection, QualifiedName, ReplayLimits, ReplayRequest,
@@ -56,7 +57,7 @@ fn inc() -> QualifiedName {
 }
 
 fn integer(value: i64) -> ScalarOutcome {
-    ScalarOutcome::Value(Value::Integer(Integer::from(value)).into())
+    ScalarOutcome::Value(Value::Integer(fixture_integer_value(i128::from(value))).into())
 }
 
 /// FR-484-AC-11: the lock holds the two rows, the packet and the request

@@ -621,14 +621,6 @@ fn an_independent_package_plan_check_binds_its_actual_declaration_and_policy_occ
     );
 }
 
-/// The former assertion inspected `PlanLedger`'s shared Meter state during
-/// package replay and diagnostics. The bounded model API no longer exposes
-/// that Meter or a replay-custody handle.
-#[test]
-#[trace("FR-1051-AC-4")]
-#[ignore = "QSL-4939: PlanLedger Meter replay-custody telemetry has no bounded replacement yet"]
-fn check_package_plan_replay_custody() {}
-
 /// Resolve the requested policy against the selected plan model before reading
 /// any plan word. Retain the strict package reader's own malformed-row error.
 #[test]

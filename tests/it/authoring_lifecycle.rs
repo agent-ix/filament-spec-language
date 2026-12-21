@@ -22,6 +22,7 @@ use fsl_replay::spine::{
 };
 use fsl_replay::{CallerLimits, CompileRequest, CompileUnit, ReplayLimits, StageLimits};
 use fsl_replay_base::limits::{default_value_limits, CallerLimitsExt};
+use fsl_replay_base::test_support::prelude::*;
 use fsl_semantics::check::{builtin_boolean_type_key, builtin_integer_type_key};
 use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::trace;
@@ -1995,7 +1996,7 @@ fn checked_model_members_share_the_declaring_identity() {
     assert_eq!(
         total.resolved_type,
         ResolvedDeclarationType::AdmittedValue(ValueType::Int(
-            IntegerInterval::new(Integer::from(0_i64), Integer::from(9_i64)).unwrap(),
+            IntegerInterval::new(fixture_integer_value(0), fixture_integer_value(9)).unwrap(),
         ))
     );
     for operation in [count, size] {
@@ -2110,7 +2111,7 @@ fn a_named_bound_retains_its_resolved_value_type() {
     assert_eq!(
         small.resolved_type,
         ResolvedDeclarationType::AdmittedValue(ValueType::Int(
-            IntegerInterval::new(Integer::from(0_i64), Integer::from(9_i64)).unwrap(),
+            IntegerInterval::new(fixture_integer_value(0), fixture_integer_value(9)).unwrap(),
         ))
     );
 }
