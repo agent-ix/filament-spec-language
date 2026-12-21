@@ -4415,15 +4415,16 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
         let by_name_clocks = self
             .clocks
             .filter(|_| self.temporal_selections_for(&frame.raw).is_empty());
-        let mut source_use = W::begin(limits.package.emit(), cancel);
+        let mut source_use = W::begin(limits.package.emit(), self.bounds, self.storage);
         let mut checked = None;
         let graph = match charged_check(cancel, &mut self.work.s3, self.authoring, || {
-            source_use.prepare(fsl_semantics::check::SourcePreparation::new(
+            source_use.prepare(fsl_semantics::check::SourcePreparation::new_with_execution(
                 declarations,
                 self.check_mode,
                 limits.checking,
                 &S6aRewardEvaluator,
-                cancel,
+                self.bounds,
+                self.storage,
                 frame.raw == self.continuation_source,
                 &mut checked,
             ))
@@ -4433,9 +4434,12 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
             }
             Err(failure) => {
                 let refusals = match failure {
-                    fsl_semantics::check::SourcePreparedCheckRefusal::Check(refusals) => refusals,
-                    fsl_semantics::check::SourcePreparedCheckRefusal::Source(refusal) => {
+                    fsl_semantics::check::ContextSourcePreparedCheckRefusal::Check(refusals) => refusals,
+                    fsl_semantics::check::ContextSourcePreparedCheckRefusal::Source(refusal) => {
                         return Err(emit_refusal(W::source_refusal(refusal)))
+                    }
+                    fsl_semantics::check::ContextSourcePreparedCheckRefusal::Stopped(stop) => {
+                        return Err(emit_refusal(pkg::EmitRefusal::from(stop)))
                     }
                 };
                 let mut refusals = pending.report(refusals);

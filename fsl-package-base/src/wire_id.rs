@@ -30,8 +30,6 @@ use filament_contract_model::{
     resolve_held_id, CheckedDependencyOperand, CheckedNodeId, CheckedNodePathSegment,
     CheckedOperandEntry, CheckedTraversalBudget, HeldIdRefusal, HeldIn, NativeJoinLocus,
 };
-#[cfg(test)]
-use filament_contract_model::NativeJoinBudget;
 use filament_exact::{Bounds, Cancel, CancelCause, InvalidNodeKey, NodeKey, PathSegment, Stop, StorageBudget};
 
 /// Bytes charged for one retained entry or container header of a structural
@@ -204,46 +202,6 @@ impl StructuralIds {
 /// operands shared within this one id.
 pub fn structural_id(key: &NodeKey) -> CheckedNodeId {
     StructuralIds::default().id(key)
-}
-
-/// A structural-id materialization stopped before an unpaid allocation.
-#[derive(Debug, thiserror::Error)]
-pub enum StructuralIdMaterializationError {
-    /// The caller's bounds, cancellation or live storage owner stopped the
-    /// next charge.
-    #[error("native structural-id conversion stopped at {locus:?}: {stop:?}")]
-    Stopped {
-        /// The caller's original stop.
-        stop: Stop,
-        /// The caller's non-owning locus for this conversion.
-        locus: NativeJoinLocus,
-    },
-    /// A paid working list or package string could not reserve storage.
-    #[error(transparent)]
-    Allocation(#[from] TryReserveError),
-}
-
-/// Materialize the original structural identity under the caller's one budget.
-///
-/// Work visits and copies are charged before they happen. Logical storage
-/// charges cover each temporary container, its reserved entries, every owned
-/// UTF-8 byte, and each newly retained shared id/cache entry. The conversion
-/// never resets the ledger and uses the same identity traversal and operand
-/// interning as [`structural_id`]. It does not meter a later encoder's heap.
-///
-/// # Errors
-///
-/// The original native denial or a paid list/string reservation failure.
-pub fn try_structural_id(
-    key: &NodeKey,
-    budget: &impl CheckedTraversalBudget,
-    locus: NativeJoinLocus,
-) -> Result<CheckedNodeId, StructuralIdMaterializationError> {
-    let ledger = NativeLedger::of(budget)
-        .map_err(|stop| StructuralIdMaterializationError::Stopped { stop, locus })?;
-    let mut provision = Metered { ledger, locus };
-    provision.storage(UNIT)?;
-    materialize_id(key, &mut HashMap::new(), &mut provision)
 }
 
 /// Materialize one structural identity under the caller's value and storage
@@ -423,64 +381,6 @@ impl Materialization for Unmetered {
         &mut self,
         _: &mut HashMap<NodeKey, Arc<CheckedNodeId>>,
     ) -> Result<(), Infallible> {
-        Ok(())
-    }
-}
-
-struct Metered<'a> {
-    ledger: NativeLedger<'a>,
-    locus: NativeJoinLocus,
-}
-
-impl Materialization for Metered<'_> {
-    type Error = StructuralIdMaterializationError;
-
-    fn work(&mut self, _amount: u128) -> Result<(), Self::Error> {
-        self.ledger
-            .work()
-            .map_err(|stop| StructuralIdMaterializationError::Stopped {
-                stop,
-                locus: self.locus,
-            })
-    }
-    fn storage(&mut self, amount: u128) -> Result<(), Self::Error> {
-        self.ledger
-            .charge_bytes(amount)
-            .map_err(|stop| StructuralIdMaterializationError::Stopped {
-                stop,
-                locus: self.locus,
-            })
-    }
-    fn room<T>(&mut self, list: &mut Vec<T>, additional: usize) -> Result<(), Self::Error> {
-        let element = core::mem::size_of::<T>() as u128;
-        let Some(needed) = list.len().checked_add(additional) else {
-            self.storage((list.len() as u128 + additional as u128).saturating_mul(element))?;
-            list.try_reserve_exact(additional)?;
-            return Ok(());
-        };
-        if needed > list.capacity() {
-            let target = needed.max(list.capacity().saturating_mul(2));
-            self.storage((target as u128).saturating_mul(element))?;
-            list.try_reserve_exact(target - list.len())?;
-        }
-        Ok(())
-    }
-    fn text(&mut self, text: &str) -> Result<Arc<str>, Self::Error> {
-        self.storage(2 + text.len() as u128)?;
-        self.work(text.len() as u128)?;
-        let mut owned = String::new();
-        owned.try_reserve_exact(text.len())?;
-        owned.push_str(text);
-        Ok(Arc::from(owned.into_boxed_str()))
-    }
-    fn cache_room(
-        &mut self,
-        cache: &mut HashMap<NodeKey, Arc<CheckedNodeId>>,
-    ) -> Result<(), Self::Error> {
-        // One retained map entry. Payload/path strings and shared id are
-        // charged separately; this is logical storage, not a table-layout estimate.
-        self.storage(UNIT)?;
-        cache.try_reserve(1)?;
         Ok(())
     }
 }
@@ -3500,7 +3400,9 @@ mod accounted_graph_tests {
             .and_then(|mut provision| provision.index_insert(&mut rejected_index, &key, 11));
         assert!(matches!(
             error.map_err(bounded_graph_error),
-            Err(BoundedWireGraphError::Stop(Stop::Storage(_)))
+            Err(BoundedWireGraphError::Stop(Stop::Physical(
+                filament_exact::PhysicalStop::WorkspaceLimit { bound: 0, .. }
+            )))
         ));
         assert!(rejected_index.is_empty(), "denial precedes index insertion");
     }

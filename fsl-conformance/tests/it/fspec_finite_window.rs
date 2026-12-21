@@ -9,19 +9,20 @@
 use std::collections::BTreeSet;
 use fsl_eval::temporal::evidence::TraceBinding;
 
-use filament_exact::{Cancel, ScalarLimits};
+use filament_exact::{Bounds, Cancel, ValueLimits};
+use fsl_eval::context::EvalContext;
 use fsl_eval::temporal::{ClockCover, Containment};
 use fsl_foundation::progress::{ProgressAssertion, ProgressClosure, ProgressCompleteness};
 use fsl_foundation::{Source, SourceIdentity};
 use fsl_package::{ClockConfiguration, TemporalClockSelection};
 use fsl_replay::spine::{
-    self, ClauseDisposition, DependencyInput, PackageAuthentication,
+    self, ClauseDisposition, DependencyInput,
     ParseRequest, SpineLimits, StateClauseExecutionPoints, TemporalIndeterminateReason,
     TemporalTraceRefusal, TemporalVerdict, TimestampedCover, TimestampedMissingValuation,
     TimestampedObservation, TimestampedOrderKey,
 };
 use fsl_replay_spine::spine::{TimestampedWindow, TraceInput};
-use fsl_replay_clause::spine::clause::PackageTemporalRequest;
+use fsl_replay_clause::spine::clause::{authenticate_emission, run_package_temporal, PackageTemporalRequest};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentProvision, ObservationLimits};
@@ -35,7 +36,7 @@ const RUNNER: &str = "finite-window";
 const PROFILE: &str = "filament.temporal.timestamped-event.finite-window/v1";
 const FIXTURE: &str = "proposals/finite-window/finite-window-vectors.json";
 const TICK_COVER: &str = "proposals/checked-package-v2/tick-cover-vectors.json";
-const ACCOUNTING: ScalarLimits = ScalarLimits {
+const VALUE_LIMITS: ValueLimits = ValueLimits {
     integer_bits: 1 << 20,
     decimal_digits: 1 << 20,
     scale_expansion: 1 << 20,
@@ -44,9 +45,6 @@ const ACCOUNTING: ScalarLimits = ScalarLimits {
     normalized_scalars: 1 << 20,
     unit_edges: 1 << 20,
     value_occurrences: 1 << 20,
-    work_units: 1 << 30,
-    result_units: 1 << 30,
-    projection_bytes: 1 << 30,
 };
 
 #[derive(Debug, Deserialize)]
@@ -263,7 +261,7 @@ struct Compiled {
     selections: Vec<TemporalClockSelection>,
 }
 
-fn compile(scenario: &Scenario) -> Result<Compiled, String> {
+fn compile(scenario: &Scenario, context: &EvalContext<'_>) -> Result<Compiled, String> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let id = &scenario.id;
     let text = format!(
@@ -274,7 +272,6 @@ fn compile(scenario: &Scenario) -> Result<Compiled, String> {
         scenario.activation, scenario.body
     );
     let identity = SourceIdentity::new("fspec", id);
-    let cancel = Cancel::new();
     let limits = SpineLimits::default();
     let parsed = spine::parse(
         &ParseRequest {
@@ -283,7 +280,7 @@ fn compile(scenario: &Scenario) -> Result<Compiled, String> {
             bytes: text.as_bytes(),
         },
         limits.source,
-        &cancel,
+        context.bounds().cancel(),
     )
     .map_err(|error| format!("{id}: parse: {error:?}"))?
     .into_value();
@@ -310,9 +307,14 @@ fn compile(scenario: &Scenario) -> Result<Compiled, String> {
             )
         })
         .collect::<Vec<_>>();
-    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
-        .map_err(|error| format!("{id}: packages: {error:?}"))?;
-    let models = spine::select(&parsed, &packages, limits.model, &cancel)
+    let packages = ModelPackageInput::new();
+    let models = spine::select(
+        &parsed,
+        &packages,
+        limits.model,
+        context.bounds(),
+        context.builder(),
+    )
         .map_err(|error| format!("{id}: select: {error:?}"))?
         .into_value();
     let unit = spine::check(
@@ -327,7 +329,8 @@ fn compile(scenario: &Scenario) -> Result<Compiled, String> {
                 &models,
                 &DependencyInput::default(),
                 limits,
-                &cancel,
+                context.bounds(),
+                context.builder(),
             )
         },
     )
@@ -354,14 +357,15 @@ fn closure(value: &str) -> Result<ProgressClosure, String> {
 fn run(scenario: &Scenario) -> Result<fsl_replay_clause::spine::clause::ClauseRunReport, String> {
     let started = std::time::Instant::now();
     let id = &scenario.id;
-    let compiled = compile(scenario)?;
-    let cancel = Cancel::new();
-    let authentication = spine::authenticate_emission(
+    let bounds = Bounds::new(VALUE_LIMITS, Cancel::new());
+    let mut context = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let compiled = compile(scenario, &context)?;
+    let authentication = authenticate_emission(
         compiled.unit.package(),
         &compiled.selections,
         &compiled.packages,
         &SpineLimits::default(),
-        &cancel,
+        bounds.cancel(),
     )
     .map_err(|error| format!("{id}: compile/authenticate: {error:?}"))?;
     let mut observations = Vec::new();
@@ -411,58 +415,29 @@ fn run(scenario: &Scenario) -> Result<fsl_replay_clause::spine::clause::ClauseRu
             late: Default::default(),
         }),
     };
-    let report = spine::run_package_temporal(&PackageTemporalRequest {
-        bounds: Default::default(),
-        package: compiled.unit.package(),
-        packages: &compiled.packages,
-        model_limits: ModelNormalizationLimits::default(),
-        snapshots: &DocumentProvision::new(),
-        observation_limits: ObservationLimits::default(),
-        accounting: ACCOUNTING,
-        name: "Window",
-        trace: &trace,
-        over: None,
-        ledger: None,
-        sources: &compiled.sources,
-        authentication: Some(PackageAuthentication::temporal(&authentication)),
-        cancel: &cancel,
-    });
+    let report = run_package_temporal(
+        &PackageTemporalRequest {
+            bounds: Default::default(),
+            package: compiled.unit.package(),
+            packages: &compiled.packages,
+            model_limits: ModelNormalizationLimits::default(),
+            snapshots: &DocumentProvision::new(),
+            observation_limits: ObservationLimits::default(),
+            name: "Window",
+            trace: &trace,
+            over: None,
+            ledger: None,
+            sources: &compiled.sources,
+            authentication: Some(authentication.temporal()),
+        },
+        &mut context,
+    );
     let elapsed_ns = started.elapsed().as_nanos();
-    let consumed = &report.usage.evaluation_consumed;
-    let kinds = [
-        filament_exact::LimitKind::IntegerBits,
-        filament_exact::LimitKind::DecimalDigits,
-        filament_exact::LimitKind::ScaleExpansion,
-        filament_exact::LimitKind::TextInputBytes,
-        filament_exact::LimitKind::TextScalars,
-        filament_exact::LimitKind::NormalizedScalars,
-        filament_exact::LimitKind::UnitEdges,
-        filament_exact::LimitKind::ValueOccurrences,
-    ];
-    let mut peaks = [None; 8];
-    for (kind, value) in consumed {
-        if let Some(index) = kinds.iter().position(|measured| *measured == *kind) {
-            assert!(peaks[index].is_none(), "duplicate Meter kind {kind:?}");
-            peaks[index] = Some(*value);
-        }
-    }
-    let [integer_bits, decimal_digits, scale_expansion, text_input_bytes, text_scalars, normalized_scalars, unit_edges, value_occurrences] = peaks;
-    let measurement = |value: Option<u64>| {
-        value.map_or_else(|| "missing".to_owned(), |value| value.to_string())
-    };
     println!(
-        "QSL4938 route=finite_window_conformance input={} classification={} accounting_size_cap={} timing_scope=compile_plus_temporal_route_root integer_bits={} decimal_digits={} scale_expansion={} text_input_bytes={} text_scalars={} normalized_scalars={} unit_edges={} value_occurrences={} elapsed_ns={}",
+        "QSL4938 route=finite_window_conformance input={} classification={} value_limit={} timing_scope=compile_plus_temporal_route_root elapsed_ns={}",
         scenario.input_name,
         verdict_word(&report.disposition),
         1 << 20,
-        measurement(integer_bits),
-        measurement(decimal_digits),
-        measurement(scale_expansion),
-        measurement(text_input_bytes),
-        measurement(text_scalars),
-        measurement(normalized_scalars),
-        measurement(unit_edges),
-        measurement(value_occurrences),
         elapsed_ns,
     );
     Ok(report)
@@ -595,13 +570,14 @@ fn compare(case: &Window, report: &fsl_replay_clause::spine::clause::ClauseRunRe
         .finite_window
         .as_ref()
         .ok_or_else(|| format!("{}: missing finite-window report", case.id))?;
-    let mut owner = crate::support::output_owner();
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
     if let Some(expected) = &expected.basis {
         let actual = window.basis().as_str();
-        let ordering = filament_exact::compare_bytes_with_funding(
+        let ordering = filament_exact::compare_bytes(
             actual.as_bytes(),
             expected.as_bytes(),
-            &mut |request| owner.admit_value_funding(request),
+            fixture.bounds(),
+            fixture.storage(),
         )
         .map_err(|error| format!("{}: basis comparison funding: {error:?}", case.id))?;
         if ordering != std::cmp::Ordering::Equal {
@@ -648,10 +624,11 @@ fn compare(case: &Window, report: &fsl_replay_clause::spine::clause::ClauseRunRe
             if actual_position != *expected_position {
                 return mismatch("support position", expected_position, &actual_position);
             }
-            let ordering = filament_exact::compare_bytes_with_funding(
+            let ordering = filament_exact::compare_bytes(
                 actual_atom.as_bytes(),
                 b"holds(r.p)",
-                &mut |request| owner.admit_value_funding(request),
+                fixture.bounds(),
+                fixture.storage(),
             )
             .map_err(|error| format!("{}: support comparison funding: {error:?}", case.id))?;
             if ordering != std::cmp::Ordering::Equal {

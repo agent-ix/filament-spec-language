@@ -15,7 +15,7 @@ use filament_semantic_value::value_path::ObservationIdentity;
 use fsl_replay_base::proof_result::verdict_label::{Execution, ResultLabel, Truth};
 use fsl_replay_base::proof_result::SettlementBasis;
 use fsl_replay_base::proof_result::{Certification, ProofBasis, TerminalValue};
-use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit};
 use fsl_replay_base::result::SeparatingWitnessRecord;
 use fsl_replay_base::shared_wire::node_id_text::node_text;
 use fsl_replay_engine::protocol_analysis::ProtocolAnalysisKey;

@@ -140,13 +140,9 @@ fn settle(world: &timed_world::World) -> (AnalyzeRecord, fsl_foundation::budget:
     };
     let engines = fsl_analyze::analyze::Engines::fsl().expect("the linked engines are admitted");
     let analysis_request = request;
-    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
     let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-            output_bytes: output_limits.subject.emit.output_bytes,
+            projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         },
     );
     let record = fsl_analyze::analyze::analyze_items(
@@ -197,7 +193,9 @@ fn settled_record(
     let Some(terminal) = record.terminal() else {
         panic!("{context}: expected a terminal result for this exact route: {record:#?}");
     };
-    let outcome = fsl_replay::OutcomeItem::wire_from_terminal_using(terminal, output_admission)
+    let wire =
+        fsl_foundation::identity_text::WireLimits::new(fixture_bounds(), fixture_storage());
+    let outcome = fsl_replay::OutcomeItem::wire_from_terminal_using(terminal, output_admission, &wire)
         .expect("the outcome serializes");
     let word = outcome["result"]
         .as_str()
@@ -375,8 +373,10 @@ fn exact_on_each_window_keeps_distinct_multi_instance_activation_values() {
     let terminal = record
         .terminal()
         .unwrap_or_else(|| panic!("expected terminal analysis: {record:#?}"));
+    let wire =
+        fsl_foundation::identity_text::WireLimits::new(fixture_bounds(), fixture_storage());
     let outcome =
-        fsl_replay::OutcomeItem::wire_from_terminal_using(terminal, &mut output_admission)
+        fsl_replay::OutcomeItem::wire_from_terminal_using(terminal, &mut output_admission, &wire)
             .expect("the outcome serializes");
     assert_eq!(outcome["result"], "refuted", "{record:#?}");
     let document = record

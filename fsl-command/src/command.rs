@@ -5035,12 +5035,25 @@ fn compile_outcome_inner(
         fsl_replay_base::limits::default_value_limits(),
         cancel,
     );
-    let route_ctx =
-        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let result = with_request_limits(operation, path, maximum, cancel, move |directory, bytes| {
         request_shape::admit(request_shape::Family::Compile, bytes)?;
         overrides::admit(overrides::RunRoute::Compile, overrides)?;
         let request: wire::CompileRequest = request_with_overrides(bytes, overrides)?;
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            request
+                .handoff
+                .as_ref()
+                .and_then(|handoff| handoff.native_join.as_ref())
+                .map_or(fsl_replay_spine::route::DEFAULT_BUILDER_BYTES, |owner| owner.storage),
+        );
+        let exec = fsl_foundation::exec::Exec::route_root(
+            &bounds,
+            fsl_foundation::exec::StorageOwner::new(
+                storage.clone(),
+                fsl_replay_spine::route::BUILDER_BYTES_SETTING,
+            ),
+        );
         deadline.shorten(request.deadline_ms);
         // FR-767: a malformed or unknown law refuses before any file is read.
         let integer_division = request_integer_division(request.integer_division.clone())?;
@@ -5048,9 +5061,9 @@ fn compile_outcome_inner(
             && request_call_site(
                 request.call_site.as_ref(),
                 request.program.sources.len(),
-                route_ctx.bounds(),
-                route_ctx.builder(),
-                |stop| ctx_stop(&route_ctx, stop),
+                &bounds,
+                &storage,
+                |stop| stop_cause(stop, |stop| exec.stop_record(stop)),
             )?
             .is_some()
             && fsl_semantics::library::LibraryName::new(
@@ -5119,6 +5132,8 @@ fn compile_outcome_inner(
             intake_with_fixed_bytes(directory, counts, run_limits.dependent_bytes)?
         }
         .with_cancel(cancel);
+        intake.bounds = bounds.clone();
+        intake.storage = storage;
         if request_call_site(
             request.call_site.as_ref(),
             request.program.sources.len(),
@@ -5215,7 +5230,6 @@ fn compile_outcome_inner(
             &request,
             &request_operand,
             &mut intake,
-            &route_ctx,
             &sources,
             overrides.limits.map(|_| overrides.spine_limits()).as_ref(),
             integer_division,
@@ -5242,8 +5256,7 @@ fn compile_outcome_inner(
                     outcome.artifact.bytes(),
                     compiled,
                     std::mem::take(&mut outcome.handoff_temporal_selections),
-                    cancel,
-                    &route_ctx,
+                    &intake,
                 )?,
             ))
         } else {
@@ -5269,7 +5282,7 @@ fn compile_outcome_inner(
                 if let Some(package) = &staged_package {
                     package.rollback();
                 }
-                return Err(handoff_write_cause(error, &route_ctx));
+                return Err(handoff_write_cause(error, &intake));
             }
         }
         let handoff = request.handoff.as_ref().map(|handoff| {
@@ -5399,15 +5412,8 @@ fn stage_compile_handoff(
     package_bytes: &[u8],
     compiled: crate::package_inputs::EmittedPackageInputs,
     temporal_selections: Vec<crate::package_inputs::ClockSelection>,
-    cancel: &filament_exact::Cancel,
-    route_ctx: &fsl_eval::context::EvalContext<'_>,
+    intake: &Intake<'_>,
 ) -> Result<crate::checked_handoff::StagedTree> {
-    let Some(native_join) = handoff.native_join.as_ref() else {
-        return Err(RunCause::ClauseRequest {
-            member: "handoff.native_join".to_owned(),
-            reason: "is required".to_owned(),
-        });
-    };
     let source_path = directory.join(&request.program.sources[0].file);
     let models = request
         .models
@@ -5444,10 +5450,8 @@ fn stage_compile_handoff(
     let writer_request = crate::checked_handoff::CheckedHandoffRequest {
         emit,
         corpus,
-        native_join_storage: filament_exact::StorageBudget::new(
-            filament_exact::StorageClass::Builder,
-            native_join.storage,
-        ),
+        bounds: intake.bounds().clone(),
+        storage: intake.storage().clone(),
     };
     crate::checked_handoff::stage_compiled_from_command(
         &writer_request,
@@ -5455,20 +5459,19 @@ fn stage_compile_handoff(
         compiled,
         package_bytes,
         &request.program.sources[0].file,
-        cancel,
     )
-    .map_err(|error| handoff_write_cause(error, &route_ctx))
+    .map_err(|error| handoff_write_cause(error, intake))
 }
 
 fn handoff_write_cause(
     error: crate::checked_handoff::Error,
-    route_ctx: &fsl_eval::context::EvalContext<'_>,
+    intake: &Intake<'_>,
 ) -> RunCause {
     match error {
         crate::checked_handoff::Error::Cancelled(cause) => {
             RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Cancelled(cause)))
         }
-        crate::checked_handoff::Error::Stopped(stop) => ctx_stop(route_ctx, stop),
+        crate::checked_handoff::Error::Stopped(stop) => intake.stop(stop),
         error => RunCause::ClauseRequest {
             member: "handoff".to_owned(),
             reason: error.to_string(),
@@ -5741,7 +5744,6 @@ fn complete(
     request: &wire::CompileRequest,
     request_operand: &str,
     intake: &mut Intake<'_>,
-    route_ctx: &fsl_eval::context::EvalContext<'_>,
     sources: &[FormalSource],
     supplied_limits: Option<&fsl_replay::spine::SpineLimits>,
     integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
@@ -5753,7 +5755,6 @@ fn complete(
             request,
             request_operand,
             intake,
-            route_ctx,
             &sources[0],
             limits,
             integer_division,
@@ -5765,7 +5766,6 @@ fn complete(
         request,
         request_operand,
         intake,
-        route_ctx,
         sources,
         limits,
         integer_division,
@@ -5778,7 +5778,6 @@ fn complete_single(
     request: &wire::CompileRequest,
     request_operand: &str,
     intake: &mut Intake<'_>,
-    route_ctx: &fsl_eval::context::EvalContext<'_>,
     source: &FormalSource,
     limits: fsl_replay::spine::SpineLimits,
     integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
@@ -5788,7 +5787,6 @@ fn complete_single(
         request,
         request_operand,
         intake,
-        route_ctx,
         Units::One(source),
         limits,
         integer_division,
@@ -5802,7 +5800,6 @@ fn complete_units(
     request: &wire::CompileRequest,
     request_operand: &str,
     intake: &mut Intake<'_>,
-    route_ctx: &fsl_eval::context::EvalContext<'_>,
     sources: &[FormalSource],
     limits: fsl_replay::spine::SpineLimits,
     integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
@@ -5812,7 +5809,6 @@ fn complete_units(
         request,
         request_operand,
         intake,
-        route_ctx,
         Units::List(sources),
         limits,
         integer_division,
@@ -5834,7 +5830,6 @@ fn complete_sources(
     request: &wire::CompileRequest,
     request_operand: &str,
     intake: &mut Intake<'_>,
-    route_ctx: &fsl_eval::context::EvalContext<'_>,
     units: Units<'_>,
     limits: fsl_replay::spine::SpineLimits,
     integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
@@ -5897,9 +5892,9 @@ fn complete_sources(
             if let Some(selection) = request_call_site(
                 request.call_site.as_ref(),
                 sources.len(),
-                route_ctx.bounds(),
-                route_ctx.builder(),
-                |stop| ctx_stop(route_ctx, stop),
+                intake.bounds(),
+                intake.storage(),
+                |stop| intake.stop(stop),
             )? {
                 let program_identity = package_name(sources[0].source().identity());
                 fsl_replay::locate_in_checked(

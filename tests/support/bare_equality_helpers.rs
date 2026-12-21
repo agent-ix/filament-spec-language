@@ -52,9 +52,12 @@ pub(crate) fn fixture_request(directory: &Path, source: &str) -> CheckedHandoffR
             out: None,
         },
         corpus: Corpus::None,
-        native_join_storage: filament_exact::StorageBudget::new(
+        bounds: filament_exact::Bounds::new(
+            fsl_replay_base::limits::default_value_limits(),
+            filament_exact::Cancel::new(),
+        ),
+        storage: filament_exact::StorageBudget::new(
             filament_exact::StorageClass::Builder,
-            fsl_package::V2ReadLimits::fixture().native_join_limits().storage,
         ),
     }
 }

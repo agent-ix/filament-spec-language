@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 use filament_exact::{Value, ValueLimits};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::{
-    call_site, replay_value_parity, CanonicalAssignment, DependencyInput, EnvelopeSource,
-    NoPayload, ProfileSelection, QualifiedName, ReplayLimits, ReplayRequest,
+    call_site, replay_value_parity, CallSiteInputs, CanonicalAssignment, DependencyInput,
+    EnvelopeSource, NoPayload, ProfileSelection, QualifiedName, ReplayLimits, ReplayRequest,
     ReplayRequestWire, RequestTargetWire, ScalarOutcome, StateEnvironment, TracePosition,
     ValueClaim, ValueParityResult, WitnessEnvelope, WitnessValue,
 };
@@ -61,19 +61,22 @@ fn integer(value: i64) -> ScalarOutcome {
 fn a_unit_whose_lock_selects_profiles_replays_with_an_empty_selection_list() {
     let document = crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes();
     let source = uc();
+    let fixture = FixtureContext::new();
+    let packages = fsl_model_intake::package_input([document], fixture.bounds(), fixture.storage())
+        .expect("fixture model packages admit");
+    let dependencies = DependencyInput::default();
+    let clocks = fsl_replay::RequestClocks::default();
     let located = call_site(
         &fsl_cst::ParserContext::new(),
         source_identity(),
         fsl_replay::CallSiteUnit::new("fixture".to_owned(), "uc.native", source.as_bytes()),
-        &fsl_model_intake::package_input(
-            [document],
-            fsl_replay_base::test_support::fixture_bounds(),
-            fsl_replay_base::test_support::fixture_storage(),
-        )
-        .expect("fixture model packages admit"),
-        &DependencyInput::default(),
-        &fsl_replay::RequestClocks::default(),
+        CallSiteInputs {
+            packages: &packages,
+            dependencies: &dependencies,
+            clocks: &clocks,
+        },
         &inc(),
+        &fixture.exec(),
     )
     .expect("UC compiles and inc is located");
 
@@ -109,10 +112,16 @@ fn a_unit_whose_lock_selects_profiles_replays_with_an_empty_selection_list() {
         declared_domains: Some(Vec::new()),
         backend: Some("generator-under-test".to_owned()),
         trace_position: Some(None::<TracePosition>),
-        source: Some(EnvelopeSource::Input(bindings.clone())),
+        source: Some(EnvelopeSource::Input(bindings)),
         family_payload: Some(NoPayload),
     };
-    let envelope = WitnessEnvelope::reconstruct(packet, ReplayLimits::default()).expect("admitted");
+    let envelope = WitnessEnvelope::reconstruct(
+        packet,
+        ReplayLimits::default(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("admitted");
     assert!(envelope.profile_selections().is_empty());
 
     let invocation = filament_semantic_value::value_path::InvocationDocumentRef {
